@@ -98,7 +98,8 @@ complete. A tool-call finish identifies a protocol transition, not successful
 tool execution or model quality.
 
 A chat request refused because its direct tier failed the readiness check has
-attempt reason `unavailable`. Its decision record, from
+attempt reason `unavailable` (or `upstream_metadata_unavailable` for an
+upstream-metadata tier). Its decision record, from
 `GET /v1/requests/{request_id}`, `GET /v1/decisions`, or the persisted JSONL,
 also carries `readiness_reason`, one of a closed set:
 

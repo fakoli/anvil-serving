@@ -809,3 +809,24 @@ def test_realtime_relay_flushes_opposite_buffered_bytes_after_half_close():
                 sock.close()
             except OSError:
                 pass
+
+
+def test_realtime_shutdown_delivers_shut_wr_separately_from_shut_rd(monkeypatch):
+    import errno
+    from anvil_serving.router import realtime as module
+
+    calls: list[int] = []
+
+    def fake_shutdown(sock, how):
+        calls.append(how)
+        if how == socket.SHUT_RD:
+            raise OSError(errno.ENOTCONN, "Socket is not connected")
+
+    monkeypatch.setattr(socket.socket, "shutdown", fake_shutdown)
+    sock_a, sock_b = socket.socketpair()
+    try:
+        module._shutdown(sock_a)
+    finally:
+        sock_a.close()
+        sock_b.close()
+    assert calls == [socket.SHUT_WR, socket.SHUT_RD]

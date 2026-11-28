@@ -85,10 +85,14 @@ class UpstreamSession:
 def _shutdown(sock: socket.socket) -> None:
     # socket-level, never SSLSocket.shutdown: that discards TLS state while the
     # other pump may still be reading, which would surface raw ciphertext.
-    try:
-        socket.socket.shutdown(sock, socket.SHUT_RDWR)
-    except OSError:
-        pass
+    # Shut down WR before RD in separate calls: on macOS/BSD, SHUT_RDWR on an
+    # AF_UNIX socketpair whose peer already called SHUT_WR can fail ENOTCONN on
+    # the read half before delivering EOF on the write half.
+    for how in (socket.SHUT_WR, socket.SHUT_RD):
+        try:
+            socket.socket.shutdown(sock, how)
+        except OSError:
+            pass
 
 
 def _offered_protocols(headers) -> Tuple[str, ...]:

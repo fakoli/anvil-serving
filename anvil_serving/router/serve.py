@@ -1533,6 +1533,7 @@ class RoutingBackend:
                     outcome="skipped",
                     latency_ms=_elapsed_ms(),
                     readiness_check_ms=readiness_check_ms,
+                    readiness_reason=readiness.reason,
                 )
                 raise NoAvailableTierError(
                     request.model, (tier.id,), kind="unavailable"

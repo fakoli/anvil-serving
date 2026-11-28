@@ -309,7 +309,7 @@ class ConnectKeys:
             raise Denied("invalid access decision")
         models, paths, rpm, days = [], [], 0, 0
         if status == "approved":
-            models, paths = self.store._grants(operation["models"], operation["paths"])
+            models, paths = self.store._grants(operation["models"], operation["paths"], strict_case=True)
             rpm, days = operation["rpm"], operation["expires_days"]
             if len(json.dumps([models, paths])) > 8192 or not set(models).issubset(self.models) or type(rpm) is not int or not 1 <= rpm <= 100000 or type(days) is not int or not 1 <= days <= 90:
                 raise Denied("invalid access limits")
