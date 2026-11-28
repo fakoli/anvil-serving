@@ -272,3 +272,68 @@ def test_cli_grant_checks_the_selected_config_and_prints_both_digests(tmp_path, 
         "llm.secondary", "llm.primary", "embed-small", "stt-main", "voice-proxy"]
     assert applied["models_after"] == ["llm.secondary", "llm.primary"] and len(applied["policy_digest_after"]) == 64
     assert dispatch([*base, "--model", "stt-main"]) == 2  # the expected list is now stale
+
+
+def test_chat_alias_uniqueness_is_case_insensitive_while_exact_routes_preserve_case(tmp_path):
+    import hashlib
+    import sqlite3
+
+    store = _store(tmp_path)
+    # Write paths reject case-variant duplicates on chat/memory keys.
+    with pytest.raises(KeyStoreError, match="unique"):
+        store.create("dup", ["LLM.Primary", "llm.primary"], ["/v1/chat/completions"])
+    meta, _ = store.create("phone", ["LLM.Primary"], ["/v1/chat/completions"])
+    with pytest.raises(KeyStoreError, match="unique"):
+        store.grant_models(meta["key_id"], ["llm.primary"], ["LLM.Primary"], frozenset({"llm.primary"}))
+    with pytest.raises(KeyStoreError, match="unique"):
+        store.grant_models(
+            meta["key_id"],
+            ["Vision.OCR", "vision.ocr"],
+            ["LLM.Primary"],
+            frozenset({"Vision.OCR", "vision.ocr"}),
+        )
+
+    # Pre-saved legacy rows holding case-variant chat aliases remain readable on
+    # authenticate() and list_keys(), and can still receive unrelated grants.
+    legacy_secret = "ask_" + "L" * 43
+    legacy_hash = hashlib.sha256(legacy_secret.encode("ascii")).digest()
+    with sqlite3.connect(store.path) as conn:
+        conn.execute(
+            "INSERT INTO keys VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
+            (
+                "key_legacycase0001",
+                "legacy-phone",
+                legacy_hash,
+                json.dumps(["LLM.Primary", "llm.primary"]),
+                json.dumps(["/v1/models", "/v1/chat/completions"]),
+                60,
+                int(time.time()),
+            ),
+        )
+        conn.commit()
+    principal = store.authenticate(legacy_secret)
+    assert principal is not None and principal.models == ("LLM.Primary", "llm.primary")
+    listed = {row["key_id"]: row["models"] for row in store.list_keys()}
+    assert listed["key_legacycase0001"] == ["LLM.Primary", "llm.primary"]
+    with pytest.raises(KeyStoreError, match="unique"):
+        store.grant_models(
+            "key_legacycase0001",
+            ["LLM.PRIMARY"],
+            ["LLM.Primary", "llm.primary"],
+            frozenset({"LLM.PRIMARY"}),
+        )
+    widened = store.grant_models(
+        "key_legacycase0001",
+        ["vision.ocr"],
+        ["LLM.Primary", "llm.primary"],
+        frozenset({"vision.ocr"}),
+    )
+    assert widened["models_after"] == ["LLM.Primary", "llm.primary", "vision.ocr"]
+
+    # Non-chat exact-case route paths still allow distinct case spellings.
+    for path in ("/v1/realtime", "/v1/audio/transcriptions", "/v1/embeddings"):
+        models, _ = keys.KeyStore._grants(["voice", "Voice"], [path], strict_case=True)
+        assert models == ("voice", "Voice")
+    rt_meta, _ = store.create("rt", ["voice"], ["/v1/realtime"])
+    granted = store.grant_models(rt_meta["key_id"], ["Voice"], ["voice"], frozenset({"Voice"}))
+    assert granted["models_after"] == ["voice", "Voice"]
