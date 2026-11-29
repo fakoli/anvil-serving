@@ -507,8 +507,8 @@ def test_preflight_and_health(service):
     base, _, _ = service
     status, headers, _ = request(base, "OPTIONS", "/v1/memos/profiles/custom-abc123",
                                  headers={"Origin": "http://127.0.0.1:4000"})
-    assert status == 204 and headers["Access-Control-Allow-Methods"] == "GET, POST, PUT, DELETE"
-    assert headers["Access-Control-Allow-Headers"] == "Content-Type"
+    assert status == 204 and headers["Access-Control-Allow-Methods"] == "GET, POST, PUT, PATCH, DELETE"
+    assert headers["Access-Control-Allow-Headers"] == "Content-Type, Idempotency-Key"
     assert request(base, "OPTIONS", "/v1/memos", headers={"Origin": "https://evil.example"})[0] == 403
     assert request(base, "GET", "/healthz")[0] == 200
 
@@ -651,8 +651,17 @@ def test_prototype_records_without_outputs_still_list(service):
         {"id": "20251231T235959Z-0a0b0c", "createdAt": "2025-12-31T23:59:59+00:00", "durationMs": 1,
          "transcript": "old"}), encoding="utf-8")
     listed = request(base, "GET", "/v1/memos", headers=AUTH)[2]["memos"]
-    assert listed[-1] == {"id": "20251231T235959Z-0a0b0c", "createdAt": "2025-12-31T23:59:59+00:00",
-                          "durationMs": 1, "transcript": "old", "outputs": []}
+    assert listed[-1] == {
+        "id": "20251231T235959Z-0a0b0c",
+        "origin": "glasses",
+        "trainingPolicy": "excluded_device_terms",
+        "createdAt": "2025-12-31T23:59:59+00:00",
+        "durationMs": 1,
+        "rawTranscript": "old",
+        "transcript": "old",
+        "transcriptRevision": 1,
+        "outputs": [],
+    }
 
 
 def test_legacy_upload_mode_runs_one_profile(service):
@@ -879,6 +888,849 @@ def test_a_slowly_dripped_body_is_refused(tmp_path, monkeypatch, path, ctype):
         conn.close()
         server.shutdown()
         server.server_close()
+
+
+# --- Scribe v3 additive desktop API ----------------------------------------
+
+def test_audio_upload_provenance_defaults_fail_closed_and_accepts_desktop_origins(service):
+    base, store, _ = service
+    status, _, default_memo = record(base, size=12)
+    assert status == 200
+    assert default_memo["origin"] == "glasses"
+    assert default_memo["trainingPolicy"] == "excluded_device_terms"
+    assert default_memo["rawTranscript"] == "heard 12 bytes"
+    assert default_memo["transcript"] == "heard 12 bytes"
+    assert default_memo["transcriptRevision"] == 1
+
+    for origin, expected_policy in (
+        ("glasses", "excluded_device_terms"),
+        ("desktop_mic", "non_training_default"),
+        ("desktop_import", "non_training_default"),
+        ("web", "non_training_default"),
+    ):
+        st, _, stored = record(base, size=9, origin=(None, origin.encode()))
+        assert st == 200 and stored["origin"] == origin and stored["trainingPolicy"] == expected_policy
+        assert stored["rawTranscript"] == stored["transcript"] == "heard 9 bytes"
+        assert stored["transcriptRevision"] == 1
+
+    for bad_origin in (b"", b"desktop_typed", b"unknown", b"\xff"):
+        assert record(base, size=4, origin=(None, bad_origin))[0] == 400
+    assert record(base, size=4, trainingPolicy=(None, b"non_training_default"))[0] == 403
+    assert (store / corpus.EVALUATION_EXCLUDED_MARKER).is_file()
+
+
+def test_typed_json_memo_creation_persists_without_audio_and_validates(service):
+    base, store, _ = service
+    status, _, created = request(base, "POST", "/v1/memos", {"transcript": "Draft notes for Friday."}, AUTH)
+    assert status == 201
+    assert created["origin"] == "desktop_typed"
+    assert created["trainingPolicy"] == "non_training_default"
+    assert created["durationMs"] == 0
+    assert created["rawTranscript"] == "Draft notes for Friday."
+    assert created["transcript"] == "Draft notes for Friday."
+    assert created["transcriptRevision"] == 1
+    assert created["outputs"] == []
+    assert (store / (created["id"] + ".json")).is_file()
+    assert not (store / (created["id"] + ".ogg")).exists()
+    if os.name == "posix":
+        assert (os.stat(store / (created["id"] + ".json")).st_mode & 0o777) == 0o600
+
+    # Content-Type with charset parameter and explicit "web" origin
+    raw_body = json.dumps({"transcript": "Web note", "origin": "web"}).encode("utf-8")
+    st, _, web_memo = request(base, "POST", "/v1/memos", raw_body,
+                              {**AUTH, "Content-Type": "application/json; charset=utf-8"})
+    assert st == 201 and web_memo["origin"] == "web" and web_memo["trainingPolicy"] == "non_training_default"
+
+    # Validation failures
+    for bad_body in (
+        {"transcript": ""},
+        {"transcript": "   \n\t  "},
+        {"transcript": 123},
+        {"transcript": "a" * (memo.MAX_TRANSCRIPT_BYTES + 1)},
+        {"transcript": "ok", "origin": "glasses"},
+        {"transcript": "ok", "origin": "desktop_mic"},
+        {"transcript": "ok", "origin": ""},
+        {"transcript": "ok", "origin": 7},
+        {"transcript": "ok", "extra": "nope"},
+        ["not-an-object"],
+    ):
+        assert request(base, "POST", "/v1/memos", bad_body, AUTH)[0] == 400
+    # Multi-byte UTF-8 overflow (under _MAX_JSON_BODY on the wire, over MAX_TRANSCRIPT_BYTES UTF-8)
+    utf8_overflow = json.dumps(
+        {"transcript": "\u00e9" * (memo.MAX_TRANSCRIPT_BYTES // 2 + 1)}, ensure_ascii=False
+    ).encode("utf-8")
+    assert request(base, "POST", "/v1/memos", utf8_overflow, {**AUTH, "Content-Type": "application/json"})[0] == 400
+    assert request(base, "POST", "/v1/memos",
+                   {"transcript": "a" * (memo._MAX_JSON_BODY + 1)}, AUTH)[0] == 413
+    assert request(base, "POST", "/v1/memos",
+                   {"transcript": "ok", "trainingPolicy": "non_training_default"}, AUTH)[0] == 403
+
+
+def test_patch_transcript_optimistic_concurrency_and_immutable_provenance(service):
+    base, store, rewriter = service
+    created = request(base, "POST", "/v1/memos", {"transcript": "Initial draft."}, AUTH)[2]
+    memo_id = created["id"]
+
+    # First edit succeeds and preserves rawTranscript, origin, trainingPolicy
+    st, _, updated = request(base, "PATCH", f"/v1/memos/{memo_id}/transcript",
+                             {"transcript": "Edited draft v2.", "expectedRevision": 1}, AUTH)
+    assert st == 200
+    assert updated["transcript"] == "Edited draft v2."
+    assert updated["rawTranscript"] == "Initial draft."
+    assert updated["transcriptRevision"] == 2
+    assert updated["origin"] == "desktop_typed"
+    assert updated["trainingPolicy"] == "non_training_default"
+
+    # Stale expectedRevision returns 409 without mutating
+    assert request(base, "PATCH", f"/v1/memos/{memo_id}/transcript",
+                   {"transcript": "Stale edit", "expectedRevision": 1}, AUTH)[0] == 409
+    assert request(base, "GET", f"/v1/memos/{memo_id}", headers=AUTH)[2]["transcript"] == "Edited draft v2."
+
+    # Process uses updated working transcript and records transcriptRevision=2
+    out = request(base, "POST", f"/v1/memos/{memo_id}/process",
+                  {"profile": "note", "expectedRevision": 2}, AUTH)[2]["output"]
+    assert out["transcriptRevision"] == 2
+    assert out["mode"] == "base"
+    assert out["steering"] is None
+    assert "idempotencyKey" not in out
+    assert rewriter.calls[-1][2] == "Edited draft v2."
+
+    # Edit again to rev 3: old output keeps transcriptRevision=2 while memo moves to rev 3
+    st, _, rev3 = request(base, "PATCH", f"/v1/memos/{memo_id}/transcript",
+                          {"transcript": "Edited draft v3.", "expectedRevision": 2}, AUTH)
+    assert st == 200 and rev3["transcriptRevision"] == 3 and rev3["rawTranscript"] == "Initial draft."
+    assert rev3["outputs"][0]["transcriptRevision"] == 2
+
+    # Invalid transcript or expectedRevision returns 400
+    for bad in (
+        {"transcript": "   ", "expectedRevision": 3},
+        {"transcript": "a" * (memo.MAX_TRANSCRIPT_BYTES + 1), "expectedRevision": 3},
+        {"transcript": "ok"},
+        {"transcript": "ok", "expectedRevision": True},
+        {"transcript": "ok", "expectedRevision": 0},
+        {"transcript": "ok", "expectedRevision": "3"},
+        {"transcript": "ok", "expectedRevision": 3, "unknown": 1},
+    ):
+        assert request(base, "PATCH", f"/v1/memos/{memo_id}/transcript", bad, AUTH)[0] == 400
+    assert request(base, "PATCH", "/v1/memos/20200101T000000Z-abcdef/transcript",
+                   {"transcript": "ok", "expectedRevision": 1}, AUTH)[0] == 404
+
+    # Glasses provenance and trainingPolicy are permanently immutable via every mutation surface
+    glasses = record(base, size=5)[2]
+    gid = glasses["id"]
+    assert glasses["origin"] == "glasses" and glasses["trainingPolicy"] == "excluded_device_terms"
+    for method, path, payload in (
+        ("PATCH", f"/v1/memos/{gid}/transcript", {"transcript": "edit", "expectedRevision": 1, "origin": "desktop_mic"}),
+        ("PATCH", f"/v1/memos/{gid}/transcript", {"transcript": "edit", "expectedRevision": 1,
+                                                  "trainingPolicy": "non_training_default"}),
+        ("PATCH", f"/v1/memos/{gid}/transcript", {"transcript": "edit", "expectedRevision": 1,
+                                                  "rawTranscript": "rewritten"}),
+        ("PATCH", f"/v1/memos/{gid}", {"origin": "desktop_mic"}),
+        ("PATCH", f"/v1/memos/{gid}", {"trainingPolicy": "non_training_default"}),
+        ("PUT", f"/v1/memos/{gid}", {"origin": "desktop_mic"}),
+        ("PUT", f"/v1/memos/{gid}", {"trainingPolicy": "non_training_default"}),
+    ):
+        assert request(base, method, path, payload, AUTH)[0] == 403
+    after = request(base, "GET", f"/v1/memos/{gid}", headers=AUTH)[2]
+    assert after["origin"] == "glasses" and after["trainingPolicy"] == "excluded_device_terms"
+    assert after["rawTranscript"] == "heard 5 bytes" and after["transcriptRevision"] == 1
+
+    # Direct store.update also enforces immutability and legacy glasses corruption fails closed
+    direct = memo.MemoStore(store)
+    with pytest.raises(memo._Refusal) as exc:
+        direct.update(gid, lambda m: m.update(trainingPolicy="non_training_default"))
+    assert exc.value.status == 403
+    with pytest.raises(memo._Refusal) as exc:
+        direct.update(gid, lambda m: m.update(origin="desktop_mic"))
+    assert exc.value.status == 403
+    with pytest.raises(memo._Refusal) as exc:
+        direct.update(gid, lambda m: m.update(rawTranscript="tampered"))
+    assert exc.value.status == 403
+    # Even if a legacy file on disk had glasses paired with non_training_default, read fails closed
+    (store / "20251230T000000Z-112233.json").write_text(json.dumps({
+        "id": "20251230T000000Z-112233", "origin": "glasses", "trainingPolicy": "non_training_default",
+        "createdAt": "2025-12-30T00:00:00+00:00", "durationMs": 5, "transcript": "legacy",
+    }), encoding="utf-8")
+    loaded = request(base, "GET", "/v1/memos/20251230T000000Z-112233", headers=AUTH)[2]
+    assert loaded["origin"] == "glasses" and loaded["trainingPolicy"] == "excluded_device_terms"
+    assert loaded["rawTranscript"] == "legacy" and loaded["transcriptRevision"] == 1
+
+
+def test_process_steering_freeform_and_expected_revision(service):
+    base, _, rewriter = service
+    created = request(base, "POST", "/v1/memos", {"transcript": "Ship Friday at 3pm with Priya."}, AUTH)[2]
+    memo_id = created["id"]
+
+    # Built-in profile + steering appends steering after profile instructions with meaning rules intact
+    st, _, res = request(base, "POST", f"/v1/memos/{memo_id}/process",
+                         {"profile": "email", "steering": "Keep under four sentences."}, AUTH)
+    assert st == 200
+    out = res["output"]
+    assert out["profile"] == "email" and out["profileLabel"] == "Email"
+    assert out["steering"] == "Keep under four sentences."
+    assert out["mode"] == "base" and out["transcriptRevision"] == 1
+    sent_prompt = rewriter.calls[-1][0]
+    assert "Subject: <short subject>" in sent_prompt
+    assert sent_prompt.endswith("Keep under four sentences.")
+    assert "preserving all meaning, facts, names, numbers" in sent_prompt
+
+    # Freeform profile requires non-empty steering and retains meaning-preservation rules
+    assert request(base, "POST", f"/v1/memos/{memo_id}/process", {"profile": "freeform"}, AUTH)[0] == 400
+    assert request(base, "POST", f"/v1/memos/{memo_id}/process",
+                   {"profile": "freeform", "steering": "   "}, AUTH)[0] == 400
+    st, _, free_res = request(base, "POST", f"/v1/memos/{memo_id}/process",
+                              {"profile": "freeform", "target": "primary",
+                               "steering": "Rewrite as two crisp bullets."}, AUTH)
+    assert st == 200
+    free_out = free_res["output"]
+    assert free_out["profile"] == "freeform" and free_out["profileLabel"] == "Freeform"
+    assert free_out["steering"] == "Rewrite as two crisp bullets."
+    assert free_out["target"] == "primary" and free_out["mode"] == "base"
+    assert memo._RULES in rewriter.calls[-1][0] and "Rewrite as two crisp bullets." in rewriter.calls[-1][0]
+
+    # Steering bounds and expectedRevision checks
+    assert request(base, "POST", f"/v1/memos/{memo_id}/process",
+                   {"profile": "note", "steering": "x" * (memo.MAX_STEERING_BYTES + 1)}, AUTH)[0] == 400
+    assert request(base, "POST", f"/v1/memos/{memo_id}/process",
+                   {"profile": "note", "steering": "\u00e9" * (memo.MAX_STEERING_BYTES // 2 + 1)}, AUTH)[0] == 400
+    assert request(base, "POST", f"/v1/memos/{memo_id}/process",
+                   {"profile": "note", "steering": 42}, AUTH)[0] == 400
+    calls_before = len(rewriter.calls)
+    assert request(base, "POST", f"/v1/memos/{memo_id}/process",
+                   {"profile": "note", "expectedRevision": 99}, AUTH)[0] == 409
+    assert request(base, "POST", f"/v1/memos/{memo_id}/process",
+                   {"profile": "note", "expectedRevision": True}, AUTH)[0] == 400
+    assert len(rewriter.calls) == calls_before
+
+
+def test_process_idempotency_replay_conflict_receipts_and_delete(service, tmp_path):
+    base, store, rewriter = service
+    created = request(base, "POST", "/v1/memos", {"transcript": "Quarterly review points."}, AUTH)[2]
+    memo_id = created["id"]
+
+    # Unknown key reports not_found
+    st, _, receipt = request(base, "GET", f"/v1/memos/{memo_id}/jobs/req-missing", headers=AUTH)
+    assert st == 200 and receipt == {"memoId": memo_id, "idempotencyKey": "req-missing", "status": "not_found"}
+    assert request(base, "GET", "/v1/memos/20200101T000000Z-abcdef/jobs/req-missing", headers=AUTH)[0] == 404
+    assert request(base, "GET", f"/v1/memos/{memo_id}/jobs/" + "a" * 129, headers=AUTH)[0] == 400
+
+    # Invalid Idempotency-Key headers are refused with 400
+    for bad_key in ("", "a" * 129, "bad key", "a/b", "..", "key?x=1"):
+        assert request(base, "POST", f"/v1/memos/{memo_id}/process", {"profile": "note"},
+                       {**AUTH, "Idempotency-Key": bad_key})[0] == 400
+
+    # First call commits output and succeeded receipt
+    body = {"profile": "note", "steering": "Keep it tight.", "expectedRevision": 1}
+    st1, _, first = request(base, "POST", f"/v1/memos/{memo_id}/process", body,
+                            {**AUTH, "Idempotency-Key": "job:2026-01_a.1"})
+    assert st1 == 200 and first["output"]["idempotencyKey"] == "job:2026-01_a.1"
+    assert len(rewriter.calls) == 1
+    if os.name == "posix":
+        assert (os.stat(store / (memo_id + ".jobs.json")).st_mode & 0o777) == 0o600
+
+    # Receipt is metadata-only (never leaks transcript, steering, or output text)
+    st, _, ok_receipt = request(base, "GET", f"/v1/memos/{memo_id}/jobs/job:2026-01_a.1", headers=AUTH)
+    assert st == 200 and ok_receipt["status"] == "succeeded" and ok_receipt["outputId"] == first["output"]["id"]
+    assert ok_receipt["profile"] == "note" and ok_receipt["target"] == "voice" and ok_receipt["transcriptRevision"] == 1
+    receipt_json = json.dumps(ok_receipt)
+    jobs_disk = (store / (memo_id + ".jobs.json")).read_text(encoding="utf-8")
+    for secret in ("Quarterly review points.", "Keep it tight.", first["output"]["text"]):
+        assert secret not in receipt_json and secret not in jobs_disk
+
+    # Edit transcript to rev 2; identical retry of the old key still returns the committed output without re-calling
+    assert request(base, "PATCH", f"/v1/memos/{memo_id}/transcript",
+                   {"transcript": "Quarterly review points v2.", "expectedRevision": 1}, AUTH)[0] == 200
+    st2, _, replay = request(base, "POST", f"/v1/memos/{memo_id}/process", body,
+                             {**AUTH, "Idempotency-Key": "job:2026-01_a.1"})
+    assert st2 == 200 and replay["output"] == first["output"] and len(rewriter.calls) == 1
+    assert len(request(base, "GET", f"/v1/memos/{memo_id}", headers=AUTH)[2]["outputs"]) == 1
+
+    # Conflicting bodies with the same Idempotency-Key return 409 without calling gateway
+    for conflicting in (
+        {"profile": "summary", "steering": "Keep it tight.", "expectedRevision": 1},
+        {"profile": "note", "target": "primary", "steering": "Keep it tight.", "expectedRevision": 1},
+        {"profile": "note", "steering": "Different steering.", "expectedRevision": 1},
+        {"profile": "note", "steering": "Keep it tight.", "expectedRevision": 2},
+    ):
+        assert request(base, "POST", f"/v1/memos/{memo_id}/process", conflicting,
+                       {**AUTH, "Idempotency-Key": "job:2026-01_a.1"})[0] == 409
+    assert len(rewriter.calls) == 1
+
+    # Receipts persist across server restart
+    other_rewriter = Rewriter()
+    other, other_base = start(config(tmp_path, targets=TARGETS), rewrite=other_rewriter)
+    try:
+        st3, _, restarted_replay = request(other_base, "POST", f"/v1/memos/{memo_id}/process", body,
+                                           {**AUTH, "Idempotency-Key": "job:2026-01_a.1"})
+        assert st3 == 200 and restarted_replay["output"] == first["output"] and other_rewriter.calls == []
+    finally:
+        other.shutdown()
+        other.server_close()
+
+    # Failed rewrite records failed receipt with errorStatus and appends nothing
+    rewriter.error = TimeoutError("slow")
+    assert request(base, "POST", f"/v1/memos/{memo_id}/process", {"profile": "note"},
+                   {**AUTH, "Idempotency-Key": "job-fail-1"})[0] == 504
+    st, _, fail_receipt = request(base, "GET", f"/v1/memos/{memo_id}/jobs/job-fail-1", headers=AUTH)
+    assert st == 200 and fail_receipt["status"] == "failed" and fail_receipt["errorStatus"] == 504
+    assert "outputId" not in fail_receipt
+    calls_after_fail = len(rewriter.calls)
+    # Retrying the failed key returns the recorded error status without re-calling
+    assert request(base, "POST", f"/v1/memos/{memo_id}/process", {"profile": "note"},
+                   {**AUTH, "Idempotency-Key": "job-fail-1"})[0] == 504
+    assert len(rewriter.calls) == calls_after_fail
+
+    # Deleting the memo removes its job receipts ledger too
+    assert request(base, "DELETE", f"/v1/memos/{memo_id}", headers=AUTH)[0] == 204
+    assert not (store / (memo_id + ".jobs.json")).exists()
+
+
+def test_pending_idempotency_receipt_visible_and_blocks_duplicate_in_flight(tmp_path):
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def blocking_rewrite(prompt, alias, text):
+        calls.append((prompt, alias, text))
+        entered.set()
+        release.wait(5)
+        return "done", alias + "-served"
+
+    server, base = start(config(tmp_path, targets=TARGETS), rewrite=blocking_rewrite)
+    try:
+        memo_id = request(base, "POST", "/v1/memos", {"transcript": "In flight test."}, AUTH)[2]["id"]
+        result = {}
+
+        def run_first():
+            result["first"] = request(base, "POST", f"/v1/memos/{memo_id}/process",
+                                      {"profile": "note"}, {**AUTH, "Idempotency-Key": "in-flight-1"})
+
+        worker = threading.Thread(target=run_first)
+        worker.start()
+        assert entered.wait(5)
+
+        # Receipt reports pending while rewrite is running
+        st, _, pending = request(base, "GET", f"/v1/memos/{memo_id}/jobs/in-flight-1", headers=AUTH)
+        assert st == 200 and pending["status"] == "pending" and "outputId" not in pending
+
+        # Concurrent duplicate request with same Idempotency-Key gets 409 without double-calling
+        assert request(base, "POST", f"/v1/memos/{memo_id}/process",
+                       {"profile": "note"}, {**AUTH, "Idempotency-Key": "in-flight-1"})[0] == 409
+        assert len(calls) == 1
+
+        release.set()
+        worker.join(5)
+        assert result["first"][0] == 200
+        st, _, done = request(base, "GET", f"/v1/memos/{memo_id}/jobs/in-flight-1", headers=AUTH)
+        assert st == 200 and done["status"] == "succeeded" and done["outputId"] == result["first"][2]["output"]["id"]
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_v3_logs_never_expose_transcript_steering_prompt_output_or_login(service, capfd):
+    base, _, _ = service
+    sentinels = [
+        "SECRET_RAW_TRANSCRIPT_9911",
+        "SECRET_EDITED_TRANSCRIPT_9922",
+        "SECRET_STEERING_DIRECTIVE_9933",
+        "SECRET_CUSTOM_PROMPT_9944",
+        LOGIN,
+    ]
+    prof = request(base, "POST", "/v1/memos/profiles",
+                   {"label": "Custom", "prompt": "SECRET_CUSTOM_PROMPT_9944"}, AUTH)[2]["profile"]
+    created = request(base, "POST", "/v1/memos", {"transcript": "SECRET_RAW_TRANSCRIPT_9911"}, AUTH)[2]
+    memo_id = created["id"]
+    request(base, "PATCH", f"/v1/memos/{memo_id}/transcript",
+            {"transcript": "SECRET_EDITED_TRANSCRIPT_9922", "expectedRevision": 1}, AUTH)
+    request(base, "POST", f"/v1/memos/{memo_id}/process",
+            {"profile": prof["id"], "steering": "SECRET_STEERING_DIRECTIVE_9933"},
+            {**AUTH, "Idempotency-Key": "log-check-1"})
+    request(base, "POST", f"/v1/memos/{memo_id}/process",
+            {"profile": "freeform", "steering": "SECRET_STEERING_DIRECTIVE_9933"},
+            {**AUTH, "Idempotency-Key": "log-check-1"})  # conflict 409
+    request(base, "GET", f"/v1/memos/{memo_id}/jobs/log-check-1", headers=AUTH)
+    settle()
+    err = capfd.readouterr().err
+    assert err.strip()
+    for secret in sentinels:
+        assert secret not in err
+
+
+def test_delete_single_memo_output_preserves_memo_audio_provenance_and_cleans_job_receipt(service):
+    base, store, rewriter = service
+    stored = record(base, size=14)[2]
+    memo_id = stored["id"]
+    first = request(base, "POST", f"/v1/memos/{memo_id}/process",
+                    {"profile": "note"}, {**AUTH, "Idempotency-Key": "del-key-1"})[2]["output"]
+    second = request(base, "POST", f"/v1/memos/{memo_id}/process",
+                     {"profile": "summary", "target": "primary"},
+                     {**AUTH, "Idempotency-Key": "del-key-2"})[2]["output"]
+
+    # Delete first output only
+    st, _, updated = request(base, "DELETE", f"/v1/memos/{memo_id}/outputs/{first['id']}", headers=AUTH)
+    assert st == 200
+    assert [o["id"] for o in updated["outputs"]] == [second["id"]]
+    assert updated["origin"] == "glasses" and updated["trainingPolicy"] == "excluded_device_terms"
+    assert updated["rawTranscript"] == "heard 14 bytes" and updated["transcript"] == "heard 14 bytes"
+    assert (store / (memo_id + ".ogg")).is_file()
+    assert (store / (memo_id + ".json")).is_file()
+
+    # Unknown memo or unknown/already-deleted output returns 404
+    assert request(base, "DELETE", f"/v1/memos/{memo_id}/outputs/{first['id']}", headers=AUTH)[0] == 404
+    assert request(base, "DELETE", f"/v1/memos/{memo_id}/outputs/out-deadbeef", headers=AUTH)[0] == 404
+    assert request(base, "DELETE", f"/v1/memos/20200101T000000Z-abcdef/outputs/{second['id']}", headers=AUTH)[0] == 404
+
+    # Deleted output's idempotency receipt is removed cleanly while sibling receipt stays intact
+    st1, _, r1 = request(base, "GET", f"/v1/memos/{memo_id}/jobs/del-key-1", headers=AUTH)
+    st2, _, r2 = request(base, "GET", f"/v1/memos/{memo_id}/jobs/del-key-2", headers=AUTH)
+    assert st1 == 200 and r1["status"] == "not_found"
+    assert st2 == 200 and r2["status"] == "succeeded" and r2["outputId"] == second["id"]
+
+    # Re-running with del-key-1 now succeeds cleanly without dangling-output corruption
+    calls_before = len(rewriter.calls)
+    st3, _, retried = request(base, "POST", f"/v1/memos/{memo_id}/process",
+                              {"profile": "note"}, {**AUTH, "Idempotency-Key": "del-key-1"})
+    assert st3 == 200 and retried["output"]["id"] != first["id"] and len(rewriter.calls) == calls_before + 1
+
+
+def test_builtin_and_custom_profile_target_override_and_precedence(service, tmp_path):
+    base, store, rewriter = service
+    memo_id = request(base, "POST", "/v1/memos", {"transcript": "Quarterly targets note."}, AUTH)[2]["id"]
+
+    # Built-in prompt/label/description remain strictly read-only
+    assert request(base, "PUT", "/v1/memos/profiles/email", {"label": "Mine"}, AUTH)[0] == 403
+    assert request(base, "PUT", "/v1/memos/profiles/email", {"prompt": "Changed."}, AUTH)[0] == 403
+    assert request(base, "PUT", "/v1/memos/profiles/email", {"description": "Changed."}, AUTH)[0] == 403
+    assert request(base, "DELETE", "/v1/memos/profiles/email", headers=AUTH)[0] == 403
+    assert request(base, "PATCH", "/v1/memos/profiles/email/target",
+                   {"target": "primary", "prompt": "Changed."}, AUTH)[0] == 403
+
+    # Set preferred target on built-in profile "email"
+    st, _, patched = request(base, "PATCH", "/v1/memos/profiles/email/target", {"target": "primary"}, AUTH)
+    assert st == 200 and patched["profile"]["id"] == "email" and patched["profile"]["builtin"] is True
+    assert patched["profile"]["target"] == "primary"
+    email_listed = next(p for p in request(base, "GET", "/v1/memos/profiles", headers=AUTH)[2]["profiles"]
+                        if p["id"] == "email")
+    assert email_listed["target"] == "primary"
+    assert json.loads((store / "profiles.json").read_text(encoding="utf-8"))["builtinTargets"] == {"email": "primary"}
+
+    # Custom profile CRUD preserves builtinTargets; PATCH /target also works on custom profiles
+    custom = request(base, "POST", "/v1/memos/profiles",
+                     {"label": "Brief", "prompt": "Write a brief."}, AUTH)[2]["profile"]
+    assert json.loads((store / "profiles.json").read_text(encoding="utf-8"))["builtinTargets"] == {"email": "primary"}
+    st, _, custom_patched = request(base, "PATCH", f"/v1/memos/profiles/{custom['id']}/target",
+                                    {"target": "primary"}, AUTH)
+    assert st == 200 and custom_patched["profile"]["target"] == "primary" and custom_patched["profile"]["builtin"] is False
+
+    # Target precedence in /process: explicit body target -> profile target -> server default
+    out_profile = request(base, "POST", f"/v1/memos/{memo_id}/process", {"profile": "email"}, AUTH)[2]["output"]
+    assert out_profile["target"] == "primary" and rewriter.calls[-1][1] == "llm.primary"
+    out_explicit = request(base, "POST", f"/v1/memos/{memo_id}/process",
+                           {"profile": "email", "target": "voice"}, AUTH)[2]["output"]
+    assert out_explicit["target"] == "voice" and rewriter.calls[-1][1] == "llm.voice"
+
+    # Validation failures on PATCH /profiles/{id}/target
+    for bad in ({"target": "nonexistent"}, {"target": 7}, {"target": ""}, {}, {"target": "voice", "extra": 1}):
+        assert request(base, "PATCH", "/v1/memos/profiles/email/target", bad, AUTH)[0] == 400
+    assert request(base, "PATCH", "/v1/memos/profiles/no-such-profile/target", {"target": "voice"}, AUTH)[0] == 404
+
+    # Persists across restart AND falls back to server default if stored profile target is removed from config.targets
+    voice_only = {"voice": memo.Target("Voice LLM", "llm.voice", "small", True)}
+    restarted_rewriter = Rewriter()
+    other, other_base = start(config(tmp_path, targets=voice_only), rewrite=restarted_rewriter)
+    try:
+        # Built-in override ("primary") is no longer in voice_only -> falls back to default ("voice")
+        fallback_builtin = request(other_base, "POST", f"/v1/memos/{memo_id}/process",
+                                   {"profile": "email"}, AUTH)[2]["output"]
+        assert fallback_builtin["target"] == "voice" and restarted_rewriter.calls[-1][1] == "llm.voice"
+        # Custom profile target ("primary") is no longer in voice_only -> falls back to default ("voice")
+        fallback_custom = request(other_base, "POST", f"/v1/memos/{memo_id}/process",
+                                  {"profile": custom["id"]}, AUTH)[2]["output"]
+        assert fallback_custom["target"] == "voice" and restarted_rewriter.calls[-1][1] == "llm.voice"
+    finally:
+        other.shutdown()
+        other.server_close()
+
+    # Clearing built-in target restores server default ("voice") and omits empty builtinTargets from profiles.json
+    st, _, cleared = request(base, "PATCH", "/v1/memos/profiles/email/target", {"target": None}, AUTH)
+    assert st == 200 and cleared["profile"]["target"] is None
+    assert "builtinTargets" not in json.loads((store / "profiles.json").read_text(encoding="utf-8"))
+    out_default = request(base, "POST", f"/v1/memos/{memo_id}/process", {"profile": "email"}, AUTH)[2]["output"]
+    assert out_default["target"] == "voice" and rewriter.calls[-1][1] == "llm.voice"
+
+
+def test_idempotency_replay_survives_profile_target_change_and_custom_profile_deletion(service):
+    base, _, rewriter = service
+    memo_id = request(base, "POST", "/v1/memos", {"transcript": "Replay resilience test."}, AUTH)[2]["id"]
+
+    # 1. Process built-in profile with omitted target (resolves to default "voice")
+    st1, _, first = request(base, "POST", f"/v1/memos/{memo_id}/process",
+                            {"profile": "email"}, {**AUTH, "Idempotency-Key": "k-target-drift"})
+    assert st1 == 200 and first["output"]["target"] == "voice" and len(rewriter.calls) == 1
+
+    # Change built-in "email" default target to "primary"
+    assert request(base, "PATCH", "/v1/memos/profiles/email/target", {"target": "primary"}, AUTH)[0] == 200
+
+    # Identical retry still replays 200 with the committed output without re-calling gateway
+    st2, _, replay = request(base, "POST", f"/v1/memos/{memo_id}/process",
+                             {"profile": "email"}, {**AUTH, "Idempotency-Key": "k-target-drift"})
+    assert st2 == 200 and replay["output"] == first["output"] and len(rewriter.calls) == 1
+
+    # Explicit {"profile": "email", "target": "voice"} differs from omitted target -> 409 (no false collision)
+    assert request(base, "POST", f"/v1/memos/{memo_id}/process",
+                   {"profile": "email", "target": "voice"},
+                   {**AUTH, "Idempotency-Key": "k-target-drift"})[0] == 409
+    assert len(rewriter.calls) == 1
+
+    # 2. Custom profile deleted after commit -> identical retry still replays 200
+    custom = request(base, "POST", "/v1/memos/profiles",
+                     {"label": "Temp", "prompt": "Rewrite briefly."}, AUTH)[2]["profile"]
+    st3, _, custom_out = request(base, "POST", f"/v1/memos/{memo_id}/process",
+                                 {"profile": custom["id"]}, {**AUTH, "Idempotency-Key": "k-custom-del"})
+    assert st3 == 200 and len(rewriter.calls) == 2
+    assert request(base, "DELETE", f"/v1/memos/profiles/{custom['id']}", headers=AUTH)[0] == 204
+    st4, _, custom_replay = request(base, "POST", f"/v1/memos/{memo_id}/process",
+                                    {"profile": custom["id"]}, {**AUTH, "Idempotency-Key": "k-custom-del"})
+    assert st4 == 200 and custom_replay["output"] == custom_out["output"] and len(rewriter.calls) == 2
+
+
+def test_max_memo_jobs_evicts_oldest_completed_while_preserving_in_flight_pending(tmp_path, monkeypatch):
+    monkeypatch.setattr(memo, "MAX_MEMO_JOBS", 3)
+    entered, release = threading.Event(), threading.Event()
+
+    def selective_rewrite(prompt, alias, text):
+        if "HOLD_THIS_CALL" in prompt:
+            entered.set()
+            release.wait(5)
+        return "rewritten", alias + "-served"
+
+    server, base = start(config(tmp_path, targets=TARGETS), rewrite=selective_rewrite)
+    try:
+        memo_id = request(base, "POST", "/v1/memos", {"transcript": "Eviction test."}, AUTH)[2]["id"]
+        result = {}
+
+        def run_pending():
+            result["pending"] = request(
+                base, "POST", f"/v1/memos/{memo_id}/process",
+                {"profile": "freeform", "steering": "HOLD_THIS_CALL"},
+                {**AUTH, "Idempotency-Key": "pending-keep"},
+            )
+
+        worker = threading.Thread(target=run_pending)
+        worker.start()
+        assert entered.wait(5)
+
+        # Complete 3 more requests -> 4 total exceeds MAX_MEMO_JOBS=3 -> oldest completed evicted, pending kept
+        for key in ("done-1", "done-2", "done-3"):
+            assert request(base, "POST", f"/v1/memos/{memo_id}/process",
+                           {"profile": "note"}, {**AUTH, "Idempotency-Key": key})[0] == 200
+
+        assert request(base, "GET", f"/v1/memos/{memo_id}/jobs/done-1", headers=AUTH)[2]["status"] == "not_found"
+        assert request(base, "GET", f"/v1/memos/{memo_id}/jobs/pending-keep", headers=AUTH)[2]["status"] == "pending"
+        assert request(base, "GET", f"/v1/memos/{memo_id}/jobs/done-2", headers=AUTH)[2]["status"] == "succeeded"
+        assert request(base, "GET", f"/v1/memos/{memo_id}/jobs/done-3", headers=AUTH)[2]["status"] == "succeeded"
+
+        release.set()
+        worker.join(5)
+        assert result["pending"][0] == 200
+        assert request(base, "GET", f"/v1/memos/{memo_id}/jobs/pending-keep", headers=AUTH)[2]["status"] == "succeeded"
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("fail_rewrite,expected_status", [(False, 404), (True, 502)])
+def test_deleting_memo_while_process_in_flight_does_not_resurrect_jobs_file(tmp_path, fail_rewrite, expected_status):
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_rewrite(prompt, alias, text):
+        entered.set()
+        release.wait(5)
+        if fail_rewrite:
+            raise memo.TranscriptionError("gateway returned HTTP 503")
+        return "done", alias + "-served"
+
+    server, base = start(config(tmp_path, targets=TARGETS), rewrite=slow_rewrite)
+    store = tmp_path / "memos"
+    try:
+        memo_id = request(base, "POST", "/v1/memos", {"transcript": "Delete mid-flight."}, AUTH)[2]["id"]
+        result = {}
+
+        def run_process():
+            result["res"] = request(base, "POST", f"/v1/memos/{memo_id}/process",
+                                    {"profile": "note"}, {**AUTH, "Idempotency-Key": "mid-delete-1"})
+
+        worker = threading.Thread(target=run_process)
+        worker.start()
+        assert entered.wait(5)
+        assert (store / (memo_id + ".jobs.json")).is_file()
+
+        assert request(base, "DELETE", f"/v1/memos/{memo_id}", headers=AUTH)[0] == 204
+        assert not (store / (memo_id + ".json")).exists()
+        assert not (store / (memo_id + ".jobs.json")).exists()
+
+        release.set()
+        worker.join(5)
+        assert result["res"][0] == expected_status
+        assert not (store / (memo_id + ".json")).exists()
+        assert not (store / (memo_id + ".jobs.json")).exists()
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_orphaned_pending_receipt_reconciles_to_failed_after_restart(tmp_path):
+    store_dir = tmp_path / "memos"
+    store = memo.MemoStore(store_dir)
+    created = store.create_text("Crash recovery memo.")
+    memo_id = created["id"]
+    fp = memo._process_fingerprint("note", None, None, None)
+    (store_dir / (memo_id + ".jobs.json")).write_text(json.dumps({
+        "jobs": {
+            "orphan-get": {
+                "fingerprint": fp, "status": "pending", "profile": "note", "target": "voice",
+                "transcriptRevision": 1, "createdAt": "2026-11-28T00:00:00+00:00",
+                "updatedAt": "2026-11-28T00:00:00+00:00",
+            },
+            "orphan-post": {
+                "fingerprint": fp, "status": "pending", "profile": "note", "target": "voice",
+                "transcriptRevision": 1, "createdAt": "2026-11-28T00:00:00+00:00",
+                "updatedAt": "2026-11-28T00:00:00+00:00",
+            },
+        }
+    }), encoding="utf-8")
+
+    rewriter = Rewriter()
+    server, base = start(config(tmp_path, targets=TARGETS), rewrite=rewriter)
+    try:
+        # GET /jobs/{key} transitions orphaned pending -> failed (500) and persists it
+        st, _, receipt = request(base, "GET", f"/v1/memos/{memo_id}/jobs/orphan-get", headers=AUTH)
+        assert st == 200 and receipt["status"] == "failed" and receipt["errorStatus"] == 500
+        on_disk = json.loads((store_dir / (memo_id + ".jobs.json")).read_text(encoding="utf-8"))["jobs"]
+        assert on_disk["orphan-get"]["status"] == "failed" and on_disk["orphan-get"]["errorStatus"] == 500
+
+        # POST /process with matching orphaned pending key also transitions to failed (500) without re-calling
+        st2, _, _ = request(base, "POST", f"/v1/memos/{memo_id}/process",
+                            {"profile": "note"}, {**AUTH, "Idempotency-Key": "orphan-post"})
+        assert st2 == 500 and rewriter.calls == []
+        on_disk = json.loads((store_dir / (memo_id + ".jobs.json")).read_text(encoding="utf-8"))["jobs"]
+        assert on_disk["orphan-post"]["status"] == "failed" and on_disk["orphan-post"]["errorStatus"] == 500
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("corrupt_body", ["{", "[]", '{"jobs": []}'])
+def test_corrupt_jobs_ledger_fails_closed_with_500(service, corrupt_body):
+    base, store, rewriter = service
+    memo_id = request(base, "POST", "/v1/memos", {"transcript": "Corrupt ledger test."}, AUTH)[2]["id"]
+    jobs_path = store / (memo_id + ".jobs.json")
+    jobs_path.write_text(corrupt_body, encoding="utf-8")
+
+    assert request(base, "GET", f"/v1/memos/{memo_id}/jobs/any-key", headers=AUTH)[0] == 500
+    assert request(base, "POST", f"/v1/memos/{memo_id}/process",
+                   {"profile": "note"}, {**AUTH, "Idempotency-Key": "any-key"})[0] == 500
+    assert rewriter.calls == []
+    assert jobs_path.read_text(encoding="utf-8") == corrupt_body  # never silently overwritten
+
+
+def test_duplicate_idempotency_key_header_and_missing_memo_404_precedence(service):
+    import http.client
+    base, _, rewriter = service
+    memo_id = request(base, "POST", "/v1/memos", {"transcript": "Header hygiene test."}, AUTH)[2]["id"]
+
+    # Duplicate Idempotency-Key headers are refused with 400
+    host, port = base.split("//", 1)[1].split(":")
+    payload = json.dumps({"profile": "note"}).encode("utf-8")
+    conn = http.client.HTTPConnection(host, int(port), timeout=5)
+    try:
+        conn.putrequest("POST", f"/v1/memos/{memo_id}/process")
+        conn.putheader("Tailscale-User-Login", LOGIN)
+        conn.putheader("Origin", STUDIO)
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", str(len(payload)))
+        conn.putheader("Idempotency-Key", "dup-1")
+        conn.putheader("Idempotency-Key", "dup-2")
+        conn.endheaders(payload)
+        assert conn.getresponse().status == 400
+    finally:
+        conn.close()
+    assert rewriter.calls == []
+
+    # Nonexistent memo returns 404 BEFORE provenance/field validation on PUT and PATCH
+    missing = "20200101T000000Z-abcdef"
+    for method, path in (
+        ("PUT", f"/v1/memos/{missing}"),
+        ("PATCH", f"/v1/memos/{missing}"),
+        ("PATCH", f"/v1/memos/{missing}/transcript"),
+    ):
+        assert request(base, method, path, {"origin": "desktop_mic", "trainingPolicy": "non_training_default"},
+                       AUTH)[0] == 404
+
+
+def test_patch_transcript_rejects_untranscribed_memo_and_stt_preserves_existing_transcript(tmp_path):
+    entered, release = threading.Event(), threading.Event()
+    store_dir = tmp_path / "memos"
+
+    def slow_stt(ogg):
+        entered.set()
+        release.wait(5)
+        return "late stt transcript"
+
+    server = memo.make_server(config(tmp_path, targets=TARGETS), transcribe=slow_stt)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    result = {}
+    try:
+        worker = threading.Thread(target=lambda: result.setdefault("upload", record(base, size=10)))
+        worker.start()
+        assert entered.wait(5)
+
+        listed = request(base, "GET", "/v1/memos", headers=AUTH)[2]["memos"]
+        memo_id = listed[0]["id"]
+        assert listed[0]["transcript"] is None
+
+        # PATCH /transcript rejects editing while memo has no transcript yet (409)
+        st, _, err = request(base, "PATCH", f"/v1/memos/{memo_id}/transcript",
+                             {"transcript": "premature edit", "expectedRevision": 1}, AUTH)
+        assert st == 409 and "no transcript" in err["error"]
+
+        # Simulate a concurrent direct transcript edit before STT finishes; STT completion must not overwrite it
+        memo.MemoStore(store_dir).update(memo_id, lambda m: m.update(transcript="user saved edit", transcriptRevision=2))
+        release.set()
+        worker.join(5)
+        assert result["upload"][0] == 200
+        after = request(base, "GET", f"/v1/memos/{memo_id}", headers=AUTH)[2]
+        assert after["transcript"] == "user saved edit"
+        assert after["rawTranscript"] == "late stt transcript"
+        assert after["transcriptRevision"] == 2
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_crashed_pending_receipt_heals_from_committed_output_and_delete_output_orders_jobs_first(tmp_path, monkeypatch):
+    store_dir = tmp_path / "memos"
+    store = memo.MemoStore(store_dir)
+    created = store.create_text("Crash between memo and jobs write.")
+    memo_id = created["id"]
+    fp = memo._process_fingerprint("note", None, None, None)
+
+    committed_get = {
+        "id": "out-aaaabbbb", "profile": "note", "profileLabel": "Clean note",
+        "steering": None, "target": "voice", "mode": "base", "model": "llm.voice-served",
+        "transcriptRevision": 1, "text": "healed get output", "createdAt": "2026-11-28T00:00:01+00:00",
+        "ms": 5, "idempotencyKey": "crashed-get",
+    }
+    committed_post = {
+        "id": "out-ccccdddd", "profile": "note", "profileLabel": "Clean note",
+        "steering": None, "target": "voice", "mode": "base", "model": "llm.voice-served",
+        "transcriptRevision": 1, "text": "healed post output", "createdAt": "2026-11-28T00:00:02+00:00",
+        "ms": 5, "idempotencyKey": "crashed-post",
+    }
+    store.update(memo_id, lambda m: m["outputs"].extend([committed_get, committed_post]))
+    (store_dir / (memo_id + ".jobs.json")).write_text(json.dumps({
+        "jobs": {
+            "crashed-get": {
+                "fingerprint": fp, "status": "pending", "profile": "note", "target": "voice",
+                "transcriptRevision": 1, "createdAt": "2026-11-28T00:00:00+00:00",
+                "updatedAt": "2026-11-28T00:00:00+00:00",
+            },
+            "crashed-post": {
+                "fingerprint": fp, "status": "pending", "profile": "note", "target": "voice",
+                "transcriptRevision": 1, "createdAt": "2026-11-28T00:00:00+00:00",
+                "updatedAt": "2026-11-28T00:00:00+00:00",
+            },
+        }
+    }), encoding="utf-8")
+
+    rewriter = Rewriter()
+    server, base = start(config(tmp_path, targets=TARGETS), rewrite=rewriter)
+    try:
+        # GET /jobs/{key} heals pending -> succeeded with committed outputId
+        st, _, receipt = request(base, "GET", f"/v1/memos/{memo_id}/jobs/crashed-get", headers=AUTH)
+        assert st == 200 and receipt["status"] == "succeeded" and receipt["outputId"] == "out-aaaabbbb"
+        on_disk = json.loads((store_dir / (memo_id + ".jobs.json")).read_text(encoding="utf-8"))["jobs"]
+        assert on_disk["crashed-get"]["status"] == "succeeded" and on_disk["crashed-get"]["outputId"] == "out-aaaabbbb"
+
+        # POST /process heals pending -> succeeded and replays committed output without re-calling gateway
+        st2, _, replayed = request(base, "POST", f"/v1/memos/{memo_id}/process",
+                                   {"profile": "note"}, {**AUTH, "Idempotency-Key": "crashed-post"})
+        assert st2 == 200 and replayed["output"] == committed_post and rewriter.calls == []
+        on_disk = json.loads((store_dir / (memo_id + ".jobs.json")).read_text(encoding="utf-8"))["jobs"]
+        assert on_disk["crashed-post"]["status"] == "succeeded" and on_disk["crashed-post"]["outputId"] == "out-ccccdddd"
+
+        # delete_output writes <id>.jobs.json BEFORE <id>.json so no crash leaves a dangling succeeded receipt
+        write_order = []
+        real_write_json = memo._write_json
+
+        def tracked_write_json(path, value):
+            write_order.append(path.name)
+            return real_write_json(path, value)
+
+        monkeypatch.setattr(memo, "_write_json", tracked_write_json)
+        assert request(base, "DELETE", f"/v1/memos/{memo_id}/outputs/out-aaaabbbb", headers=AUTH)[0] == 200
+        assert write_order == [memo_id + ".jobs.json", memo_id + ".json"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("damaged_doc", [
+    {"jobs": {"k1": "not-a-dict"}},
+    {"jobs": {"": {"status": "pending", "fingerprint": "abc"}}},
+    {"jobs": {"k1": {"status": "unknown", "fingerprint": "abc"}}},
+    {"jobs": {"k1": {"status": "pending"}}},
+    {"jobs": {"k1": {"status": "succeeded", "fingerprint": "abc"}}},
+    {"jobs": {"k1": {"status": "succeeded", "fingerprint": "abc", "outputId": "out-1", "errorStatus": 500}}},
+    {"jobs": {"k1": {"status": "failed", "fingerprint": "abc", "errorStatus": True}}},
+    {"jobs": {"k1": {"status": "failed", "fingerprint": "abc", "errorStatus": 502, "outputId": "out-1"}}},
+    {"jobs": {"k1": {"status": "pending", "fingerprint": "abc", "outputId": "out-1"}}},
+])
+def test_damaged_job_ledger_entries_fail_closed_with_500(service, damaged_doc):
+    base, store, rewriter = service
+    memo_id = request(base, "POST", "/v1/memos", {"transcript": "Damaged entry test."}, AUTH)[2]["id"]
+    jobs_path = store / (memo_id + ".jobs.json")
+    raw = json.dumps(damaged_doc)
+    jobs_path.write_text(raw, encoding="utf-8")
+
+    assert request(base, "GET", f"/v1/memos/{memo_id}/jobs/k1", headers=AUTH)[0] == 500
+    assert request(base, "POST", f"/v1/memos/{memo_id}/process",
+                   {"profile": "note"}, {**AUTH, "Idempotency-Key": "k1"})[0] == 500
+    assert rewriter.calls == []
+    assert jobs_path.read_text(encoding="utf-8") == raw
+
+
+def test_ascii_escaped_64k_utf8_transcript_fits_json_body_limit(service):
+    base, _, _ = service
+    # Exactly 64 KiB UTF-8 of 2-byte chars serialized with \uXXXX escaping (~196 KiB JSON wire bytes) -> 201
+    max_text = "\u00e9" * (memo.MAX_TRANSCRIPT_BYTES // 2)
+    assert len(max_text.encode("utf-8")) == memo.MAX_TRANSCRIPT_BYTES
+    st, _, created = request(base, "POST", "/v1/memos", {"transcript": max_text}, AUTH)
+    assert st == 201 and created["transcript"] == max_text
+
+    # 64 KiB + 2 UTF-8 bytes serialized with \uXXXX escaping -> 400 (decoded UTF-8 limit, not 413)
+    over_text = "\u00e9" * (memo.MAX_TRANSCRIPT_BYTES // 2 + 1)
+    assert request(base, "POST", "/v1/memos", {"transcript": over_text}, AUTH)[0] == 400
+
+    # Body larger than _MAX_JSON_BODY (512 KiB) -> 413 before reading
+    assert request(base, "POST", "/v1/memos", {"transcript": "a" * (memo._MAX_JSON_BODY + 1)}, AUTH)[0] == 413
+
+
+@pytest.mark.parametrize("corrupt_profiles", ["{", "[]", '{"profiles": "bad"}', '{"profiles": [], "builtinTargets": []}'])
+def test_corrupt_profiles_store_fails_closed_without_overwriting(service, corrupt_profiles):
+    base, store, _ = service
+    profiles_path = store / "profiles.json"
+    profiles_path.write_text(corrupt_profiles, encoding="utf-8")
+
+    assert request(base, "GET", "/v1/memos/profiles", headers=AUTH)[0] == 500
+    assert request(base, "POST", "/v1/memos/profiles", {"label": "New", "prompt": "Test."}, AUTH)[0] == 500
+    assert request(base, "PATCH", "/v1/memos/profiles/email/target", {"target": "primary"}, AUTH)[0] == 500
+    assert profiles_path.read_text(encoding="utf-8") == corrupt_profiles
 
 
 @pytest.mark.parametrize("path,ctype", [("/v1/memos/preview", "multipart/form-data; boundary=b"),

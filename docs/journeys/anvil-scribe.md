@@ -1,10 +1,12 @@
 # Anvil Scribe
 
 Anvil Scribe is record-first dictation. It saves the raw transcript of every
-recording, then rewrites it only when you ask, with a saved profile on a model
-you choose, and keeps the raw text and every rewrite in a private history. It
-consumes Anvil Voice speech-to-text and the gateway's chat aliases through one
-route-bound key.
+recording or typed memo, then rewrites it only when you ask, with a saved
+profile on a model you choose, and keeps the raw text and every rewrite in a
+private history. One Scribe service serves both the MemoMind glasses/phone
+plugin and the standalone cross-platform Anvil Scribe desktop app
+(Rust + GPUI). It consumes Anvil Voice speech-to-text and the gateway's chat
+aliases through one route-bound key.
 
 <!-- product-journey:anvil-scribe -->
 
@@ -14,8 +16,8 @@ route-bound key.
 
 ## When to use it
 
-- You dictate from a phone, glasses or browser and want the words kept exactly.
-- You want the same memo as an email, a task list or minutes, on demand.
+- You dictate or type from a desktop, phone, glasses or browser and want the words kept exactly.
+- You want the same memo as an email, a task list or minutes, on demand, across the standalone Anvil Scribe desktop app (Rust + GPUI) and the MemoMind glasses/phone plugin.
 - Recordings and transcripts must stay on your own hosts and out of evaluation.
 
 ## A walk through the glasses app
@@ -77,9 +79,10 @@ original transcript and every rewrite made from it.
 
 ### Profiles
 
-The eight built-in profiles are read-only. Open one to read its prompt, or
-duplicate it as a custom profile and adjust it. "New profile" takes a name, a
-description, a prompt and a default model.
+The eight built-in profiles have read-only prompts (each can still carry a
+preferred default model target). Open one to read its prompt, or duplicate it as
+a custom profile and adjust it. "New profile" takes a name, a description, a
+prompt and a default model.
 
 ![The Profiles tab listing the eight built-in profiles, each with a one-line description.](../assets/scribe/phone-profiles.png)
 ![The read-only view of the built-in Technical doc profile, showing its prompt and a "Duplicate as custom" button.](../assets/scribe/phone-builtin.png)
