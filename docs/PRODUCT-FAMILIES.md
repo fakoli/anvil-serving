@@ -150,8 +150,10 @@ the Capability Gateway's chat aliases through one route-bound device key.
    `anvil-serving serves status --manifest <OPERATOR_HOME>/serves.scribe.toml`.
 
 See [Scribe commands](cli/scribe.md) and
-[ADR-0048](adr/0048-anvil-scribe-record-first-dictation.md). Its first client is a MemoMind glasses plugin; see
-[MemoMind glasses](MEMOMIND-GLASSES.md) (coming soon).
+[ADR-0048](adr/0048-anvil-scribe-record-first-dictation.md). It serves both the
+MemoMind glasses/phone plugin (see [MemoMind glasses](MEMOMIND-GLASSES.md),
+coming soon) and the standalone cross-platform Anvil Scribe desktop app
+(Rust + GPUI).
 
 ## Anvil Agent
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 import base64
 import email.parser
 import email.policy
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -75,16 +76,27 @@ BYTES_PER_SECOND = SAMPLE_RATE * 2
 # 130 s of PCM16 plus a header stays under the gateway's default 4 MiB decoded-input limit.
 MAX_SEGMENT_SECONDS = 130
 MAX_CUSTOM_PROFILES = 64
+MAX_TRANSCRIPT_BYTES = 64 * 1024
+MAX_STEERING_BYTES = 2048
+MAX_IDEMPOTENCY_KEY_CHARS = 128
+MAX_MEMO_JOBS = 256
 _MAX_RESPONSE_BYTES = 1024 * 1024
-_MAX_JSON_BODY = 64 * 1024
-_MAX_MULTIPART_PARTS = 16  # uploads send audio, durationMs and an optional legacy mode
+_MAX_JSON_BODY = 128 * 1024
+_MAX_MULTIPART_PARTS = 16  # uploads send audio, durationMs, optional origin and legacy mode
 _MAX_PART_HEADER_BYTES = 8192  # a browser part header is about 150 bytes
 # One line ending of any style (CRLF, bare CR, bare LF), and two in a row (a blank line).
 _LINE_END = re.compile(rb"\r\n|\r(?!\n)|\n")
 _BLANK_LINE = re.compile(rb"(?:\r\n|\r(?!\n)|\n)(?:\r\n|\r(?!\n)|\n)")
 _MEMO_ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{6}\Z")
 _SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}\Z")
+_IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 _PROFILES_FILE = "profiles.json"
+MEMO_ORIGINS = frozenset({"glasses", "desktop_mic", "desktop_import", "desktop_typed", "web"})
+AUDIO_MEMO_ORIGINS = frozenset({"glasses", "desktop_mic", "desktop_import", "web"})
+TEXT_MEMO_ORIGINS = frozenset({"desktop_typed", "web"})
+TRAINING_POLICY_EXCLUDED = "excluded_device_terms"
+TRAINING_POLICY_NON_TRAINING = "non_training_default"
+FREEFORM_PROFILE_ID = "freeform"
 _KEYS = frozenset({
     "router_url", "router_key_env", "router_key_file", "route", "allowed_logins_env", "allowed_origin_pattern",
     "data_dir", "listen_host", "listen_port", "segment_seconds", "max_upload_bytes",
@@ -112,6 +124,10 @@ _MARKER_TEXT = (
 _RULES = ("Output only the rewritten text, with no preamble or commentary. Keep the speaker's meaning, "
           "facts, names and numbers exactly. Do not invent details. The input is a speech-to-text "
           "transcript, so fix obvious recognition errors from context.")
+_FREEFORM_PROMPT = (
+    "Rewrite the transcript according to the additional user steering instructions below. "
+    + _RULES
+)
 BUILTIN_PROFILES = (
     ("email", "Email", "A polished email in your voice.",
      # ponytail: an exact layout and one derived sign-off; a 4B instruct model otherwise adds
@@ -144,6 +160,7 @@ BUILTIN_PROFILES = (
     ("summary", "Summary", "A two- or three-sentence TL;DR.",
      "Summarise the transcript in two or three sentences. " + _RULES),
 )
+_BUILTIN_PROFILE_IDS = frozenset(pid for pid, _, _, _ in BUILTIN_PROFILES)
 
 
 class TranscriptionError(RuntimeError):
@@ -577,8 +594,106 @@ def prepare_store(data_dir: Path) -> None:
         _write_private(marker, _MARKER_TEXT.encode("utf-8"))
 
 
+def training_policy_for_origin(origin: str) -> str:
+    """Derive immutable trainingPolicy from memo origin, failing closed to excluded."""
+    if origin in ("desktop_mic", "desktop_import", "desktop_typed", "web"):
+        return TRAINING_POLICY_NON_TRAINING
+    return TRAINING_POLICY_EXCLUDED
+
+
+def _media_type(content_type: Optional[str]) -> str:
+    return content_type.split(";", 1)[0].strip().lower() if content_type else ""
+
+
+def _validate_transcript(value) -> str:
+    if not isinstance(value, str):
+        raise _Refusal(400, "transcript must be a string")
+    if not value.strip():
+        raise _Refusal(400, "transcript must not be blank")
+    if len(value.encode("utf-8")) > MAX_TRANSCRIPT_BYTES:
+        raise _Refusal(400, "transcript exceeds %d UTF-8 bytes" % MAX_TRANSCRIPT_BYTES)
+    return value
+
+
+def _validate_steering(value, *, required: bool = False) -> Optional[str]:
+    if value is None:
+        if required:
+            raise _Refusal(400, "freeform profile requires non-empty steering")
+        return None
+    if not isinstance(value, str):
+        raise _Refusal(400, "steering must be a string")
+    stripped = value.strip()
+    if not stripped:
+        if required:
+            raise _Refusal(400, "freeform profile requires non-empty steering")
+        return None
+    if len(stripped.encode("utf-8")) > MAX_STEERING_BYTES:
+        raise _Refusal(400, "steering exceeds %d UTF-8 bytes" % MAX_STEERING_BYTES)
+    return stripped
+
+
+def _validate_revision(value, *, required: bool = False) -> Optional[int]:
+    if value is None:
+        if required:
+            raise _Refusal(400, "expectedRevision must be a positive integer")
+        return None
+    if type(value) is not int or value < 1:
+        raise _Refusal(400, "expectedRevision must be a positive integer")
+    return value
+
+
+def _validate_idempotency_key(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    if not value or value in (".", "..") or _IDEMPOTENCY_KEY.fullmatch(value) is None:
+        raise _Refusal(400, "invalid Idempotency-Key")
+    return value
+
+
+def _compose_prompt(base_prompt: str, steering: Optional[str]) -> str:
+    if not steering:
+        return base_prompt
+    return (
+        base_prompt
+        + "\n\nAdditional user steering (apply while preserving all meaning, facts, names, "
+        + "numbers, and the non-invention rules above):\n"
+        + steering
+    )
+
+
+def _process_fingerprint(profile_id: str, target_id: str, steering: Optional[str],
+                         expected_revision: Optional[int]) -> str:
+    canonical = json.dumps(
+        {"profile": profile_id, "target": target_id, "steering": steering,
+         "expectedRevision": expected_revision},
+        sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def _public_job_receipt(memo_id: str, key: str, entry: Optional[dict]) -> dict:
+    """Metadata-only receipt for unknown-outcome reconciliation (never echoes content)."""
+    if entry is None:
+        return {"memoId": memo_id, "idempotencyKey": key, "status": "not_found"}
+    receipt = {
+        "memoId": memo_id,
+        "idempotencyKey": key,
+        "status": entry.get("status", "failed"),
+        "profile": entry.get("profile"),
+        "target": entry.get("target"),
+        "transcriptRevision": entry.get("transcriptRevision"),
+        "createdAt": entry.get("createdAt"),
+        "updatedAt": entry.get("updatedAt"),
+    }
+    if entry.get("outputId") is not None:
+        receipt["outputId"] = entry["outputId"]
+    if entry.get("errorStatus") is not None:
+        receipt["errorStatus"] = entry["errorStatus"]
+    return receipt
+
+
 class MemoStore:
-    """Memo records, outputs and custom profiles in one evaluation-excluded directory."""
+    """Memo records, outputs, idempotency receipts and custom profiles in one evaluation-excluded directory."""
 
     # ponytail: one process-wide lock; single-owner stores never contend enough to need more.
     def __init__(self, data_dir: Path):
@@ -591,9 +706,26 @@ class MemoStore:
             raise _Refusal(404, "memo not found")
         return self.root / (memo_id + ".json")
 
+    def _jobs_path(self, memo_id):
+        self._memo_path(memo_id)
+        return self.root / (memo_id + ".jobs.json")
+
     @staticmethod
     def _complete(memo):
         memo.setdefault("outputs", [])
+        origin = memo.get("origin")
+        if not isinstance(origin, str) or origin not in MEMO_ORIGINS:
+            origin = "glasses"
+        memo["origin"] = origin
+        if origin == "glasses":
+            memo["trainingPolicy"] = TRAINING_POLICY_EXCLUDED
+        elif memo.get("trainingPolicy") not in (TRAINING_POLICY_EXCLUDED, TRAINING_POLICY_NON_TRAINING):
+            memo["trainingPolicy"] = training_policy_for_origin(origin)
+        if "rawTranscript" not in memo:
+            memo["rawTranscript"] = memo.get("transcript")
+        rev = memo.get("transcriptRevision")
+        if type(rev) is not int or rev < 1:
+            memo["transcriptRevision"] = 1
         return memo
 
     def get(self, memo_id):
@@ -607,10 +739,22 @@ class MemoStore:
             raise _Refusal(500, "memo record is unreadable")
         return self._complete(memo)
 
-    def create(self, audio, duration_ms):
+    def create(self, audio, duration_ms, origin="glasses"):
+        if origin not in AUDIO_MEMO_ORIGINS:
+            raise _Refusal(400, "invalid origin")
         memo_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
         audio_path = self.root / (memo_id + ".ogg")
-        memo = {"id": memo_id, "createdAt": _now(), "durationMs": duration_ms, "transcript": None, "outputs": []}
+        memo = {
+            "id": memo_id,
+            "origin": origin,
+            "trainingPolicy": training_policy_for_origin(origin),
+            "createdAt": _now(),
+            "durationMs": duration_ms,
+            "rawTranscript": None,
+            "transcript": None,
+            "transcriptRevision": 1,
+            "outputs": [],
+        }
         try:
             _write_private(audio_path, audio)  # keep audio even if STT fails
             with self.lock:
@@ -620,11 +764,115 @@ class MemoStore:
             raise
         return memo
 
+    def create_text(self, transcript, origin="desktop_typed"):
+        if origin not in TEXT_MEMO_ORIGINS:
+            raise _Refusal(400, "origin must be desktop_typed or web")
+        memo_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
+        memo = {
+            "id": memo_id,
+            "origin": origin,
+            "trainingPolicy": training_policy_for_origin(origin),
+            "createdAt": _now(),
+            "durationMs": 0,
+            "rawTranscript": transcript,
+            "transcript": transcript,
+            "transcriptRevision": 1,
+            "outputs": [],
+        }
+        with self.lock:
+            _write_json(self.root / (memo_id + ".json"), memo)
+        return memo
+
     def update(self, memo_id, change):
         with self.lock:
             memo = self.get(memo_id)
+            orig_origin = memo["origin"]
+            orig_policy = memo["trainingPolicy"]
+            orig_raw = memo.get("rawTranscript")
             change(memo)
+            if memo.get("origin") != orig_origin or memo.get("trainingPolicy") != orig_policy:
+                raise _Refusal(403, "origin and trainingPolicy are immutable")
+            if orig_raw is not None and memo.get("rawTranscript") != orig_raw:
+                raise _Refusal(403, "rawTranscript is immutable")
             _write_json(self._memo_path(memo_id), memo)
+            return memo
+
+    def update_transcript(self, memo_id, transcript, expected_revision):
+        def _apply(memo):
+            if memo["transcriptRevision"] != expected_revision:
+                raise _Refusal(409, "transcript revision conflict")
+            memo["transcript"] = transcript
+            memo["transcriptRevision"] = expected_revision + 1
+        return self.update(memo_id, _apply)
+
+    def _read_jobs_locked(self, memo_id) -> dict:
+        path = self._jobs_path(memo_id)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+            raise _Refusal(500, "job ledger is unreadable") from None
+        if not isinstance(data, dict) or not isinstance(data.get("jobs"), dict):
+            raise _Refusal(500, "job ledger is unreadable")
+        return dict(data["jobs"])
+
+    def _write_jobs_locked(self, memo_id, jobs: dict, *, in_flight: Optional[set] = None) -> None:
+        if len(jobs) > MAX_MEMO_JOBS:
+            if in_flight is not None:
+                now = _now()
+                for k, v in list(jobs.items()):
+                    if isinstance(v, dict) and v.get("status") == "pending" and (memo_id, k) not in in_flight:
+                        jobs[k] = {**v, "status": "failed", "errorStatus": 500, "updatedAt": now}
+            completed = [k for k, v in jobs.items() if isinstance(v, dict) and v.get("status") != "pending"]
+            for key in completed[:max(0, len(jobs) - MAX_MEMO_JOBS)]:
+                jobs.pop(key, None)
+        _write_json(self._jobs_path(memo_id), {"jobs": jobs})
+
+    def get_job(self, memo_id, key: str, *, in_flight: Optional[set] = None) -> dict:
+        with self.lock:
+            self.get(memo_id)
+            jobs = self._read_jobs_locked(memo_id)
+            entry = jobs.get(key)
+            if (isinstance(entry, dict) and entry.get("status") == "pending"
+                    and in_flight is not None and (memo_id, key) not in in_flight):
+                entry = {**entry, "status": "failed", "errorStatus": 500, "updatedAt": _now()}
+                jobs[key] = entry
+                self._write_jobs_locked(memo_id, jobs, in_flight=in_flight)
+        return _public_job_receipt(memo_id, key, entry if isinstance(entry, dict) else None)
+
+    def delete_output(self, memo_id, output_id):
+        if not isinstance(output_id, str) or not output_id:
+            raise _Refusal(404, "output not found")
+        with self.lock:
+            memo = self.get(memo_id)
+            orig_origin = memo["origin"]
+            orig_policy = memo["trainingPolicy"]
+            orig_raw = memo.get("rawTranscript")
+            removed = None
+            kept = []
+            for out in memo.get("outputs", []):
+                if removed is None and isinstance(out, dict) and out.get("id") == output_id:
+                    removed = out
+                else:
+                    kept.append(out)
+            if removed is None:
+                raise _Refusal(404, "output not found")
+            memo["outputs"] = kept
+            if memo.get("origin") != orig_origin or memo.get("trainingPolicy") != orig_policy:
+                raise _Refusal(403, "origin and trainingPolicy are immutable")
+            if orig_raw is not None and memo.get("rawTranscript") != orig_raw:
+                raise _Refusal(403, "rawTranscript is immutable")
+            _write_json(self._memo_path(memo_id), memo)
+            jobs = self._read_jobs_locked(memo_id)
+            stale_keys = [
+                k for k, v in jobs.items()
+                if isinstance(v, dict) and v.get("outputId") == output_id
+            ]
+            if stale_keys:
+                for k in stale_keys:
+                    jobs.pop(k, None)
+                self._write_jobs_locked(memo_id, jobs)
             return memo
 
     def delete(self, memo_id):
@@ -632,8 +880,9 @@ class MemoStore:
         with self.lock:
             if not path.is_file():  # a directory with a record's name is not a memo
                 raise _Refusal(404, "memo not found")
-            # Audio first: if this stops halfway, the record still lists and can be deleted again.
+            # Audio and job receipts first: if this stops halfway, the record still lists and can be deleted again.
             (self.root / (memo_id + ".ogg")).unlink(missing_ok=True)
+            (self.root / (memo_id + ".jobs.json")).unlink(missing_ok=True)
             path.unlink()
 
     def page(self, limit, before):
@@ -655,24 +904,63 @@ class MemoStore:
                         tzinfo=timezone.utc).isoformat(timespec="seconds")
                 except ValueError:  # a hand-placed id with an impossible date
                     created = None
-                memos.append({"id": memo_id, "createdAt": created,
-                              "durationMs": 0, "transcript": None, "outputs": [], "unreadable": True})
+                memos.append({
+                    "id": memo_id, "origin": "glasses", "trainingPolicy": TRAINING_POLICY_EXCLUDED,
+                    "createdAt": created, "durationMs": 0, "rawTranscript": None,
+                    "transcript": None, "transcriptRevision": 1, "outputs": [], "unreadable": True,
+                })
         return memos, (ids[limit - 1] if len(ids) > limit else None)
 
-    def custom_profiles(self):
+    def _read_profiles_doc(self) -> dict:
         try:
             value = json.loads((self.root / _PROFILES_FILE).read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return []
-        return value.get("profiles", []) if isinstance(value, dict) else []
+            return {}
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    def _write_profiles_doc(self, profiles: list, builtin_targets: dict) -> None:
+        doc = {"profiles": profiles}
+        if builtin_targets:
+            doc["builtinTargets"] = builtin_targets
+        _write_json(self.root / _PROFILES_FILE, doc)
+
+    def _profiles_snapshot_locked(self) -> tuple:
+        doc = self._read_profiles_doc()
+        raw_profiles = doc.get("profiles", [])
+        profiles = raw_profiles if isinstance(raw_profiles, list) else []
+        raw_targets = doc.get("builtinTargets", {})
+        targets = (
+            {k: v for k, v in raw_targets.items()
+             if k in _BUILTIN_PROFILE_IDS and isinstance(v, str) and v}
+            if isinstance(raw_targets, dict) else {}
+        )
+        return profiles, targets
+
+    def profiles_snapshot(self) -> tuple:
+        with self.lock:
+            return self._profiles_snapshot_locked()
+
+    def custom_profiles(self):
+        return self._profiles_snapshot_locked()[0]
+
+    def builtin_targets(self) -> dict:
+        return self._profiles_snapshot_locked()[1]
 
     def save_custom_profiles(self, profiles):
-        _write_json(self.root / _PROFILES_FILE, {"profiles": profiles})
+        self._write_profiles_doc(profiles, self.builtin_targets())
+
+    def save_builtin_targets(self, builtin_targets: dict):
+        cleaned = {k: v for k, v in builtin_targets.items()
+                   if k in _BUILTIN_PROFILE_IDS and isinstance(v, str) and v}
+        self._write_profiles_doc(self.custom_profiles(), cleaned)
 
 
-def _builtin_profiles():
+def _builtin_profiles(builtin_targets: Optional[Mapping[str, str]] = None):
+    overrides = builtin_targets or {}
     return [{"id": pid, "label": label, "description": description, "builtin": True,
-             "prompt": prompt, "target": None} for pid, label, description, prompt in BUILTIN_PROFILES]
+             "prompt": prompt, "target": overrides.get(pid)} for pid, label, description, prompt in BUILTIN_PROFILES]
 
 
 def _profile_fields(body, targets, *, partial):
@@ -701,6 +989,7 @@ def make_server(config: ScribeConfig, *,
                      rewrite: Optional[Callable[[str, str, str], tuple]] = None) -> ThreadingHTTPServer:
     """Bind the memo listener; ``transcribe`` and ``rewrite`` are injectable for hermetic tests."""
     store = MemoStore(config.data_dir)
+    in_flight = set()  # live (memo_id, idempotency_key) pairs; guarded by store.lock
     decode_slots = threading.BoundedSemaphore(config.max_concurrent_transcriptions)
     upload_slots = threading.BoundedSemaphore(_MAX_BUFFERED_UPLOADS)
     transcriber = transcribe or (lambda ogg: transcribe_memo(config, ogg))
@@ -712,7 +1001,8 @@ def make_server(config: ScribeConfig, *,
         return bool(origin) and config.origin_pattern.fullmatch(origin) is not None
 
     def all_profiles():
-        return _builtin_profiles() + [{**p, "builtin": False} for p in store.custom_profiles()]
+        custom, overrides = store.profiles_snapshot()
+        return _builtin_profiles(overrides) + [{**p, "builtin": False} for p in custom]
 
     def find_profile(profile_id):
         for profile in all_profiles():
@@ -720,38 +1010,171 @@ def make_server(config: ScribeConfig, *,
                 return profile
         return None
 
-    def process(memo_id, profile_id, target_id=None):
+    def find_profile_locked(profile_id):
+        custom, overrides = store._profiles_snapshot_locked()
+        for profile in _builtin_profiles(overrides) + [{**p, "builtin": False} for p in custom]:
+            if profile["id"] == profile_id:
+                return profile
+        return None
+
+    def process(memo_id, profile_id, target_id=None, *, steering=None, expected_revision=None,
+                idempotency_key=None):
         """Rewrite one stored memo; appends one output or raises without appending."""
-        memo = store.get(memo_id)
-        if memo.get("transcript") is None:
-            raise _Refusal(409, "memo has no transcript")
-        profile = find_profile(profile_id) if isinstance(profile_id, str) else None
-        if profile is None:
-            raise _Refusal(400, "unknown profile")
-        if not config.targets:
-            raise _Refusal(400, "no rewrite targets are configured")
-        target_id = target_id or profile.get("target") or next(t for t, v in config.targets.items() if v.default)
-        if not isinstance(target_id, str) or target_id not in config.targets:
-            raise _Refusal(400, "unknown target")
-        target = config.targets[target_id]
+        job_created_at = _now()
+        with store.lock:
+            memo = store.get(memo_id)
+            if memo.get("transcript") is None:
+                raise _Refusal(409, "memo has no transcript")
+            if not isinstance(profile_id, str) or not profile_id.strip():
+                raise _Refusal(400, "unknown profile")
+            if target_id is not None and (not isinstance(target_id, str) or not target_id.strip()):
+                raise _Refusal(400, "unknown target")
+            clean_steering = _validate_steering(steering, required=(profile_id == FREEFORM_PROFILE_ID))
+            expected_rev = _validate_revision(expected_revision, required=False)
+            fingerprint = (_process_fingerprint(profile_id, target_id, clean_steering, expected_rev)
+                           if idempotency_key is not None else None)
+            if idempotency_key is not None:
+                jobs = store._read_jobs_locked(memo_id)
+                existing = jobs.get(idempotency_key)
+                if isinstance(existing, dict):
+                    if existing.get("fingerprint") != fingerprint:
+                        raise _Refusal(409, "Idempotency-Key already used with a different request")
+                    if existing.get("status") == "pending" and (memo_id, idempotency_key) not in in_flight:
+                        existing = {**existing, "status": "failed", "errorStatus": 500, "updatedAt": _now()}
+                        jobs[idempotency_key] = existing
+                        store._write_jobs_locked(memo_id, jobs, in_flight=in_flight)
+                    status = existing.get("status")
+                    if status == "succeeded":
+                        output_id = existing.get("outputId")
+                        for existing_out in memo.get("outputs", []):
+                            if isinstance(existing_out, dict) and existing_out.get("id") == output_id:
+                                return existing_out
+                        raise _Refusal(409, "committed output for Idempotency-Key is no longer present")
+                    if status == "pending":
+                        raise _Refusal(409, "request with this Idempotency-Key is already in progress")
+                    raise _Refusal(existing.get("errorStatus") or 502,
+                                   "previous request with this Idempotency-Key failed")
+            if profile_id == FREEFORM_PROFILE_ID:
+                profile = {"id": FREEFORM_PROFILE_ID, "label": "Freeform",
+                           "prompt": _FREEFORM_PROMPT, "target": None}
+            else:
+                profile = find_profile_locked(profile_id)
+                if profile is None:
+                    raise _Refusal(400, "unknown profile")
+            if not config.targets:
+                raise _Refusal(400, "no rewrite targets are configured")
+            if target_id is not None:
+                if target_id not in config.targets:
+                    raise _Refusal(400, "unknown target")
+                resolved_target_id = target_id
+            else:
+                profile_target = profile.get("target")
+                if isinstance(profile_target, str) and profile_target in config.targets:
+                    resolved_target_id = profile_target
+                else:
+                    resolved_target_id = next(t for t, v in config.targets.items() if v.default)
+            target = config.targets[resolved_target_id]
+            if expected_rev is not None and memo["transcriptRevision"] != expected_rev:
+                raise _Refusal(409, "transcript revision conflict")
+            transcript_text = memo["transcript"]
+            transcript_rev = memo["transcriptRevision"]
+            if idempotency_key is not None:
+                jobs[idempotency_key] = {
+                    "fingerprint": fingerprint,
+                    "status": "pending",
+                    "profile": profile["id"],
+                    "target": resolved_target_id,
+                    "transcriptRevision": transcript_rev,
+                    "createdAt": job_created_at,
+                    "updatedAt": job_created_at,
+                }
+                in_flight.add((memo_id, idempotency_key))
+                try:
+                    store._write_jobs_locked(memo_id, jobs, in_flight=in_flight)
+                except BaseException:
+                    in_flight.discard((memo_id, idempotency_key))
+                    raise
+
+        def _mark_failed(error_status):
+            if idempotency_key is None:
+                return
+            with store.lock:
+                in_flight.discard((memo_id, idempotency_key))
+                if not store._memo_path(memo_id).is_file():
+                    return
+                jobs = store._read_jobs_locked(memo_id)
+                jobs[idempotency_key] = {
+                    "fingerprint": fingerprint,
+                    "status": "failed",
+                    "errorStatus": error_status,
+                    "profile": profile["id"],
+                    "target": resolved_target_id,
+                    "transcriptRevision": transcript_rev,
+                    "createdAt": job_created_at,
+                    "updatedAt": _now(),
+                }
+                store._write_jobs_locked(memo_id, jobs, in_flight=in_flight)
+
+        composed_prompt = _compose_prompt(profile["prompt"], clean_steering)
         started = time.monotonic()
-        if memo["transcript"]:
-            try:
-                text, model = rewriter(profile["prompt"], target.model, memo["transcript"])
-            except TimeoutError:
-                raise _Refusal(504, "rewrite timed out") from None
-            except _FAILURES:
-                raise _Refusal(502, "rewrite failed") from None
-        else:
-            text, model = "", target.model  # silence: nothing to rewrite
-        output = {"id": "out-" + secrets.token_hex(4), "profile": profile["id"], "profileLabel": profile["label"],
-                  "target": target_id, "model": model, "text": text, "createdAt": _now(),
-                  "ms": round((time.monotonic() - started) * 1000)}
-        store.update(memo_id, lambda m: m["outputs"].append(output))  # 404 if deleted meanwhile
-        return output
+        try:
+            if transcript_text:
+                try:
+                    text, model = rewriter(composed_prompt, target.model, transcript_text)
+                except TimeoutError:
+                    _mark_failed(504)
+                    raise _Refusal(504, "rewrite timed out") from None
+                except _FAILURES:
+                    _mark_failed(502)
+                    raise _Refusal(502, "rewrite failed") from None
+                except BaseException:
+                    _mark_failed(500)
+                    raise
+            else:
+                text, model = "", target.model  # silence: nothing to rewrite
+
+            output = {
+                "id": "out-" + secrets.token_hex(4),
+                "profile": profile["id"],
+                "profileLabel": profile["label"],
+                "steering": clean_steering,
+                "target": resolved_target_id,
+                "mode": "base",
+                "model": model,
+                "transcriptRevision": transcript_rev,
+                "text": text,
+                "createdAt": _now(),
+                "ms": round((time.monotonic() - started) * 1000),
+            }
+            if idempotency_key is not None:
+                output["idempotencyKey"] = idempotency_key
+
+            with store.lock:
+                memo = store.get(memo_id)  # 404 if deleted meanwhile
+                jobs = store._read_jobs_locked(memo_id) if idempotency_key is not None else None
+                memo["outputs"].append(output)
+                _write_json(store._memo_path(memo_id), memo)
+                if idempotency_key is not None:
+                    jobs[idempotency_key] = {
+                        "fingerprint": fingerprint,
+                        "status": "succeeded",
+                        "outputId": output["id"],
+                        "profile": profile["id"],
+                        "target": resolved_target_id,
+                        "transcriptRevision": transcript_rev,
+                        "createdAt": job_created_at,
+                        "updatedAt": _now(),
+                    }
+                    in_flight.discard((memo_id, idempotency_key))
+                    store._write_jobs_locked(memo_id, jobs, in_flight=in_flight)
+            return output
+        finally:
+            if idempotency_key is not None:
+                with store.lock:
+                    in_flight.discard((memo_id, idempotency_key))
 
     class Handler(BaseHTTPRequestHandler):
-        server_version = "anvil-scribe/2"
+        server_version = "anvil-scribe/3"
         timeout = _SOCKET_TIMEOUT_SECONDS  # applied to every connection's socket
 
         def _read_body(self, length):
@@ -861,6 +1284,9 @@ def make_server(config: ScribeConfig, *,
                     return 200, {"profiles": all_profiles()}, ""
                 if path == TARGETS_PATH:
                     return 200, targets_view, ""
+                if len(parts) == 6 and parts[4] == "jobs":
+                    key = _validate_idempotency_key(urllib.parse.unquote(parts[5]))
+                    return 200, store.get_job(parts[3], key, in_flight=in_flight), ""
                 if len(parts) == 4:
                     return 200, store.get(parts[3]), ""
                 raise _Refusal(404, "not found")
@@ -868,6 +1294,8 @@ def make_server(config: ScribeConfig, *,
 
         def do_DELETE(self):
             def handle(path, parts, query):
+                if len(parts) == 6 and parts[4] == "outputs":
+                    return 200, store.delete_output(parts[3], parts[5]), ""
                 if len(parts) == 5 and path.startswith(PROFILES_PATH + "/"):
                     if find_profile(parts[4]) and find_profile(parts[4])["builtin"]:
                         raise _Refusal(403, "built-in profiles are read-only")
@@ -886,6 +1314,12 @@ def make_server(config: ScribeConfig, *,
 
         def do_PUT(self):
             def handle(path, parts, query):
+                if len(parts) == 4 and path not in (PROFILES_PATH, TARGETS_PATH, PREVIEW_PATH):
+                    store.get(parts[3])
+                    body = self._json_body()
+                    if isinstance(body, dict) and ({"origin", "trainingPolicy", "rawTranscript"} & set(body)):
+                        raise _Refusal(403, "origin, trainingPolicy and rawTranscript are immutable")
+                    raise _Refusal(404, "not found")
                 if not (len(parts) == 5 and path.startswith(PROFILES_PATH + "/")):
                     raise _Refusal(404, "not found")
                 existing = find_profile(parts[4])
@@ -904,6 +1338,60 @@ def make_server(config: ScribeConfig, *,
                 raise _Refusal(404, "profile not found")
             self._dispatch(handle)
 
+        def do_PATCH(self):
+            def handle(path, parts, query):
+                if len(parts) == 6 and path.startswith(PROFILES_PATH + "/") and parts[5] == "target":
+                    profile_id = parts[4]
+                    existing = find_profile(profile_id)
+                    if existing is None:
+                        raise _Refusal(404, "profile not found")
+                    body = self._json_body()
+                    if not isinstance(body, dict):
+                        raise _Refusal(400, "target update takes target")
+                    if existing["builtin"] and ({"label", "prompt", "description"} & set(body)):
+                        raise _Refusal(403, "built-in profiles are read-only")
+                    if set(body) != {"target"}:
+                        raise _Refusal(400, "target update takes target")
+                    target_val = body["target"]
+                    if target_val is not None and (not isinstance(target_val, str) or target_val not in config.targets):
+                        raise _Refusal(400, "unknown target")
+                    with store.lock:
+                        if existing["builtin"]:
+                            overrides = store.builtin_targets()
+                            if target_val is None:
+                                overrides.pop(profile_id, None)
+                            else:
+                                overrides[profile_id] = target_val
+                            store.save_builtin_targets(overrides)
+                            updated = next(p for p in _builtin_profiles(overrides) if p["id"] == profile_id)
+                            return 200, {"profile": updated}, ""
+                        custom = store.custom_profiles()
+                        for profile in custom:
+                            if profile.get("id") == profile_id:
+                                profile["target"] = target_val
+                                store.save_custom_profiles(custom)
+                                return 200, {"profile": {**profile, "builtin": False}}, ""
+                    raise _Refusal(404, "profile not found")
+                if len(parts) == 5 and parts[4] == "transcript":
+                    store.get(parts[3])
+                    body = self._json_body()
+                    if not isinstance(body, dict):
+                        raise _Refusal(400, "transcript update takes transcript and expectedRevision")
+                    if {"origin", "trainingPolicy", "rawTranscript"} & set(body):
+                        raise _Refusal(403, "origin, trainingPolicy and rawTranscript are immutable")
+                    if set(body) - {"transcript", "expectedRevision"}:
+                        raise _Refusal(400, "transcript update takes transcript and expectedRevision")
+                    transcript = _validate_transcript(body.get("transcript"))
+                    expected_revision = _validate_revision(body.get("expectedRevision"), required=True)
+                    return 200, store.update_transcript(parts[3], transcript, expected_revision), ""
+                if len(parts) == 4 and path not in (PROFILES_PATH, TARGETS_PATH, PREVIEW_PATH):
+                    store.get(parts[3])
+                    body = self._json_body()
+                    if isinstance(body, dict) and ({"origin", "trainingPolicy", "rawTranscript"} & set(body)):
+                        raise _Refusal(403, "origin, trainingPolicy and rawTranscript are immutable")
+                raise _Refusal(404, "not found")
+            self._dispatch(handle)
+
         def do_OPTIONS(self):
             started = time.monotonic()
             path = self.path.split("?", 1)[0].rstrip("/")
@@ -912,8 +1400,8 @@ def make_server(config: ScribeConfig, *,
                 return self._send(403, {"error": "origin not allowed"}, started, "preflight refused")
             self.send_response(204)
             self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key")
             self.send_header("Access-Control-Max-Age", "600")
             self.send_header("Vary", "Origin")
             self.end_headers()
@@ -932,9 +1420,31 @@ def make_server(config: ScribeConfig, *,
                     return 200, {"profile": {**profile, "builtin": False}}, ""
                 if len(parts) == 5 and parts[4] == "process":
                     body = self._json_body()
-                    if not isinstance(body, dict) or set(body) - {"profile", "target"}:
-                        raise _Refusal(400, "process takes profile and an optional target")
-                    return 200, {"output": process(parts[3], body.get("profile"), body.get("target"))}, ""
+                    if not isinstance(body, dict) or set(body) - {"profile", "target", "steering", "expectedRevision"}:
+                        raise _Refusal(400, "process takes profile and optional target, steering, expectedRevision")
+                    raw_keys = self.headers.get_all("Idempotency-Key") or []
+                    if len(raw_keys) > 1:
+                        raise _Refusal(400, "duplicate Idempotency-Key header")
+                    idempotency_key = _validate_idempotency_key(raw_keys[0] if raw_keys else None)
+                    return 200, {"output": process(
+                        parts[3], body.get("profile"), body.get("target"),
+                        steering=body.get("steering"),
+                        expected_revision=body.get("expectedRevision"),
+                        idempotency_key=idempotency_key,
+                    )}, ""
+                if path == MEMOS_PATH and _media_type(self.headers.get("Content-Type")) == "application/json":
+                    body = self._json_body()
+                    if not isinstance(body, dict):
+                        raise _Refusal(400, "text memo takes transcript and an optional origin")
+                    if "trainingPolicy" in body:
+                        raise _Refusal(403, "trainingPolicy is server-assigned and immutable")
+                    if set(body) - {"transcript", "origin"}:
+                        raise _Refusal(400, "text memo takes transcript and an optional origin")
+                    transcript = _validate_transcript(body.get("transcript"))
+                    origin = body.get("origin", "desktop_typed")
+                    if not isinstance(origin, str) or origin not in TEXT_MEMO_ORIGINS:
+                        raise _Refusal(400, "origin must be desktop_typed or web")
+                    return 201, store.create_text(transcript, origin=origin), ""
                 if path not in (MEMOS_PATH, PREVIEW_PATH):
                     raise _Refusal(404, "not found")
                 return self._capture(path)
@@ -966,6 +1476,17 @@ def make_server(config: ScribeConfig, *,
                 mode = (fields.get("mode") or (None, b""))[1].decode("utf-8").strip() or None
             except ValueError as error:
                 raise _Refusal(400, str(error)) from None
+            if "trainingPolicy" in fields:
+                raise _Refusal(403, "trainingPolicy is server-assigned and immutable")
+            if "origin" in fields:
+                try:
+                    origin = fields["origin"][1].decode("utf-8").strip()
+                except UnicodeDecodeError:
+                    raise _Refusal(400, "invalid origin") from None
+                if origin not in AUDIO_MEMO_ORIGINS:
+                    raise _Refusal(400, "invalid origin")
+            else:
+                origin = "glasses"
             if path == PREVIEW_PATH:  # live text while recording: transcribe, store nothing
                 if not decode_slots.acquire(blocking=False):  # the next tick retries
                     return 503, {"error": "busy"}, "preview busy"
@@ -977,7 +1498,7 @@ def make_server(config: ScribeConfig, *,
                     decode_slots.release()
             if mode is not None and find_profile(mode) is None:  # legacy upload-time profile
                 raise _Refusal(400, "unknown mode")
-            memo = store.create(audio, duration_ms)  # audio is kept even if no slot frees up
+            memo = store.create(audio, duration_ms, origin=origin)  # audio is kept even if no slot frees up
             if not decode_slots.acquire(timeout=_UPLOAD_SLOT_WAIT_SECONDS):
                 return 503, {"error": "busy; recording saved without a transcript", "id": memo["id"]}, "upload busy"
             try:
@@ -986,7 +1507,7 @@ def make_server(config: ScribeConfig, *,
                 return 502, {"error": "transcription failed", "id": memo["id"]}, type(error).__name__
             finally:
                 decode_slots.release()
-            memo = store.update(memo["id"], lambda m: m.update(transcript=transcript))
+            memo = store.update(memo["id"], lambda m: m.update(rawTranscript=transcript, transcript=transcript))
             if mode is not None:
                 try:
                     process(memo["id"], mode)
