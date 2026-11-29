@@ -126,6 +126,14 @@ _EXPECTED_HOME_FILES = {
 }
 
 
+def test_scaffold_home_writes_connect_deployment_example(tmp_path):
+    _scaffold_home(out_dir=str(tmp_path))
+    out = tmp_path / "connect-deployment.example.json"
+    assert out.is_file()
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert "connectors" in data and "authelia" in data
+
+
 def test_scaffold_home_contains_no_legacy_hardware_or_live_role_names(tmp_path):
     _scaffold_home(out_dir=str(tmp_path))
     legacy = (
