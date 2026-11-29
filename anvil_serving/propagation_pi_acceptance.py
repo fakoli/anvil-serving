@@ -102,14 +102,15 @@ class _OwnedProcess:
                 return
         try:
             os.killpg(self._pgid, signal.SIGTERM)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
+            # macOS reports EPERM, not ESRCH, for an exited, unreaped group; wait() still checks quiescence.
             pass
 
     def kill(self) -> None:
         self._killed = True
         try:
             os.killpg(self._pgid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
 
     def wait(self, timeout: float | None = None) -> int:

@@ -3,7 +3,9 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import signal
 import stat
+import subprocess
 import sys
 
 import pytest
@@ -147,3 +149,33 @@ def test_docker_inspect_never_selects_with_negative_deadline(tmp_path: Path, mon
     with pytest.raises(QualificationError) as caught:
         subject._docker(["image", "inspect", "tag"], env={"PATH": "/usr/bin:/bin"}, capture=True)
     assert caught.value.code == "runner-failed" and selected == []
+
+
+@pytest.mark.skipif(not hasattr(os, "killpg"), reason="POSIX process groups only")
+def test_stop_docker_tolerates_eperm_for_an_exited_leader_but_not_on_the_final_kill(monkeypatch):
+    # macOS answers EPERM, not ESRCH, while the group holds only the exited,
+    # unreaped leader. That first refusal is not a cleanup failure; a refusal
+    # of the SIGKILL that follows the leader's wait still is.
+    real_killpg = os.killpg
+    refused = {signal.SIGTERM}
+
+    def killpg(group, sig):
+        if sig not in refused:
+            return real_killpg(group, sig)
+        try:
+            real_killpg(group, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        raise PermissionError(1, "Operation not permitted")
+
+    def helper():
+        return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
+                                start_new_session=True)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    process = helper()
+    subject._stop_docker(process)
+    assert process.returncode is not None
+    refused.add(signal.SIGKILL)
+    with pytest.raises(QualificationError):
+        subject._stop_docker(helper())

@@ -167,7 +167,8 @@ def _bounded_run(argv: tuple[str, ...], timeout: float, identity: ServiceIdentit
             return
         try:
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
+            # macOS reports EPERM, not ESRCH, for an exited, unreaped child group.
             pass
         killed = True
         drain_deadline = time.monotonic() + 0.25
