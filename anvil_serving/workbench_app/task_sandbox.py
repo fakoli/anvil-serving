@@ -69,7 +69,11 @@ def bounded_command(argv, *, cwd: Path, timeout: int, limit: int, env=None) -> C
         return CommandResult(code, bytes(output), bytes(error), time.monotonic() - started)
     finally:
         if process.poll() is None:
-            os.killpg(process.pid, signal.SIGKILL)
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                # The child exited after poll(); macOS reports that as EPERM, not ESRCH.
+                pass
             process.wait()
         for stream in streams:
             stream.close()

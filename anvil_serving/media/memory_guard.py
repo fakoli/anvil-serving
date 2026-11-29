@@ -242,7 +242,8 @@ def supervise(policy: dict, command: list[str], *, poll_seconds: float = 1) -> i
             else:
                 try:
                     os.killpg(child.pid, signal.SIGKILL)
-                except ProcessLookupError:
+                except (ProcessLookupError, PermissionError):
+                    # macOS reports EPERM, not ESRCH, for an exited, unreaped child group.
                     pass
             child.wait(timeout=10)
 

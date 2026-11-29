@@ -125,7 +125,10 @@ def _stop_docker(process: subprocess.Popen[bytes] | None) -> None:
         # Always finish the group, including after an already-observed leader exit.
         try:
             os.killpg(process.pid, signal.SIGTERM)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
+            # macOS reports EPERM, not ESRCH, while the group holds only the
+            # exited, unreaped leader. The SIGKILL below runs after the leader
+            # is waited on and stays strict, so a real refusal still fails cleanup.
             pass
         try:
             process.wait(timeout=2)
