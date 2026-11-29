@@ -540,7 +540,11 @@ class ProjectFiles:
             raise _error(unavailable_code, unavailable_message) from None
         finally:
             if process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    # The child exited after poll(); macOS reports that as EPERM, not ESRCH.
+                    pass
                 process.wait()
             process.stdout.close()
         if code not in allowed:
