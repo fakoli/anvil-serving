@@ -163,6 +163,13 @@ def test_invalid_scheduler_never_leaks_private_nested_values_to_any_audit_surfac
     ("probe_pending", "probe_pending"),
     ("health_transport_ConnectionRefusedError", "health_transport"),
     ("health_http_503", "health_http"),
+    ("upstream_metadata_context_missing", "upstream_metadata_context_missing"),
+    ("upstream_metadata_identity_mismatch", "upstream_metadata_identity_mismatch"),
+    ("upstream_metadata_model_count", "upstream_metadata_model_count"),
+    ("upstream_metadata_model_invalid", "upstream_metadata_model_invalid"),
+    ("upstream_metadata_output_limit_conflict", "upstream_metadata_output_limit_conflict"),
+    ("upstream_metadata_not_configured", None),
+    ("upstream_metadata_passed", None),
     ("Bearer this-is-a-token", None),
     ("tier refused; see the operator notes", None),
     ("health_passed", None),
@@ -182,3 +189,51 @@ def test_readiness_reason_is_a_closed_vocabulary_on_every_audit_surface(tmp_path
     assert "readiness" not in decision_line(log.last)
     if type(raw) is str and kept != raw:
         assert raw not in repr(log.last) + repr(log.summary()) + path.read_text()
+
+
+@pytest.mark.parametrize("reason", [
+    "upstream_metadata_context_missing",
+    "upstream_metadata_model_count",
+])
+def test_direct_upstream_metadata_refusal_records_readiness_reason(reason):
+    from anvil_serving.router.availability import AvailabilityResult
+    from anvil_serving.router.config import load_bytes
+    from anvil_serving.router.internal import InternalRequest, Message, NoAvailableTierError
+    from anvil_serving.router.serve import RoutingBackend
+    from tests.router.helpers import StaticBackend
+
+    config = load_bytes(b"""
+[router]
+model_routes = { "llm.primary" = "upstream-tier" }
+
+[[router.tiers]]
+id = "upstream-tier"
+base_url = "http://127.0.0.1:30002/v1"
+dialect = "openai"
+privacy = "local"
+tool_support = true
+auth_env = "SYNTHETIC_KEY"
+health_path = "/health"
+metadata_source = "upstream"
+""")
+
+    class FailingMetadataAvailability:
+        def check(self, tier):
+            return AvailabilityResult(False, "unavailable", reason)
+
+    log = DecisionLog()
+    routing = RoutingBackend(
+        config,
+        {"upstream-tier": StaticBackend("upstream-tier")},
+        decision_log=log,
+        availability=FailingMetadataAvailability(),
+    )
+    req = InternalRequest(model="llm.primary", messages=(Message("user", "hi"),), stream=False)
+    with pytest.raises(NoAvailableTierError):
+        list(routing.generate(req))
+
+    assert log.last is not None
+    assert log.last.served_tier is None
+    assert log.last.attempts[0].reason == "upstream_metadata_unavailable"
+    assert log.last.readiness_reason == reason
+    assert log.summary()["records"][0]["readiness_reason"] == reason

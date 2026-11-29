@@ -92,14 +92,15 @@ def _bounded_run(argv, *, capture_output, text, timeout, input=None):
         except subprocess.TimeoutExpired:
             try:
                 os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
+                # macOS reports EPERM, not ESRCH, for an exited, unreaped child group.
                 pass
             try:
                 process.communicate(timeout=2)
             except subprocess.TimeoutExpired:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
+                except (ProcessLookupError, PermissionError):
                     pass
                 process.communicate()
             raise

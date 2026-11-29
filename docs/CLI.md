@@ -220,7 +220,7 @@ required operands, choices, and defaults.
 | `router routes status` | Show durable live route transaction state. | `read` / `bounded` | `--router-url` |
 | `router routes rollback` | Preview rollback to one retained route revision. | `read` / `bounded` | `--revision`<br>`--router-url` |
 | `router routes resume` | Preview recovery of a held route transaction. | `read` / `bounded` | `--transaction-id`<br>`--router-url` |
-| `router routes rebase` | Rebase stopped protected route authority across a memory-route-only boot-config migration. | `mutate` / `bounded` | `--old-config`<br>`--new-config`<br>`--compose`<br>`--env-file`<br>`--startup-abort-config`<br>`--current-stop-receipt`<br>`--helper-image-id`<br>`--expected-state-sha256`<br>`--expected-plan-sha256`<br>`--dry-run`<br>`--confirm` |
+| `router routes rebase` | Rebase stopped protected route authority across a memory- or realtime-route-only boot-config migration. | `mutate` / `bounded` | `--old-config`<br>`--new-config`<br>`--compose`<br>`--env-file`<br>`--startup-abort-config`<br>`--current-stop-receipt`<br>`--helper-image-id`<br>`--expected-state-sha256`<br>`--expected-plan-sha256`<br>`--dry-run`<br>`--confirm` |
 | `router endpoint` | Show the router listen address and this node's Tailscale DNS name. | `read` / `bounded` | - |
 | `router status` | Show router status. | `read` / `bounded` | - |
 | `router fleet-status` | Report which configured capabilities have a reachable backing serve. | `read` / `bounded` | `--config`<br>`--live`<br>`--container`<br>`--installed-config`<br>`--probe-perspective`<br>`--timeout` |
@@ -382,8 +382,8 @@ required operands, choices, and defaults.
 | `scribe run` | Run the loopback Scribe service in the foreground. | `process` / `foreground` | `--config` |
 | `scribe validate` | Check the Scribe config and its references offline. | `read` / `bounded` | `--config` |
 | `agent` | Glasses turns to your own agents, and the memomind_glasses MCP tool. | `read` / `bounded` | - |
-| `agent run` | Run the loopback Anvil Agent service in the foreground. | `process` / `foreground` | - |
-| `agent validate` | Check the Anvil Agent config and its references offline. | `read` / `bounded` | - |
+| `agent run` | Run the loopback Anvil Agent service in the foreground. | `process` / `foreground` | `--config` |
+| `agent validate` | Check the Anvil Agent config and its references offline. | `read` / `bounded` | `--config` |
 | `fleet` | Cross-host visibility across the declared operator topology. | `read` / `bounded` | - |
 | `fleet workloads` | Read a bounded canonical workload snapshot from one fleet controller. | `read` / `bounded` | `--controller-url`<br>`--auth-env`<br>`--expected-node`<br>`--owner`<br>`--kind`<br>`--state`<br>`--host`<br>`--active-only`<br>`--recent-seconds`<br>`--limit` |
 | `fleet version` | Report anvil-serving version skew across declared fleet hosts. | `read` / `bounded` | `--host`<br>`--timeout` |

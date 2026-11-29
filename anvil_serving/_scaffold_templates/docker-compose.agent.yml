@@ -9,13 +9,13 @@
 # proxies the tailnet edge to the same 127.0.0.1 listener. Nothing else
 # publishes this port. The service stores nothing, so it has no data volume.
 #
-# Build: docker build --target agent -t anvil-serving-agent:3.1.0 .
+# Build: docker build --target agent -t anvil-serving-agent:3.2.1 .
 # AGENT_IMAGE is a per-invocation candidate override.
 name: anvil-agent
 
 services:
   agent:
-    image: ${AGENT_IMAGE:-anvil-serving-agent:3.1.0}
+    image: ${AGENT_IMAGE:-anvil-serving-agent:3.2.1}
     container_name: anvil-agent
     restart: unless-stopped
     network_mode: host
@@ -30,9 +30,15 @@ services:
       # Uncomment with the pi backend in agent.toml.
       # ANVIL_AGENT_PI_TOKEN: ${ANVIL_AGENT_PI_TOKEN:?set ANVIL_AGENT_PI_TOKEN in the operator .env}
     volumes:
-      - "./agent.toml:/etc/anvil/agent.toml:ro"
-      # Written by `router keys create --out`; a missing file stops startup instead
-      # of Docker creating a root-owned directory in its place.
+      # Long syntax for both files: a missing file stops startup instead of Docker
+      # creating a root-owned directory in its place.
+      - type: bind
+        source: ./agent.toml
+        target: /etc/anvil/agent.toml
+        read_only: true
+        bind:
+          create_host_path: false
+      # Written by `router keys create --out`.
       - type: bind
         source: ./agent.key
         target: /etc/anvil/agent.key

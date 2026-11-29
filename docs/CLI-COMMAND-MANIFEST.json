@@ -15395,7 +15395,7 @@
       "recovery_capable": false,
       "remote_operation": null,
       "resource_role": "router",
-      "summary": "Rebase stopped protected route authority across a memory-route-only boot-config migration.",
+      "summary": "Rebase stopped protected route authority across a memory- or realtime-route-only boot-config migration.",
       "transports": [
         "local"
       ],
@@ -43011,6 +43011,15 @@
           "requires_confirmation": false,
           "summary": "Show focused help and exit.",
           "value_name": null
+        },
+        {
+          "flags": [
+            "--config"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Anvil Agent config TOML; defaults to $ANVIL_SERVING_HOME/agent.toml.",
+          "value_name": "PATH"
         }
       ],
       "output_policy": "foreground",
@@ -43141,6 +43150,15 @@
           "requires_confirmation": false,
           "summary": "Show focused help and exit.",
           "value_name": null
+        },
+        {
+          "flags": [
+            "--config"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Anvil Agent config TOML; defaults to $ANVIL_SERVING_HOME/agent.toml.",
+          "value_name": "PATH"
         }
       ],
       "output_policy": "bounded",

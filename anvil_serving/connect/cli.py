@@ -445,14 +445,16 @@ def dispatch(argv: list[str] | None = None, *, prog: str = "anvil-serving connec
         manifest = getattr(args, "manifest", None)
         if manifest and not os.path.isfile(manifest):
             return CommandResult(error=UsageError(
-                "Connect deployment declaration not found. Start from the example in "
-                "docs/ANVIL-CONNECT.md#declarations-and-operation.",
+                "Connect deployment declaration not found. Start from the packaged "
+                "connect-deployment.example.json scaffolded by `anvil-serving init` "
+                "(or docs/ANVIL-CONNECT.md#declarations-and-operation).",
                 code="connect_manifest_missing",
             ))
         return CommandResult(error=UsageError(
             "Invalid Connect deployment declaration, or the files and directories it names are "
-            "not prepared on this host. Compare with the example in "
-            "docs/ANVIL-CONNECT.md#declarations-and-operation.",
+            "not prepared on this host. Compare with the packaged "
+            "connect-deployment.example.json scaffolded by `anvil-serving init` "
+            "(or docs/ANVIL-CONNECT.md#declarations-and-operation).",
             code="connect_manifest_invalid",
         ))
     except (OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:

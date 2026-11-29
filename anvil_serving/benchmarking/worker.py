@@ -541,7 +541,8 @@ def launch_benchmark_job(
                 process.kill()
             else:
                 os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
+            # macOS reports EPERM, not ESRCH, for an exited, unreaped child group.
             pass
         finally:
             process.wait(timeout=5)

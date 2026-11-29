@@ -118,3 +118,12 @@ def test_missing_declaration_is_distinguished_without_echoing_the_reason(fake_ma
         output = capsys.readouterr().out
         assert json.loads(output)["error"]["code"] == code
         assert "$.private" not in output and "ANVIL-CONNECT.md" in output
+        assert "connect-deployment.example.json" in output
+
+
+def test_connect_example_template_ships_in_scaffold_package():
+    import importlib.resources as resources
+
+    packaged = resources.files("anvil_serving._scaffold_templates").joinpath("connect-deployment.example.json")
+    data = json.loads(packaged.read_text(encoding="utf-8"))
+    assert data.get("schema") == "anvil-connect.deployment/v1" or "connectors" in data
