@@ -122,6 +122,7 @@ _EXPECTED_HOME_FILES = {
     "docker-compose.comfyui.yml",
     "Dockerfile.omni-small", "Dockerfile.comfyui", "install-comfyui-node.sh",
     "operator-topology.toml", ".env.example", "voice.toml", "edge.toml",
+    "connect-deployment.example.json",
 }
 
 
