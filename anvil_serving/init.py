@@ -160,6 +160,8 @@ _SCAFFOLD_TEMPLATES = (
     ("voice.toml", "voice.toml", "examples/primary-node/voice.toml"),
     ("scribe.toml", "scribe.toml", "examples/primary-node/scribe.toml"),
     ("agent.toml", "agent.toml", "examples/primary-node/agent.toml"),
+    ("connect-deployment.example.json", "connect-deployment.example.json",
+     "connect/examples/deployment.json"),
 )
 
 
