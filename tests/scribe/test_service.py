@@ -1567,3 +1567,165 @@ def test_duplicate_idempotency_key_header_and_missing_memo_404_precedence(servic
     ):
         assert request(base, method, path, {"origin": "desktop_mic", "trainingPolicy": "non_training_default"},
                        AUTH)[0] == 404
+
+
+def test_patch_transcript_rejects_untranscribed_memo_and_stt_preserves_existing_transcript(tmp_path):
+    entered, release = threading.Event(), threading.Event()
+    store_dir = tmp_path / "memos"
+
+    def slow_stt(ogg):
+        entered.set()
+        release.wait(5)
+        return "late stt transcript"
+
+    server = memo.make_server(config(tmp_path, targets=TARGETS), transcribe=slow_stt)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    result = {}
+    try:
+        worker = threading.Thread(target=lambda: result.setdefault("upload", record(base, size=10)))
+        worker.start()
+        assert entered.wait(5)
+
+        listed = request(base, "GET", "/v1/memos", headers=AUTH)[2]["memos"]
+        memo_id = listed[0]["id"]
+        assert listed[0]["transcript"] is None
+
+        # PATCH /transcript rejects editing while memo has no transcript yet (409)
+        st, _, err = request(base, "PATCH", f"/v1/memos/{memo_id}/transcript",
+                             {"transcript": "premature edit", "expectedRevision": 1}, AUTH)
+        assert st == 409 and "no transcript" in err["error"]
+
+        # Simulate a concurrent direct transcript edit before STT finishes; STT completion must not overwrite it
+        memo.MemoStore(store_dir).update(memo_id, lambda m: m.update(transcript="user saved edit", transcriptRevision=2))
+        release.set()
+        worker.join(5)
+        assert result["upload"][0] == 200
+        after = request(base, "GET", f"/v1/memos/{memo_id}", headers=AUTH)[2]
+        assert after["transcript"] == "user saved edit"
+        assert after["rawTranscript"] == "late stt transcript"
+        assert after["transcriptRevision"] == 2
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_crashed_pending_receipt_heals_from_committed_output_and_delete_output_orders_jobs_first(tmp_path, monkeypatch):
+    store_dir = tmp_path / "memos"
+    store = memo.MemoStore(store_dir)
+    created = store.create_text("Crash between memo and jobs write.")
+    memo_id = created["id"]
+    fp = memo._process_fingerprint("note", None, None, None)
+
+    committed_get = {
+        "id": "out-aaaabbbb", "profile": "note", "profileLabel": "Clean note",
+        "steering": None, "target": "voice", "mode": "base", "model": "llm.voice-served",
+        "transcriptRevision": 1, "text": "healed get output", "createdAt": "2026-11-28T00:00:01+00:00",
+        "ms": 5, "idempotencyKey": "crashed-get",
+    }
+    committed_post = {
+        "id": "out-ccccdddd", "profile": "note", "profileLabel": "Clean note",
+        "steering": None, "target": "voice", "mode": "base", "model": "llm.voice-served",
+        "transcriptRevision": 1, "text": "healed post output", "createdAt": "2026-11-28T00:00:02+00:00",
+        "ms": 5, "idempotencyKey": "crashed-post",
+    }
+    store.update(memo_id, lambda m: m["outputs"].extend([committed_get, committed_post]))
+    (store_dir / (memo_id + ".jobs.json")).write_text(json.dumps({
+        "jobs": {
+            "crashed-get": {
+                "fingerprint": fp, "status": "pending", "profile": "note", "target": "voice",
+                "transcriptRevision": 1, "createdAt": "2026-11-28T00:00:00+00:00",
+                "updatedAt": "2026-11-28T00:00:00+00:00",
+            },
+            "crashed-post": {
+                "fingerprint": fp, "status": "pending", "profile": "note", "target": "voice",
+                "transcriptRevision": 1, "createdAt": "2026-11-28T00:00:00+00:00",
+                "updatedAt": "2026-11-28T00:00:00+00:00",
+            },
+        }
+    }), encoding="utf-8")
+
+    rewriter = Rewriter()
+    server, base = start(config(tmp_path, targets=TARGETS), rewrite=rewriter)
+    try:
+        # GET /jobs/{key} heals pending -> succeeded with committed outputId
+        st, _, receipt = request(base, "GET", f"/v1/memos/{memo_id}/jobs/crashed-get", headers=AUTH)
+        assert st == 200 and receipt["status"] == "succeeded" and receipt["outputId"] == "out-aaaabbbb"
+        on_disk = json.loads((store_dir / (memo_id + ".jobs.json")).read_text(encoding="utf-8"))["jobs"]
+        assert on_disk["crashed-get"]["status"] == "succeeded" and on_disk["crashed-get"]["outputId"] == "out-aaaabbbb"
+
+        # POST /process heals pending -> succeeded and replays committed output without re-calling gateway
+        st2, _, replayed = request(base, "POST", f"/v1/memos/{memo_id}/process",
+                                   {"profile": "note"}, {**AUTH, "Idempotency-Key": "crashed-post"})
+        assert st2 == 200 and replayed["output"] == committed_post and rewriter.calls == []
+        on_disk = json.loads((store_dir / (memo_id + ".jobs.json")).read_text(encoding="utf-8"))["jobs"]
+        assert on_disk["crashed-post"]["status"] == "succeeded" and on_disk["crashed-post"]["outputId"] == "out-ccccdddd"
+
+        # delete_output writes <id>.jobs.json BEFORE <id>.json so no crash leaves a dangling succeeded receipt
+        write_order = []
+        real_write_json = memo._write_json
+
+        def tracked_write_json(path, value):
+            write_order.append(path.name)
+            return real_write_json(path, value)
+
+        monkeypatch.setattr(memo, "_write_json", tracked_write_json)
+        assert request(base, "DELETE", f"/v1/memos/{memo_id}/outputs/out-aaaabbbb", headers=AUTH)[0] == 200
+        assert write_order == [memo_id + ".jobs.json", memo_id + ".json"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("damaged_doc", [
+    {"jobs": {"k1": "not-a-dict"}},
+    {"jobs": {"": {"status": "pending", "fingerprint": "abc"}}},
+    {"jobs": {"k1": {"status": "unknown", "fingerprint": "abc"}}},
+    {"jobs": {"k1": {"status": "pending"}}},
+    {"jobs": {"k1": {"status": "succeeded", "fingerprint": "abc"}}},
+    {"jobs": {"k1": {"status": "succeeded", "fingerprint": "abc", "outputId": "out-1", "errorStatus": 500}}},
+    {"jobs": {"k1": {"status": "failed", "fingerprint": "abc", "errorStatus": True}}},
+    {"jobs": {"k1": {"status": "failed", "fingerprint": "abc", "errorStatus": 502, "outputId": "out-1"}}},
+    {"jobs": {"k1": {"status": "pending", "fingerprint": "abc", "outputId": "out-1"}}},
+])
+def test_damaged_job_ledger_entries_fail_closed_with_500(service, damaged_doc):
+    base, store, rewriter = service
+    memo_id = request(base, "POST", "/v1/memos", {"transcript": "Damaged entry test."}, AUTH)[2]["id"]
+    jobs_path = store / (memo_id + ".jobs.json")
+    raw = json.dumps(damaged_doc)
+    jobs_path.write_text(raw, encoding="utf-8")
+
+    assert request(base, "GET", f"/v1/memos/{memo_id}/jobs/k1", headers=AUTH)[0] == 500
+    assert request(base, "POST", f"/v1/memos/{memo_id}/process",
+                   {"profile": "note"}, {**AUTH, "Idempotency-Key": "k1"})[0] == 500
+    assert rewriter.calls == []
+    assert jobs_path.read_text(encoding="utf-8") == raw
+
+
+def test_ascii_escaped_64k_utf8_transcript_fits_json_body_limit(service):
+    base, _, _ = service
+    # Exactly 64 KiB UTF-8 of 2-byte chars serialized with \uXXXX escaping (~196 KiB JSON wire bytes) -> 201
+    max_text = "\u00e9" * (memo.MAX_TRANSCRIPT_BYTES // 2)
+    assert len(max_text.encode("utf-8")) == memo.MAX_TRANSCRIPT_BYTES
+    st, _, created = request(base, "POST", "/v1/memos", {"transcript": max_text}, AUTH)
+    assert st == 201 and created["transcript"] == max_text
+
+    # 64 KiB + 2 UTF-8 bytes serialized with \uXXXX escaping -> 400 (decoded UTF-8 limit, not 413)
+    over_text = "\u00e9" * (memo.MAX_TRANSCRIPT_BYTES // 2 + 1)
+    assert request(base, "POST", "/v1/memos", {"transcript": over_text}, AUTH)[0] == 400
+
+    # Body larger than _MAX_JSON_BODY (512 KiB) -> 413 before reading
+    assert request(base, "POST", "/v1/memos", {"transcript": "a" * (memo._MAX_JSON_BODY + 1)}, AUTH)[0] == 413
+
+
+@pytest.mark.parametrize("corrupt_profiles", ["{", "[]", '{"profiles": "bad"}', '{"profiles": [], "builtinTargets": []}'])
+def test_corrupt_profiles_store_fails_closed_without_overwriting(service, corrupt_profiles):
+    base, store, _ = service
+    profiles_path = store / "profiles.json"
+    profiles_path.write_text(corrupt_profiles, encoding="utf-8")
+
+    assert request(base, "GET", "/v1/memos/profiles", headers=AUTH)[0] == 500
+    assert request(base, "POST", "/v1/memos/profiles", {"label": "New", "prompt": "Test."}, AUTH)[0] == 500
+    assert request(base, "PATCH", "/v1/memos/profiles/email/target", {"target": "primary"}, AUTH)[0] == 500
+    assert profiles_path.read_text(encoding="utf-8") == corrupt_profiles

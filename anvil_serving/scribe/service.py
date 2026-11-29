@@ -81,7 +81,7 @@ MAX_STEERING_BYTES = 2048
 MAX_IDEMPOTENCY_KEY_CHARS = 128
 MAX_MEMO_JOBS = 256
 _MAX_RESPONSE_BYTES = 1024 * 1024
-_MAX_JSON_BODY = 128 * 1024
+_MAX_JSON_BODY = 512 * 1024  # accommodates 6x \uXXXX JSON escaping of MAX_TRANSCRIPT_BYTES plus margin
 _MAX_MULTIPART_PARTS = 16  # uploads send audio, durationMs, optional origin and legacy mode
 _MAX_PART_HEADER_BYTES = 8192  # a browser part header is about 150 bytes
 # One line ending of any style (CRLF, bare CR, bare LF), and two in a row (a blank line).
@@ -661,7 +661,7 @@ def _compose_prompt(base_prompt: str, steering: Optional[str]) -> str:
     )
 
 
-def _process_fingerprint(profile_id: str, target_id: str, steering: Optional[str],
+def _process_fingerprint(profile_id: str, target_id: Optional[str], steering: Optional[str],
                          expected_revision: Optional[int]) -> str:
     canonical = json.dumps(
         {"profile": profile_id, "target": target_id, "steering": steering,
@@ -669,6 +669,18 @@ def _process_fingerprint(profile_id: str, target_id: str, steering: Optional[str
         sort_keys=True, separators=(",", ":"), ensure_ascii=False,
     ).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
+
+
+def _reconcile_pending_entry(memo: dict, key: str, entry: dict) -> dict:
+    """Reconcile an orphaned pending receipt against committed outputs before failing it."""
+    for out in memo.get("outputs", []):
+        if isinstance(out, dict) and out.get("idempotencyKey") == key and isinstance(out.get("id"), str):
+            healed = {**entry, "status": "succeeded", "outputId": out["id"], "updatedAt": _now()}
+            healed.pop("errorStatus", None)
+            return healed
+    failed = {**entry, "status": "failed", "errorStatus": 500, "updatedAt": _now()}
+    failed.pop("outputId", None)
+    return failed
 
 
 def _public_job_receipt(memo_id: str, key: str, entry: Optional[dict]) -> dict:
@@ -799,6 +811,8 @@ class MemoStore:
 
     def update_transcript(self, memo_id, transcript, expected_revision):
         def _apply(memo):
+            if memo.get("transcript") is None:
+                raise _Refusal(409, "memo has no transcript yet")
             if memo["transcriptRevision"] != expected_revision:
                 raise _Refusal(409, "transcript revision conflict")
             memo["transcript"] = transcript
@@ -815,15 +829,40 @@ class MemoStore:
             raise _Refusal(500, "job ledger is unreadable") from None
         if not isinstance(data, dict) or not isinstance(data.get("jobs"), dict):
             raise _Refusal(500, "job ledger is unreadable")
-        return dict(data["jobs"])
+        validated = {}
+        for key, entry in data["jobs"].items():
+            if not isinstance(key, str) or not key or not isinstance(entry, dict):
+                raise _Refusal(500, "job ledger is unreadable")
+            status = entry.get("status")
+            fingerprint = entry.get("fingerprint")
+            if status not in ("pending", "succeeded", "failed"):
+                raise _Refusal(500, "job ledger is unreadable")
+            if not isinstance(fingerprint, str) or not fingerprint:
+                raise _Refusal(500, "job ledger is unreadable")
+            output_id = entry.get("outputId")
+            error_status = entry.get("errorStatus")
+            if status == "succeeded":
+                if not isinstance(output_id, str) or not output_id or error_status is not None:
+                    raise _Refusal(500, "job ledger is unreadable")
+            elif status == "failed":
+                if type(error_status) is not int or output_id is not None:
+                    raise _Refusal(500, "job ledger is unreadable")
+            else:
+                if output_id is not None or error_status is not None:
+                    raise _Refusal(500, "job ledger is unreadable")
+            validated[key] = entry
+        return validated
 
-    def _write_jobs_locked(self, memo_id, jobs: dict, *, in_flight: Optional[set] = None) -> None:
+    def _write_jobs_locked(self, memo_id, jobs: dict, *, in_flight: Optional[set] = None,
+                           memo: Optional[dict] = None) -> None:
         if len(jobs) > MAX_MEMO_JOBS:
             if in_flight is not None:
-                now = _now()
+                memo_obj = memo
                 for k, v in list(jobs.items()):
                     if isinstance(v, dict) and v.get("status") == "pending" and (memo_id, k) not in in_flight:
-                        jobs[k] = {**v, "status": "failed", "errorStatus": 500, "updatedAt": now}
+                        if memo_obj is None:
+                            memo_obj = self.get(memo_id)
+                        jobs[k] = _reconcile_pending_entry(memo_obj, k, v)
             completed = [k for k, v in jobs.items() if isinstance(v, dict) and v.get("status") != "pending"]
             for key in completed[:max(0, len(jobs) - MAX_MEMO_JOBS)]:
                 jobs.pop(key, None)
@@ -831,14 +870,14 @@ class MemoStore:
 
     def get_job(self, memo_id, key: str, *, in_flight: Optional[set] = None) -> dict:
         with self.lock:
-            self.get(memo_id)
+            memo = self.get(memo_id)
             jobs = self._read_jobs_locked(memo_id)
             entry = jobs.get(key)
             if (isinstance(entry, dict) and entry.get("status") == "pending"
                     and in_flight is not None and (memo_id, key) not in in_flight):
-                entry = {**entry, "status": "failed", "errorStatus": 500, "updatedAt": _now()}
+                entry = _reconcile_pending_entry(memo, key, entry)
                 jobs[key] = entry
-                self._write_jobs_locked(memo_id, jobs, in_flight=in_flight)
+                self._write_jobs_locked(memo_id, jobs, in_flight=in_flight, memo=memo)
         return _public_job_receipt(memo_id, key, entry if isinstance(entry, dict) else None)
 
     def delete_output(self, memo_id, output_id):
@@ -863,16 +902,17 @@ class MemoStore:
                 raise _Refusal(403, "origin and trainingPolicy are immutable")
             if orig_raw is not None and memo.get("rawTranscript") != orig_raw:
                 raise _Refusal(403, "rawTranscript is immutable")
-            _write_json(self._memo_path(memo_id), memo)
             jobs = self._read_jobs_locked(memo_id)
             stale_keys = [
                 k for k, v in jobs.items()
                 if isinstance(v, dict) and v.get("outputId") == output_id
             ]
+            # Remove receipt before removing output so a crash never leaves a dangling succeeded receipt.
             if stale_keys:
                 for k in stale_keys:
                     jobs.pop(k, None)
                 self._write_jobs_locked(memo_id, jobs)
+            _write_json(self._memo_path(memo_id), memo)
             return memo
 
     def delete(self, memo_id):
@@ -915,10 +955,16 @@ class MemoStore:
         try:
             value = json.loads((self.root / _PROFILES_FILE).read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return {}
+            return {"profiles": [], "builtinTargets": {}}
         except (OSError, UnicodeDecodeError, ValueError, RecursionError):
-            return {}
-        return value if isinstance(value, dict) else {}
+            raise _Refusal(500, "profiles store is unreadable") from None
+        if not isinstance(value, dict):
+            raise _Refusal(500, "profiles store is unreadable")
+        profiles = value.get("profiles", [])
+        builtin_targets = value.get("builtinTargets", {})
+        if not isinstance(profiles, list) or not isinstance(builtin_targets, dict):
+            raise _Refusal(500, "profiles store is unreadable")
+        return {"profiles": profiles, "builtinTargets": builtin_targets}
 
     def _write_profiles_doc(self, profiles: list, builtin_targets: dict) -> None:
         doc = {"profiles": profiles}
@@ -1040,9 +1086,9 @@ def make_server(config: ScribeConfig, *,
                     if existing.get("fingerprint") != fingerprint:
                         raise _Refusal(409, "Idempotency-Key already used with a different request")
                     if existing.get("status") == "pending" and (memo_id, idempotency_key) not in in_flight:
-                        existing = {**existing, "status": "failed", "errorStatus": 500, "updatedAt": _now()}
+                        existing = _reconcile_pending_entry(memo, idempotency_key, existing)
                         jobs[idempotency_key] = existing
-                        store._write_jobs_locked(memo_id, jobs, in_flight=in_flight)
+                        store._write_jobs_locked(memo_id, jobs, in_flight=in_flight, memo=memo)
                     status = existing.get("status")
                     if status == "succeeded":
                         output_id = existing.get("outputId")
@@ -1090,7 +1136,7 @@ def make_server(config: ScribeConfig, *,
                 }
                 in_flight.add((memo_id, idempotency_key))
                 try:
-                    store._write_jobs_locked(memo_id, jobs, in_flight=in_flight)
+                    store._write_jobs_locked(memo_id, jobs, in_flight=in_flight, memo=memo)
                 except BaseException:
                     in_flight.discard((memo_id, idempotency_key))
                     raise
@@ -1166,7 +1212,7 @@ def make_server(config: ScribeConfig, *,
                         "updatedAt": _now(),
                     }
                     in_flight.discard((memo_id, idempotency_key))
-                    store._write_jobs_locked(memo_id, jobs, in_flight=in_flight)
+                    store._write_jobs_locked(memo_id, jobs, in_flight=in_flight, memo=memo)
             return output
         finally:
             if idempotency_key is not None:
@@ -1507,7 +1553,13 @@ def make_server(config: ScribeConfig, *,
                 return 502, {"error": "transcription failed", "id": memo["id"]}, type(error).__name__
             finally:
                 decode_slots.release()
-            memo = store.update(memo["id"], lambda m: m.update(rawTranscript=transcript, transcript=transcript))
+            def _set_initial_transcript(m):
+                if m.get("rawTranscript") is None:
+                    m["rawTranscript"] = transcript
+                if m.get("transcript") is None:
+                    m["transcript"] = transcript
+
+            memo = store.update(memo["id"], _set_initial_transcript)
             if mode is not None:
                 try:
                     process(memo["id"], mode)
