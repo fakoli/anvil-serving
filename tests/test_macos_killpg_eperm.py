@@ -104,6 +104,42 @@ def test_native_memory_probe_bounded_run_tolerates_killpg_eperm(monkeypatch):
     assert calls and calls[0][1] == signal.SIGTERM
 
 
+def test_native_memory_probe_bounded_run_tolerates_sigkill_eperm(monkeypatch):
+    from anvil_serving import native_memory_probe as subject
+
+    real_killpg = os.killpg
+    calls: list[tuple[int, int]] = []
+
+    def eperm_both(pgid: int, sig: int) -> None:
+        calls.append((pgid, sig))
+        if sig == signal.SIGKILL:
+            try:
+                real_killpg(pgid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "killpg", eperm_both)
+    real_communicate = subprocess.Popen.communicate
+    communicate_calls = {"count": 0}
+
+    def force_second_timeout(self, input=None, timeout=None):
+        communicate_calls["count"] += 1
+        if communicate_calls["count"] <= 2:
+            raise subprocess.TimeoutExpired(self.args, timeout or 0.05)
+        return real_communicate(self, input=input, timeout=timeout)
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", force_second_timeout)
+    with pytest.raises(subprocess.TimeoutExpired):
+        subject._bounded_run(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            capture_output=True,
+            text=True,
+            timeout=0.05,
+        )
+    assert [sig for _, sig in calls] == [signal.SIGTERM, signal.SIGKILL]
+
+
 def test_propagation_owned_process_terminate_and_kill_tolerate_eperm(monkeypatch):
     from anvil_serving.propagation_pi_acceptance import _OwnedProcess
 
