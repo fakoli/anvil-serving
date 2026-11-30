@@ -1,0 +1,30 @@
+{
+  "schema": "anvil-serving.benchmark-restoration/v1",
+  "campaign_id": "2026-11-30-glm53-flare-az-focus",
+  "status": "restored",
+  "mutation_required": true,
+  "starting_state": {
+    "captured": true,
+    "evidence": [
+      "Private source evidence recorded an isolated trial state."
+    ]
+  },
+  "ending_state": {
+    "captured": true,
+    "evidence": [
+      "Exact original replay returned HTTP 200 and applied its native durable outcome.",
+      "Selected primary is admitted; all configured capabilities responded. Restoration replaced the isolated candidate serve with the selected-primary recipe. No router image or configuration changed, and no model was promoted."
+    ]
+  },
+  "differences": [
+    "No route, provider, or weight change was made by the benchmark.",
+    "The managed model serve was replaced to restore normal service; router image/configuration and provider selection were unchanged, and no weight assets were edited."
+  ],
+  "post_run_checks": [
+    "New authenticated memory retain succeeded.",
+    "Separate recall matched seven facts from the new document at 2026-11-30T16:13:45Z.",
+    "Native memory confirmation remains unconfirmed."
+  ],
+  "verified": true,
+  "not_applicable_reason": null
+}

@@ -1,5 +1,11 @@
 # Benchmark run catalog
 
+## 2026-11-30 GLM-5.3 Flare versus AZ-Focus bounded comparison
+
+| Configuration | Measured hardware / path | Outcome and limits | Evidence |
+|---|---|---|---|
+| GLM-5.3 Flare versus AZ-Focus; matched 60-case quality set, fresh three-request cold check, and bounded C1/C4 cells | Two RTX PRO 6000 Blackwell Max-Q GPUs; direct TP2 managed endpoints | Full set tied 50/60; Flare trailed 2/5 versus 4/5 on a five-issue SWE scout and Flare 2/3 raw agentic (AZ reported 3/3 is undated and lacks its native artifact). Fresh cold requests were 3/3 each, 5.64 s versus 3.39 s. Fresh 2K/C1 and one-wave 32K/C4 were zero-reuse; the latter was 11.84 s versus 13.33 s nearest-rank p50 E2E. `no-promotion`; full60/SWE/original C4 and the undated, source-reported AZ agentic control are retained, normal service was subsequently restored, while coding and broader qualification gaps remain. | [GLM dossier](models/glm53-flash.md) · [Finding](../findings/2026-11-30-glm53-flare-az-focus.md) |
+
 ## 2026-11-26 ERNIE and Inkling bounded evaluation
 
 | Configuration | Measured hardware / path | Outcome and limits | Evidence |

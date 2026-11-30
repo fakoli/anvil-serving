@@ -16,9 +16,30 @@ separate states; never infer one from another.
 2. Record repository revision and dirty state, command host/runtime, topology
    target, router and serve state, reservations, loaded recipe containers, GPU
    inventory, candidate recipe revision, and exact state to restore.
-3. Use `operation_contracts` and the structured controller/MCP tools first.
+3. Before unloading a model that backs shared-memory extraction, record that
+   dependency and verify an authenticated retain plus separate recall while the
+   selected model is still available, following the bounded write rule below. Record a retain failure separately from a
+   successful recall; a healthy memory backend alone does not prove extraction
+   is available. After an interrupted write, use the supported capture-recovery
+   guard and authoritative native read probe; never clear or blindly retry it.
+4. Use `operation_contracts` and the structured controller/MCP tools first.
    Use the documented CLI commands below only when the wrapper is absent and
    report that product gap.
+
+## Bounded memory acceptance write
+
+Use a legitimate, newly verified operational fact already eligible for the
+operator's authorized memory bank, with a stable revision in its context.
+Recall first; reuse a successful receipt for that exact revision rather than
+creating another document. A restoration acceptance receipt must postdate this
+restoration and bind the current serving incarnation; an earlier receipt is
+historical evidence only. After timeout or uncertainty, inspect authoritative
+write state before retrying. Do not add synthetic probe or sentinel documents
+to the normal bank. If no eligible fact exists, use an explicitly authorized
+isolated diagnostic bank with a supported cleanup lifecycle; do not borrow an
+unrelated test-bank connection or change grants. If neither path is available,
+report write acceptance unverified and continue unrelated restoration. These
+checks never authorize memory writes beyond the user's existing controls.
 
 ## Preflight the host boundary
 
@@ -202,9 +223,12 @@ container and recreate the exact starting recipe. Load the router credential
 from its declared user-local environment source before a mode transaction that
 must drain or readmit a tier. After direct health and model identity pass,
 require authenticated routed smoke and structured-output acceptance, exact mode
-ownership, GPU residency, and shared-memory status. Preserve failed restore
-attempts and the root cause rather than overwriting them with the successful
-retry.
+ownership, GPU residency, and shared-memory status. When normal service is the
+requested restored state, a quiesced trial start state is not restoration:
+reopen the selected primary, then require an authenticated memory retain and a
+separate recall under the bounded write rule above. Preserve failures of retain separately from recall. Preserve
+failed restore attempts and the root cause rather than overwriting them with
+the successful retry.
 
 Return the start-state fingerprint, credential presence boundary, GPU lane
 classification, recipe/profile identity, preview and confirmation gates,

@@ -1,5 +1,14 @@
 # RTX PRO 6000 benchmark view
 
+## 2026-11-30 — GLM-5.3 Flare versus AZ-Focus bounded comparison
+
+Two RTX PRO 6000 Blackwell Max-Q GPUs in TP2 produced a retained 50/60 tie on
+the matched quality set. Flare trailed the five-issue SWE scout 2/5 to 4/5 and
+Flare raw agentic tasks scored 2/3; AZ reported 3/3 is undated and lacks its native artifact. The fresh cold three-request check was 3/3 per
+arm and 5.64 s versus 3.39 s. Fresh 2K/C1 and one-wave 32K/C4 were zero-reuse;
+the latter nearest-rank p50 values were 11.84 s versus 13.33 s. Other Flare cells reused cache.
+`no-promotion`; no hardware capacity maximum or promotion claim. Subsequent normal-service recovery passed authenticated memory retain and recall. [Finding](../../findings/2026-11-30-glm53-flare-az-focus.md) · [Evidence](../../findings/2026-11-30-glm53-flare-az-focus-evidence/README.md).
+
 ## 2026-11-26 — ERNIE 5.5 Flash Preview bounded evaluation
 
 Two RTX PRO 6000 Blackwell Max-Q GPUs in TP2 ran a text-only candidate against

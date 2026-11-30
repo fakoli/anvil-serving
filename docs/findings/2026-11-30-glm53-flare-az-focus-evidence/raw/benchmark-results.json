@@ -1,0 +1,161 @@
+{
+  "schema": "anvil-serving.sanitized-benchmark-projection/v1",
+  "sanitized_projection": true,
+  "source_artifacts": [
+    {
+      "name": "REPORT.md",
+      "sha256": "d65016aa6efab83947f6b7de24373e52ec28e28791cfa92f349cd53558fc2ba1"
+    },
+    {
+      "name": "decision-summary.json",
+      "sha256": "18ec3dcbc50f22d5f2330965e065173ada102f2327dbe32133debcdf0d9a66da"
+    }
+  ],
+  "observation_date": "2026-11-30",
+  "comparison": "GLM-5.3 Flare versus AZ-Focus",
+  "hardware": "two NVIDIA RTX PRO 6000 Blackwell Max-Q GPUs, TP2",
+  "measurement_path": "direct managed endpoints",
+  "weight_changes": false,
+  "quality": {
+    "matched_full60": {
+      "flare": {
+        "correct": 50,
+        "attempted": 60
+      },
+      "az_focus": {
+        "correct": 50,
+        "attempted": 60
+      },
+      "controls": "identical prompts, sampler, seed, effort, and output allowance; AZ-Focus evidence is historical"
+    },
+    "swe_scout": {
+      "flare": {
+        "resolved": 2,
+        "attempted": 5
+      },
+      "az_focus": {
+        "resolved": 4,
+        "attempted": 5
+      },
+      "scope": "five-issue scout with fixed grader images, not a full SWE score"
+    },
+    "raw_agentic": {
+      "flare": {
+        "passed": 2,
+        "attempted": 3
+      },
+      "az_focus": {
+        "passed": 3,
+        "attempted": 3,
+        "provenance": "source-reported retained control; run date and native artifact absent from supplied packet"
+      }
+    }
+  },
+  "cold_three_request": {
+    "flare": {
+      "correct": 3,
+      "attempted": 3,
+      "summed_request_seconds": 5.64
+    },
+    "az_focus": {
+      "correct": 3,
+      "attempted": 3,
+      "summed_request_seconds": 3.39
+    },
+    "condition": "each request in each arm used a newly loaded managed process; load-to-ready time excluded"
+  },
+  "capacity_cells": [
+    {
+      "cell": "2K/C1",
+      "requests_per_arm": 4,
+      "flare": {
+        "nearest_rank_p50_e2e_seconds": 1.01,
+        "reused_tokens": 0
+      },
+      "az_focus": {
+        "nearest_rank_p50_e2e_seconds": 0.56,
+        "reused_tokens": 0
+      },
+      "condition": "four sequential requests in one fresh process; zero reported reuse; runtime warm state persists within the batch"
+    },
+    {
+      "cell": "8K/C4",
+      "requests_per_arm": 8,
+      "flare": {
+        "nearest_rank_p50_e2e_seconds": 5.31,
+        "reused_tokens": 36
+      },
+      "az_focus": {
+        "nearest_rank_p50_e2e_seconds": 6.38,
+        "reused_tokens": 0
+      }
+    },
+    {
+      "cell": "32K/C1",
+      "requests_per_arm": 4,
+      "flare": {
+        "nearest_rank_p50_e2e_seconds": 3.31,
+        "reused_tokens": 18
+      },
+      "az_focus": {
+        "nearest_rank_p50_e2e_seconds": 5.34,
+        "reused_tokens": 0
+      }
+    },
+    {
+      "cell": "32K/C4",
+      "requests_per_arm": 8,
+      "flare": {
+        "nearest_rank_p50_e2e_seconds": 11.34,
+        "reused_tokens": 36
+      },
+      "az_focus": {
+        "nearest_rank_p50_e2e_seconds": 20.3,
+        "reused_tokens": 0
+      }
+    },
+    {
+      "cell": "32K/C4 one-wave",
+      "requests_per_arm": 4,
+      "flare": {
+        "nearest_rank_p50_e2e_seconds": 11.84,
+        "reused_tokens": 0
+      },
+      "az_focus": {
+        "nearest_rank_p50_e2e_seconds": 13.33,
+        "reused_tokens": 0
+      },
+      "condition": "single simultaneous wave; fresh process for the batch; zero reported reuse"
+    }
+  ],
+  "focused_checks": {
+    "near_1m_cold": {
+      "prompt_tokens": 1047538,
+      "thinking_caps": [
+        128,
+        512
+      ],
+      "result": "exact answer and clean stop in one run per cap; 104.25 s and 104.83 s; zero reported reuse"
+    },
+    "known_game_repairs": {
+      "passed": 2,
+      "attempted": 2,
+      "limit": "known failures only; original unaided games passed 1/3"
+    },
+    "sdk_smoke": "one no-tools request only"
+  },
+  "limitations": [
+    "Capacity cells and the three-request cold check are fresh. AZ controls for full60, SWE and the original C4 screen are retained; the reported AZ raw-agentic 3/3 control is also retained, but its run date and native artifact are absent from the supplied source packet.",
+    "Flare reused a small within-batch prompt cache in several capacity cells; those cells are not cold-only comparisons.",
+    "No full SWE suite, held-out game repair, desktop SDK edit round trip, extended soak, full C32-by-1M service, or promotion-readiness result.",
+    "Exact KV bytes and per-component weight residency were not measured."
+  ],
+  "decision": {
+    "labels": [
+      "no-promotion"
+    ],
+    "promotion_authorized": false,
+    "result": "No candidate promotion; comparison control and measured outcomes do not disclose the active deployment assignment."
+  },
+  "capacity_measurement_method": "Fresh process per batch, not per request. Nearest-rank p50: sorted observation ceil(0.5*n); values unchanged from the source projection. Zero reuse is not independent process-cold sampling."
+}

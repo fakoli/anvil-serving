@@ -1,0 +1,129 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set-source/v1",
+  "output": "artifact-manifest.json",
+  "closed_inventory": true,
+  "bundle_size_policy_verified": false,
+  "size_policy": null,
+  "campaign": {
+    "id": "2026-11-30-glm53-flare-az-focus",
+    "capability": "text, capacity, and bounded agentic comparison",
+    "repository_revision": null,
+    "dirty_state": null,
+    "evidence_labels": [
+      "functional",
+      "quality",
+      "capacity"
+    ],
+    "decision_labels": [
+      "no-promotion"
+    ],
+    "promotion_authorized": false,
+    "publication_base_revision": "a28e28742d84e11b3c4cb224a08f200ed8135a09",
+    "provenance_gaps": [
+      {
+        "field": "repository_revision",
+        "status": "not_recorded",
+        "reason": "No single campaign execution revision is bound in the supplied native capacity artifacts; publication checkout is not execution provenance."
+      },
+      {
+        "field": "dirty_state",
+        "status": "not_recorded",
+        "reason": "Campaign execution working-tree state is not bound in the supplied native capacity artifacts."
+      }
+    ]
+  },
+  "native_evidence_schemas": [
+    "anvil-serving.benchmark/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        "README.md"
+      ],
+      "reason": "Human-readable public-safe index."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        "source-registry.json"
+      ],
+      "reason": "No external prior informed this publication."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        "frozen-plan.json"
+      ],
+      "reason": "Source-hashed descriptive plan projection; no public validated serving-comparison/v1 envelope. Private source plans remain withheld."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        "coverage-and-gaps.md"
+      ],
+      "reason": "Completed and unqualified cells and limits."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        "configuration-reconstruction.json"
+      ],
+      "reason": "Public-safe topology and deliberate redactions."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        "raw/matrix-flare-short-c1.json",
+        "raw/matrix-flare-one-wave-32k.json",
+        "raw/matrix-az-short-c1.json",
+        "raw/matrix-az-one-wave-32k.json",
+        "graphs/cold-latency.svg",
+        "graphs/cold-latency-data.json"
+      ],
+      "reason": "Four native capacity records with model/endpoint/engine redacted; metrics and timing rows unchanged. Other benchmark evidence remains a source-hashed projection. Generated graph outputs retain native-artifact hashes and numeric paths."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        "friction-log.md"
+      ],
+      "reason": "Cache-comparability and restoration lifecycle limits."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        "restoration.json"
+      ],
+      "reason": "Historical isolated-trial close followed by verified normal-service recovery, authenticated retain and separate recall."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        "summary.json",
+        "raw/benchmark-results.json"
+      ],
+      "reason": "Bounded no-promotion summary and explicitly labeled source-hashed projection."
+    },
+    {
+      "role": "publication-summary",
+      "status": "retained",
+      "files": [
+        "publication-summary.md",
+        "graph-manifest.json",
+        "graphs/cold-latency.svg",
+        "graphs/cold-latency-data.json"
+      ],
+      "reason": "Derivative local claim ledger."
+    }
+  ]
+}

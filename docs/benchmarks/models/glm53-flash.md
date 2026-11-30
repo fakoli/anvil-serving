@@ -1,5 +1,18 @@
 # GLM-5.3-Flash
 
+**2026-11-30 Flare versus AZ-Focus bounded comparison:** the retained matched
+60-case text/reasoning set tied 50/60. Flare resolved 2/5 versus AZ-Focus 4/5
+on the five-issue SWE scout and passed 2/3 raw agentic tasks (AZ reported 3/3 is undated and lacks its native artifact). A
+fresh cold three-request check passed 3/3 for both but took 5.64 s for Flare
+versus 3.39 s for AZ-Focus. Fresh 2K/C1 and one-wave 32K/C4 were zero-reuse;
+the latter nearest-rank p50 values were 11.84 s versus 13.33 s. Other Flare capacity cells reused a small within-batch
+cache and are not cold comparisons. Known-game repairs were 2/2 after feedback
+but unaided generation was 1/3; the SDK check was a no-tools smoke. This is
+partial `functional`, `quality`, and `capacity` evidence, not a full
+qualification, deployment decision, or broad production readiness. No weights,
+route, or promotion changed. [Finding](../../findings/2026-11-30-glm53-flare-az-focus.md)
+· [evidence](../../findings/2026-11-30-glm53-flare-az-focus-evidence/README.md).
+
 ## Mia runtime update — 2026-11-13
 
 The same-model Mia fc1ee3a runtime passed focused functional qualification on dual RTX PRO6000 Max-Q. The exact matched truncated Messages request changed from HTTP500 to200, and prompt scoring increased from a20 cap to128 with distinct requested-ID, repeat and concurrent checks. Tools, image, C4 canaries and19K/99K retrieval/cache restart passed. This updates runtime evidence, not broad model quality or performance rankings. [Finding and immutable identity](../../findings/2026-11-13-tensorfold-mia-runtime-functional.md). Operational fleet closure remains separate.
