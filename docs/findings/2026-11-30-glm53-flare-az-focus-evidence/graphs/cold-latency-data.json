@@ -38,7 +38,7 @@
           ]
         }
       ],
-      "title": "Median end-to-end latency",
+      "title": "Nearest-rank p50 end-to-end latency",
       "x_label": "Planned prompt / concurrency",
       "y_label": "Milliseconds (lower is better)"
     },
@@ -80,15 +80,15 @@
           ]
         }
       ],
-      "title": "p95 end-to-end latency",
+      "title": "Nearest-rank p95 end-to-end latency",
       "x_label": "Planned prompt / concurrency",
       "y_label": "Milliseconds (lower is better)"
     }
   ],
   "metric_semantics": {
-    "e2e": "Native capacity-v4-reasoning end-to-end milliseconds; p95 descriptive at n=4; natural output lengths differ; not fixed-length decode."
+    "e2e": "Native capacity-v4-reasoning end-to-end milliseconds. Nearest-rank percentile: sorted observation ceil(p*n/100); at n=4, p50 is the second observation (not the statistical median), p95 the maximum. Natural output lengths differ; not fixed-length decode."
   },
   "schema": "anvil-serving.benchmark-graph-data/v1",
-  "subtitle": "Dual RTX PRO 6000 Max-Q / TP2; four requests per arm/cell; fresh processes; zero native reuse. Small samples.",
-  "title": "Flare and AZ-Focus: two strict-cold cells"
+  "subtitle": "Dual RTX PRO 6000 Max-Q / TP2; n=4 per arm; fresh process per batch, not per request; zero reuse.",
+  "title": "Flare and AZ-Focus: zero-reuse batches"
 }

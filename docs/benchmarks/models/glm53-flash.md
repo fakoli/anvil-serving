@@ -5,7 +5,7 @@
 on the five-issue SWE scout and passed 2/3 raw agentic tasks (AZ reported 3/3 is undated and lacks its native artifact). A
 fresh cold three-request check passed 3/3 for both but took 5.64 s for Flare
 versus 3.39 s for AZ-Focus. Fresh 2K/C1 and one-wave 32K/C4 were zero-reuse;
-the latter medians were 11.84 s versus 13.33 s. Other Flare capacity cells reused a small within-batch
+the latter nearest-rank p50 values were 11.84 s versus 13.33 s. Other Flare capacity cells reused a small within-batch
 cache and are not cold comparisons. Known-game repairs were 2/2 after feedback
 but unaided generation was 1/3; the SDK check was a no-tools smoke. This is
 partial `functional`, `quality`, and `capacity` evidence, not a full

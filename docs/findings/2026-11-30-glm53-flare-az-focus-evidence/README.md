@@ -15,4 +15,4 @@ process comparisons. The full-60 set, five-issue SWE scout, original
 C4 screen and reported AZ raw-agentic control use retained evidence; the supplied packet does not date or include the native AZ agentic run. The historical close did not
 restore normal service; subsequent recovery passed authenticated retain and separate recall. This recovery does not upgrade the model qualification.
 
-[Strict-cold latency chart](graphs/cold-latency.svg) · [machine-derived chart data](graphs/cold-latency-data.json) · [graph specification](graph-manifest.json). Four redacted native capacity records are retained; the other suites use a source-hashed projection and remain publication-partial.
+[Fresh-batch, zero-reuse latency chart](graphs/cold-latency.svg) · [machine-derived chart data](graphs/cold-latency-data.json) · [graph specification](graph-manifest.json). Four redacted native capacity records are retained; the other suites use a source-hashed projection and remain publication-partial.

@@ -62,30 +62,31 @@
       "attempted": 3,
       "summed_request_seconds": 3.39
     },
-    "condition": "each arm used a fresh managed process; load-to-ready time excluded"
+    "condition": "each request in each arm used a newly loaded managed process; load-to-ready time excluded"
   },
   "capacity_cells": [
     {
       "cell": "2K/C1",
       "requests_per_arm": 4,
       "flare": {
-        "median_e2e_seconds": 1.01,
+        "nearest_rank_p50_e2e_seconds": 1.01,
         "reused_tokens": 0
       },
       "az_focus": {
-        "median_e2e_seconds": 0.56,
+        "nearest_rank_p50_e2e_seconds": 0.56,
         "reused_tokens": 0
-      }
+      },
+      "condition": "four sequential requests in one fresh process; zero reported reuse; runtime warm state persists within the batch"
     },
     {
       "cell": "8K/C4",
       "requests_per_arm": 8,
       "flare": {
-        "median_e2e_seconds": 5.31,
+        "nearest_rank_p50_e2e_seconds": 5.31,
         "reused_tokens": 36
       },
       "az_focus": {
-        "median_e2e_seconds": 6.38,
+        "nearest_rank_p50_e2e_seconds": 6.38,
         "reused_tokens": 0
       }
     },
@@ -93,11 +94,11 @@
       "cell": "32K/C1",
       "requests_per_arm": 4,
       "flare": {
-        "median_e2e_seconds": 3.31,
+        "nearest_rank_p50_e2e_seconds": 3.31,
         "reused_tokens": 18
       },
       "az_focus": {
-        "median_e2e_seconds": 5.34,
+        "nearest_rank_p50_e2e_seconds": 5.34,
         "reused_tokens": 0
       }
     },
@@ -105,11 +106,11 @@
       "cell": "32K/C4",
       "requests_per_arm": 8,
       "flare": {
-        "median_e2e_seconds": 11.34,
+        "nearest_rank_p50_e2e_seconds": 11.34,
         "reused_tokens": 36
       },
       "az_focus": {
-        "median_e2e_seconds": 20.3,
+        "nearest_rank_p50_e2e_seconds": 20.3,
         "reused_tokens": 0
       }
     },
@@ -117,14 +118,14 @@
       "cell": "32K/C4 one-wave",
       "requests_per_arm": 4,
       "flare": {
-        "median_e2e_seconds": 11.84,
+        "nearest_rank_p50_e2e_seconds": 11.84,
         "reused_tokens": 0
       },
       "az_focus": {
-        "median_e2e_seconds": 13.33,
+        "nearest_rank_p50_e2e_seconds": 13.33,
         "reused_tokens": 0
       },
-      "condition": "single simultaneous wave; strict cold-only"
+      "condition": "single simultaneous wave; fresh process for the batch; zero reported reuse"
     }
   ],
   "focused_checks": {
@@ -155,5 +156,6 @@
     ],
     "promotion_authorized": false,
     "result": "No candidate promotion; comparison control and measured outcomes do not disclose the active deployment assignment."
-  }
+  },
+  "capacity_measurement_method": "Fresh process per batch, not per request. Nearest-rank p50: sorted observation ceil(0.5*n); values unchanged from the source projection. Zero reuse is not independent process-cold sampling."
 }

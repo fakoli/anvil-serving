@@ -3,8 +3,8 @@
   "campaign": {
     "id": "2026-11-30-glm53-flare-az-focus",
     "capability": "text, capacity, and bounded agentic comparison",
-    "repository_revision": "a28e28742d84e11b3c4cb224a08f200ed8135a09",
-    "dirty_state": "publication base revision, not campaign run revision; sanitized documentation publication; no live operation",
+    "repository_revision": null,
+    "dirty_state": null,
     "evidence_labels": [
       "functional",
       "quality",
@@ -13,7 +13,20 @@
     "decision_labels": [
       "no-promotion"
     ],
-    "promotion_authorized": false
+    "promotion_authorized": false,
+    "publication_base_revision": "a28e28742d84e11b3c4cb224a08f200ed8135a09",
+    "provenance_gaps": [
+      {
+        "field": "repository_revision",
+        "status": "not_recorded",
+        "reason": "No single campaign execution revision is bound in the supplied native capacity artifacts; publication checkout is not execution provenance."
+      },
+      {
+        "field": "dirty_state",
+        "status": "not_recorded",
+        "reason": "Campaign execution working-tree state is not bound in the supplied native capacity artifacts."
+      }
+    ]
   },
   "native_evidence_schemas": [
     "anvil-serving.benchmark/v1"
@@ -25,8 +38,8 @@
       "files": [
         {
           "path": "README.md",
-          "sha256": "2c6a815bf28631678a111ca162b417a9bfe1d144d21ddd7c4624fddd358ce7f4",
-          "bytes": 1233
+          "sha256": "df0fd73165872d6e74650325ef552dbd6237e52429210166a91ccf7af3e55a46",
+          "bytes": 1245
         }
       ],
       "reason": "Human-readable public-safe index."
@@ -61,8 +74,8 @@
       "files": [
         {
           "path": "coverage-and-gaps.md",
-          "sha256": "8f3c25de0373f229ef79d70bec7db1675b8b2c12b4c8b6e50d8d98aa0251f338",
-          "bytes": 1334
+          "sha256": "5ae9088e74f764e66fc29fe04a4830a7e5675e04ced345310aac7022bd6c5b4c",
+          "bytes": 1683
         }
       ],
       "reason": "Completed and unqualified cells and limits."
@@ -105,13 +118,13 @@
         },
         {
           "path": "graphs/cold-latency.svg",
-          "sha256": "7e3e09aa7c41803e408adfac6a1b7ea01d1b6b7607a7a32ac0b1f82474d37b7b",
-          "bytes": 5402
+          "sha256": "17a71727647b249d04627f3496a78d22f5f48a7523b1da8a31af223cf3133fac",
+          "bytes": 5395
         },
         {
           "path": "graphs/cold-latency-data.json",
-          "sha256": "d4b5288911e46a61d2bb765a226c29aef63e93d1d90588aa57c7a79819327c9f",
-          "bytes": 3344
+          "sha256": "0feb92f7ba1a4907185ac8ced5ac7516c3e509930e5ad2c313b8b243c24dea1d",
+          "bytes": 3472
         }
       ],
       "reason": "Four native capacity records with model/endpoint/engine redacted; metrics and timing rows unchanged. Other benchmark evidence remains a source-hashed projection. Generated graph outputs retain native-artifact hashes and numeric paths."
@@ -146,13 +159,13 @@
       "files": [
         {
           "path": "summary.json",
-          "sha256": "38211618c85525ec6a42d816b20b3be362e8ffcc35a965330272e70ee8b53e4a",
-          "bytes": 4722
+          "sha256": "43a68ec75e5f7feae3d3875ff9cc25f54cdea0ae4bf38b6bba7b7932a4732d3b",
+          "bytes": 5081
         },
         {
           "path": "raw/benchmark-results.json",
-          "sha256": "baa0dadd4bf6dd9adf84f71480ca9c29f84c8474ea76d4124036167667c45131",
-          "bytes": 4448
+          "sha256": "a257c1479fcfd2ba247971505bffa583b7448ba4f06aa07e9c8f110ba7ea2086",
+          "bytes": 4964
         }
       ],
       "reason": "Bounded no-promotion summary and explicitly labeled source-hashed projection."
@@ -163,23 +176,23 @@
       "files": [
         {
           "path": "publication-summary.md",
-          "sha256": "6ec1f3f0b0590c929a15fb09c9e79f7fc7909e8742592ae295d1c2491805f2a8",
-          "bytes": 4455
+          "sha256": "0c66e29fa3005d07260b522019c28c59cc12661327edd17ab2571ce02bb55606",
+          "bytes": 4527
         },
         {
           "path": "graph-manifest.json",
-          "sha256": "8468f2f5148bf5c905ca87ae6b663e228c2cc75bd4f83a344912ddcff6d05259",
-          "bytes": 2289
+          "sha256": "20f360a07abf9efd282a710e1460caf95592f1fd520fdb84974682494d8f0c6b",
+          "bytes": 2417
         },
         {
           "path": "graphs/cold-latency.svg",
-          "sha256": "7e3e09aa7c41803e408adfac6a1b7ea01d1b6b7607a7a32ac0b1f82474d37b7b",
-          "bytes": 5402
+          "sha256": "17a71727647b249d04627f3496a78d22f5f48a7523b1da8a31af223cf3133fac",
+          "bytes": 5395
         },
         {
           "path": "graphs/cold-latency-data.json",
-          "sha256": "d4b5288911e46a61d2bb765a226c29aef63e93d1d90588aa57c7a79819327c9f",
-          "bytes": 3344
+          "sha256": "0feb92f7ba1a4907185ac8ced5ac7516c3e509930e5ad2c313b8b243c24dea1d",
+          "bytes": 3472
         }
       ],
       "reason": "Derivative local claim ledger."

@@ -4,7 +4,7 @@
 set tied 50/60, while Flare trailed the five-issue SWE scout (2/5 versus 4/5)
 and Flare scored 2/3 on the raw agentic check (AZ reported 3/3 is undated and lacks its native artifact). Fresh cold requests were 3/3 per arm
 but took 5.64 s versus 3.39 s. Flare cache reuse limits most multi-request
-cells; zero-reuse one-wave 32K/C4 medians were 11.84 s versus 13.33 s.
+cells; zero-reuse one-wave 32K/C4 nearest-rank p50 values were 11.84 s versus 13.33 s.
 `no-promotion`; this is not full qualification or broad production readiness.
 [Finding](2026-11-30-glm53-flare-az-focus.md) · [Evidence](2026-11-30-glm53-flare-az-focus-evidence/README.md).
 

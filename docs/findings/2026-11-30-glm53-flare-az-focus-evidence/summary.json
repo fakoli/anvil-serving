@@ -16,11 +16,11 @@
   },
   "measurement": {
     "path": "direct managed endpoints",
-    "warm_cold_state": "fresh process per capacity batch; 2K/C1 and one-wave 32K/C4 are cold-only for both arms",
+    "warm_cold_state": "Fresh process per capacity batch, not per request; 2K/C1 is four sequential requests and one-wave 32K/C4 is four concurrent requests, both zero reuse. Runtime warm state within a batch is not reset.",
     "statistics": [
       "correct/attempted",
       "summed request seconds",
-      "median E2E seconds"
+      "nearest-rank p50 E2E seconds"
     ],
     "sample_counts": {
       "full60": {
@@ -56,7 +56,8 @@
       "near_1m": {
         "runs_per_thinking_cap": 1
       }
-    }
+    },
+    "percentile_method": "Sorted observation at one-based ceil(p*n/100); p50 is not the conventional median for even n."
   },
   "gates": [
     {
@@ -79,14 +80,14 @@
       "condition": "3 requests per arm; zero reported reuse; natural output lengths; load time excluded"
     },
     {
-      "metric": "fresh strict-cold 2K/C1 median E2E",
+      "metric": "fresh-batch, zero-reuse 2K/C1 nearest-rank p50 E2E",
       "value": "Flare 1.01 s; AZ-Focus 0.56 s; both zero reuse",
-      "condition": "4 requests per arm; zero reported reuse; natural output lengths; load time excluded"
+      "condition": "4 requests per arm; zero reported reuse; natural output lengths; load time excluded; process reset per batch, not per request"
     },
     {
-      "metric": "fresh strict-cold one-wave 32K/C4 median E2E",
+      "metric": "fresh-batch, zero-reuse one-wave 32K/C4 nearest-rank p50 E2E",
       "value": "Flare 11.84 s; AZ-Focus 13.33 s; both zero reuse",
-      "condition": "4 requests per arm; zero reported reuse; natural output lengths; load time excluded"
+      "condition": "4 requests per arm; zero reported reuse; natural output lengths; load time excluded; process reset per batch, not per request"
     }
   ],
   "failures": [
