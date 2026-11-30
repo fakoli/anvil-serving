@@ -960,8 +960,9 @@ def test_typed_json_memo_creation_persists_without_audio_and_validates(service):
         {"transcript": "\u00e9" * (memo.MAX_TRANSCRIPT_BYTES // 2 + 1)}, ensure_ascii=False
     ).encode("utf-8")
     assert request(base, "POST", "/v1/memos", utf8_overflow, {**AUTH, "Content-Type": "application/json"})[0] == 400
-    assert request(base, "POST", "/v1/memos",
-                   {"transcript": "a" * (memo._MAX_JSON_BODY + 1)}, AUTH)[0] == 413
+    # Announce the oversize body without sending it: the server refuses before reading, so a client
+    # still writing 512 KiB can hit a broken pipe instead of reading the 413.
+    assert raw_response(base, "/v1/memos", memo._MAX_JSON_BODY + 1, "application/json").startswith(b"HTTP/1.0 413")
     assert request(base, "POST", "/v1/memos",
                    {"transcript": "ok", "trainingPolicy": "non_training_default"}, AUTH)[0] == 403
 
@@ -1717,8 +1718,8 @@ def test_ascii_escaped_64k_utf8_transcript_fits_json_body_limit(service):
     over_text = "\u00e9" * (memo.MAX_TRANSCRIPT_BYTES // 2 + 1)
     assert request(base, "POST", "/v1/memos", {"transcript": over_text}, AUTH)[0] == 400
 
-    # Body larger than _MAX_JSON_BODY (512 KiB) -> 413 before reading
-    assert request(base, "POST", "/v1/memos", {"transcript": "a" * (memo._MAX_JSON_BODY + 1)}, AUTH)[0] == 413
+    # Body larger than _MAX_JSON_BODY (512 KiB) -> 413 before reading, so send only the request head.
+    assert raw_response(base, "/v1/memos", memo._MAX_JSON_BODY + 1, "application/json").startswith(b"HTTP/1.0 413")
 
 
 @pytest.mark.parametrize("corrupt_profiles", ["{", "[]", '{"profiles": "bad"}', '{"profiles": [], "builtinTargets": []}'])
