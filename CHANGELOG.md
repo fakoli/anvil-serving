@@ -6,6 +6,82 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-11-30
+
+### Added
+
+- Anvil Scribe adds a v3 desktop API for the standalone Anvil Scribe desktop
+  app, and existing glasses and phone clients stay byte-compatible. Every memo
+  records an immutable `origin` and a server-assigned `trainingPolicy`;
+  glasses memos and legacy records without an origin fail closed to
+  `excluded_device_terms`. `POST /v1/memos` also accepts a JSON typed
+  transcript, `PATCH /v1/memos/{id}/transcript` edits the working transcript
+  under an `expectedRevision` guard, and `POST /v1/memos/{id}/process` accepts
+  `steering`, a `"freeform"` profile and an `Idempotency-Key` whose receipt is
+  read at `GET /v1/memos/{id}/jobs/{key}`. `DELETE
+  /v1/memos/{id}/outputs/{outputId}` removes one rewrite, and `PATCH
+  /v1/memos/profiles/{id}/target` sets a profile's preferred target.
+- The Windows desktop secondary button can follow a router alias
+  (`secondary_router_url`, `secondary_router_alias` and the token settings)
+  instead of a fixed manifest. Each selection reads the alias's tier and model
+  from the router and requires exactly one matching local serve. A parked or
+  absent container can start from its declared managed launch. The fixed
+  `secondary_manifest` mode is unchanged.
+- `agent run` and `agent validate` accept `--config`.
+- `anvil-serving init` scaffolds `connect-deployment.example.json`, and the
+  Connect missing- or invalid-manifest errors point to it.
+- Five `upstream_metadata_*` readiness reasons name why an upstream-metadata
+  tier was refused, and the request path now records them.
+
+### Changed
+
+- `/v1/realtime` checks the caller's credential before it inspects the
+  upgrade request's body headers, so a missing or invalid credential gets 401
+  before any upstream work. A device key refused a route gets the same 403
+  whether or not the route exists, and a router with no realtime routes
+  answers 404.
+- New chat and memory alias grants are unique regardless of letter case.
+  Saved keys that already hold two spellings of one alias keep working.
+- Device-key grants document `/v1/audio/transcriptions` and
+  `/v1/audio/speech` with `[[router.audio_routes]]` ids.
+- A router container's PID 1 `--config` takes precedence over a baked
+  `ANVIL_CONFIG`.
+
+### Fixed
+
+- The realtime relay no longer reads and writes one TLS socket from two
+  threads at once. A single-threaded relay carries both directions, flushes
+  the other direction on EOF and closes cleanly after a macOS half-close.
+- A realtime upgrade request with `Transfer-Encoding`, more than one
+  `Content-Length` or a nonzero `Content-Length` is rejected. The relay refuses
+  CR, LF and other control characters in the token, request id and target it
+  forwards, and rejects a duplicate `Sec-WebSocket-Protocol` from the upstream.
+  Route `base_url` and `health_path` values reject whitespace and control
+  characters.
+- `router run` exits with a one-line error naming the occupied address when
+  its port is already in use, instead of a second router also reporting
+  success on Windows.
+- Scribe and Agent clamp each upload read's timeout to the remaining body
+  deadline and answer 408 when an upload times out midway. Agent reports an
+  unreadable config instead of raising `OSError`, falsy `timeoutMs`, `title`
+  and `content` values are validated instead of replaced, and the Agent
+  compose file binds `agent.toml` without creating a missing host path.
+- The remaining `os.killpg` cleanup sites in benchmarking, Connect,
+  media, native memory probes, propagation acceptance and the workbench no
+  longer raise `PermissionError` on macOS when the process group has already
+  exited.
+- GPU telemetry sampling reports unavailable once the NVML provider has
+  failed.
+
+### Upgrade notes
+
+- Install the new CLI and rebuild the router image to get the realtime relay
+  and header fixes. A realtime client that relied on reaching the upstream
+  before its credential was checked now gets 401 from the router.
+- Rebuild the Scribe and Agent images to get the v3 Scribe API and the upload
+  timeouts. Existing Scribe clients need no change.
+- Connect stays at 0.3.0.
+
 ## [3.2.1] - 2026-11-28
 
 ### Fixed
