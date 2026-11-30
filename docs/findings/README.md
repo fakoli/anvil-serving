@@ -2,7 +2,7 @@
 
 **2026-11-30 GLM-5.3 Flare versus AZ-Focus:** the retained matched 60-question
 set tied 50/60, while Flare trailed the five-issue SWE scout (2/5 versus 4/5)
-and raw agentic check (2/3 versus 3/3). Fresh cold requests were 3/3 per arm
+and Flare scored 2/3 on the raw agentic check (AZ reported 3/3 is undated and lacks its native artifact). Fresh cold requests were 3/3 per arm
 but took 5.64 s versus 3.39 s. Flare cache reuse limits most multi-request
 cells; zero-reuse one-wave 32K/C4 medians were 11.84 s versus 13.33 s.
 `no-promotion`; this is not full qualification or broad production readiness.

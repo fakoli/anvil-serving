@@ -102,9 +102,19 @@
           "path": "raw/matrix-az-one-wave-32k.json",
           "sha256": "19ab78069b9acb4c84e53c7f64b99134a88f10f4d07faa2a283d1634bb79aa84",
           "bytes": 17506
+        },
+        {
+          "path": "graphs/cold-latency.svg",
+          "sha256": "7e3e09aa7c41803e408adfac6a1b7ea01d1b6b7607a7a32ac0b1f82474d37b7b",
+          "bytes": 5402
+        },
+        {
+          "path": "graphs/cold-latency-data.json",
+          "sha256": "d4b5288911e46a61d2bb765a226c29aef63e93d1d90588aa57c7a79819327c9f",
+          "bytes": 3344
         }
       ],
-      "reason": "Four native capacity records with model/endpoint/engine redacted; metrics and timing rows unchanged. Other benchmark evidence remains a source-hashed projection."
+      "reason": "Four native capacity records with model/endpoint/engine redacted; metrics and timing rows unchanged. Other benchmark evidence remains a source-hashed projection. Generated graph outputs retain native-artifact hashes and numeric paths."
     },
     {
       "role": "failures-and-friction",
@@ -136,8 +146,8 @@
       "files": [
         {
           "path": "summary.json",
-          "sha256": "35c795afaf5cd788c119ebb0987565585af2d3d5a70c92ae41a11ae92a862675",
-          "bytes": 3546
+          "sha256": "38211618c85525ec6a42d816b20b3be362e8ffcc35a965330272e70ee8b53e4a",
+          "bytes": 4722
         },
         {
           "path": "raw/benchmark-results.json",
@@ -153,8 +163,8 @@
       "files": [
         {
           "path": "publication-summary.md",
-          "sha256": "61fdf759fc30852ad23f0f7612e547685469b4e6ffc13da4aa50697eadcaef20",
-          "bytes": 4428
+          "sha256": "6ec1f3f0b0590c929a15fb09c9e79f7fc7909e8742592ae295d1c2491805f2a8",
+          "bytes": 4455
         },
         {
           "path": "graph-manifest.json",

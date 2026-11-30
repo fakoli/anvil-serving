@@ -46,7 +46,7 @@ Two charts compare median and p95 end-to-end milliseconds for Flare and AZ-Focus
 
 | Claim | Conditions | Evidence |
 |---|---|---|
-| 50/60 tie; SWE 2/5 vs 4/5; raw agentic 2/3 vs 3/3 | retained AZ controls, bounded corpora | [source-hashed projection](raw/benchmark-results.json) |
+| 50/60 tie; SWE 2/5 vs 4/5; raw agentic 2/3 vs 3/3 | retained AZ controls; AZ agentic undated, native artifact absent | [source-hashed projection](raw/benchmark-results.json) |
 | Cold-three 5.64 s vs 3.39 s, 3/3 each | new process per request; load excluded | [projection](raw/benchmark-results.json) |
 | Strict-cold latency comparison | native E2E; four samples per arm and cell; natural output lengths | [graph data with native artifact hashes](graphs/cold-latency-data.json) |
 | Service recovered; no promotion | separate operational acceptance, not model qualification | [restoration](restoration.json), [decision](summary.json) |

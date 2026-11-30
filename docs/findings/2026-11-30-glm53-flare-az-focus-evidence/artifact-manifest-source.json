@@ -70,9 +70,11 @@
         "raw/matrix-flare-short-c1.json",
         "raw/matrix-flare-one-wave-32k.json",
         "raw/matrix-az-short-c1.json",
-        "raw/matrix-az-one-wave-32k.json"
+        "raw/matrix-az-one-wave-32k.json",
+        "graphs/cold-latency.svg",
+        "graphs/cold-latency-data.json"
       ],
-      "reason": "Four native capacity records with model/endpoint/engine redacted; metrics and timing rows unchanged. Other benchmark evidence remains a source-hashed projection."
+      "reason": "Four native capacity records with model/endpoint/engine redacted; metrics and timing rows unchanged. Other benchmark evidence remains a source-hashed projection. Generated graph outputs retain native-artifact hashes and numeric paths."
     },
     {
       "role": "failures-and-friction",

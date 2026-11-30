@@ -2,7 +2,7 @@
 
 **2026-11-30 Flare versus AZ-Focus bounded comparison:** the retained matched
 60-case text/reasoning set tied 50/60. Flare resolved 2/5 versus AZ-Focus 4/5
-on the five-issue SWE scout and passed 2/3 versus 3/3 raw agentic tasks. A
+on the five-issue SWE scout and passed 2/3 raw agentic tasks (AZ reported 3/3 is undated and lacks its native artifact). A
 fresh cold three-request check passed 3/3 for both but took 5.64 s for Flare
 versus 3.39 s for AZ-Focus. Fresh 2K/C1 and one-wave 32K/C4 were zero-reuse;
 the latter medians were 11.84 s versus 13.33 s. Other Flare capacity cells reused a small within-batch

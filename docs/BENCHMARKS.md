@@ -2,7 +2,7 @@
 
 ## 2026-11-30 — Flare versus AZ-Focus bounded comparison
 
-The [Flare comparison](findings/2026-11-30-glm53-flare-az-focus.md) tied the retained AZ control at 50/60 questions but trailed 2/5 to 4/5 on five SWE issues and 2/3 to 3/3 on raw agentic tasks. Fresh dual RTX PRO 6000 Max-Q TP2 measurements favored AZ on the three-request cold check (3.39 versus 5.64 seconds), while the four-request strict-cold 32K/C4 wave favored Flare in median latency (11.84 versus 13.33 seconds). Small samples and different output lengths preclude a general speed ranking. AZ is the comparison control; no promotion. Subsequent recovery restored normal service and verified authenticated memory retain plus recall.
+The [Flare comparison](findings/2026-11-30-glm53-flare-az-focus.md) tied the retained AZ control at 50/60 questions but trailed 2/5 to 4/5 on five SWE issues and Flare scored 2/3 on raw agentic tasks. The AZ agentic 3/3 value is source-reported, undated and lacks its native artifact. Fresh dual RTX PRO 6000 Max-Q TP2 measurements favored AZ on the three-request cold check (3.39 versus 5.64 seconds), while the four-request strict-cold 32K/C4 wave favored Flare in median latency (11.84 versus 13.33 seconds). Small samples and different output lengths preclude a general speed ranking. AZ is the comparison control; no promotion. Subsequent recovery restored normal service and verified authenticated memory retain plus recall.
 
 ## 2026-11-26 — ERNIE and Inkling bounded evaluation
 

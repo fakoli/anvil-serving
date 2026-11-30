@@ -4,8 +4,8 @@
   "complete": false,
   "identity": {
     "model": "GLM-5.3 Flare versus AZ-Focus",
-    "engine": "Flare TensorFold; AZ-Focus engine details deliberately redacted",
-    "quantization": "Flare 2.375-bpw; AZ-Focus details deliberately redacted",
+    "engine": "not recorded",
+    "quantization": "not recorded",
     "hardware": "two NVIDIA RTX PRO 6000 Blackwell Max-Q GPUs, TP2"
   },
   "workload": {
@@ -17,12 +17,46 @@
   "measurement": {
     "path": "direct managed endpoints",
     "warm_cold_state": "fresh process per capacity batch; 2K/C1 and one-wave 32K/C4 are cold-only for both arms",
-    "sample_count": 60,
     "statistics": [
       "correct/attempted",
       "summed request seconds",
       "median E2E seconds"
-    ]
+    ],
+    "sample_counts": {
+      "full60": {
+        "questions_per_arm": 60
+      },
+      "swe_scout": {
+        "issues_attempted_per_arm": 5
+      },
+      "raw_agentic": {
+        "tasks_per_arm": 3,
+        "az_provenance": "source-reported; undated; native artifact absent"
+      },
+      "cold_three": {
+        "requests_per_arm": 3
+      },
+      "capacity": {
+        "2K_C1": {
+          "requests_per_arm": 4
+        },
+        "8K_C4": {
+          "requests_per_arm": 8
+        },
+        "32K_C1": {
+          "requests_per_arm": 4
+        },
+        "32K_C4": {
+          "requests_per_arm": 8
+        },
+        "32K_C4_one_wave": {
+          "requests_per_arm": 4
+        }
+      },
+      "near_1m": {
+        "runs_per_thinking_cap": 1
+      }
+    }
   },
   "gates": [
     {
@@ -41,15 +75,18 @@
   "headline_results": [
     {
       "metric": "fresh cold three-request summed time",
-      "value": "Flare 5.64 s; AZ-Focus 3.39 s; both 3/3 correct"
+      "value": "Flare 5.64 s; AZ-Focus 3.39 s; both 3/3 correct",
+      "condition": "3 requests per arm; zero reported reuse; natural output lengths; load time excluded"
     },
     {
       "metric": "fresh strict-cold 2K/C1 median E2E",
-      "value": "Flare 1.01 s; AZ-Focus 0.56 s; both zero reuse"
+      "value": "Flare 1.01 s; AZ-Focus 0.56 s; both zero reuse",
+      "condition": "4 requests per arm; zero reported reuse; natural output lengths; load time excluded"
     },
     {
       "metric": "fresh strict-cold one-wave 32K/C4 median E2E",
-      "value": "Flare 11.84 s; AZ-Focus 13.33 s; both zero reuse"
+      "value": "Flare 11.84 s; AZ-Focus 13.33 s; both zero reuse",
+      "condition": "4 requests per arm; zero reported reuse; natural output lengths; load time excluded"
     }
   ],
   "failures": [
@@ -85,5 +122,6 @@
     "status": "partial",
     "reason": "Four native per-arm capacity records are retained; the public comparison plan and remaining suites are projections. No validated paired serving-comparison/v1 envelope is claimed."
   },
-  "comparison_evidence": null
+  "comparison_evidence": null,
+  "identity_notes": "Complete paired identities are not public: Flare TensorFold 2.375-bpw is described in the configuration projection, while exact runtime/model identities and AZ quantization are withheld."
 }
