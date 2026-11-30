@@ -147,8 +147,8 @@
       "files": [
         {
           "path": "restoration.json",
-          "sha256": "c4adc9b3cc4479dbf59c037138b39872f5d08606289b2759b81dee9e69cc88df",
-          "bytes": 975
+          "sha256": "ef3665443d633ed767da7804d12887b95d5cbd9563c0c5bb3a8c5c28931d453a",
+          "bytes": 1231
         }
       ],
       "reason": "Historical isolated-trial close followed by verified normal-service recovery, authenticated retain and separate recall."

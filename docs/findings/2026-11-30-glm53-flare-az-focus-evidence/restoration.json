@@ -13,11 +13,12 @@
     "captured": true,
     "evidence": [
       "Exact original replay returned HTTP 200 and applied its native durable outcome.",
-      "Selected primary is admitted; all configured capabilities responded. No model promotion, router configuration, or image change occurred."
+      "Selected primary is admitted; all configured capabilities responded. Restoration replaced the isolated candidate serve with the selected-primary recipe. No router image or configuration changed, and no model was promoted."
     ]
   },
   "differences": [
-    "No route, provider, or weight change was made by the benchmark."
+    "No route, provider, or weight change was made by the benchmark.",
+    "The managed model serve was replaced to restore normal service; router image/configuration and provider selection were unchanged, and no weight assets were edited."
   ],
   "post_run_checks": [
     "New authenticated memory retain succeeded.",

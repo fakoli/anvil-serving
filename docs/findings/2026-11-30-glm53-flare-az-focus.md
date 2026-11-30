@@ -75,7 +75,7 @@ Two known browser-game failures were repaired after executable feedback (2/2), b
 - **Cache:** Flare's tiny within-batch reuse makes the affected capacity rows unsuitable for a cold performance comparison.
 - **Coverage:** no full SWE suite, held-out game repair, desktop SDK tool-edit round trip, extended soak, simultaneous C32-by-1M service, or promotion readiness result exists.
 - **Residency:** exact KV bytes and per-component weight residency were not measured.
-- **Restoration:** the exact original replay returned HTTP 200 and applied its native durable outcome. The selected primary is admitted; all configured capabilities responded; a new authenticated retain and separate recall matched seven facts. No model promotion, router configuration, or image changed. Native-memory confirmation remains unconfirmed.
+- **Restoration:** the exact original replay returned HTTP 200 and applied its native durable outcome. The selected primary is admitted; all configured capabilities responded; a new authenticated retain and separate recall matched seven facts. Restoration replaced the isolated candidate serve with the selected-primary recipe; router image/configuration and provider selection were unchanged, and no weight assets were edited. No model was promoted. Native-memory confirmation remains unconfirmed.
 
 ## What to test next
 
