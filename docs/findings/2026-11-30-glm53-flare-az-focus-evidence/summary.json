@@ -1,0 +1,89 @@
+{
+  "schema": "anvil-serving.benchmark-decision-summary/v1",
+  "campaign_id": "2026-11-30-glm53-flare-az-focus",
+  "complete": false,
+  "identity": {
+    "model": "GLM-5.3 Flare versus AZ-Focus",
+    "engine": "Flare TensorFold; AZ-Focus engine details deliberately redacted",
+    "quantization": "Flare 2.375-bpw; AZ-Focus details deliberately redacted",
+    "hardware": "two NVIDIA RTX PRO 6000 Blackwell Max-Q GPUs, TP2"
+  },
+  "workload": {
+    "full60": "matched 60-question text/reasoning set",
+    "cold_three": "three fresh-process direct requests per arm",
+    "capacity": "fresh 2K/C1, 8K/C4, 32K/C1, 32K/C4, and one-wave 32K/C4",
+    "additional": "near-1M cold checks, known-game repair feedback, and one no-tools SDK smoke"
+  },
+  "measurement": {
+    "path": "direct managed endpoints",
+    "warm_cold_state": "fresh process per capacity batch; 2K/C1 and one-wave 32K/C4 are cold-only for both arms",
+    "sample_count": 60,
+    "statistics": [
+      "correct/attempted",
+      "summed request seconds",
+      "median E2E seconds"
+    ]
+  },
+  "gates": [
+    {
+      "name": "full-60 quality",
+      "result": "historical AZ-Focus comparison; tie 50/60 each"
+    },
+    {
+      "name": "SWE scout",
+      "result": "historical five-issue comparison; Flare 2/5; AZ-Focus 4/5"
+    },
+    {
+      "name": "raw agentic",
+      "result": "Flare 2/3; reported retained AZ-Focus 3/3 (undated; native AZ artifact absent from supplied packet)"
+    }
+  ],
+  "headline_results": [
+    {
+      "metric": "fresh cold three-request summed time",
+      "value": "Flare 5.64 s; AZ-Focus 3.39 s; both 3/3 correct"
+    },
+    {
+      "metric": "fresh strict-cold 2K/C1 median E2E",
+      "value": "Flare 1.01 s; AZ-Focus 0.56 s; both zero reuse"
+    },
+    {
+      "metric": "fresh strict-cold one-wave 32K/C4 median E2E",
+      "value": "Flare 11.84 s; AZ-Focus 13.33 s; both zero reuse"
+    }
+  ],
+  "failures": [
+    "Flare trailed in the retained five-issue SWE scout and raw agentic tasks."
+  ],
+  "limitations": [
+    "Several fresh multi-request Flare cells reused a small within-batch cache.",
+    "Capacity cells and the three-request cold check are fresh. AZ controls for full60, SWE and the original C4 screen are retained; the reported AZ raw-agentic 3/3 control is also retained, but its run date and native artifact are absent from the supplied source packet.",
+    "Full production promotion qualification remains incomplete; subsequent normal-service restoration passed authenticated memory retain and separate recall.",
+    "No public validated serving-comparison/v1 envelope is retained. Cross-arm metrics are descriptive observations, not a qualified serving comparison or promotion gate."
+  ],
+  "decision": {
+    "evidence_labels": [
+      "functional",
+      "quality",
+      "capacity"
+    ],
+    "decision_labels": [
+      "no-promotion"
+    ],
+    "promotion_authorized": false,
+    "next_gate": "Held-out coding and tool quality, broader matched performance and soak evidence; no promotion."
+  },
+  "evidence": [
+    "raw/benchmark-results.json",
+    "raw/matrix-flare-short-c1.json",
+    "raw/matrix-flare-one-wave-32k.json",
+    "raw/matrix-az-short-c1.json",
+    "raw/matrix-az-one-wave-32k.json"
+  ],
+  "metrics_coverage": {
+    "profile": "publication-only/v1",
+    "status": "partial",
+    "reason": "Four native per-arm capacity records are retained; the public comparison plan and remaining suites are projections. No validated paired serving-comparison/v1 envelope is claimed."
+  },
+  "comparison_evidence": null
+}

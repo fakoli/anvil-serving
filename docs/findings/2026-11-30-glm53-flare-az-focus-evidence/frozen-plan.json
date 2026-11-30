@@ -1,0 +1,31 @@
+{
+  "schema": "anvil-serving.sanitized-plan-projection/v1",
+  "sanitized_projection": true,
+  "arms": [
+    "GLM-5.3 Flare",
+    "AZ-Focus"
+  ],
+  "controls": "full-60 quality: identical prompts, sampler, seed, effort, and output allowance; only model changed",
+  "cells": [
+    "cold-three-request C1",
+    "2K/C1",
+    "8K/C4",
+    "32K/C1",
+    "32K/C4",
+    "32K/C4 one-wave"
+  ],
+  "caveat": "Capacity cells and the three-request cold check are fresh. AZ controls for full60, SWE and the original C4 screen are retained; the reported AZ raw-agentic 3/3 control is also retained, but its run date and native artifact are absent from the supplied source packet.",
+  "source_plan_frozen_before_requests": true,
+  "native_serving_comparison_envelope": false,
+  "source_plans": [
+    {
+      "name": "matrix-plan.json",
+      "sha256": "6427da35f663fd4060d0e0fb9ae170a8b8363cf325a7b84ed37d7bbf75bab3de"
+    },
+    {
+      "name": "cold-wave-plan.json",
+      "sha256": "fda4ddb62300ada8740fcf5b75df5ba2d81aede4af0db73da17f94140fb75c13"
+    }
+  ],
+  "public_validation_gap": "Private identities, source bindings and keyed native comparison envelope are not published. This file is a descriptive projection, not a valid serving-comparison/v1 plan. Do not use it as promotion or comparative qualification proof."
+}

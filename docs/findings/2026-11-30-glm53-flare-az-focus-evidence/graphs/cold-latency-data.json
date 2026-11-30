@@ -1,0 +1,94 @@
+{
+  "charts": [
+    {
+      "metric": "metrics.e2e_p50_ms",
+      "series": [
+        {
+          "label": "Flare",
+          "points": [
+            {
+              "artifact": "raw/matrix-flare-short-c1.json",
+              "artifact_sha256": "d072204df6e7b799f3898e8839f41cacddadd3dff0a9dd3d00a6a1c419abe34c",
+              "value": 1010.9225818887353,
+              "x": "2K / C1"
+            },
+            {
+              "artifact": "raw/matrix-flare-one-wave-32k.json",
+              "artifact_sha256": "2079b68fe62495ac4d36a5ca2c4aafa1a658757b65eb29942ed0b919f5d36240",
+              "value": 11844.834320014343,
+              "x": "32K / C4, one wave"
+            }
+          ]
+        },
+        {
+          "label": "AZ-Focus",
+          "points": [
+            {
+              "artifact": "raw/matrix-az-short-c1.json",
+              "artifact_sha256": "e9d1d5408cad0392628b378c76116a40986804415dbc3bc82be50ad11db1889d",
+              "value": 556.8505481351167,
+              "x": "2K / C1"
+            },
+            {
+              "artifact": "raw/matrix-az-one-wave-32k.json",
+              "artifact_sha256": "19ab78069b9acb4c84e53c7f64b99134a88f10f4d07faa2a283d1634bb79aa84",
+              "value": 13332.44955795817,
+              "x": "32K / C4, one wave"
+            }
+          ]
+        }
+      ],
+      "title": "Median end-to-end latency",
+      "x_label": "Planned prompt / concurrency",
+      "y_label": "Milliseconds (lower is better)"
+    },
+    {
+      "metric": "metrics.e2e_p95_ms",
+      "series": [
+        {
+          "label": "Flare",
+          "points": [
+            {
+              "artifact": "raw/matrix-flare-short-c1.json",
+              "artifact_sha256": "d072204df6e7b799f3898e8839f41cacddadd3dff0a9dd3d00a6a1c419abe34c",
+              "value": 2206.289822002873,
+              "x": "2K / C1"
+            },
+            {
+              "artifact": "raw/matrix-flare-one-wave-32k.json",
+              "artifact_sha256": "2079b68fe62495ac4d36a5ca2c4aafa1a658757b65eb29942ed0b919f5d36240",
+              "value": 13079.700159840286,
+              "x": "32K / C4, one wave"
+            }
+          ]
+        },
+        {
+          "label": "AZ-Focus",
+          "points": [
+            {
+              "artifact": "raw/matrix-az-short-c1.json",
+              "artifact_sha256": "e9d1d5408cad0392628b378c76116a40986804415dbc3bc82be50ad11db1889d",
+              "value": 636.1869901884347,
+              "x": "2K / C1"
+            },
+            {
+              "artifact": "raw/matrix-az-one-wave-32k.json",
+              "artifact_sha256": "19ab78069b9acb4c84e53c7f64b99134a88f10f4d07faa2a283d1634bb79aa84",
+              "value": 21407.702716067433,
+              "x": "32K / C4, one wave"
+            }
+          ]
+        }
+      ],
+      "title": "p95 end-to-end latency",
+      "x_label": "Planned prompt / concurrency",
+      "y_label": "Milliseconds (lower is better)"
+    }
+  ],
+  "metric_semantics": {
+    "e2e": "Native capacity-v4-reasoning end-to-end milliseconds; p95 descriptive at n=4; natural output lengths differ; not fixed-length decode."
+  },
+  "schema": "anvil-serving.benchmark-graph-data/v1",
+  "subtitle": "Dual RTX PRO 6000 Max-Q / TP2; four requests per arm/cell; fresh processes; zero native reuse. Small samples.",
+  "title": "Flare and AZ-Focus: two strict-cold cells"
+}

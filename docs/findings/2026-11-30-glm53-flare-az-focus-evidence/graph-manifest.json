@@ -1,0 +1,80 @@
+{
+  "schema": "anvil-serving.benchmark-graph-manifest/v1",
+  "title": "Flare and AZ-Focus: two strict-cold cells",
+  "subtitle": "Dual RTX PRO 6000 Max-Q / TP2; four requests per arm/cell; fresh processes; zero native reuse. Small samples.",
+  "metric_semantics": {
+    "e2e": "Native capacity-v4-reasoning end-to-end milliseconds; p95 descriptive at n=4; natural output lengths differ; not fixed-length decode."
+  },
+  "charts": [
+    {
+      "title": "Median end-to-end latency",
+      "metric": "metrics.e2e_p50_ms",
+      "x_label": "Planned prompt / concurrency",
+      "y_label": "Milliseconds (lower is better)",
+      "series": [
+        {
+          "label": "Flare",
+          "points": [
+            {
+              "artifact": "raw/matrix-flare-short-c1.json",
+              "x": "2K / C1"
+            },
+            {
+              "artifact": "raw/matrix-flare-one-wave-32k.json",
+              "x": "32K / C4, one wave"
+            }
+          ]
+        },
+        {
+          "label": "AZ-Focus",
+          "points": [
+            {
+              "artifact": "raw/matrix-az-short-c1.json",
+              "x": "2K / C1"
+            },
+            {
+              "artifact": "raw/matrix-az-one-wave-32k.json",
+              "x": "32K / C4, one wave"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "p95 end-to-end latency",
+      "metric": "metrics.e2e_p95_ms",
+      "x_label": "Planned prompt / concurrency",
+      "y_label": "Milliseconds (lower is better)",
+      "series": [
+        {
+          "label": "Flare",
+          "points": [
+            {
+              "artifact": "raw/matrix-flare-short-c1.json",
+              "x": "2K / C1"
+            },
+            {
+              "artifact": "raw/matrix-flare-one-wave-32k.json",
+              "x": "32K / C4, one wave"
+            }
+          ]
+        },
+        {
+          "label": "AZ-Focus",
+          "points": [
+            {
+              "artifact": "raw/matrix-az-short-c1.json",
+              "x": "2K / C1"
+            },
+            {
+              "artifact": "raw/matrix-az-one-wave-32k.json",
+              "x": "32K / C4, one wave"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "output": "graphs/cold-latency.svg",
+  "data_output": "graphs/cold-latency-data.json"
+}
