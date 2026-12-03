@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- Capability router direct local tiers add an optional engine-agnostic
+  `[router.tiers.prefill_offload]` block for 1P1D prefill/decode splitting,
+  forwarding identical request JSON bytes to the prefill endpoint at or above
+  `min_body_bytes` with configurable opt-in headers, confirmation header
+  verification, optional separate `auth_env`, `400`/`413`/`415`/`422`
+  fail-fast propagation, `decode_local` vs `fail_closed` handling, and
+  live-route/promotion shared-owner checks.
+
 ## [3.3.0] - 2026-11-30
 
 ### Added

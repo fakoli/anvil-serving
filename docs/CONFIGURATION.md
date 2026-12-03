@@ -512,6 +512,52 @@ releasing it. DecisionLog scheduler scores are pre-reservation historical
 selection evidence, not current counts; current capacity gauges are not a
 qualification result.
 
+### Optional prefill offload (1P1D)
+
+Direct `local` tiers may declare an optional `[router.tiers.prefill_offload]`
+table to dispatch prefill to a dedicated local worker before sending the same
+request payload to the tier's decode `base_url`:
+
+```toml
+[[router.tiers]]
+id = "primary-1p1d"
+base_url = "http://127.0.0.1:30001/v1"
+dialect = "openai"
+context_limit = 131072
+privacy = "local"
+tool_support = true
+auth_env = "ANVIL_DECODE_KEY"
+model = "primary-model"
+
+[router.tiers.prefill_offload]
+base_url = "http://127.0.0.1:30000/v1"
+header = "X-Prefill-Only"
+header_value = "true"
+confirm_header = "X-Prefill-Complete"
+min_body_bytes = 8192
+timeout = 120.0
+on_error = "decode_local"
+auth_env = "ANVIL_PREFILL_KEY"
+```
+
+This contract is serving-engine agnostic and direct-tier only (invalid with
+`replicas`, and `prefill_offload.base_url` must differ in `(scheme, host, port)`
+from the tier's `base_url`). Both `base_url` and `header` are required;
+`header_value` defaults to `"true"` (non-blank printable ASCII), and reserved
+framing, hop-by-hop, auth, and `X-Request-Id` header names are rejected. When
+`timeout` is omitted, prefill inherits the tier's `timeout` (or
+`[router].relay_timeout`). When the serialized request body is at least
+`min_body_bytes` (default `8192`), the relay posts the exact same JSON bytes to
+`prefill_offload.base_url` with `header = header_value` before dispatching to
+decode. Caller `4xx` rejections (`400`, `413`, `415`, `422`) always propagate
+without falling back to decode. If `confirm_header` is configured, the prefill
+response must confirm offload (`true`, `1`, `yes`, or matching `header_value`);
+on upstream failure or missing confirmation, `on_error = "decode_local"`
+(default) proceeds cleanly on the decode worker while `on_error = "fail_closed"`
+aborts the request. When `prefill_offload.auth_env` is omitted, prefill inherits
+the tier's `auth_env`. Live-route scope and promotion shared-owner checks include
+both the decode `base_url` and `prefill_offload.base_url`.
+
 ### Capacity metadata
 
 `GET /v1/models/capacity` exposes an allowlisted subset of descriptive metadata

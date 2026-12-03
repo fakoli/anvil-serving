@@ -116,6 +116,10 @@ def _tier_document(tier):
     if tier.metadata_source == "upstream":
         value.pop("model", None)
         value.pop("context_limit", None)
+    if tier.prefill_offload is not None:
+        value["prefill_offload"] = {
+            key: item for key, item in value["prefill_offload"].items() if item is not None
+        }
     return value
 
 
@@ -254,12 +258,18 @@ def validate_change(current, candidate, requested_mode=None):
 
 def _validate_release_scope(config, tier_ids):
     """A chat drain is never proof that a shared non-chat owner is idle."""
-    affected = {_normalized_replica_endpoint(config.tier(tier_id).base_url, "route")[:3]
-                for tier_id in tier_ids}
+    affected = set()
+    for tier_id in tier_ids:
+        tier = config.tier(tier_id)
+        affected.add(_normalized_replica_endpoint(tier.base_url, "route")[:3])
+        if tier.prefill_offload is not None:
+            affected.add(_normalized_replica_endpoint(tier.prefill_offload.base_url, "route")[:3])
     for tier in config.tiers:
         if tier.id in tier_ids:
             continue
         endpoints = [member.base_url for member in tier.replicas] if tier.replicas else [tier.base_url]
+        if tier.prefill_offload is not None:
+            endpoints.append(tier.prefill_offload.base_url)
         _require(not any(_normalized_replica_endpoint(endpoint, "route")[:3] in affected for endpoint in endpoints),
                  "route_shared_owner_release_unsupported")
     for route in (*config.purpose_models, *config.audio_routes, *config.realtime_routes,
