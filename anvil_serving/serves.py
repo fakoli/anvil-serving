@@ -1298,6 +1298,13 @@ def _validate_promotion_topology(serves, plan):
                       if uses_displaced_owner(route.base_url))
         shared.update("replica:" + tier.id for tier in router_config.tiers if tier.id not in affected
                       and any(uses_displaced_owner(member.base_url) for member in tier.replicas))
+        shared.update(
+            "prefill_offload:" + tier.id
+            for tier in router_config.tiers
+            if tier.id not in affected
+            and tier.prefill_offload is not None
+            and uses_displaced_owner(tier.prefill_offload.base_url)
+        )
     if shared:
         raise ValueError(
             "promotion affected_tiers omits shared endpoint tier(s): %s"

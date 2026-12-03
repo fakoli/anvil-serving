@@ -58,6 +58,13 @@ VALID_CONTEXT_ADMISSION = {
     CONTEXT_ADMISSION_UPSTREAM,
 }
 
+PREFILL_ON_ERROR_DECODE_LOCAL = "decode_local"
+PREFILL_ON_ERROR_FAIL_CLOSED = "fail_closed"
+VALID_PREFILL_ON_ERROR = {
+    PREFILL_ON_ERROR_DECODE_LOCAL,
+    PREFILL_ON_ERROR_FAIL_CLOSED,
+}
+
 # Purpose-model kinds (ADR-0017 §7 / gpu-reservations:T010): non-chat inference
 # surfaces the front door routes by MODEL NAME (never through the chat
 # intent/policy pipeline). Each kind maps to exactly one front-door endpoint.
@@ -144,6 +151,7 @@ _TIER_KEYS = frozenset({
     "replicas",
     "replica_identity",
     "replica_strategy",
+    "prefill_offload",
 })
 _ROUTER_KEYS = frozenset({
     "tiers",
@@ -205,6 +213,47 @@ _REPLICA_MEMBER_KEYS = frozenset(
 _REPLICA_IDENTITY_KEYS = frozenset(
     {"model_revision", "engine_version", "image_digest", "config_fingerprint"}
 )
+_PREFILL_OFFLOAD_KEYS = frozenset({
+    "base_url",
+    "header",
+    "header_value",
+    "confirm_header",
+    "min_body_bytes",
+    "timeout",
+    "on_error",
+    "auth_env",
+})
+_HTTP_HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+_RESERVED_PREFILL_HEADERS = frozenset({
+    "host",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "te",
+    "trailer",
+    "upgrade",
+    "keep-alive",
+    "proxy-connection",
+    "content-type",
+    "authorization",
+    "x-api-key",
+    "anthropic-version",
+    "x-request-id",
+})
+
+
+@dataclass(frozen=True)
+class PrefillOffloadConfig:
+    """Optional engine-agnostic prefill-offload contract for one direct tier."""
+
+    base_url: str
+    header: str
+    header_value: str = "true"
+    confirm_header: Optional[str] = None
+    min_body_bytes: int = 8192
+    timeout: Optional[float] = None
+    on_error: str = PREFILL_ON_ERROR_DECODE_LOCAL
+    auth_env: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -323,6 +372,7 @@ class Tier:
     replicas: tuple[ReplicaMember, ...] = ()
     replica_identity: Optional[ReplicaIdentity] = None
     replica_strategy: str = "round_robin"
+    prefill_offload: Optional[PrefillOffloadConfig] = None
 
 
 @dataclass(frozen=True)
@@ -964,6 +1014,130 @@ def _parse_replica_identity(
     return ReplicaIdentity(**revision_values, **digest_values)
 
 
+def _parse_prefill_offload(
+    raw: object,
+    tid: str,
+    tier_base_url: str,
+) -> PrefillOffloadConfig:
+    """Parse and validate a direct tier's optional ``prefill_offload`` block."""
+    label = f"tier {tid!r}: prefill_offload"
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{label} must be a table (inline dict), got {type(raw).__name__}")
+    _reject_unknown_keys(raw, _PREFILL_OFFLOAD_KEYS, label)
+
+    base_url = raw.get("base_url")
+    prefill_endpoint = _normalized_replica_endpoint(base_url, f"{label}.base_url")
+    decode_endpoint = _normalized_replica_endpoint(tier_base_url, f"tier {tid!r}: base_url")
+    if prefill_endpoint[:3] == decode_endpoint[:3]:
+        raise ConfigError(
+            f"{label}.base_url must target a distinct endpoint from tier base_url"
+        )
+
+    header = raw.get("header")
+    if (
+        not isinstance(header, str)
+        or not header
+        or len(header) > 128
+        or _HTTP_HEADER_NAME_RE.fullmatch(header) is None
+    ):
+        raise ConfigError(
+            f"{label}.header must be a valid HTTP header name string, got {header!r}"
+        )
+    if header.lower() in _RESERVED_PREFILL_HEADERS:
+        raise ConfigError(
+            f"{label}.header must not override reserved framing or auth header {header!r}"
+        )
+
+    raw_header_value = raw.get("header_value")
+    if raw_header_value is None:
+        header_value = "true"
+    else:
+        if (
+            not isinstance(raw_header_value, str)
+            or not raw_header_value.strip()
+            or len(raw_header_value) > 256
+            or any(ord(ch) < 32 or ord(ch) >= 127 for ch in raw_header_value)
+        ):
+            raise ConfigError(
+                f"{label}.header_value must be a non-empty printable ASCII string, "
+                f"got {raw_header_value!r}"
+            )
+        header_value = raw_header_value
+
+    raw_confirm_header = raw.get("confirm_header")
+    confirm_header: Optional[str] = None
+    if raw_confirm_header is not None:
+        if (
+            not isinstance(raw_confirm_header, str)
+            or not raw_confirm_header
+            or len(raw_confirm_header) > 128
+            or _HTTP_HEADER_NAME_RE.fullmatch(raw_confirm_header) is None
+        ):
+            raise ConfigError(
+                f"{label}.confirm_header must be a valid HTTP header name string or absent, "
+                f"got {raw_confirm_header!r}"
+            )
+        confirm_header = raw_confirm_header
+
+    raw_min_bytes = raw.get("min_body_bytes")
+    if raw_min_bytes is None:
+        min_body_bytes = 8192
+    else:
+        if (
+            isinstance(raw_min_bytes, bool)
+            or not isinstance(raw_min_bytes, int)
+            or raw_min_bytes < 0
+        ):
+            raise ConfigError(
+                f"{label}.min_body_bytes must be a non-negative integer or absent, "
+                f"got {raw_min_bytes!r}"
+            )
+        min_body_bytes = raw_min_bytes
+
+    raw_timeout = raw.get("timeout")
+    timeout: Optional[float] = None
+    if raw_timeout is not None:
+        if (
+            isinstance(raw_timeout, bool)
+            or not isinstance(raw_timeout, (int, float))
+            or raw_timeout <= 0
+            or not math.isfinite(raw_timeout)
+        ):
+            raise ConfigError(
+                f"{label}.timeout must be a positive number of seconds or absent, "
+                f"got {raw_timeout!r}"
+            )
+        timeout = float(raw_timeout)
+
+    raw_on_error = raw.get("on_error")
+    if raw_on_error is None:
+        on_error = PREFILL_ON_ERROR_DECODE_LOCAL
+    else:
+        if not isinstance(raw_on_error, str) or raw_on_error not in VALID_PREFILL_ON_ERROR:
+            raise ConfigError(
+                f"{label}.on_error must be in {sorted(VALID_PREFILL_ON_ERROR)}, "
+                f"got {raw_on_error!r}"
+            )
+        on_error = raw_on_error
+
+    raw_auth_env = raw.get("auth_env")
+    auth_env: Optional[str] = None
+    if raw_auth_env is not None:
+        _validate_auth_env(raw_auth_env, f"{label}.auth_env")
+        auth_env = raw_auth_env
+
+    return PrefillOffloadConfig(
+        base_url=base_url,
+        header=header,
+        header_value=header_value,
+        confirm_header=confirm_header,
+        min_body_bytes=min_body_bytes,
+        timeout=timeout,
+        on_error=on_error,
+        auth_env=auth_env,
+    )
+
+
 def _parse_tier(raw: object) -> Tier:
     if not isinstance(raw, dict):
         raise ConfigError(f"tier entry must be a table, got {type(raw).__name__}")
@@ -1399,6 +1573,19 @@ def _parse_tier(raw: object) -> Tier:
     elif "replica_identity" in raw:
         raise ConfigError(f"tier {tid!r}: replica_identity is valid only with replicas")
 
+    prefill_offload: Optional[PrefillOffloadConfig] = None
+    raw_prefill = raw.get("prefill_offload")
+    if raw_prefill is not None:
+        if privacy != PRIVACY_LOCAL:
+            raise ConfigError(
+                f"tier {tid!r}: prefill_offload is supported only for local tiers"
+            )
+        if has_replicas:
+            raise ConfigError(
+                f"tier {tid!r}: prefill_offload is valid only with a direct base_url (not replicas)"
+            )
+        prefill_offload = _parse_prefill_offload(raw_prefill, tid, base_url)
+
     return Tier(
         id=tid,
         base_url=base_url,
@@ -1424,6 +1611,7 @@ def _parse_tier(raw: object) -> Tier:
         replicas=replicas,
         replica_identity=replica_identity,
         replica_strategy=replica_strategy,
+        prefill_offload=prefill_offload,
     )
 
 

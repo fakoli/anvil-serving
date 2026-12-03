@@ -26,8 +26,10 @@ from ...model_controls import validate_thinking_budget_tokens
 from ..config import (
     DIALECT_ANTHROPIC,
     DIALECT_OPENAI,
+    PREFILL_ON_ERROR_FAIL_CLOSED,
     PRIVACY_LOCAL,
     ConfigError,
+    PrefillOffloadConfig,
     Tier,
 )
 from ..dialects.translate import (
@@ -70,6 +72,12 @@ Transport = Callable[..., bytes]
 #: ``.close()``.  The default wraps ``urllib.request.urlopen``; tests inject a
 #: canned-bytes fake.  Distinct from ``Transport`` (which buffers the body).
 StreamTransport = Callable[..., Any]
+
+#: prefill_transport(url, *, data, headers, timeout) -> (status, headers, body).
+PrefillTransport = Callable[..., tuple[int, Mapping[str, str], bytes]]
+
+#: Hard upper bound on prefill acknowledgement response bodies (decode receives the real reply).
+_MAX_PREFILL_ACK_BYTES = 1024 * 1024
 
 # Dialects this backend can speak to a model upstream.
 _SUPPORTED_DIALECTS = (DIALECT_OPENAI, DIALECT_ANTHROPIC)
@@ -281,14 +289,32 @@ def _controlled_stream_open(
         _close_controlled_response(response)
         _interrupt_connection(connection)
         if status in _CALLER_REJECTION_STATUSES:
-            if status == 413:
-                raise BackendClientError(
-                    413, "payload_too_large", "model upstream rejected the request as too large",
-                )
-            raise BackendClientError(status, "invalid_request_error", "model upstream rejected the request")
+            raise _client_rejection_error(status)
         raise RelayBackendError(f"model upstream returned HTTP {status}")
     response._anvil_connection = connection
     return response
+
+
+def _client_rejection_error(status: int) -> BackendClientError:
+    if status == 413:
+        return BackendClientError(
+            413,
+            "payload_too_large",
+            "model upstream rejected the request as too large",
+        )
+    return BackendClientError(
+        status,
+        "invalid_request_error",
+        "model upstream rejected the request",
+    )
+
+
+def _extract_response_headers(raw_headers: Any) -> Dict[str, str]:
+    resp_headers: Dict[str, str] = {}
+    if raw_headers is not None:
+        for key, value in raw_headers.items():
+            resp_headers[str(key).lower()] = str(value)
+    return resp_headers
 
 
 def _note_usage(control: Optional[RequestControl], result: StructuredResult) -> None:
@@ -453,12 +479,12 @@ def _gateway_id_from_headers(headers: Mapping[str, str]) -> str:
 
 
 def _log_transport_error(
-    error: urllib.error.URLError, headers: Mapping[str, str]
+    error: BaseException, headers: Mapping[str, str]
 ) -> None:
     reason = getattr(error, "reason", None)
     print(
         f"[anvil-serving] model upstream transport error: "
-        f"{type(reason).__name__} "
+        f"{type(reason if reason is not None else error).__name__} "
         f"gateway_request_id={_gateway_id_from_headers(headers)}",
         file=sys.stderr,
         flush=True,
@@ -477,17 +503,7 @@ def _raise_http_error(
             flush=True,
         )
         if e.code in _CALLER_REJECTION_STATUSES:
-            if e.code == 413:
-                raise BackendClientError(
-                    413,
-                    "payload_too_large",
-                    "model upstream rejected the request as too large",
-                ) from None
-            raise BackendClientError(
-                e.code,
-                "invalid_request_error",
-                "model upstream rejected the request",
-            ) from None
+            raise _client_rejection_error(e.code) from None
         raise RelayBackendError(
             f"model upstream returned HTTP {e.code}"
         ) from None
@@ -553,6 +569,95 @@ def _urlopen_stream_transport(url: str, *, data: bytes,
     except urllib.error.URLError as e:
         _log_transport_error(e, headers)
         raise _transport_failure(e) from None
+
+
+def _urlopen_prefill_transport(
+    url: str,
+    *,
+    data: bytes,
+    headers: Mapping[str, str],
+    timeout: float,
+) -> tuple[int, Mapping[str, str], bytes]:
+    """Default prefill-offload transport returning ``(status, headers, body)``."""
+    req = urllib.request.Request(url, data=data, headers=dict(headers), method="POST")
+    try:
+        with _direct_open(req, timeout) as resp:
+            resp_headers = _extract_response_headers(getattr(resp, "headers", None))
+            body = resp.read(_MAX_PREFILL_ACK_BYTES)
+            status = int(getattr(resp, "status", 200))
+            return status, resp_headers, body
+    except RelayBackendError:
+        raise
+    except urllib.error.HTTPError as e:  # status carries no secret
+        _raise_http_error(e, headers)
+    except urllib.error.URLError as e:
+        _log_transport_error(e, headers)
+        raise _transport_failure(e) from None
+    except http.client.HTTPException as e:
+        _log_transport_error(e, headers)
+        raise _transport_failure(e) from None
+
+
+def _controlled_prefill_request(
+    url: str,
+    *,
+    data: bytes,
+    headers: Mapping[str, str],
+    timeout: float,
+    base_timeout: float,
+    control: RequestControl,
+) -> tuple[int, Dict[str, str], bytes]:
+    """Run default prefill offload under ``RequestControl`` cancellation and deadlines."""
+    response = _controlled_stream_open(
+        url, data=data, headers=headers, timeout=timeout, control=control,
+    )
+    read_lock = threading.Lock()
+    read_done = False
+    deadline_interrupted = threading.Event()
+
+    def close_response() -> None:
+        _interrupt_response(response)
+
+    timer: Optional[threading.Timer] = None
+
+    def expire_read() -> None:
+        with read_lock:
+            if read_done:
+                return
+            deadline_interrupted.set()
+        close_response()
+
+    try:
+        control.set_upstream_close(close_response)
+        deadline_seconds, deadline_kind = control.upstream_deadline()
+        timer = threading.Timer(deadline_seconds, expire_read)
+        timer.daemon = True
+        timer.start()
+        control.check_upstream()
+        _set_response_timeout(response, _control_timeout(base_timeout, control))
+        body = response.read(_MAX_PREFILL_ACK_BYTES)
+        control.check_upstream()
+        with read_lock:
+            if deadline_interrupted.is_set():
+                control.check_upstream()
+                raise RequestDeadlineExceeded(deadline_kind)
+            read_done = True
+        resp_headers = _extract_response_headers(getattr(response, "headers", None))
+        status = int(getattr(response, "status", 200))
+        return status, resp_headers, body
+    except (OSError, TimeoutError, http.client.HTTPException) as exc:
+        _interrupt_response(response)
+        control.check_upstream()
+        if deadline_interrupted.is_set():
+            raise RequestDeadlineExceeded(deadline_kind) from None
+        if is_relay_timeout(exc):
+            raise RelayTimeoutError("model upstream request timed out") from None
+        raise RelayBackendError("model upstream request failed") from None
+    finally:
+        if timer is not None:
+            timer.cancel()
+        control.clear_upstream_close(close_response)
+        _close_controlled_response(response)
 
 
 # --------------------------------------------------------------------------- #
@@ -673,6 +778,7 @@ class RelayBackend:
         timeout: float = 120.0,
         max_response_bytes: Optional[int] = None,
         stream_transport: Optional[StreamTransport] = None,
+        prefill_transport: Optional[PrefillTransport] = None,
     ):
         if tier.privacy != PRIVACY_LOCAL:
             raise ConfigError(
@@ -689,6 +795,11 @@ class RelayBackend:
 
         self._tier = tier
         self._key = (key or "").strip()  # private; never logged, never in __repr__
+        prefill_cfg = tier.prefill_offload
+        if prefill_cfg is not None and prefill_cfg.auth_env:
+            self._prefill_key = (environ.get(prefill_cfg.auth_env) or "").strip()
+        else:
+            self._prefill_key = self._key
         self._timeout = timeout
         self._max_response_bytes = max_response_bytes
         self._transport: Transport = transport or _urlopen_transport
@@ -697,6 +808,9 @@ class RelayBackend:
         # the DEFAULT buffered transport — a custom buffered transport implies
         # a hermetic/test setup that must stay off the network.
         self._stream_transport: Optional[StreamTransport] = stream_transport
+        self._prefill_transport: PrefillTransport = (
+            prefill_transport or _urlopen_prefill_transport
+        )
         # Per-thread structured-result store: populated during generate() so the
         # response_view_factory (T012) and the dialect layer (#42) can read
         # finish_reason, tool calls, usage, and reasoning after the stream is drained.
@@ -722,6 +836,10 @@ class RelayBackend:
         finalization to another thread. It never reconstructs wire usage.
         """
         return getattr(self._thread_local, "last_normalized_usage", None)
+
+    def get_last_prefill_offload(self) -> Optional[Dict[str, Any]]:
+        """Return metadata about the most recent prefill offload on this thread."""
+        return getattr(self._thread_local, "last_prefill_offload", None)
 
     def _extract_structured(self, raw: bytes) -> StructuredResult:
         """Extract structured fields from the upstream response.
@@ -873,8 +991,10 @@ class RelayBackend:
         path so existing hermetic setups never touch the network.
         """
         # Reset before validation/eager transport and before a lazy buffered
-        # generator is returned. A failed next request cannot reuse old usage.
+        # generator is returned. A failed next request cannot reuse old usage
+        # or stale prefill offload telemetry.
         self._thread_local.last_normalized_usage = normalize_usage(None, self._tier.dialect)
+        self._thread_local.last_prefill_offload = None
         self._validate_request(request)
         control = request_control(request)
         if control is not None:
@@ -893,6 +1013,7 @@ class RelayBackend:
         control = request_control(request)
         if control is not None:
             control.start_upstream()
+        self._maybe_run_prefill_offload(request, data, control)
         timeout = _control_timeout(self._timeout, control)
         from ..internal import usage_invocation
         invocation = usage_invocation(request)
@@ -996,6 +1117,7 @@ class RelayBackend:
         control = request_control(request)
         if control is not None:
             control.start_upstream()
+        self._maybe_run_prefill_offload(request, data, control)
 
         # Cleared up-front so a mid-stream interruption can never leave a STALE
         # result from a previous request on this thread.
@@ -1105,8 +1227,8 @@ class RelayBackend:
     # ------------------------------------------------------------------ #
     # request construction (the auth-bearing seam the tests inspect)
     # ------------------------------------------------------------------ #
-    def _endpoint(self) -> str:
-        base = self._tier.base_url.rstrip("/")
+    def _endpoint_for_base(self, base_url: str) -> str:
+        base = base_url.rstrip("/")
         if self._tier.dialect == DIALECT_ANTHROPIC:
             return base + _ANTHROPIC_PATH
         # openai-compatible: the Chat Completions API lives under /v1. The config
@@ -1118,22 +1240,142 @@ class RelayBackend:
             base += _OPENAI_VERSION_SEGMENT
         return base + _OPENAI_PATH
 
-    def _headers(self, request: InternalRequest) -> Dict[str, str]:
+    def _endpoint(self) -> str:
+        return self._endpoint_for_base(self._tier.base_url)
+
+    def _build_headers(self, request: InternalRequest, key: str) -> Dict[str, str]:
         """Outbound auth plus the gateway-generated upstream request id."""
         headers = {"Content-Type": "application/json"}
         if self._tier.dialect == DIALECT_ANTHROPIC:
             headers["anthropic-version"] = _ANTHROPIC_VERSION
-            if self._key:
-                headers["x-api-key"] = self._key
+            if key:
+                headers["x-api-key"] = key
         else:  # openai-compatible
-            if self._key:
-                headers["Authorization"] = f"Bearer {self._key}"
+            if key:
+                headers["Authorization"] = f"Bearer {key}"
         gateway_request_id = safe_gateway_request_id(
             request_correlation(request).get("gateway_request_id")
         )
         if gateway_request_id is not None:
             headers["X-Request-Id"] = gateway_request_id
         return headers
+
+    def _headers(self, request: InternalRequest) -> Dict[str, str]:
+        """Outbound auth plus the gateway-generated upstream request id."""
+        return self._build_headers(request, self._key)
+
+    def _prefill_headers(
+        self, request: InternalRequest, cfg: PrefillOffloadConfig
+    ) -> Dict[str, str]:
+        headers = self._build_headers(request, self._prefill_key)
+        headers[cfg.header] = cfg.header_value
+        return headers
+
+    def _maybe_run_prefill_offload(
+        self,
+        request: InternalRequest,
+        data: bytes,
+        control: Optional[RequestControl],
+    ) -> None:
+        self._thread_local.last_prefill_offload = None
+        cfg = self._tier.prefill_offload
+        if cfg is None:
+            return
+        body_bytes = len(data)
+        if body_bytes < cfg.min_body_bytes:
+            self._thread_local.last_prefill_offload = {
+                "status": "skipped_min_bytes",
+                "body_bytes": body_bytes,
+            }
+            return
+
+        url = self._endpoint_for_base(cfg.base_url)
+        headers = self._prefill_headers(request, cfg)
+        base_timeout = cfg.timeout if cfg.timeout is not None else self._timeout
+        timeout = _control_timeout(base_timeout, control)
+        from ..internal import usage_invocation
+        invocation = usage_invocation(request)
+        if invocation is not None:
+            invocation.dispatch()
+        try:
+            if self._prefill_transport is _urlopen_prefill_transport and control is not None:
+                status, resp_headers, _resp_body = _controlled_prefill_request(
+                    url,
+                    data=data,
+                    headers=headers,
+                    timeout=timeout,
+                    base_timeout=base_timeout,
+                    control=control,
+                )
+            else:
+                status, resp_headers, _resp_body = self._prefill_transport(
+                    url,
+                    data=data,
+                    headers=headers,
+                    timeout=timeout,
+                )
+        except BackendClientError:
+            raise
+        except (RelayBackendError, OSError, TimeoutError, http.client.HTTPException) as exc:
+            if control is not None:
+                control.check_upstream()
+            if cfg.on_error == PREFILL_ON_ERROR_FAIL_CLOSED:
+                if isinstance(exc, RelayBackendError):
+                    raise
+                if isinstance(exc, (urllib.error.URLError, http.client.HTTPException)):
+                    _log_transport_error(exc, headers)
+                raise _transport_failure(exc) from None
+            self._thread_local.last_prefill_offload = {
+                "status": "fallback_error",
+                "body_bytes": body_bytes,
+                "error": type(exc).__name__,
+            }
+            return
+
+        if not 200 <= status < 300:
+            if status in _CALLER_REJECTION_STATUSES:
+                raise _client_rejection_error(status)
+            if control is not None:
+                control.check_upstream()
+            if cfg.on_error == PREFILL_ON_ERROR_FAIL_CLOSED:
+                raise RelayBackendError(
+                    f"prefill upstream returned HTTP {status} (tier={self._tier.id!r})"
+                )
+            self._thread_local.last_prefill_offload = {
+                "status": "fallback_status",
+                "body_bytes": body_bytes,
+                "http_status": status,
+            }
+            return
+
+        if cfg.confirm_header is not None:
+            normalized = {str(k).lower(): str(v) for k, v in resp_headers.items()}
+            confirm_raw = normalized.get(cfg.confirm_header.lower())
+            confirm_val = confirm_raw.strip().lower() if isinstance(confirm_raw, str) else ""
+            if (
+                confirm_raw is None
+                or not confirm_val
+                or confirm_val not in {"true", "1", "yes", cfg.header_value.strip().lower()}
+            ):
+                if control is not None:
+                    control.check_upstream()
+                if cfg.on_error == PREFILL_ON_ERROR_FAIL_CLOSED:
+                    raise RelayBackendError(
+                        f"prefill upstream did not confirm offload completion "
+                        f"(tier={self._tier.id!r})"
+                    )
+                self._thread_local.last_prefill_offload = {
+                    "status": "fallback_unconfirmed",
+                    "body_bytes": body_bytes,
+                }
+                return
+
+        if control is not None:
+            control.check_upstream()
+        self._thread_local.last_prefill_offload = {
+            "status": "offloaded",
+            "body_bytes": body_bytes,
+        }
 
     def _build_body(self, request: InternalRequest) -> Dict[str, Any]:
         self._validate_request(request)
