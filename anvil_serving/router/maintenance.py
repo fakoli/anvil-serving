@@ -184,12 +184,14 @@ def authorization(value, *, at=None):
             'legacy_receipt_sha256','acknowledge_uncertainty','ingress_barrier'}
     current = type(value) is dict and value.get('phase') == 'current-instrumented-stop'
     reboot = type(value) is dict and value.get('phase') == 'reboot-stop'
-    if current or reboot: fields |= {'successor'}
-    if reboot: fields |= {'boot_id', 'sidecar_snapshot_sha256'}
+    same_boot = type(value) is dict and value.get('phase') == 'same-boot-restart-stop'
+    if current or reboot or same_boot: fields |= {'successor'}
+    if reboot or same_boot: fields |= {'boot_id', 'sidecar_snapshot_sha256'}
     require(type(value) is dict and set(value)==fields
             and value['schema']==('router-reboot-authorization/v1' if reboot else
+                'router-same-boot-restart-authorization/v1' if same_boot else
                 'router-current-stop-authorization/v1' if current else 'router-maintenance-authorization/v1')
-            and value['phase'] in {'legacy-stop','successor-readmit','current-instrumented-stop','reboot-stop'}
+            and value['phase'] in {'legacy-stop','successor-readmit','current-instrumented-stop','reboot-stop','same-boot-restart-stop'}
             and type(value['expires_at']) is int)
     now = int(time.time()) if at is None else at
     require(type(now) is int and now < value['expires_at'] <= now + 900)
@@ -197,6 +199,7 @@ def authorization(value, *, at=None):
         'remote-memory-terminal-only', 'closed-generation')
     if current: expected = ('remote-memory-terminal-only', 'closed-generation-exact-container-stop')
     if reboot: expected = ('remote-memory-terminal-only', 'previous-boot-exact-container-stop')
+    if same_boot: expected = ('remote-memory-terminal-only', 'same-boot-restarted-exact-container-stop')
     require((value['acknowledge_uncertainty'], value['ingress_barrier']) == expected)
     for name in ('operation_id','authorization_sha256','expected_container_id','expected_configuration_revision'):
         require(type(value[name]) is str and re.fullmatch('[0-9a-f]{64}',value[name]) is not None)
@@ -205,12 +208,12 @@ def authorization(value, *, at=None):
     image=value['expected_image_id']
     require(type(image) is str and re.fullmatch('sha256:[0-9a-f]{64}',image) is not None)
     if value['phase']=='successor-readmit' or current:require(value['legacy_receipt_sha256'] is not None)
-    if reboot:
+    if reboot or same_boot:
         from .usage_store import _uuid
         from .container_owner import hex_id
         _uuid(value['boot_id']); hex_id(value['sidecar_snapshot_sha256'])
         require(value['preview_sha256'] is None or value['legacy_receipt_sha256'] is not None)
-    if current or reboot:
+    if current or reboot or same_boot:
         successor = value['successor']
         require(type(successor) is dict and set(successor) == {'image_id', 'configuration_revision', 'compose', 'compose_sha256'})
         require(type(successor['image_id']) is str and re.fullmatch('sha256:[a-f0-9]{64}', successor['image_id']) is not None)
@@ -218,7 +221,7 @@ def authorization(value, *, at=None):
             require(type(successor[name]) is str and re.fullmatch('[a-f0-9]{64}', successor[name]) is not None)
         require(type(successor['compose']) is str and Path(successor['compose']).is_absolute()
                 and '..' not in Path(successor['compose']).parts)
-        if reboot:
+        if reboot or same_boot:
             require(successor['configuration_revision'] == value['expected_configuration_revision'])
     return value
 
@@ -694,6 +697,9 @@ def run(config, *, confirm=False, preview_out=None, _run=None):
     if type(auth_value) is dict and auth_value.get('phase') == 'reboot-stop':
         from .reboot import retained_intent
         pending = retained_intent(values, auth_value)
+    elif type(auth_value) is dict and auth_value.get('phase') == 'same-boot-restart-stop':
+        from .same_boot_restart import retained_intent
+        pending = retained_intent(values, auth_value)
     elif type(auth_value) is dict and auth_value.get('phase') == 'current-instrumented-stop':
         pending = _current_retained_stop(values, auth_value)
     auth=authorization(auth_value, at=pending['acknowledged_at'] if pending else None)
@@ -703,6 +709,9 @@ def run(config, *, confirm=False, preview_out=None, _run=None):
     def operation():
         if auth['phase'] == 'reboot-stop':
             from .reboot import run
+            return run(values, auth, config, confirm=confirm, preview_out=preview_out, _run=native)
+        if auth['phase'] == 'same-boot-restart-stop':
+            from .same_boot_restart import run
             return run(values, auth, config, confirm=confirm, preview_out=preview_out, _run=native)
         if auth['phase'] == 'current-instrumented-stop':
             with _current_environment(values, confirm=confirm) as (env_file, execution_env):
@@ -794,10 +803,11 @@ def run(config, *, confirm=False, preview_out=None, _run=None):
 
 def dispatch(argv=None):
     import argparse
+    import subprocess
     parser=argparse.ArgumentParser(description='One exact acknowledged router maintenance operation')
     parser.add_argument('--config',required=True);parser.add_argument('--preview-out');parser.add_argument('--confirm',action='store_true')
     args=parser.parse_args(argv)
     try:
         print(json.dumps(run(args.config,confirm=args.confirm,preview_out=args.preview_out)));return 0
-    except (ValueError,OSError):
+    except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError):
         print('router maintenance HOLD; native custody or protected acknowledgement unavailable',file=sys.stderr);return 1

@@ -16143,7 +16143,7 @@
           ],
           "output_policy": null,
           "requires_confirmation": false,
-          "summary": "Completed failed-startup declaration binding the stopped container.",
+          "summary": "Optional completed failed-startup declaration binding an aborted stopped container.",
           "value_name": "PATH"
         },
         {
@@ -16161,7 +16161,7 @@
           ],
           "output_policy": null,
           "requires_confirmation": false,
-          "summary": "Exact immutable reviewed native helper image ID derived from the stopped image.",
+          "summary": "Optional immutable reviewed native helper image ID (required with --startup-abort-config).",
           "value_name": "SHA256"
         },
         {
@@ -16207,7 +16207,7 @@
       "recovery_capable": false,
       "remote_operation": null,
       "resource_role": "router",
-      "summary": "Rebase stopped protected route authority across a memory- or realtime-route-only boot-config migration.",
+      "summary": "Rebase stopped protected route authority across a memory-, realtime-, or audio-route-only boot-config migration.",
       "transports": [
         "local"
       ],

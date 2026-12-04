@@ -106,6 +106,7 @@ def _ledger_status(request, config_path='/etc/anvil/config.toml'):
                       extra_sidecars=len(names - {r['run_id'] + '.json' for r in rows}),
                       invalid_records=0, phase_mismatches=0, partial_records=0,
                       transfer_mismatches=0, previous_boot_live_candidates=0,
+                      same_boot_live_candidates=0,
                       domain_matches=len(domains) == 1 and domains[0]['domain_id'] == settings['usage_domain_id']
                       and domains[0]['configuration_revision'] == revision,
                       binding_matches=True, closure_matches=True)
@@ -134,10 +135,10 @@ def _ledger_status(request, config_path='/etc/anvil/config.toml'):
             identity = custody.successor_identity(record)
             anchor = None if aborted else record['anchor']
             candidate = (not aborted and row['state'] == 'live' and phase == 'live'
-                         and anchor['run_owner']['boot_id'] != request['boot_id']
                          and anchor['configuration_revision'] == revision
                          and all(anchor['docker'][k] == v for k, v in request['incumbent'].items()))
-            result['previous_boot_live_candidates'] += candidate
+            result['previous_boot_live_candidates'] += candidate and anchor['run_owner']['boot_id'] != request['boot_id']
+            result['same_boot_live_candidates'] += candidate and anchor['run_owner']['boot_id'] == request['boot_id']
             if row['state'] == 'live' and state['closure'] is not None:
                 result['closure_matches'] &= all(state['closure'][k] == identity[k]
                     for k in ('configuration_revision', 'roster_revision'))
@@ -247,7 +248,8 @@ print(output)
         observe('exited')
         value = strict_json(result.stdout)
         counts = {'ledger_rows', 'live_rows', 'missing_sidecars', 'extra_sidecars', 'invalid_records',
-                  'phase_mismatches', 'partial_records', 'transfer_mismatches', 'previous_boot_live_candidates'}
+                  'phase_mismatches', 'partial_records', 'transfer_mismatches',
+                  'previous_boot_live_candidates', 'same_boot_live_candidates'}
         flags = {'domain_matches', 'binding_matches', 'closure_matches', 'snapshot_matches'}
         require(type(value) is dict and set(value) == counts | flags
                 and all(type(value[k]) is int and 0 <= value[k] <= 1024 for k in counts)

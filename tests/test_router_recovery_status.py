@@ -89,7 +89,7 @@ def test_bounded_sidecar_diagnostic_preserves_store_and_never_authorizes(
         elif change == 'closure_write':
             state_path.write_bytes(state_path.read_bytes() + b' ')
         return dict.fromkeys(('domain_matches', 'binding_matches', 'closure_matches', 'snapshot_matches'), True) | dict.fromkeys(
-            ('missing_sidecars', 'extra_sidecars', 'invalid_records', 'phase_mismatches', 'partial_records', 'transfer_mismatches'), 0)
+            ('missing_sidecars', 'extra_sidecars', 'invalid_records', 'phase_mismatches', 'partial_records', 'transfer_mismatches', 'same_boot_live_candidates'), 0)
     monkeypatch.setattr(diagnostic, '_native_ledger', native_reader)
     monkeypatch.setattr(KeyStore, '_connect', lambda *a, **k: pytest.fail('diagnostic opened SQLite'))
     if change == 'atime':
@@ -195,8 +195,40 @@ def test_native_ledger_reads_one_snapshot_without_writes(record, config, monkeyp
         assert result['extra_sidecars'] == int(change == 'extra')
         assert result['partial_records'] == int(change == 'pending')
         assert result['previous_boot_live_candidates'] == int(change not in {'missing', 'pending', 'wrong_owner'})
+        assert result['same_boot_live_candidates'] == 0
         assert value['anchor']['run_id'] not in json.dumps(result)
     assert store.path.read_bytes() == before
+
+
+def test_native_ledger_counts_same_boot_live_candidate(record, config):
+    store, _, value = record
+    value = deepcopy(value)
+    revision = hashlib.sha256(config.read_bytes()).hexdigest()
+    value['anchor']['configuration_revision'] = revision
+    value['phase'] = 'live'
+    boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    value['anchor']['run_owner']['boot_id'] = boot
+    value['anchor']['native_view']['boot_id'] = boot
+    value['anchor']['roster_revision'] = custody.roster(ledger.RunOwner(**value['anchor']['run_owner']))
+    with store._connect() as db:
+        db.execute('UPDATE usage_domains SET configuration_revision=?', (revision,))
+        db.execute('UPDATE usage_coverage_segments SET configuration_revision=?', (revision,))
+        db.execute('UPDATE usage_runs SET boot_id=?', (boot,))
+    custody.write(store, value, None)
+    path = custody.location(store, value['anchor']['run_id'])
+    snapshots = {path.name: custody.digest(value)}
+    request = {
+        'configuration_revision': revision,
+        'sidecar_snapshot_sha256': custody.digest(snapshots),
+        'boot_id': boot,
+        'incumbent': {
+            k: value['anchor']['docker'][k]
+            for k in ('daemon_id', 'container_id', 'image_id', 'compose_project', 'compose_service')
+        },
+    }
+    result = diagnostic._ledger_status(request, str(config))
+    assert result['previous_boot_live_candidates'] == 0
+    assert result['same_boot_live_candidates'] == 1
 
 
 @pytest.mark.parametrize('failure', ['none', 'start', 'drift', 'persistent_drift', 'lost_create',
@@ -248,7 +280,7 @@ def test_native_helper_is_isolated_and_cleaned(monkeypatch, failure):
             rc = int(failure == 'start')
             output = json.dumps(dict.fromkeys(('ledger_rows', 'live_rows', 'missing_sidecars', 'extra_sidecars',
                 'invalid_records', 'phase_mismatches', 'partial_records', 'transfer_mismatches',
-                'previous_boot_live_candidates'), 0) | dict.fromkeys(
+                'previous_boot_live_candidates', 'same_boot_live_candidates'), 0) | dict.fromkeys(
                     ('domain_matches', 'binding_matches', 'closure_matches', 'snapshot_matches'), True))
             if failure == 'private_output':
                 output = '{"private-sentinel":"hidden"}'

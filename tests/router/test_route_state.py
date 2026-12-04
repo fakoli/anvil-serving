@@ -1007,3 +1007,118 @@ def test_realtime_route_rebase_refuses_mixed_or_unrelated_changes(tmp_path):
                 expected_state_sha256=sha256(path.read_bytes()), apply=False,
             )
         assert raised.value.code == "route_realtime_migration_restart_required"
+
+
+def audio_configuration(*routes, max_concurrency=None, max_input_bytes=None, max_output_bytes=None, max_text_chars=None, memory=(), realtime=()):
+    raw = realtime_configuration(*realtime, memory=memory)
+    extra = []
+    if max_concurrency is not None:
+        extra.append(f"audio_max_concurrency = {max_concurrency}")
+    if max_input_bytes is not None:
+        extra.append(f"audio_max_input_bytes = {max_input_bytes}")
+    if max_output_bytes is not None:
+        extra.append(f"audio_max_output_bytes = {max_output_bytes}")
+    if max_text_chars is not None:
+        extra.append(f"audio_max_text_chars = {max_text_chars}")
+    if extra:
+        raw = raw.replace(
+            b"[router.model_routes]",
+            ("[router]\n" + "\n".join(extra) + "\n[router.model_routes]").encode(),
+            1,
+        )
+    for index, (route_id, purpose, base_url) in enumerate(routes):
+        sample_rate = 'source_sample_rate = 24000\n' if purpose == 'tts' else ''
+        raw += f'''\n[[router.audio_routes]]
+id = "{route_id}"
+purpose = "{purpose}"
+model = "audio-model-{index}"
+base_url = "{base_url}"
+{sample_rate}default = true
+'''.encode()
+    return raw
+
+
+def test_audio_route_rebase_preserves_route_authority_and_reverses(tmp_path):
+    old = audio_configuration(
+        ("audio-stt", "stt", "http://100.64.0.10:30110/v1"),
+        ("audio-tts", "tts", "http://100.64.0.10:30111/v1"),
+    )
+    path = tmp_path / "routes.json"
+    updates.initialize_route_state(old, path)
+    manager = updates.RouteUpdateManager(Runtime(old), old, path)
+    try:
+        manager.restore()
+        apply(manager, old.replace(b'"llm.primary" = "a"', b'"llm.primary" = "b"'))
+    finally:
+        manager.close()
+    before = json.loads(path.read_text())
+    assert before["route_revision"] == 1 and before["operation"]["phase"] == "complete"
+    new = audio_configuration(
+        ("audio-stt", "stt", "http://100.64.0.20:30110/v1"),
+        ("audio-tts", "tts", "http://100.64.0.20:30111/v1"),
+        max_concurrency=8,
+        max_input_bytes=2 * 1024 * 1024,
+        max_output_bytes=4 * 1024 * 1024,
+        max_text_chars=2048,
+    )
+    applied = updates.migrate_route_state_base_config(
+        old, new, path, expected_old_config_sha256=sha256(old),
+        expected_new_config_sha256=sha256(new),
+        expected_state_sha256=sha256(path.read_bytes()), apply=True,
+    )
+    assert applied["direction"] == "audio" and applied["audio_route_count"] == 2
+    after = json.loads(path.read_text())
+    assert after["base_config_sha256"] == sha256(new)
+    assert {k: v for k, v in after.items() if k != "base_config_sha256"} == {
+        k: v for k, v in before.items() if k != "base_config_sha256"
+    }
+    reverse = updates.migrate_route_state_base_config(
+        new, old, path, expected_old_config_sha256=sha256(new),
+        expected_new_config_sha256=sha256(old),
+        expected_state_sha256=sha256(path.read_bytes()), apply=True,
+    )
+    assert reverse["direction"] == "audio" and json.loads(path.read_text()) == before
+
+
+def test_audio_route_rebase_refuses_mixed_unrelated_or_pending(tmp_path):
+    old = audio_configuration(("audio-stt", "stt", "http://100.64.0.10:30110/v1"))
+    path = tmp_path / "routes.json"
+    updates.initialize_route_state(old, path)
+    mixed_memory = audio_configuration(
+        ("audio-stt", "stt", "http://100.64.0.20:30110/v1"),
+        memory=[("memory.alpha", "device_a", "bank_a")],
+    )
+    mixed_realtime = audio_configuration(
+        ("audio-stt", "stt", "http://100.64.0.20:30110/v1"),
+        realtime=["voice-proxy"],
+    )
+    unrelated = audio_configuration(
+        ("audio-stt", "stt", "http://100.64.0.20:30110/v1"),
+    ).replace(b"context_limit = ", b"context_limit = 1", 1)
+    for candidate, expected_code in (
+        (mixed_memory, "route_audio_migration_restart_required"),
+        (mixed_realtime, "route_realtime_migration_restart_required"),
+        (unrelated, "route_audio_migration_restart_required"),
+    ):
+        with pytest.raises(updates.RouteUpdateError) as raised:
+            updates.migrate_route_state_base_config(
+                old, candidate, path, expected_old_config_sha256=sha256(old),
+                expected_new_config_sha256=sha256(candidate),
+                expected_state_sha256=sha256(path.read_bytes()), apply=False,
+            )
+        assert raised.value.code == expected_code
+    manager = updates.RouteUpdateManager(Runtime(old), old, path)
+    try:
+        manager.restore()
+        manager.routing.drained = False
+        with pytest.raises(updates.RouteUpdateError, match="drain_timeout"):
+            apply(manager, old.replace(b'model = "model-a"', b'model = "replacement"'))
+    finally:
+        manager.close()
+    new = audio_configuration(("audio-stt", "stt", "http://100.64.0.20:30110/v1"))
+    with pytest.raises(updates.RouteUpdateError, match="transaction_pending"):
+        updates.migrate_route_state_base_config(
+            old, new, path, expected_old_config_sha256=sha256(old),
+            expected_new_config_sha256=sha256(new),
+            expected_state_sha256=sha256(path.read_bytes()), apply=False,
+        )

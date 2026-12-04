@@ -113,7 +113,22 @@ def _expected_hex(value):
     return value
 
 
-def _helper_custody(helper_image_id, stopped_image_id, user, *, _run):
+def _helper_custody(helper_image_id, stopped_image_id, user, *, allow_same_image=False, _run):
+    if allow_same_image and (helper_image_id is None or helper_image_id == stopped_image_id):
+        inspected = _run(["docker", "image", "inspect", stopped_image_id], capture_output=True,
+                         text=True, encoding="utf-8", timeout=10)
+        require(inspected.returncode == 0 and len(inspected.stdout or "") <= 131072)
+        rows = strict_json((inspected.stdout or "").encode())
+        require(isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict))
+        stopped = rows[0]
+        require(stopped.get("Id") == stopped_image_id)
+        stopped_layers = stopped.get("RootFS", {}).get("Layers")
+        require(isinstance(stopped_layers, list) and bool(stopped_layers)
+                and all(isinstance(layer, str) and re.fullmatch("sha256:[0-9a-f]{64}", layer)
+                        for layer in stopped_layers))
+        return {"helper_image_id": stopped_image_id, "stopped_image_id": stopped_image_id,
+                "base_layers": stopped_layers, "helper_layer": None, "same_image": True,
+                "helper_module_sha256": _sha256(_HELPER_MODULE.read_bytes()), "user": user}
     require(isinstance(helper_image_id, str) and re.fullmatch("sha256:[0-9a-f]{64}", helper_image_id))
     inspected = _run(["docker", "image", "inspect", helper_image_id, stopped_image_id], capture_output=True,
                      text=True, encoding="utf-8", timeout=10)
@@ -140,10 +155,61 @@ def _validated_inputs(*, old_config, new_config, compose, env_file, startup_abor
     service, container = router_manage.DEFAULT_SERVICE, router_manage.DEFAULT_CONTAINER
     compose = str(Path(compose).absolute())
     stopped = router_manage._container_incarnation(container, _run=_run, stopped=True)
+    from . import router_current_stop
+    from .router.config import _parse_server_config
+    execution_env = (router_manage._compose_execution_env(compose, env_file, environ={"PATH": os.defpath})
+                     or {"PATH": os.defpath})
+    # The exact service UID is authoritative even when the host runs as root.
+    inspected_user = _run(["docker", "inspect", "--format", "{{json .Config.User}}", stopped["container_id"]],
+                          capture_output=True, text=True, encoding="utf-8", timeout=10)
+    require(inspected_user.returncode == 0)
+    user = strict_json(inspected_user.stdout)
+    require(isinstance(user, str) and re.fullmatch("[1-9][0-9]*:[1-9][0-9]*", user))
+    service_uid = int(user.split(":", 1)[0])
+    old_path, old_raw = _read_config(old_config, service_uid)
+    new_path, new_raw = _read_config(new_config, service_uid)
+    if startup_abort_config is None:
+        current_receipt = router_current_stop.completed_receipt(current_stop_receipt, stopped)
+        successor = current_receipt["authorization"]["successor"]
+        require(successor["compose"] == compose and successor["image_id"] == stopped["image_id"])
+        environment = current_receipt["preview"].get("environment")
+        if environment is None:
+            require(env_file is None)
+        else:
+            require(isinstance(environment, dict) and environment.get("file") == env_file)
+        _receipt, old_snapshot, rendered, _scope = router_current_stop._snapshot(
+            current_stop_receipt, compose, service, container, stopped,
+            _run=_run, env_file=env_file, execution_env=execution_env,
+        )
+        predecessor_rendered = old_snapshot["rendered"]
+        predecessor_config = _config_mount(predecessor_rendered, service)
+        successor_config = _config_mount(rendered, service)
+        require(Path(predecessor_config["source"]).absolute() == old_path
+                and Path(successor_config["source"]).absolute() == new_path
+                and _sha256(old_raw) == current_receipt["authorization"]["expected_configuration_revision"]
+                and _sha256(new_raw) == successor["configuration_revision"])
+        old_settings = _parse_server_config(tomllib.loads(old_raw.decode()), str(old_path), container_paths=True)
+        settings = _parse_server_config(tomllib.loads(new_raw.decode()), str(new_path), container_paths=True)
+        require(settings.route_state_path is not None and old_settings.route_state_path == settings.route_state_path)
+        state_target = PurePosixPath(settings.route_state_path)
+        route_mount = _covering_mount(rendered, service, state_target)
+        require(route_mount is not None and route_mount is _covering_mount(rendered, service, PurePosixPath(str(state_target) + ".lock"))
+                and route_mount.get("read_only", False) is False and route_mount.get("type") in {"bind", "volume"})
+        old_mount = {"type": "bind", "source": str(old_path), "destination": _OLD_CONFIG_TARGET}
+        helper_custody = _helper_custody(
+            helper_image_id, stopped["image_id"], user, allow_same_image=True, _run=_run
+        )
+        return dict(compose=compose, stopped=stopped, abort_declaration=None,
+                    abort_receipt=None, current_stop_receipt=current_receipt,
+                    old_raw=old_raw, new_raw=new_raw, old_mount=old_mount,
+                    new_mount=_actual_mount(rendered, successor_config),
+                    route_mount=_actual_mount(rendered, route_mount), user=user,
+                    helper_custody=helper_custody, state_path=str(state_target))
+
+    require(helper_image_id is not None)
     abort_declaration, abort_receipt = router_startup_abort.completed_receipt(
         startup_abort_config, expected_stopped=stopped)
     require(abort_declaration["compose"] == compose)
-    from . import router_current_stop
     # The original receipt names the predecessor stopped before the failed
     # successor existed.  Do not falsely demand its old Docker identity here.
     current_receipt = router_current_stop.completed_receipt(current_stop_receipt)
@@ -162,18 +228,7 @@ def _validated_inputs(*, old_config, new_config, compose, env_file, startup_abor
         "configuration_revision": current_receipt["authorization"]["expected_configuration_revision"]}
     predecessor_rendered = _current_successor(predecessor_target, current_receipt["preview"]["incarnation"],
                                                _run=_run)
-    execution_env = (router_manage._compose_execution_env(compose, env_file, environ={"PATH": os.defpath})
-                     or {"PATH": os.defpath})
     predecessor_config = _config_mount(predecessor_rendered, service)
-    # The exact service UID is authoritative even when the host runs as root.
-    inspected_user = _run(["docker", "inspect", "--format", "{{json .Config.User}}", stopped["container_id"]],
-                          capture_output=True, text=True, encoding="utf-8", timeout=10)
-    require(inspected_user.returncode == 0)
-    user = strict_json(inspected_user.stdout)
-    require(isinstance(user, str) and re.fullmatch("[1-9][0-9]*:[1-9][0-9]*", user))
-    service_uid = int(user.split(":", 1)[0])
-    old_path, old_raw = _read_config(old_config, service_uid)
-    new_path, new_raw = _read_config(new_config, service_uid)
     require(Path(predecessor_config["source"]).absolute() == old_path)
     expected_old = current_receipt["authorization"]["expected_configuration_revision"]
     require(_sha256(old_raw) == expected_old and _sha256(new_raw) == abort_declaration["configuration_revision"])
@@ -188,7 +243,6 @@ def _validated_inputs(*, old_config, new_config, compose, env_file, startup_abor
     inspected = _run(["docker", "image", "inspect", "--format", "{{.Id}}", image], capture_output=True,
                      text=True, encoding="utf-8", timeout=10)
     require(inspected.returncode == 0 and inspected.stdout.strip() == stopped["image_id"])
-    from .router.config import _parse_server_config
     settings = _parse_server_config(tomllib.loads(new_raw.decode()), str(new_path), container_paths=True)
     require(settings.route_state_path is not None)
     state_target = PurePosixPath(settings.route_state_path)
@@ -217,11 +271,15 @@ def _validated_inputs(*, old_config, new_config, compose, env_file, startup_abor
 
 def _plan(preview, values):
     stopped = values["stopped"]
+    abort_declaration = values.get("abort_declaration")
+    abort_receipt = values.get("abort_receipt")
+    compose_sha256 = (abort_declaration["compose_sha256"] if abort_declaration is not None
+                      else values["current_stop_receipt"]["authorization"]["successor"]["compose_sha256"])
     return {"native": preview, "custody": {
         "helper": values["helper_custody"],
         "stopped": {key: stopped[key] for key in ("daemon_id", "container_id", "image_id", "finished_at")},
-        "compose_sha256": values["abort_declaration"]["compose_sha256"],
-        "startup_abort_receipt_sha256": digest(values["abort_receipt"]),
+        "compose_sha256": compose_sha256,
+        "startup_abort_receipt_sha256": digest(abort_receipt) if abort_receipt is not None else None,
         "current_stop_receipt_sha256": digest(values["current_stop_receipt"]),
     }}
 

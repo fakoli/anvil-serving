@@ -997,6 +997,28 @@ is operator evidence; existing runtime history continues to show its retained
 legacy and remote UNKNOWN frontier. The phase neither rewrites that history nor
 claims that an older runtime exposes the new stop receipt in its history API.
 
+### Recovery after a same-boot container restart
+
+The `same-boot-restart-stop` maintenance phase handles one anchored live run
+from the current boot when the same container crash-restarted outside Anvil
+lifecycle custody (for example a crash-restart loop or restart-policy restart
+with an incremented Docker restart count).
+It requires the pinned successor image, unchanged mounted configuration, exact
+sidecar snapshot, current boot ID, and a protected
+`router-same-boot-restart-authorization/v1` grant with
+`acknowledge_uncertainty="remote-memory-terminal-only"` and
+`ingress_barrier="same-boot-restarted-exact-container-stop"`.
+
+In addition to `reboot-stop`'s fenced ledger/sidecar correlation, immutable
+Docker identity checks, and `started_at`/`restart_count` advancement proof,
+same-boot recovery requires repeated unrestricted root `/proc` PID-namespace
+extinction proofs (`router_startup_abort.namespace_scan`) confirming the prior
+anchored container PID namespace has zero remaining processes before preview,
+after `docker stop`, and immediately before committing the
+`router-managed-incarnation/v3` `ready` proof. Guarded `router up` consumes
+that `ready` proof, transfers ownership, and starts CLOSED for separate
+`successor-readmit`.
+
 ### Recovery after a host reboot
 
 The `reboot-stop` maintenance phase handles one anchored live run from a previous
@@ -1143,24 +1165,28 @@ published revision remains a separate, newly previewed route change.
 
 ### Stopped route-authority rebase
 
-When a selected successor has already been stopped through the protected failed-startup
-path, a memory-route-only or realtime-route-only boot-config migration can rebase its
-protected route authority without starting a listener:
+When a selected successor has been stopped cleanly through `current-instrumented-stop`
+(or via the protected failed-startup path with `--startup-abort-config` and
+`--helper-image-id`), a memory-route-only, realtime-route-only, or
+audio-route-only boot-config migration can rebase its protected route
+authority without starting a listener:
 
 ```bash
-anvil-serving router routes rebase --old-config /protected/predecessor.toml --new-config /protected/successor.toml --compose /protected/successor-compose.yml --env-file /protected/router.env --startup-abort-config /protected/startup-abort.json --current-stop-receipt /protected/current-stop.json --helper-image-id sha256:HELPER --expected-state-sha256 STATE_SHA256 --dry-run
-anvil-serving router routes rebase --old-config /protected/predecessor.toml --new-config /protected/successor.toml --compose /protected/successor-compose.yml --env-file /protected/router.env --startup-abort-config /protected/startup-abort.json --current-stop-receipt /protected/current-stop.json --helper-image-id sha256:HELPER --expected-state-sha256 STATE_SHA256 --expected-plan-sha256 PLAN_SHA256 --confirm
+anvil-serving router routes rebase --old-config /protected/predecessor.toml --new-config /protected/successor.toml --compose /protected/successor-compose.yml --env-file /protected/router.env --current-stop-receipt /protected/current-stop.json --expected-state-sha256 STATE_SHA256 --dry-run
+anvil-serving router routes rebase --old-config /protected/predecessor.toml --new-config /protected/successor.toml --compose /protected/successor-compose.yml --env-file /protected/router.env --current-stop-receipt /protected/current-stop.json --expected-state-sha256 STATE_SHA256 --expected-plan-sha256 PLAN_SHA256 --confirm
 ```
 
-The first command emits the exact `plan_sha256`; the second requires it. The separately
-declared helper must be an immutable image made from the exact stopped image layers plus
-one reviewed route-update module layer, and retain the stopped container user; the bounded
-helper itself has no network or added privileges. Both receipts,
-the stopped container, selected Compose hash, configured image, writable storage owner,
-and the original predecessor configuration digest are rechecked before the helper runs.
-The fixed helper image is taken only from the completed startup-abort declaration. It
-accepts only a strict add or remove of `router.memory_routes`, or a change limited to
-`router.realtime_routes` and `realtime_max_concurrency`; every other parsed TOML setting
+The first command emits the exact `plan_sha256`; the second requires it. In the
+aborted-startup mode (`--startup-abort-config`), the separately declared helper
+must be an immutable image made from the exact stopped image layers plus one
+reviewed route-update module layer; in clean `current-instrumented-stop` mode,
+the stopped image itself (or an optional `+1` helper layer) runs the bounded
+networkless helper. Both receipts, the stopped container, selected Compose hash,
+configured image, writable storage owner, and the original predecessor
+configuration digest are rechecked before the helper runs. It accepts only a
+strict add or remove of `router.memory_routes`, a change limited to
+`router.realtime_routes` and `realtime_max_concurrency`, or a change limited to
+`router.audio_routes` and `audio_max_*` limits; every other parsed TOML setting
 must remain semantically equal. It never starts or readmits the router.
 
 ## Failed startup recovery

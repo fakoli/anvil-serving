@@ -1182,9 +1182,9 @@ def _build_parser():
             item.add_argument("--new-config", required=True)
             item.add_argument("--compose", required=True)
             item.add_argument("--env-file")
-            item.add_argument("--startup-abort-config", required=True)
+            item.add_argument("--startup-abort-config")
             item.add_argument("--current-stop-receipt", required=True)
-            item.add_argument("--helper-image-id", required=True)
+            item.add_argument("--helper-image-id")
             item.add_argument("--expected-state-sha256", required=True)
             item.add_argument("--expected-plan-sha256")
             item.add_argument("--dry-run", action="store_true")
@@ -1336,11 +1336,14 @@ def main(argv=None):
                 drain_timeout=getattr(args, "drain_timeout", None), router_url=args.router_url,
                 confirm=getattr(args, "confirm", False),
             )
-        except (OSError, ValueError) as exc:
-            code = getattr(exc, "code", str(exc))
-            remote_code = getattr(exc, "remote_code", None)
-            if type(remote_code) is str:
-                code += ":" + remote_code
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            if isinstance(exc, (OSError, ValueError)):
+                code = getattr(exc, "code", str(exc))
+                remote_code = getattr(exc, "remote_code", None)
+                if type(remote_code) is str:
+                    code += ":" + remote_code
+            else:
+                code = "route_update_unavailable"
             print("router route update failed: %s" % code, file=sys.stderr)
             return 1
         print(json.dumps(result, sort_keys=True))

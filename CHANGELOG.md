@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- Sanctioned `same-boot-restart-stop` router maintenance recovery
+  (`router-same-boot-restart-authorization/v1`, `router-managed-incarnation/v3`)
+  for managed-container incarnations restarted on the same host boot outside
+  lifecycle custody, guarded by fenced ledger/sidecar correlation, restarted
+  Docker identity binding, and repeated unrestricted root PID-namespace
+  extinction proofs, plus `same_boot_live_candidates` in
+  `router recovery-status --ledger`.
+- `router routes rebase` support for `[[router.audio_routes]]` (and
+  `audio_max_*` gateway caps) as an isolated non-projected migration family,
+  plus clean `current-instrumented-stop` rebases without requiring a failed
+  startup-abort declaration.
 - Pluggable deterministic dataset extraction, filtering, and FLARE SFT export
   pipeline (`anvil-serving datasets plugins|validate|run|inspect`) backed by a
   compiled Rust batch engine (`dataset_engine/`) with stdlib Python parity:
