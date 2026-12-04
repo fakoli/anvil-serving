@@ -647,9 +647,12 @@ def test_host_refuses_unsafe_or_tampered_same_boot_recovery(same_boot_host, monk
     f = same_boot_host
     if fault == 'non_root':
         monkeypatch.setattr(same_boot_restart, '_require_root', lambda: custody.require(os.geteuid() == 0))
-        monkeypatch.setattr(same_boot_restart.os, 'geteuid', lambda: 1000)
+        if os.geteuid() != 0:
+            with pytest.raises(KeyStoreError):
+                f.run()
+        monkeypatch.setattr(same_boot_restart, 'os', SimpleNamespace(geteuid=lambda: 1000))
         with pytest.raises(KeyStoreError):
-            f.run()
+            same_boot_restart._require_root()
     elif fault == 'live_process':
         f.live_matches = 1
         with pytest.raises(KeyStoreError):

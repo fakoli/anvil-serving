@@ -1077,7 +1077,7 @@ def test_audio_route_rebase_preserves_route_authority_and_reverses(tmp_path):
         expected_new_config_sha256=sha256(old),
         expected_state_sha256=sha256(path.read_bytes()), apply=True,
     )
-    assert json.loads(path.read_text()) == before
+    assert reverse["direction"] == "audio" and json.loads(path.read_text()) == before
 
 
 def test_audio_route_rebase_refuses_mixed_unrelated_or_pending(tmp_path):
