@@ -408,6 +408,13 @@ def _lock_authority(path):
 
 
 _REALTIME_FIELDS = ("realtime_routes", "realtime_max_concurrency")
+_AUDIO_FIELDS = (
+    "audio_routes",
+    "audio_max_input_bytes",
+    "audio_max_output_bytes",
+    "audio_max_text_chars",
+    "audio_max_concurrency",
+)
 
 
 def _realtime_route_migration_scope(old_config, new_config, old_document, new_document):
@@ -427,10 +434,29 @@ def _realtime_route_migration_scope(old_config, new_config, old_document, new_do
             "realtime_route_count": len(new_config.realtime_routes)}
 
 
+def _audio_route_migration_scope(old_config, new_config, old_document, new_document):
+    """Audio routes never enter route projections, so an audio-only delta keeps authority valid."""
+    old_document, new_document = _plain(old_document), _plain(new_document)
+    for document in (old_document, new_document):
+        router = dict(document.get("router", {}))
+        for name in _AUDIO_FIELDS:
+            router.pop(name, None)
+        document["router"] = router
+    _require(old_document == new_document, "route_audio_migration_restart_required")
+    for field in fields(old_config):
+        if field.name not in _AUDIO_FIELDS:
+            _require(getattr(old_config, field.name) == getattr(new_config, field.name),
+                     "route_audio_migration_restart_required")
+    return {"direction": "audio", "memory_route_count": 0,
+            "audio_route_count": len(new_config.audio_routes)}
+
+
 def _route_migration_scope(old_config, new_config, old_document, new_document):
-    """One change family per rebase: memory routes or realtime routes, never both."""
+    """One change family per rebase: memory, realtime, or audio routes, never mixed."""
     if any(getattr(old_config, name) != getattr(new_config, name) for name in _REALTIME_FIELDS):
         return _realtime_route_migration_scope(old_config, new_config, old_document, new_document)
+    if any(getattr(old_config, name) != getattr(new_config, name) for name in _AUDIO_FIELDS):
+        return _audio_route_migration_scope(old_config, new_config, old_document, new_document)
     return _memory_route_migration_scope(old_config, new_config, old_document, new_document)
 
 
@@ -464,14 +490,15 @@ def migrate_route_state_base_config(
     old_config_bytes, new_config_bytes, state_path, *, expected_old_config_sha256,
     expected_new_config_sha256, expected_state_sha256, apply=False,
 ):
-    """Atomically rebind settled route authority across a memory- or realtime-route-only config change.
+    """Atomically rebind settled route authority across a memory-, realtime-, or audio-route-only config change.
 
     Memory changes are limited to one to three complete memory-route additions
     or removals. A realtime change may add, remove or edit realtime routes and
-    the realtime session cap, which never enter route projections. Every other
-    setting must have identical parsed semantics; route state, projections,
-    revisions, and operation history are preserved unchanged except for the
-    boot-config hash.
+    the realtime session cap; an audio change may add, remove or edit audio
+    routes and audio gateway limits, which never enter route projections. Every
+    other setting must have identical parsed semantics; route state,
+    projections, revisions, and operation history are preserved unchanged
+    except for the boot-config hash.
     """
     _require(type(apply) is bool, "route_migration_apply_invalid", status=400)
     old_config, old_document = _document(old_config_bytes)
