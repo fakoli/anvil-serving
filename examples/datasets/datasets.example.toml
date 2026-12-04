@@ -1,0 +1,58 @@
+# Example configuration for `anvil-serving datasets run`
+out_dir = "~/.anvil-serving/datasets/qwen4-sft"
+
+[target]
+engine = "flare"
+model_family = "qwen4"
+exporter = "flare_qwen4_sft"
+val_percent = 10
+
+[[sources]]
+kind = "pi"
+path = "~/.pi/agent/sessions"
+
+[[sources]]
+kind = "hermes"
+path = "~/.hermes/state.db"
+
+[[plugins]]
+id = "model_allowlist"
+stage = "filter"
+kind = "builtin"
+version = "1.0.0"
+
+[plugins.config]
+allow_exact = ["llm.primary", "llm.secondary", "llm.thinking"]
+
+[[plugins]]
+id = "thinking_loop"
+stage = "filter"
+kind = "builtin"
+version = "1.0.0"
+
+[plugins.config]
+mode = "drop_session"
+min_chars = 1500
+max_truncated_thinking_chars = 4000
+chunk_dup_threshold = 0.20
+ngram_dup_threshold = 0.30
+min_compression_ratio = 0.22
+
+[[plugins]]
+id = "turn_hygiene"
+stage = "transform"
+kind = "builtin"
+version = "1.0.0"
+
+[plugins.config]
+max_total_chars = 65536
+
+[[plugins]]
+id = "redact_secrets"
+stage = "transform"
+kind = "exec"
+version = "1.0.0"
+command = ["python3", "./redact_secrets_plugin.py"]
+
+[plugins.config]
+drop_on_match = false

@@ -81,7 +81,7 @@ PRODUCT_FAMILIES = (
             "Owns model artifacts, recipes, serve lifecycle, and reservations; it does "
             "not choose a capability for callers or promote a candidate automatically."
         ),
-        commands=("init", "models", "serves"),
+        commands=("init", "models", "serves", "datasets"),
         docs_anchor="docs/PRODUCT-FAMILIES.md#model-serving",
         journey=(
             JourneyStep(

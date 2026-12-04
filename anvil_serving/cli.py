@@ -110,6 +110,7 @@ _HANDLER_PROGS = {
     "anvil_serving.controller": "anvil-serving controller",
     "anvil_serving.controller_diagnostics": "anvil-serving controller",
     "anvil_serving.collectors": "anvil-serving collectors",
+    "anvil_serving.datasets.cli": "anvil-serving datasets",
     "anvil_serving.observability.dashboard.app": "anvil-serving dashboard serve",
     "anvil_serving.doctor": "anvil-serving doctor",
     "anvil_serving.edge": "anvil-serving edge",
