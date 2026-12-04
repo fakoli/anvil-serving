@@ -47,7 +47,10 @@ from .control_plane.mcp.protocol import (
     handle_request as _handle_protocol_request,
 )
 from .control_plane.mcp.runtime import run_argv as _run_argv
-from .control_plane.mcp.node_bridge import run_node_bridge as _run_node_bridge
+from .control_plane.mcp.node_bridge import (
+    DEFAULT_SERVER_VERSION_POLICY as _DEFAULT_SERVER_VERSION_POLICY,
+    run_node_bridge as _run_node_bridge,
+)
 from .control_plane.mcp.security import (
     MEDIA_SCOPES as _MEDIA_SCOPES,
     redact_error_details as _redact_error_details,
@@ -248,15 +251,26 @@ def serve_stdio(
 def main(argv: Optional[list[str]] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
 
-    def serve_proxy(controller_url: str, auth_env: str, auth_file: str) -> int:
+    def serve_proxy(
+        controller_url: str,
+        auth_env: str,
+        auth_file: str,
+        server_version_policy: str = _DEFAULT_SERVER_VERSION_POLICY,
+    ) -> int:
         if auth_file:
             return _run_node_bridge(
                 controller_url,
                 auth_env,
                 __version__,
                 auth_file=auth_file,
+                server_version_policy=server_version_policy,
             )
-        return _run_node_bridge(controller_url, auth_env, __version__)
+        return _run_node_bridge(
+            controller_url,
+            auth_env,
+            __version__,
+            server_version_policy=server_version_policy,
+        )
 
     return _stdio_main(
         argv,

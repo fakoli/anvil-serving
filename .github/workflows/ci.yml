@@ -278,6 +278,8 @@ jobs:
         run: |
           npm ci --prefix mcp_bridge
           npm run build --prefix mcp_bridge
+      - name: Run the bridge test suite against the packaged executable
+        run: npm test --prefix mcp_bridge
       - name: Fail if the committed bundle differs from a clean rebuild
         run: git diff --exit-code -- anvil_serving/_node
 

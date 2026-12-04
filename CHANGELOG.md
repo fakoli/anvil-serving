@@ -32,6 +32,25 @@ All notable changes to this project are documented here. The format is based on
     (`reasoning_effort` in `{"high","off"}`, `preserve_thinking`, JSON-object
     tool arguments, and `assistant_only` loss-mask metadata) with SHA-256
     checksummed `anvil.dataset.manifest/v1` output.
+- `anvil-serving mcp serve --server-version-policy` (`strict`, `same-major`,
+  or `any`; default `same-major`) selects the controller identity version
+  gate of the packaged TypeScript MCP bridge in proxy mode. Protocol
+  compatibility remains enforced by the pinned `2026-07-28` negotiation
+  regardless of policy.
+
+### Changed
+
+- The MCP bridge controller identity check no longer requires the endpoint
+  to report the exact installed client version by default. `serverInfo.name`
+  remains a hard requirement under every policy; `same-major` accepts
+  same-major drift (and requires the same minor for `0.x`) with a one-line
+  bounded stderr notice, while `strict` preserves the original exact pin.
+  Identity failures now name the client version, endpoint identity/version,
+  negotiated protocol version, and policy in effect, and bridge-generated
+  exception diagnostics — identity failures, drift notices, and thrown error
+  text — are token-redacted, control-escaped, and length-bounded; ordinary
+  tool results forwarded from the controller are unchanged. See the ADR-0031
+  addendum and issue #865.
 
 ## [3.3.0] - 2026-12-04
 

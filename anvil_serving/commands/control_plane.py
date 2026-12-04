@@ -25,6 +25,7 @@ def commands() -> tuple[CommandNode, ...]:
                         _option("--controller-url", summary="Remote controller URL for split-host MCP proxy mode.", value_name="URL"),
                         _option("--auth-env", summary="Environment variable containing the controller token.", value_name="ENV"),
                         _option("--auth-file", summary="Protected UTF-8 file containing the controller token.", value_name="PATH"),
+                        _option("--server-version-policy", summary="Controller identity version policy for proxy mode: strict (exact installed-version pin), same-major (default), or any (name check only).", value_name="POLICY"),
                     ),
                     remote_operation=_remote(mode="mcp-bridge"),
                 ),
