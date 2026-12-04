@@ -75,8 +75,8 @@ with `kind = "exec"` or on the CLI via `--exec-plugin PATH`:
   ```
 - **Timeouts:** Controlled per plugin via `timeout_ms` (default `30000` ms).
 
-See [`examples/datasets/datasets.example.toml`](../../examples/datasets/datasets.example.toml)
-and [`examples/datasets/redact_secrets_plugin.py`](../../examples/datasets/redact_secrets_plugin.py).
+See [`examples/datasets/datasets.example.toml`](https://github.com/fakoli/anvil-serving/blob/main/examples/datasets/datasets.example.toml)
+and [`examples/datasets/redact_secrets_plugin.py`](https://github.com/fakoli/anvil-serving/blob/main/examples/datasets/redact_secrets_plugin.py).
 
 ## FLARE Qwen4 SFT target contract (`flare_qwen4_sft`)
 
