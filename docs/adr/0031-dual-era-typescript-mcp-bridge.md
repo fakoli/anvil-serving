@@ -95,9 +95,10 @@ The bridge now separates identity from version pinning:
   the compatibility decision; version components are compared as exact
   canonical strings, so precision never degrades on huge components.
 - An accepted version difference emits one bounded stderr notice; every
-  identity failure names both the client and endpoint versions and the
-  policy in effect. Remote-sourced diagnostic fields are token-redacted,
-  control-escaped, and length-bounded before they reach any output.
+  identity failure names the client version, endpoint identity and version,
+  negotiated protocol version, and policy in effect. Remote-sourced diagnostic
+  fields are token-redacted, control-escaped, and length-bounded before they
+  reach any output.
 
 `same-major` is a deployment-consistency heuristic, not an authentication
 mechanism and not an application-semantics compatibility guarantee: the

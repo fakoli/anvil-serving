@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from .errors import ToolError
+from .node_bridge import DEFAULT_SERVER_VERSION_POLICY, SERVER_VERSION_POLICIES
 from .protocol import jsonrpc_error
 
 
@@ -96,7 +97,7 @@ def build_main_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--server-version-policy",
         metavar="POLICY",
-        choices=["strict", "same-major", "any"],
+        choices=list(SERVER_VERSION_POLICIES),
         default=None,
         help=(
             "controller identity version policy for proxy mode: "
@@ -179,7 +180,7 @@ def main(
                     controller_url,
                     auth_env,
                     auth_file,
-                    server_version_policy or "same-major",
+                    server_version_policy or DEFAULT_SERVER_VERSION_POLICY,
                 )
             except ToolError as exc:
                 print(exc.message, file=sys.stderr)

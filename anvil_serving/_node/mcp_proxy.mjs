@@ -37602,18 +37602,22 @@ function escapeControlCharacters(text) {
   );
 }
 function safeDiagnosticText(value, token, maxLen = MAX_DIAGNOSTIC_FIELD) {
-  const raw = value === void 0 || value === null ? "not advertised" : String(value);
+  const raw = value === void 0 || value === null ? "not advertised" : value === "" ? "empty" : String(value);
   const redacted = token ? raw.replaceAll(token, "<redacted>") : raw;
   const escaped = escapeControlCharacters(redacted);
-  return escaped.length > maxLen ? `${escaped.slice(0, maxLen)}\u2026` : escaped;
+  if (escaped.length <= maxLen) {
+    return escaped;
+  }
+  return maxLen > 1 ? `${escaped.slice(0, maxLen - 1)}\u2026` : escaped.slice(0, maxLen);
 }
 function diagnosticField(value, token) {
   return safeDiagnosticText(value, token, MAX_DIAGNOSTIC_FIELD);
 }
-function identityFailure(reason, clientVersion, remoteVersion, policy, token) {
-  return `controller identity mismatch: ${reason} (client anvil-serving ${clientVersion}; endpoint anvil-serving ${diagnosticField(remoteVersion, token)}; policy: ${policy})`;
+function identityFailure(reason, clientVersion, remoteName, remoteVersion, policy, token, protocolVersion) {
+  const endpointSummary = remoteName === void 0 || remoteName === null ? "endpoint not advertised" : `endpoint ${diagnosticField(remoteName, token)} ${diagnosticField(remoteVersion, token)}`;
+  return `controller identity mismatch: ${reason} (client anvil-serving ${diagnosticField(clientVersion, token)}; ${endpointSummary}; protocol: ${diagnosticField(protocolVersion, token)}; policy: ${policy})`;
 }
-function checkServerIdentity(remoteName, remoteVersion, clientVersion, policy, token = "") {
+function checkServerIdentity(remoteName, remoteVersion, clientVersion, policy, token = "", protocolVersion = MODERN_PROTOCOL_VERSION) {
   if (remoteName !== "anvil-serving") {
     return {
       ok: false,
@@ -37621,14 +37625,15 @@ function checkServerIdentity(remoteName, remoteVersion, clientVersion, policy, t
       detail: identityFailure(
         remoteName === void 0 || remoteName === null ? "endpoint did not advertise serverInfo" : `endpoint identified as "${diagnosticField(remoteName, token)}", expected anvil-serving`,
         clientVersion,
+        remoteName,
         remoteVersion,
         policy,
-        token
+        token,
+        protocolVersion
       )
     };
   }
-  const remoteText = typeof remoteVersion === "string" ? remoteVersion : "";
-  if (remoteText === clientVersion) {
+  if (typeof remoteVersion === "string" && remoteVersion === clientVersion) {
     if (policy === "same-major") {
       if (!parseServerVersion(clientVersion) || !parseServerVersion(remoteVersion)) {
         return {
@@ -37637,9 +37642,11 @@ function checkServerIdentity(remoteName, remoteVersion, clientVersion, policy, t
           detail: identityFailure(
             "version not interpretable under policy same-major; pass --server-version-policy strict or any to override",
             clientVersion,
+            remoteName,
             remoteVersion,
             policy,
-            token
+            token,
+            protocolVersion
           )
         };
       }
@@ -37653,13 +37660,15 @@ function checkServerIdentity(remoteName, remoteVersion, clientVersion, policy, t
       detail: identityFailure(
         "endpoint version does not match the exact installed-version pin",
         clientVersion,
+        remoteName,
         remoteVersion,
         policy,
-        token
+        token,
+        protocolVersion
       )
     };
   }
-  const notice = `notice: controller endpoint anvil-serving ${diagnosticField(remoteVersion, token)} differs from client anvil-serving ${clientVersion} (policy: ${policy}; continuing)`;
+  const notice = `notice: controller endpoint anvil-serving ${diagnosticField(remoteVersion, token)} differs from client anvil-serving ${diagnosticField(clientVersion, token)} (protocol: ${diagnosticField(protocolVersion, token)}; policy: ${policy}; continuing)`;
   if (policy === "any") {
     return { ok: true, kind: "drift", detail: notice };
   }
@@ -37672,9 +37681,11 @@ function checkServerIdentity(remoteName, remoteVersion, clientVersion, policy, t
       detail: identityFailure(
         "version not interpretable under policy same-major; pass --server-version-policy strict or any to override",
         clientVersion,
+        remoteName,
         remoteVersion,
         policy,
-        token
+        token,
+        protocolVersion
       )
     };
   }
@@ -37686,9 +37697,11 @@ function checkServerIdentity(remoteName, remoteVersion, clientVersion, policy, t
       detail: identityFailure(
         "endpoint version falls outside the policy range",
         clientVersion,
+        remoteName,
         remoteVersion,
         policy,
-        token
+        token,
+        protocolVersion
       )
     };
   }
@@ -37847,12 +37860,14 @@ async function buildBridge(options) {
     maxTotalTimeout: 3e4
   });
   const remoteIdentity = remote.getServerVersion();
+  const negotiatedProtocol = remote.getNegotiatedProtocolVersion() ?? MODERN_PROTOCOL_VERSION;
   const decision = checkServerIdentity(
     remoteIdentity?.name,
     remoteIdentity?.version,
     options.serverVersion,
     options.serverVersionPolicy,
-    options.token
+    options.token,
+    negotiatedProtocol
   );
   if (!decision.ok) {
     await remote.close();

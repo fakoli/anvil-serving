@@ -493,16 +493,26 @@ test("strict identity policy requires the exact installed version", async () => 
   assert.equal(drifted.ok, false);
   assert.equal(drifted.kind, "reject");
   assert.match(drifted.detail, /endpoint version does not match the exact installed-version pin/);
-  assert.match(drifted.detail, /client anvil-serving 3\.3\.0; endpoint anvil-serving 3\.2\.1/);
-  assert.match(drifted.detail, /policy: strict/);
+  assert.match(drifted.detail, /client anvil-serving 3\.3\.0; endpoint anvil-serving 3\.2\.1; protocol: 2026-07-28; policy: strict/);
   const missing = checkServerIdentity("anvil-serving", undefined, "3.3.0", "strict");
   assert.equal(missing.ok, false);
+  assert.match(missing.detail, /endpoint anvil-serving not advertised/);
+  // undefined remoteVersion must not match an empty clientVersion.
+  const emptyClient = checkServerIdentity("anvil-serving", undefined, "", "strict");
+  assert.equal(emptyClient.ok, false);
+  const emptyRemote = checkServerIdentity("anvil-serving", "", "3.3.0", "strict");
+  assert.equal(emptyRemote.ok, false);
+  assert.match(emptyRemote.detail, /endpoint anvil-serving empty/);
   const foreign = checkServerIdentity("evil-proxy", "3.3.0", "3.3.0", "strict");
   assert.equal(foreign.ok, false);
   assert.match(foreign.detail, /endpoint identified as "evil-proxy"/);
+  assert.match(foreign.detail, /endpoint evil-proxy 3\.3\.0/);
+  assert.doesNotMatch(foreign.detail, /endpoint anvil-serving/);
   const absent = checkServerIdentity(undefined, undefined, "3.3.0", "strict");
   assert.equal(absent.ok, false);
   assert.match(absent.detail, /did not advertise serverInfo/);
+  assert.match(absent.detail, /endpoint not advertised/);
+  assert.doesNotMatch(absent.detail, /endpoint anvil-serving/);
 });
 
 test("same-major policy accepts minor drift in both directions", async () => {
@@ -511,6 +521,7 @@ test("same-major policy accepts minor drift in both directions", async () => {
   assert.equal(backward.ok, true);
   assert.equal(backward.kind, "drift");
   assert.match(backward.detail, /^notice:/);
+  assert.match(backward.detail, /protocol: 2026-07-28; policy: same-major/);
   const forward = checkServerIdentity("anvil-serving", "3.4.0", "3.3.0", "same-major");
   assert.equal(forward.ok, true);
   const prerelease = checkServerIdentity("anvil-serving", "3.3.0-rc.1", "3.3.0", "same-major");
@@ -544,11 +555,13 @@ test("same-major policy accepts minor drift in both directions", async () => {
   const bigB = "9007199254740993.0.0";
   assert.equal(checkServerIdentity("anvil-serving", bigB, bigA, "same-major").ok, false);
   assert.equal(checkServerIdentity("anvil-serving", bigA, bigA, "same-major").ok, true);
-  // Every identity failure names client version, endpoint version, policy.
-  const foreignAny = checkServerIdentity("evil-proxy", "9.9.9", "1.0.0", "any");
+  // Every identity failure names client version, endpoint identity/version, protocol, policy.
+  const foreignAny = checkServerIdentity("evil-proxy", "9.9.9", "1.0.0", "any", "", "2026-07-28");
   assert.match(foreignAny.detail, /endpoint identified as "evil-proxy"/);
   assert.match(foreignAny.detail, /client anvil-serving 1\.0\.0/);
-  assert.match(foreignAny.detail, /endpoint anvil-serving 9\.9\.9/);
+  assert.match(foreignAny.detail, /endpoint evil-proxy 9\.9\.9/);
+  assert.doesNotMatch(foreignAny.detail, /endpoint anvil-serving/);
+  assert.match(foreignAny.detail, /protocol: 2026-07-28/);
   assert.match(foreignAny.detail, /policy: any/);
 });
 
@@ -568,6 +581,7 @@ test("any policy gates on the endpoint name only", async () => {
 test("identity diagnostics are bounded, redacted, and control-safe", async () => {
   const { checkServerIdentity, safeDiagnosticText } = await importBridge();
   assert.equal(safeDiagnosticText(undefined, ""), "not advertised");
+  assert.equal(safeDiagnosticText("", ""), "empty");
   const adversarial = `evil\n\u001b[31m token=${TOKEN} ${"x".repeat(200)}`;
   const decision = checkServerIdentity("anvil-serving", adversarial, "1.0.0", "any", TOKEN);
   assert.equal(decision.ok, true);
@@ -577,9 +591,9 @@ test("identity diagnostics are bounded, redacted, and control-safe", async () =>
   assert.doesNotMatch(decision.detail, /[\u0000-\u001f\u007f-\u009f]/);
   assert.match(decision.detail, /\\u000a/);
   assert.match(decision.detail, /\\u001b/);
-  // Individual fields stay bounded.
+  // Individual fields stay strictly within maxLen.
   const bounded = safeDiagnosticText("x".repeat(500), "", 64);
-  assert.ok(bounded.length <= 65);
+  assert.equal(bounded.length, 64);
   assert.match(bounded, /\u2026$/);
   // The tool-error sink uses the same redaction + control escaping.
   const { safeErrorText } = await importBridge();
@@ -621,25 +635,26 @@ test("hostile controller errors are sanitized in tool results", async () => {
 });
 
 test("the bridge enforces the configured identity policy at startup", async () => {
-  const strict = await startController({ serverVersion: "9.9.9" });
-  const drifted = await startController({ serverVersion: "3.2.1" });
-  const foreign = await startController({ serverName: "evil-proxy" });
-  const anonymous = await startController({ serverName: null });
-  const noProtocol = await startController({ rejectDiscover: true });
-  try {
-    const spawnAndCollect = async (controllerUrl, extraArgs, feedInitialize = true) => {
-      const child = spawn(
-        process.execPath,
-        [
-          BRIDGE,
-          "--controller-url",
-          controllerUrl,
-          "--auth-env",
-          "ANVIL_CONTROLLER_TOKEN",
-          "--server-version",
-          "3.3.0",
-          ...extraArgs,
-        ],
+    const strict = await startController({ serverVersion: "9.9.9" });
+    const drifted = await startController({ serverVersion: "3.2.1" });
+    const newerServer = await startController({ serverVersion: "3.3.0" });
+    const foreign = await startController({ serverName: "evil-proxy" });
+    const anonymous = await startController({ serverName: null });
+    const noProtocol = await startController({ rejectDiscover: true });
+    try {
+      const spawnAndCollect = async (controllerUrl, extraArgs, feedInitialize = true, clientVersion = "3.3.0") => {
+        const child = spawn(
+          process.execPath,
+          [
+            BRIDGE,
+            "--controller-url",
+            controllerUrl,
+            "--auth-env",
+            "ANVIL_CONTROLLER_TOKEN",
+            "--server-version",
+            clientVersion,
+            ...extraArgs,
+          ],
         {
           env: { PATH: process.env.PATH, ANVIL_CONTROLLER_TOKEN: TOKEN },
           stdio: ["pipe", "pipe", "pipe"],
@@ -698,7 +713,7 @@ test("the bridge enforces the configured identity policy at startup", async () =
     strictRun.child.kill();
     assert.equal(strictOutcome.timedOut, false);
     assert.match(strictOutcome.stderr, /client anvil-serving 3\.3\.0; endpoint anvil-serving 9\.9\.9/);
-    assert.match(strictOutcome.stderr, /policy: strict/);
+    assert.match(strictOutcome.stderr, /protocol: 2026-07-28; policy: strict/);
     assert.doesNotMatch(strictOutcome.stderr, new RegExp(TOKEN));
 
     // default same-major: major drift fails the session.
@@ -706,21 +721,29 @@ test("the bridge enforces the configured identity policy at startup", async () =
     const majorOutcome = await untilSignal(majorRun, /controller identity mismatch/);
     majorRun.child.kill();
     assert.equal(majorOutcome.timedOut, false);
-    assert.match(majorOutcome.stderr, /policy: same-major/);
+    assert.match(majorOutcome.stderr, /protocol: 2026-07-28; policy: same-major/);
 
-    // default same-major: minor drift is accepted with a bounded notice.
+    // default same-major: minor drift is accepted with a bounded notice (client ahead).
     const driftRun = await spawnAndCollect(drifted.url, []);
     const driftOutcome = await untilSignal(driftRun, /^notice:/m);
     assert.equal(driftOutcome.timedOut, false);
     assert.match(driftOutcome.stderr, /endpoint anvil-serving 3\.2\.1 differs from client anvil-serving 3\.3\.0/);
-    assert.match(driftOutcome.stderr, /policy: same-major/);
+    assert.match(driftOutcome.stderr, /protocol: 2026-07-28; policy: same-major/);
     driftRun.child.kill();
+
+    // default same-major: older 3.x client against rebuilt 3.3.0 server (#865 incident).
+    const olderClientRun = await spawnAndCollect(newerServer.url, [], true, "3.1.0");
+    const olderClientOutcome = await untilSignal(olderClientRun, /^notice:/m);
+    assert.equal(olderClientOutcome.timedOut, false);
+    assert.match(olderClientOutcome.stderr, /endpoint anvil-serving 3\.3\.0 differs from client anvil-serving 3\.1\.0/);
+    assert.match(olderClientOutcome.stderr, /protocol: 2026-07-28; policy: same-major/);
+    olderClientRun.child.kill();
 
     // any policy: arbitrary versions accepted with a notice.
     const anyRun = await spawnAndCollect(strict.url, ["--server-version-policy", "any"]);
     const anyOutcome = await untilSignal(anyRun, /^notice:/m);
     assert.equal(anyOutcome.timedOut, false);
-    assert.match(anyOutcome.stderr, /policy: any/);
+    assert.match(anyOutcome.stderr, /protocol: 2026-07-28; policy: any/);
     anyRun.child.kill();
 
     // a foreign endpoint name is rejected under every policy.
@@ -729,6 +752,7 @@ test("the bridge enforces the configured identity policy at startup", async () =
     foreignRun.child.kill();
     assert.equal(foreignOutcome.timedOut, false);
     assert.match(foreignOutcome.stderr, /endpoint identified as "evil-proxy"/);
+    assert.match(foreignOutcome.stderr, /endpoint evil-proxy 0\.17\.0/);
 
     // a genuinely missing serverInfo is rejected under every policy.
     const anonymousRun = await spawnAndCollect(anonymous.url, ["--server-version-policy", "any"]);
@@ -736,6 +760,7 @@ test("the bridge enforces the configured identity policy at startup", async () =
     anonymousRun.child.kill();
     assert.equal(anonymousOutcome.timedOut, false);
     assert.match(anonymousOutcome.stderr, /endpoint did not advertise serverInfo/);
+    assert.match(anonymousOutcome.stderr, /endpoint not advertised/);
 
     // an unsupported protocol fails closed before any identity policy applies.
     for (const policy of ["strict", "same-major", "any"]) {
@@ -758,6 +783,7 @@ test("the bridge enforces the configured identity policy at startup", async () =
   } finally {
     await strict.close();
     await drifted.close();
+    await newerServer.close();
     await foreign.close();
     await anonymous.close();
     await noProtocol.close();

@@ -401,8 +401,11 @@ Proxy mode requires Node.js 20+ and launches the packaged official TypeScript SD
 bridge. Its stdio side serves initialize-based clients through `2025-11-25`
 and stateless `2026-07-28` clients from the same tool registrations. Its
 downstream client accepts only `2026-07-28`, bearer-authenticates every
-request, verifies the `anvil-serving` controller identity and exact installed
-version, and fetches the controller's restricted catalog before serving a
+request, verifies the `anvil-serving` controller identity against
+`--server-version-policy` (`same-major` by default, requiring matching major.minor
+for `0.x` releases and emitting a bounded stderr notice on drift; `strict` for
+exact installed-version pinning; `any` for name-only verification under
+`2026-07-28`), and fetches the controller's restricted catalog before serving a
 client. A controller base URL with no path is resolved to `/mcp`.
 
 OpenClaw stores this stdio declaration under its native `mcp.servers`

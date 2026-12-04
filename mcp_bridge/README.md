@@ -7,7 +7,12 @@ The bridge uses the official Model Context Protocol TypeScript SDK `2.3.0`.
 Its stdio side accepts initialize-based clients through protocol
 `2025-11-25` and stateless clients pinned to `2026-07-28`. Its HTTP client side
 is pinned to `2026-07-28` and connects only to the authenticated Anvil
-gateway/controller endpoint. Tool discovery is mirrored dynamically, including
+gateway/controller endpoint. Controller identity checks always require
+`serverInfo.name === "anvil-serving"` and honor `--server-version-policy`
+(`same-major` by default, `strict` for an exact installed-version pin, or
+`any` for name-only verification); accepted drift emits one bounded notice on
+stderr, and bridge-generated identity/error diagnostics are token-redacted,
+control-escaped, and length-bounded. Tool discovery is mirrored dynamically, including
 the caller-scoped `media_*` family, so legacy Hermes-era and modern clients see
 the same normalized schemas and results authorized for the bridge token. The
 bridge never contains a ComfyUI endpoint, workflow graph, or controller token.

@@ -94,7 +94,12 @@ router endpoint. Stdio clients can reuse the packaged bridge:
 anvil-serving mcp serve --controller-url https://router.example.test/v1/memory/mcp --auth-file /protected/memory-key
 ```
 
-The bridge and router must have matching package versions. Register this as an
+By default (`--server-version-policy same-major`), the bridge requires matching
+`anvil-serving` identity, pinned `2026-07-28` protocol negotiation, and the same
+major version (or major.minor for `0.x`), emitting a bounded stderr notice when
+patch/minor versions drift; pass `--server-version-policy strict` to pin exact
+package versions or `any` for name-only checks (older client installs still
+require a one-time upgrade onto a release with this policy). Register this as an
 additional server; retain existing memory plugins and settings. Provisioning
 owns protected files and client setup. Neither a browser login nor tailnet
 membership grants access to the router memory endpoint.

@@ -45,11 +45,12 @@ All notable changes to this project are documented here. The format is based on
   remains a hard requirement under every policy; `same-major` accepts
   same-major drift (and requires the same minor for `0.x`) with a one-line
   bounded stderr notice, while `strict` preserves the original exact pin.
-  Identity failures now name both the client and endpoint versions plus the
-  policy in effect, and bridge-generated exception diagnostics — identity
-  failures, drift notices, and thrown error text — are token-redacted,
-  control-escaped, and length-bounded; ordinary tool results forwarded from
-  the controller are unchanged. See the ADR-0031 addendum and issue #865.
+  Identity failures now name the client version, endpoint identity/version,
+  negotiated protocol version, and policy in effect, and bridge-generated
+  exception diagnostics — identity failures, drift notices, and thrown error
+  text — are token-redacted, control-escaped, and length-bounded; ordinary
+  tool results forwarded from the controller are unchanged. See the ADR-0031
+  addendum and issue #865.
 
 ## [3.3.0] - 2026-12-04
 

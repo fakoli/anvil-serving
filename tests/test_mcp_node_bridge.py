@@ -160,14 +160,29 @@ def test_mcp_proxy_arguments_validate_server_version_policy():
         parse_main_args(["--server-version-policy", "any"])
 
 
-def test_mcp_proxy_cli_delegates_to_packaged_bridge(monkeypatch):
+def test_mcp_proxy_cli_delegates_to_packaged_bridge(tmp_path, monkeypatch):
     monkeypatch.setenv("ANVIL_CONTROLLER_TOKEN", "controller-secret")
+    auth_file = tmp_path / "controller.token"
+    auth_file.write_text("file-controller-secret\n", encoding="utf-8")
+    monkeypatch.setattr(
+        mcp,
+        "resolve_controller_token_file",
+        lambda value: "file-controller-secret" if value == str(auth_file) else pytest.fail("wrong auth file"),
+    )
     seen = {}
 
-    def run(controller_url, auth_env, version, server_version_policy="same-major"):
+    def run(
+        controller_url,
+        auth_env,
+        version,
+        *,
+        auth_file="",
+        server_version_policy="same-major",
+    ):
         seen.update(
             controller_url=controller_url,
             auth_env=auth_env,
+            auth_file=auth_file,
             version=version,
             server_version_policy=server_version_policy,
         )
@@ -189,6 +204,7 @@ def test_mcp_proxy_cli_delegates_to_packaged_bridge(monkeypatch):
     assert seen == {
         "controller_url": "http://127.0.0.1:8765",
         "auth_env": "ANVIL_CONTROLLER_TOKEN",
+        "auth_file": "",
         "version": mcp.__version__,
         "server_version_policy": "same-major",
     }
@@ -208,6 +224,48 @@ def test_mcp_proxy_cli_delegates_to_packaged_bridge(monkeypatch):
         == 9
     )
     assert seen["server_version_policy"] == "strict"
+
+    seen.clear()
+    assert (
+        mcp.main(
+            [
+                "--controller-url",
+                "http://127.0.0.1:8765",
+                "--auth-file",
+                str(auth_file),
+            ]
+        )
+        == 9
+    )
+    assert seen == {
+        "controller_url": "http://127.0.0.1:8765",
+        "auth_env": "",
+        "auth_file": str(auth_file),
+        "version": mcp.__version__,
+        "server_version_policy": "same-major",
+    }
+
+    seen.clear()
+    assert (
+        mcp.main(
+            [
+                "--controller-url",
+                "http://127.0.0.1:8765",
+                "--auth-file",
+                str(auth_file),
+                "--server-version-policy",
+                "any",
+            ]
+        )
+        == 9
+    )
+    assert seen == {
+        "controller_url": "http://127.0.0.1:8765",
+        "auth_env": "",
+        "auth_file": str(auth_file),
+        "version": mcp.__version__,
+        "server_version_policy": "any",
+    }
 
 
 def test_packaged_bridge_launcher_passes_the_version_policy(monkeypatch):
