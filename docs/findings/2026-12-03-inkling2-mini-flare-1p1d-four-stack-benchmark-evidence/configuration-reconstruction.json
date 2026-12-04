@@ -1,0 +1,68 @@
+{
+  "schema": "anvil-serving.configuration-reconstruction/v1",
+  "campaign": "2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark",
+  "targets": {
+    "T1": {
+      "label": "GLM-5.3 TP2 (Incumbent Primary Baseline)",
+      "node": "Primary Node",
+      "gpus": "2x NVIDIA RTX PRO 6000 Blackwell Workstation Edition (96 GiB each), TP2",
+      "model": "AxonZeta/GLM-5.3-Flash-AZ-Focus-EXL3",
+      "engine": "TensorFold EXL3 + DFlash2",
+      "kv_cache": "fp8",
+      "parallel": 4,
+      "context_limit": 327680
+    },
+    "T2": {
+      "label": "Swift-1.5 27B All-NVFP4 (Secondary)",
+      "node": "Secondary Node",
+      "gpus": "1x NVIDIA GeForce RTX 5090 (32 GiB)",
+      "model": "qwen38-swift15-ninfer-dflash2-c4-262k",
+      "engine": "NInfer + DFlash2",
+      "engine_kv_budget_tokens": 282112,
+      "context_limit": 262144,
+      "supported_reasoning_efforts": ["low", "medium", "xhigh"],
+      "router_max_concurrency_updated": 2
+    },
+    "T3": {
+      "label": "Inkling 2 Mini FLARE 1P1D (Promoted Primary)",
+      "node": "Primary Node",
+      "gpus": "2x NVIDIA RTX PRO 6000 Blackwell Workstation Edition (GPU0 Prefill + GPU1 Decode)",
+      "model": "JMNI-Labs/Inkling-2-Mini-FLARE",
+      "engine": "Patched Flare 1P1D (fork PR #1/#2) + Selene",
+      "router_endpoints": {
+        "prefill": "http://127.0.0.1:39361/v1",
+        "decode": "http://127.0.0.1:39362/v1",
+        "selene_metrics": "http://127.0.0.1:39360/metrics"
+      },
+      "selene_pool": {
+        "pool_memory": "16G",
+        "pool_staging": "6G",
+        "shm_size": "24G"
+      },
+      "worker_prefix_cache": {
+        "phase2": "p0 8G, d1 4G",
+        "promoted_736ed84": "p0 pool_only() (capture buffer 9.1 GiB / 8,293 slots, --prefix-cache-memory 0); d1 --prefix-cache-memory 1G (slab 4.6 GiB / 4,156 slots)"
+      },
+      "prefill_offload": {
+        "enabled": true,
+        "min_body_bytes": 8192
+      },
+      "context_limit": 1048576,
+      "max_output_tokens": 65536,
+      "router_max_concurrency": 16,
+      "supported_reasoning_efforts": ["low", "medium", "high", "xhigh"]
+    },
+    "T4": {
+      "label": "Inkling 2 Mini FLARE 2x TP1 Replicas",
+      "node": "Primary Node",
+      "gpus": "2x NVIDIA RTX PRO 6000 Blackwell Workstation Edition (2x TP1 homogeneous replicas)",
+      "model": "JMNI-Labs/Inkling-2-Mini-FLARE",
+      "engine": "Stock Flare v0.5.3 + Anvil Serving replicas",
+      "replica_strategy": "round_robin",
+      "model_identity": true,
+      "context_limit": 1048576,
+      "worker_max_concurrency": 16,
+      "router_tier_concurrency": 32
+    }
+  }
+}

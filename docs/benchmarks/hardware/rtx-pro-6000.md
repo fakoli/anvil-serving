@@ -1,5 +1,9 @@
 # RTX PRO 6000 benchmark view
 
+## 2026-12-03 — Inkling 2 Mini FLARE 1P1D vs 2x TP1 and GLM-5.3-Flash TP2
+
+Measured directly on `Primary Node` (`2x NVIDIA RTX PRO 6000 Blackwell Workstation Edition`, `96 GiB` each); `Secondary Node` (`1x RTX 5090`) is documented separately on [rtx-5090](rtx-5090.md). User-authorized primary promotion selected `JMNI-Labs/Inkling-2-Mini-FLARE` `1P1D` (`1,048,576` context, `C16`): `4K C16` reached `1,516.6 tok/s` aggregate (`32/32`), `Mixed C8` completed `16/16` with `200.8 tok/s` decode p50 and `5.85 ms` ITL p95 (vs `157.6 tok/s` / `8.55 ms` for `2x TP1` replicas and `137.6 tok/s` / `13.13 ms` for `GLM-5.3-Flash` `TP2`), `960K C1` passed `2/2`, `context`/`context-524k` passed `4/4`, and `aider` passed `2/2` (`1/1` graded / `1/5` overall on 60-step `SWE-bench` vs `3/3` / `3/5` for `2x TP1`). Post-promotion `pool_only()` hardening reduced `1P1D` host RSS from `46.02 GiB` to `41.77 GiB` (vs `6.74 GiB` for `2x TP1`). See [2026-12-03 Inkling 2 Mini FLARE 1P1D four-stack benchmark](../../findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark.md).
+
 ## 2026-11-30 — GLM-5.3 Flare versus AZ-Focus bounded comparison
 
 Two RTX PRO 6000 Blackwell Max-Q GPUs in TP2 produced a retained 50/60 tie on
@@ -195,8 +199,8 @@ general hardware maximum, speed, crash-rate, or C8 claim. [Finding](../../findin
 **Hardware:** 2× NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition,
 96 GB each (192 GB aggregate), sm_120. **Host:** Primary Node; native Linux
 measurements on 2026-09-09, with retained Windows 11/Docker Desktop/WSL2
-history. **Last locally measured:** 2026-11-13 (dual-card focused runtime functional and telemetry checks; no new speed ranking). **Evidence
-interpretation reviewed:** 2026-11-13.
+history. **Last locally measured:** 2026-12-03 (four-stack campaign and user-authorized `Inkling-2-Mini-FLARE` `1P1D` primary promotion). **Evidence
+interpretation reviewed:** 2026-12-03.
 
 > Side-by-side speed and recipe links for every configuration measured on this
 > card or both cards in TP=2: [model comparison table](../comparison.md).

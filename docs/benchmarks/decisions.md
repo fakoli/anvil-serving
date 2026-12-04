@@ -10,6 +10,10 @@ For one comparable table of every finding, use
 [benchmark results](results.md). For every retained run by hardware, use the
 [run catalog](runs.md).
 
+## December 2026
+
+**2026-12-03 Inkling 2 Mini FLARE 1P1D primary promotion and secondary C2 cap:** following the [2026-12-03 four-stack campaign](../findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark.md), user-authorized promotion switched `llm.primary` (plus `llm.auxiliary`, `vision.general`, `vision.ocr`) to `JMNI-Labs/Inkling-2-Mini-FLARE` `1P1D` (`1,048,576` context, `65,536` max output, `C16`, `prefill_offload` + Selene, `41.77 GiB` host RSS after `pool_only()` commit `736ed84`), retained `AxonZeta/GLM-5.3-Flash-AZ-Focus-EXL3` `TP2` as rollback, and capped `Secondary Node` (`Swift-1.5 27B`, `llm.secondary`) at `max_concurrency = 2` after mixed long-context concurrent requests exhausted its `282,112`-token KV pool at `C4`/`C8`.
+
 ## November and October 2026
 
 **2026-11-26 ERNIE and Inkling bounded evaluation:** ERNIE's single-target

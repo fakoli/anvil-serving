@@ -7,6 +7,13 @@ coverage control; benchmark results remain in the [run catalog](runs.md).
 
 ## `measured-on`
 
+`docs/findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark.md`;
+`docs/findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/README.md`;
+`docs/findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/summary.json`;
+`docs/findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/publication-summary.md`;
+`docs/benchmarks/models/inkling-2-mini.md`
+(dual RTX PRO 6000 Blackwell Workstation Edition on `Primary Node`: `Inkling-2-Mini-FLARE` `1P1D` vs `2x TP1` and `GLM-5.3-Flash-AZ-Focus-EXL3` `TP2` across `4K C1..C16`, `Mixed C4/C8`, `32K–960K` `C1`, `context`, `aider`, and 5-task `SWE-bench_Verified`; user-authorized `1P1D` promotion to `llm.primary`; `Secondary Node` `RTX 5090` remains measured and documented separately).
+
 `docs/findings/2026-11-21-glm-derivative-survey.md`;
 `docs/findings/2026-11-21-glm-derivative-survey-evidence/README.md`
 (dual-Max-Q final matched GLM 60-case summed sequential C1 request-time comparison: equal
@@ -317,6 +324,9 @@ local measurement).
 `docs/findings/2026-07-voice-tts-ab.md`.
 
 ## `topology-only`
+
+`docs/benchmarks/hardware/rtx-5090.md`; `docs/benchmarks/models/swift15-qwen38-27b.md`
+(cross-references `Primary Node` / `RTX PRO 6000` separately while documenting only `Secondary Node` `1x RTX 5090` measurements for `Swift-1.5 27B`);
 
 `anvil_serving/observability/dashboard/static/documents/serving.md`
 (packaged Workbench copy of the product README);

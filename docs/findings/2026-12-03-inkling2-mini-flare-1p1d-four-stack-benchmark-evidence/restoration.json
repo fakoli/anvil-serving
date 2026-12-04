@@ -1,0 +1,75 @@
+{
+  "schema": "anvil-serving.restoration/v1",
+  "campaign": "2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark",
+  "stages": [
+    {
+      "stage": "post_benchmark_incumbent_restoration",
+      "timestamp_utc": "2026-12-03T21:51:37Z",
+      "status": "restored",
+      "container": "glm53-azfocus-primary-20261121",
+      "model": "glm53-azfocus-exl3-tp2-327k-c4-dflash2-r1",
+      "monitoring_state": "active",
+      "direct_smoke": {"http_status": 200, "content": "OK"},
+      "live_router": {"status": "running", "health": "healthy", "restart_count": 0},
+      "stray_test_containers": []
+    },
+    {
+      "stage": "user_authorized_primary_promotion_1p1d",
+      "timestamp_utc": "2026-12-03T22:29:45Z",
+      "promotion_authorized": true,
+      "promoted_role": "llm.primary (plus llm.auxiliary, vision.general, vision.ocr)",
+      "promoted_model": "JMNI-Labs/Inkling-2-Mini-FLARE",
+      "topology": "1P1D (GPU0 Prefill + GPU1 Decode + Selene shared-memory pool + prefill_offload)",
+      "context_limit": 1048576,
+      "max_output_tokens": 65536,
+      "router_concurrency_limits": {
+        "llm.primary": 16,
+        "llm.secondary": 2
+      },
+      "live_router_smokes": {
+        "primary_prefill_offload": {
+          "http_status": 200,
+          "prompt_tokens": 3129,
+          "cached_tokens": 3129,
+          "completion_tokens": 40,
+          "content": "READY",
+          "selene_pool_ready": 1,
+          "selene_puts_ok": 6,
+          "selene_pool_claims_copied": 2
+        },
+        "secondary": {
+          "http_status": 200,
+          "prompt_tokens": 59,
+          "completion_tokens": 30,
+          "content": "READY"
+        }
+      },
+      "client_convergence": {
+        "primary_node": {
+          "pi_smoke": "PASS (READY)",
+          "hermes_oneshot_smoke": "PASS (READY)"
+        },
+        "companion_node": {
+          "pi_smoke": "PASS (READY)",
+          "hermes_oneshot_smoke": "PASS (READY)",
+          "openclaw_context_window": 1048576
+        }
+      },
+      "post_promotion_hardening": {
+        "fork_commit": "736ed84",
+        "combined_host_rss_gib": {"before": 46.02, "after": 41.77},
+        "duplicate_header_guard": "HTTP 400 (x-flare-prefill-only must appear at most once)",
+        "routed_selene_smoke": {
+          "http_status": 200,
+          "prompt_tokens": 7765,
+          "cached_tokens": 7765,
+          "content": "READY",
+          "selene_copied_claims": "11 -> 12",
+          "selene_puts_ok": "18 -> 19",
+          "selene_puts_error": 0
+        },
+        "monitoring_state": "active (bound to decode worker flare contract)"
+      }
+    }
+  ]
+}

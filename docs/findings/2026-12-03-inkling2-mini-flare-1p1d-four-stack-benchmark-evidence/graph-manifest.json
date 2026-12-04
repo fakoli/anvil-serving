@@ -1,0 +1,136 @@
+{
+  "schema": "anvil-serving.benchmark-graph-manifest/v1",
+  "title": "Four-Stack & Flare 1P1D vs 2x TP1 Benchmark Comparison",
+  "subtitle": "2026-12-03 Primary Node (dual RTX PRO 6000) & Secondary Node (RTX 5090). Nearest-rank p50/p95 across small samples (n=2..32). Secondary Node failed Mixed C4/C8 (KV full) and is excluded from mixed charts.",
+  "metric_semantics": {
+    "decode_tok_s_p50": "Native capacity decode_tok_s_p50 (tok/s, higher is better). Secondary Node excludes T2 Mixed C4/C8 (failed on 282,112-token KV exhaustion).",
+    "mean_inter_token_latency_ms_p95": "Native capacity mean_inter_token_latency_ms_p95 (ms, lower is better). Shows decode tail isolation between 1P1D and shared-GPU stacks under Mixed C4/C8.",
+    "time_to_first_output_p50_ms": "Native capacity time_to_first_output_p50_ms at C1 across 524K, 768K, and 960K (ms, lower is better; 310K max incumbent GLM-5.3 cannot run >=524K)."
+  },
+  "charts": [
+    {
+      "title": "4K concurrency decode speed (C1 / C4 / C16)",
+      "metric": "metrics.decode_tok_s_p50",
+      "x_label": "4K fixed-context concurrency",
+      "y_label": "Tokens/sec p50 (higher is better)",
+      "series": [
+        {
+          "label": "T1 GLM-5.3 TP2",
+          "points": [
+            {"artifact": "raw/t1-glm53-c1-4k.json", "x": "C1"},
+            {"artifact": "raw/t1-glm53-c4-4k.json", "x": "C4"},
+            {"artifact": "raw/t1-glm53-c16-4k.json", "x": "C16"}
+          ]
+        },
+        {
+          "label": "T2 Swift-1.5 nothink",
+          "points": [
+            {"artifact": "raw/t2-swift15-nothink-c1-4k.json", "x": "C1"},
+            {"artifact": "raw/t2-swift15-nothink-c4-4k.json", "x": "C4"},
+            {"artifact": "raw/t2-swift15-nothink-c16-4k.json", "x": "C16"}
+          ]
+        },
+        {
+          "label": "T3 Flare 1P1D",
+          "points": [
+            {"artifact": "raw/t3-flare-1p1d-c1-4k.json", "x": "C1"},
+            {"artifact": "raw/t3-flare-1p1d-c4-4k.json", "x": "C4"},
+            {"artifact": "raw/t3-flare-1p1d-c16-4k.json", "x": "C16"}
+          ]
+        },
+        {
+          "label": "T4 Flare 2x TP1",
+          "points": [
+            {"artifact": "raw/t4-flare-2xtp1-c1-4k.json", "x": "C1"},
+            {"artifact": "raw/t4-flare-2xtp1-c4-4k.json", "x": "C4"},
+            {"artifact": "raw/t4-flare-2xtp1-c16-4k.json", "x": "C16"}
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Mixed-context decode speed (C4 / C8)",
+      "metric": "metrics.decode_tok_s_p50",
+      "x_label": "Mixed-context concurrency",
+      "y_label": "Tokens/sec p50 (higher is better)",
+      "series": [
+        {
+          "label": "T1 GLM-5.3 TP2",
+          "points": [
+            {"artifact": "raw/t1-glm53-mixed-c4.json", "x": "Mixed C4"},
+            {"artifact": "raw/t1-glm53-mixed-c8.json", "x": "Mixed C8"}
+          ]
+        },
+        {
+          "label": "T3 Flare 1P1D",
+          "points": [
+            {"artifact": "raw/t3-flare-1p1d-mixed-c4.json", "x": "Mixed C4"},
+            {"artifact": "raw/t3-flare-1p1d-mixed-c8.json", "x": "Mixed C8"}
+          ]
+        },
+        {
+          "label": "T4 Flare 2x TP1",
+          "points": [
+            {"artifact": "raw/t4-flare-2xtp1-mixed-c4.json", "x": "Mixed C4"},
+            {"artifact": "raw/t4-flare-2xtp1-mixed-c8.json", "x": "Mixed C8"}
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Mixed-context p95 ITL tail latency",
+      "metric": "metrics.mean_inter_token_latency_ms_p95",
+      "x_label": "Mixed-context concurrency",
+      "y_label": "Milliseconds p95 (lower is better)",
+      "series": [
+        {
+          "label": "T1 GLM-5.3 TP2",
+          "points": [
+            {"artifact": "raw/t1-glm53-mixed-c4.json", "x": "Mixed C4"},
+            {"artifact": "raw/t1-glm53-mixed-c8.json", "x": "Mixed C8"}
+          ]
+        },
+        {
+          "label": "T3 Flare 1P1D",
+          "points": [
+            {"artifact": "raw/t3-flare-1p1d-mixed-c4.json", "x": "Mixed C4"},
+            {"artifact": "raw/t3-flare-1p1d-mixed-c8.json", "x": "Mixed C8"}
+          ]
+        },
+        {
+          "label": "T4 Flare 2x TP1",
+          "points": [
+            {"artifact": "raw/t4-flare-2xtp1-mixed-c4.json", "x": "Mixed C4"},
+            {"artifact": "raw/t4-flare-2xtp1-mixed-c8.json", "x": "Mixed C8"}
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Ultra-long context C1 TTFO (524K-960K)",
+      "metric": "metrics.time_to_first_output_p50_ms",
+      "x_label": "Prompt length (C1)",
+      "y_label": "TTFO milliseconds p50 (lower is better)",
+      "series": [
+        {
+          "label": "T3 Flare 1P1D",
+          "points": [
+            {"artifact": "raw/t3-flare-1p1d-c1-524k.json", "x": "524K"},
+            {"artifact": "raw/t3-flare-1p1d-c1-768k.json", "x": "768K"},
+            {"artifact": "raw/t3-flare-1p1d-c1-960k.json", "x": "960K"}
+          ]
+        },
+        {
+          "label": "T4 Flare 2x TP1",
+          "points": [
+            {"artifact": "raw/t4-flare-2xtp1-c1-524k.json", "x": "524K"},
+            {"artifact": "raw/t4-flare-2xtp1-c1-768k.json", "x": "768K"},
+            {"artifact": "raw/t4-flare-2xtp1-c1-960k.json", "x": "960K"}
+          ]
+        }
+      ]
+    }
+  ],
+  "output": "graphs/four-stack-comparison.svg",
+  "data_output": "graphs/four-stack-comparison-data.json"
+}

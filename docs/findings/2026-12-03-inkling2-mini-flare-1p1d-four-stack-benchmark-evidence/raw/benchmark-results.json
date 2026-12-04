@@ -1,0 +1,204 @@
+{
+  "schema": "anvil-serving.benchmark-results/v1",
+  "campaign": "2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark",
+  "date": "2026-12-03",
+  "promotion_authorized": true,
+  "promoted_target": "t3-flare-1p1d",
+  "hardware_topologies": {
+    "primary_node": {
+      "label": "Primary Node",
+      "gpus": "2x NVIDIA RTX PRO 6000 Blackwell Workstation Edition (96 GiB each)",
+      "system_ram_gib": 122
+    },
+    "secondary_node": {
+      "label": "Secondary Node",
+      "gpus": "1x NVIDIA GeForce RTX 5090 (32 GiB)"
+    }
+  },
+  "targets": {
+    "t1_glm53_azfocus": {
+      "model": "AxonZeta/GLM-5.3-Flash-AZ-Focus-EXL3",
+      "role_in_campaign": "incumbent-primary",
+      "hardware": "Primary Node (2x RTX PRO 6000, TP2)",
+      "engine": "TensorFold EXL3 + DFlash2",
+      "quantization": "EXL3 + FP8 KV",
+      "configured_context_tokens": 327680,
+      "measured_safe_context_tokens": 310000,
+      "configured_concurrency": 4,
+      "software_suites": {
+        "context": {
+          "effective_context_tokens": 262144,
+          "buckets": [
+            {"requested_tokens": 65536, "passed": 2, "samples": 2, "mean_latency_s": 13.08},
+            {"requested_tokens": 262144, "passed": 2, "samples": 2, "mean_latency_s": 66.89}
+          ]
+        },
+        "aider_polyglot_2task": {
+          "go_alphametics": {"resolved": 0, "graded": 1, "selected": 1, "model_request_s": 23.65},
+          "py_affine_cipher": {"resolved": 1, "graded": 1, "selected": 1, "model_request_s": 5.90}
+        },
+        "swe_bench_verified_5task_scout": {
+          "step_cap": 60,
+          "attempted": 5,
+          "graded": 5,
+          "resolved": 3,
+          "resolve_rate_graded": 0.6,
+          "resolve_rate_overall": 0.6
+        }
+      }
+    },
+    "t2_swift15_secondary": {
+      "model": "Qwen3.8 / Swift-1.5 27B All-NVFP4 (qwen38-swift15-ninfer-dflash2-c4-262k)",
+      "role_in_campaign": "secondary-comparison-target",
+      "hardware": "Secondary Node (1x RTX 5090 32 GiB)",
+      "engine": "NInfer + DFlash2",
+      "quantization": "NVFP4 W4A4 + FP8 KV",
+      "configured_context_tokens": 262144,
+      "engine_kv_budget_tokens": 282112,
+      "measured_safe_context_tokens": 254000,
+      "configured_concurrency_before": 4,
+      "configured_concurrency_after": 2,
+      "software_suites": {
+        "context": {
+          "effective_context_tokens": 250000,
+          "buckets": [
+            {"requested_tokens": 65536, "passed": 2, "samples": 2, "mean_latency_s": 8.82},
+            {"requested_tokens": 250000, "passed": 2, "samples": 2, "mean_latency_s": 78.14}
+          ]
+        },
+        "aider_polyglot_2task": {
+          "go_alphametics": {"resolved": 1, "graded": 1, "selected": 1, "model_request_s": 14.63},
+          "py_affine_cipher": {"resolved": 1, "graded": 1, "selected": 1, "model_request_s": 9.67}
+        },
+        "swe_bench_verified_5task_scout": {
+          "step_cap": 60,
+          "reasoning_effort": "xhigh",
+          "attempted": 5,
+          "graded": 3,
+          "resolved": 2,
+          "resolve_rate_graded": 0.6667,
+          "resolve_rate_overall": 0.4,
+          "limits_exceeded_count": 2,
+          "model_wall_s": 821.7
+        }
+      },
+      "mixed_saturation_finding": "Mixed C2 passed 8/8 cleanly (13.1 tok/s decode p50); Mixed C4 (6/12) and Mixed C8 (12/16) failed with SSE errors when concurrent long requests exhausted the 282,112-token KV budget, justifying a router max_concurrency=2 cap on llm.secondary."
+    },
+    "t3_flare_1p1d": {
+      "model": "JMNI-Labs/Inkling-2-Mini-FLARE",
+      "role_in_campaign": "promoted-primary",
+      "hardware": "Primary Node (GPU0 Prefill + GPU1 Decode, 2x RTX PRO 6000 96 GiB)",
+      "engine": "Flare 1P1D (anvil-flare fork PR #1/#2 + Selene shared-memory pool) + Anvil Serving prefill_offload",
+      "quantization": "FLARE / NVFP4",
+      "configured_context_tokens": 1048576,
+      "measured_safe_context_tokens": 960000,
+      "configured_max_output_tokens": 65536,
+      "configured_concurrency": 16,
+      "prefill_offload_min_body_bytes": 8192,
+      "selene_metrics_phase2": {
+        "puts_ok": 1000,
+        "puts_error": 0,
+        "puts_present": 351,
+        "claims_copied": 433,
+        "claims_refused_no_windows": 6,
+        "lookups_ok": 1647,
+        "expired_dram": 0,
+        "expired_nvme": 0,
+        "unknown_frames": 0
+      },
+      "host_ram_gib": {
+        "phase2_benchmark": {
+          "combined_rss_gib": 46.90
+        },
+        "post_promotion_before_pool_only": {
+          "selene_gib": 22.06,
+          "p0_gib": 13.73,
+          "d1_gib": 10.23,
+          "combined_rss_gib": 46.02,
+          "host_available_gib": 28
+        },
+        "post_promotion_after_pool_only": {
+          "fork_commit": "736ed84",
+          "selene_gib": 22.06,
+          "p0_gib": 12.14,
+          "d1_gib": 7.569,
+          "combined_rss_gib": 41.77,
+          "host_available_gib": 37
+        }
+      },
+      "software_suites": {
+        "context": {
+          "effective_context_tokens": 262144,
+          "buckets": [
+            {"requested_tokens": 65536, "passed": 2, "samples": 2, "mean_latency_s": 4.56},
+            {"requested_tokens": 262144, "passed": 2, "samples": 2, "mean_latency_s": 28.49}
+          ]
+        },
+        "context_524k": {
+          "effective_context_tokens": 524288,
+          "buckets": [
+            {"requested_tokens": 65536, "passed": 2, "samples": 2, "mean_latency_s": 4.23},
+            {"requested_tokens": 524288, "passed": 2, "samples": 2, "mean_latency_s": 163.87}
+          ]
+        },
+        "aider_polyglot_2task": {
+          "go_alphametics": {"resolved": 1, "graded": 1, "selected": 1, "model_request_s": 20.89},
+          "py_affine_cipher": {"resolved": 1, "graded": 1, "selected": 1, "model_request_s": 13.77}
+        },
+        "swe_bench_verified_5task_scout": {
+          "step_cap": 60,
+          "attempted": 5,
+          "graded": 1,
+          "resolved": 1,
+          "resolve_rate_graded": 1.0,
+          "resolve_rate_overall": 0.2,
+          "limits_exceeded_count": 4,
+          "model_wall_s": 841.3
+        }
+      }
+    },
+    "t4_flare_2xtp1": {
+      "model": "JMNI-Labs/Inkling-2-Mini-FLARE",
+      "role_in_campaign": "homogeneous-replica-comparison",
+      "hardware": "Primary Node (2x TP1 homogeneous replicas, GPU0 + GPU1)",
+      "engine": "Flare v0.5.3 + Anvil Serving round_robin replicas",
+      "quantization": "FLARE / NVFP4",
+      "configured_context_tokens": 1048576,
+      "measured_safe_context_tokens": 960000,
+      "configured_concurrency": 32,
+      "host_ram_gib": {
+        "combined_rss_gib": 6.74
+      },
+      "software_suites": {
+        "context": {
+          "effective_context_tokens": 262144,
+          "buckets": [
+            {"requested_tokens": 65536, "passed": 2, "samples": 2, "mean_latency_s": 4.25},
+            {"requested_tokens": 262144, "passed": 2, "samples": 2, "mean_latency_s": 27.60}
+          ]
+        },
+        "context_524k": {
+          "effective_context_tokens": 524288,
+          "buckets": [
+            {"requested_tokens": 65536, "passed": 2, "samples": 2, "mean_latency_s": 4.39},
+            {"requested_tokens": 524288, "passed": 2, "samples": 2, "mean_latency_s": 84.04}
+          ]
+        },
+        "aider_polyglot_2task": {
+          "go_alphametics": {"resolved": 1, "graded": 1, "selected": 1, "model_request_s": 31.28},
+          "py_affine_cipher": {"resolved": 1, "graded": 1, "selected": 1, "model_request_s": 17.79}
+        },
+        "swe_bench_verified_5task_scout": {
+          "step_cap": 60,
+          "attempted": 5,
+          "graded": 3,
+          "resolved": 3,
+          "resolve_rate_graded": 1.0,
+          "resolve_rate_overall": 0.6,
+          "limits_exceeded_count": 2,
+          "model_wall_s": 672.1
+        }
+      }
+    }
+  }
+}

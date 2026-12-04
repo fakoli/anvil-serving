@@ -1,5 +1,18 @@
 # Benchmark run catalog
 
+## 2026-12-03 Inkling 2 Mini FLARE 1P1D four-stack comparison and promotion
+
+- **Report and evidence:** [2026-12-03 Inkling 2 Mini FLARE 1P1D four-stack benchmark](../findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark.md), [artifact index](../findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/README.md), [summary JSON](../findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/summary.json), [artifact manifest](../findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/artifact-manifest.json)
+- **Hardware:** `Primary Node` (`2x RTX PRO 6000 Blackwell Workstation`, `96 GiB` each); `Secondary Node` (`1x RTX 5090`, `32 GiB`)
+- **Decisions:** User-authorized primary promotion (`current`, `promoted`) to `JMNI-Labs/Inkling-2-Mini-FLARE` `1P1D` (`1,048,576` context, `C16`); Secondary Node `llm.secondary` capped at `max_concurrency = 2`.
+
+| Stack | Scope & Workloads | Key Measured Outcomes | Notes & Limitations |
+|---|---|---|---|
+| **T1 [`GLM-5.3-Flash`](models/glm53-flash.md) `AxonZeta/GLM-5.3-Flash-AZ-Focus-EXL3`** (`Primary Node`, `TP2`) | `4K C1..C16`, `Mixed C4/C8`, `32K–310K` `C1`, `context`, `aider`, `SWE-bench` `5` tasks | `C16` `549.4 tok/s` agg (`32/32`); `Mixed C8` `137.6 tok/s` dec (`13.13 ms` ITL p95); `310K` `2/2`; `SWE` `3/5` (`60%`) | `max_tokens=1024`; `aider` Go `0/1`, Py `1/1`; retained as primary rollback |
+| **T2 [`Swift-1.5 27B NVFP4`](models/swift15-qwen38-27b.md)** (`Secondary Node`, `RTX 5090`; separate from PRO) | `4K C1..C16` (`nothink`), `Mixed C2/C4/C8`, `32K–254K`, `context` (`250K`), `aider`, `SWE` (`xhigh`) | `Mixed C2` `8/8` (`13.1 tok/s`); `Mixed C4` `6/12` & `C8` `12/16` FAIL (`282,112` KV full); `254K` `2/2`; `aider` `2/2`; `SWE` `2/3` graded (`2/5`) | `nothink` for `1024` capacity; `xhigh` hit 60-step cap on `2/5` SWE; capped at `C2`; not PRO |
+| **T3 [`Inkling-2-Mini-FLARE`](models/inkling-2-mini.md) `1P1D`** (`Primary Node`, `GPU0 P + GPU1 D`) | `4K C1..C16`, `Mixed C4/C8`, `32K–960K`, `context` (`262K`/`524K`), `aider`, `SWE` `5` tasks | `4K C16` **`1,516.6 tok/s`** (`32/32`); `Mixed C8` **`16/16`** (`200.8 tok/s`, **`5.85 ms`** ITL p95); `960K` `2/2`; `aider` `2/2`; `SWE` `1/1` graded (`1/5`) | `--max-tokens 4096`; `14/16` at `C8` (`2` canary misses); `41.77 GiB` RSS after `pool_only()` (`736ed84`) |
+| **T4 [`Inkling-2-Mini-FLARE`](models/inkling-2-mini.md) `2x TP1`** (`Primary Node`, `2x TP1`) | Same suite behind `round_robin` (`v0.5.3`) | `4K C4` **`1,060.0 tok/s`** (`12/12`); `Mixed C8` `157.6 tok/s` (`8.55 ms` ITL p95, `15/16`); `524K` needle `84.04s` & `960K` `173.78s` (`2/2`); `aider` `2/2`; `SWE` `3/3` (`3/5`) | `1`–`2` `length@4096` stops (`C1/C8/C16/Mixed C8`); `6.74 GiB` RAM |
+
 ## 2026-11-30 GLM-5.3 Flare versus AZ-Focus bounded comparison
 
 | Configuration | Measured hardware / path | Outcome and limits | Evidence |

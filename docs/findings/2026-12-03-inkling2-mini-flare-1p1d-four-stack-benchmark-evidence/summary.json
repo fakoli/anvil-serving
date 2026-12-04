@@ -1,0 +1,69 @@
+{
+  "schema": "anvil-serving.benchmark-decision-summary/v1",
+  "campaign_id": "2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark",
+  "complete": true,
+  "identity": {
+    "model": "JMNI-Labs/Inkling-2-Mini-FLARE (1P1D vs 2x TP1, GLM-5.3-Flash, Swift-1.5 27B)",
+    "engine": "Flare 1P1D + Selene (vs Flare v0.5.3 2x TP1, TensorFold EXL3, NInfer)",
+    "quantization": "FLARE NVFP4 (vs EXL3, All-NVFP4)",
+    "hardware": "two NVIDIA RTX PRO 6000 Blackwell Workstation Edition GPUs; Secondary Node RTX 5090",
+    "measured_hardware": [
+      "two NVIDIA RTX PRO 6000 Blackwell Workstation Edition GPUs",
+      "NVIDIA GeForce RTX 5090"
+    ]
+  },
+  "workload": {
+    "context_tokens": [4096, 32768, 131072, 240000, 254000, 262144, 310000, 524288, 768000, 960000],
+    "concurrency": [1, 2, 4, 8, 16],
+    "capacity": "4K C1..C16, Mixed C2/C4/C8, and C1 max-context ladder 32K..960K across four serving stacks",
+    "quality_and_agent": "context needle (250K/262K/524K), Aider Polyglot Go & Python, and 5-task offline SWE-bench_Verified scout (60-step cap)"
+  },
+  "evidence_labels": [
+    "functional",
+    "capacity",
+    "quality",
+    "routed-client-acceptance"
+  ],
+  "decision": {
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true,
+    "summary": "User-authorized promotion of Inkling 2 Mini FLARE 1P1D as primary llm.primary/vision route (1M context, C16, prefill_offload + Selene), plus router max_concurrency=2 cap on Secondary Node Swift-1.5 27B (262K context); incumbent GLM-5.3-Flash EXL3 TP2 retained as rollback."
+  },
+  "headline_results": [
+    {
+      "metric": "Mixed C8 completion & decode tail (1P1D vs 2x TP1 vs GLM-5.3)",
+      "value": "200.8 tok/s dec p50, 5.85 ms ITL p95 (16/16)",
+      "condition": "T3 1P1D vs T4 2x TP1 (157.6 tok/s, 8.55 ms ITL p95, 15/16) and T1 GLM-5.3 (137.6 tok/s, 13.13 ms ITL p95, 16/16); T2 failed 12/16 (KV full)"
+    },
+    {
+      "metric": "4K C16 aggregate throughput (Flare 1P1D)",
+      "value": "1,516.6 tok/s aggregate (32/32)",
+      "condition": "max_tokens=4096, response_words=80, 0.81s TTFO p50, 8.63 ms ITL p95"
+    },
+    {
+      "metric": "Measured C1 max safe context ladder",
+      "value": "960,000 tokens 2/2 (1P1D & 2x TP1)",
+      "condition": "Compared to 310,000 tokens 2/2 (GLM-5.3) and 254,000 tokens 2/2 (Swift-1.5 nothink); 524K needle 4/4 on both Flare topologies (84.04s 2x TP1 vs 163.87s 1P1D)"
+    },
+    {
+      "metric": "Primary promotion host RSS after pool_only()",
+      "value": "41.77 GiB combined RSS",
+      "condition": "Reduced from 46.02 GiB post-promotion (46.90 GiB in Phase 2) via fork commit 736ed84 vs 6.74 GiB for 2x TP1; Selene Phase 2 logged 1,000 ok puts, 0 errors, 433 Copied claims"
+    }
+  ],
+  "failures": [
+    "Secondary Node T2 Swift-1.5 27B exhausted its 282,112-token KV budget at Mixed C4 (6/12) and Mixed C8 (12/16), driving router max_concurrency=2 (Mixed C2 passed 8/8).",
+    "T2 default thinking exhausted --max-tokens 1024 on 4K sweeps (0/6..0/12, 1/16); T3/T4 required --max-tokens 4096 due to 300-1,300+ reasoning tokens.",
+    "One to two canary length/capture-limit misses occurred at 4,096 tokens on T3 C8 (14/16) and T4 C1 (5/6), C8 (15/16), C16 (30/32), and Mixed C8 (15/16).",
+    "Five-task SWE-bench_Verified scout hit the 60-step LimitsExceeded cap on 4/5 tasks for T3 (1/1 graded = 100%, 1/5 overall) and 2/5 tasks for T2 (2/3 graded) and T4 (3/3 graded = 100%)."
+  ],
+  "limitations": [
+    "Small capacity sample sizes (n=6..32 for concurrency, n=2..3 for max-context C1 rungs); p50/p95 use one-based nearest-rank ceil(p*n/100) and p99 fields under n<100 are descriptive only.",
+    "T1 and T2 capacity runs used max_tokens=1024 (with T2 in nothink mode), whereas T3 and T4 used max_tokens=4096.",
+    "2x TP1 remains 1.95x faster at 524K needle and 1.97-1.98x faster on 768K-960K C1 TTFO using 6.74 GiB vs 41.77 GiB host RAM; 1P1D trades C1 single-stream speed and host RAM for mixed-concurrency decode ITL isolation.",
+    "Hardware views remain strictly separated: Secondary Node RTX 5090 results must not be extrapolated to Primary Node RTX PRO 6000 GPUs."
+  ]
+}
