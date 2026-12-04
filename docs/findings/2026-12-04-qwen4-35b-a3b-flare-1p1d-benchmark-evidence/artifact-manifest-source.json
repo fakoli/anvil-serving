@@ -1,0 +1,128 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set-source/v1",
+  "output": "artifact-manifest.json",
+  "closed_inventory": true,
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 10 MiB",
+  "campaign": {
+    "id": "2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark",
+    "date": "2026-12-04",
+    "evidence_labels": [
+      "functional",
+      "capacity",
+      "quality",
+      "routed-client-acceptance"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "anvil-serving.benchmark/v1",
+    "anvil-serving.benchmark-results/v1",
+    "anvil-serving.benchmark-decision-summary/v1",
+    "anvil-serving.benchmark-graph-manifest/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        "README.md"
+      ],
+      "reason": "Maps every retained role, chart, and companion finding."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        "source-registry.json"
+      ],
+      "reason": "Records pinned software revisions, evaluated models, and external suite versions."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        "graph-manifest.json",
+        "graphs/qwen4-1p1d-comparison.svg",
+        "graphs/qwen4-1p1d-comparison-data.json"
+      ],
+      "reason": "Declarative chart manifest plus deterministic SVG and JSON outputs derived from raw JSON runs."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        "frozen-plan.json",
+        "coverage-and-gaps.md"
+      ],
+      "reason": "Defines preflight, 4K/Mixed sweeps, 32K-960K C1 ladder, software suites, and optimization verification gaps."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        "configuration-reconstruction.json"
+      ],
+      "reason": "Reconstructs sanitized 1P1D serving topology, router offload/reasoning contract, Engram workers, and Selene pool."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        "raw/benchmark-results.json",
+        "raw/qwen4-1p1d-c1-4k.json",
+        "raw/qwen4-1p1d-c2-4k.json",
+        "raw/qwen4-1p1d-c4-4k.json",
+        "raw/qwen4-1p1d-c8-4k.json",
+        "raw/qwen4-1p1d-c16-4k.json",
+        "raw/qwen4-1p1d-mixed-c4.json",
+        "raw/qwen4-1p1d-mixed-c8.json",
+        "raw/qwen4-1p1d-c1-32k.json",
+        "raw/qwen4-1p1d-c1-64k.json",
+        "raw/qwen4-1p1d-c1-131k.json",
+        "raw/qwen4-1p1d-c1-262k.json",
+        "raw/qwen4-1p1d-c1-310k.json",
+        "raw/qwen4-1p1d-c1-524k.json",
+        "raw/qwen4-1p1d-c1-768k.json",
+        "raw/qwen4-1p1d-c1-960k.json"
+      ],
+      "reason": "Sanitized 15-file native capacity benchmark dataset plus structured software suite and optimization results."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        "friction-log.md"
+      ],
+      "reason": "Documents seccomp io_uring EPERM, preflight headroom, strict reasoning_effort 400s, NoWindows buddy sizing, and GKV1 revert."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        "restoration.json"
+      ],
+      "reason": "Records user-authorized promotion, Inkling-2-Mini rollback retention, client convergence, and post-revert live smokes."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        "summary.json"
+      ],
+      "reason": "Structured decision summary feeding index generation and cross-reference checks."
+    },
+    {
+      "role": "publication-summary",
+      "status": "retained",
+      "files": [
+        "publication-summary.md"
+      ],
+      "reason": "Compact publication copy and traceable claim ledger."
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "schema": "anvil-serving.frozen-plan/v1",
+  "campaign": "2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark",
+  "date": "2026-12-04",
+  "stages": [
+    {
+      "stage": "1-preflight-and-capability-probes",
+      "checks": [
+        "eval preflight with --reasoning-headroom-tokens 1024 (and control run at 0)",
+        "reasoning_effort acceptance matrix (off, low, high, xhigh vs medium/none)",
+        "native multimodal vision probes (16x16, 64x64, 256x256 PNG) and direct P0->D1 image KV handoff"
+      ]
+    },
+    {
+      "stage": "2-fixed-4k-and-mixed-saturation",
+      "workloads": ["C1 (n=6)", "C2 (n=8)", "C4 (n=12)", "C8 (n=16)", "C16 (n=32)", "Mixed C4 (n=12)", "Mixed C8 (n=16)"],
+      "flags": "--response-words 80 --max-tokens 4096 --temperature 0.6 --top-p 0.95 --prompt-cache-mode unique --request-canaries --controlled-output-policy observe"
+    },
+    {
+      "stage": "3-max-context-c1-ladder",
+      "rungs": [32768, 65536, 131072, 262144, 310000, 524288, 768000, 960000],
+      "sample_counts": {"32768": 3, "other_rungs": 2}
+    },
+    {
+      "stage": "4-software-suites",
+      "suites": [
+        "context (65K / 262K)",
+        "context-524k (65K / 524K)",
+        "aider Polyglot Go alphametics (low/0.6 and follow-up high/1.0 16K cap) & Python affine-cipher",
+        "SWE-bench_Verified 5-task offline scout (high reasoning, 60-step agent cap)"
+      ]
+    },
+    {
+      "stage": "5-authorized-promotion-and-post-promotion-optimizations",
+      "actions": [
+        "Promote Qwen4-35B-A3B-FLARE 1P1D to llm.primary/auxiliary/vision.* via zero-restart route_revision=2 (temperature=1.0, top_p=0.95, images_per_request=8)",
+        "Converge Primary Node and Companion Node Pi, Hermes, and OpenClaw client contracts",
+        "Rebalance Selene pool from 16G+6G to 6G+16G (plus --embedding-table-workers 4) after diagnosing Arena buddy allocator NoWindows",
+        "Run bounded A/B test on --lossless-kv-compression gpu (revert if incompatible) and verify 524K/960K 1P1D handoff on live :8000"
+      ]
+    }
+  ]
+}

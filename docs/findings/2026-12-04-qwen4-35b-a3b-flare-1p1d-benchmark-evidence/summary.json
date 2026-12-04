@@ -1,0 +1,68 @@
+{
+  "schema": "anvil-serving.benchmark-decision-summary/v1",
+  "campaign_id": "2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark",
+  "complete": true,
+  "identity": {
+    "model": "local-inference-lab/Qwen4-35B-A3B-FLARE (1P1D)",
+    "engine": "Patched Flare 1P1D (6871ea1) + Selene + Anvil Serving prefill_offload",
+    "quantization": "Qwen4-35B-A3B W4A16/NVFP4/MXFP8 + NVFP4 PLE engram; FP8 KV; MTP-5",
+    "hardware": "two NVIDIA RTX PRO 6000 Blackwell Workstation Edition GPUs",
+    "measured_hardware": [
+      "two NVIDIA RTX PRO 6000 Blackwell Workstation Edition GPUs"
+    ]
+  },
+  "workload": {
+    "context_tokens": [4096, 32768, 65536, 131072, 262144, 310000, 524288, 768000, 960000],
+    "concurrency": [1, 2, 4, 8, 16],
+    "capacity": "4K C1..C16, Mixed C4/C8, and C1 max-context ladder 32K..960K plus post-promotion 524K/960K 1P1D staging verification",
+    "quality_and_agent": "preflight (headroom=1024), native vision PNG + 1P1D image KV handoff, context (262K/524K), aider Polyglot Go & Python, 5-task SWE-bench_Verified scout (60-step cap)"
+  },
+  "evidence_labels": [
+    "functional",
+    "capacity",
+    "quality",
+    "routed-client-acceptance"
+  ],
+  "decision": {
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true,
+    "summary": "User-authorized promotion of local-inference-lab/Qwen4-35B-A3B-FLARE 1P1D as Primary Node llm.primary/llm.auxiliary/vision.* (1,048,576 context, 65,536 max output, C16 router concurrency, images_per_request=8, temperature=1.0, top_p=0.95, supportedReasoningEfforts=[off, low, high, xhigh]), followed by Selene 6G+16G buddy-block rebalancing and 4 Engram disk workers eliminating NoWindows through 960K."
+  },
+  "headline_results": [
+    {
+      "metric": "4K concurrency sweep vs Inkling 2 Mini 1P1D",
+      "value": "0 failures (119/119); C1 15,056 tok/s prefill, C16 867.1 tok/s agg (13.91s wall)",
+      "condition": "max_tokens=4096, response_words=80, temp=0.6; 1.3x-2.9x faster wall-clock completion across C1..C16 and Mixed C4/C8"
+    },
+    {
+      "metric": "Mixed C8 saturation (16/16)",
+      "value": "303.0 tok/s dec p50, 3.21/3.79 ms ITL p50/p95 (39.73s wall)",
+      "condition": "vs Inkling 2 Mini 1P1D 200.8 tok/s dec p50 and 4.67/5.85 ms ITL p50/p95 (51.8s wall)"
+    },
+    {
+      "metric": "Post-optimization 524K and 960K 1P1D KV handoff (Selene 6G+16G)",
+      "value": "32.412s TTFT at 524K (2.04x faster); 69.236s TTFT at 960K (2.02x faster)",
+      "condition": "100% cached_tokens (528,059/528,059 and 960,056/960,056) and NoWindows=0 vs pre-optimization 66.03s and 140.15s (NoWindows=8)"
+    },
+    {
+      "metric": "Quality, vision, and coding scouts",
+      "value": "context 4/4 (262K) & 4/4 (524K), SWE-bench 2/4 graded (2/5 overall), vision 200 (102/102 P0->D1)",
+      "condition": "aider Py 1/1; aider Go alphametics 0/1 (at both low/0.6 and high/1.0 16K cap due to reasoning-token budget exhaustion)"
+    }
+  ],
+  "failures": [
+    "Default eval preflight (--reasoning-headroom-tokens 0) failed because thinking clipped the 256-token smoke cap; passing required --reasoning-headroom-tokens 1024.",
+    "Upstream rejects reasoning_effort='medium' and 'none' with HTTP 400 (valid set is strictly [off, low, high, xhigh]).",
+    "During the initial 16G+6G Selene sweep (and an 8G+14G test), >=524K and 912K chains hit NoWindows (8 refusals total during sweep) until Selene staging was set to a 16G power-of-two buddy block (--memory 6G --staging 16G).",
+    "aider Go (alphametics) failed 0/1 under both low/0.6 (78.9s, 16K cap + compile errors) and high/1.0 (111.8s, 16,384 reasoning tokens, 0 visible tokens); aider Py passed 1/1.",
+    "--lossless-kv-compression gpu failed at Prepare model because the published core lacked embedded GPU codec kernels and was cleanly reverted."
+  ],
+  "limitations": [
+    "Small capacity sample sizes (n=6..32 for concurrency, n=2..3 for max-context C1 rungs); p50/p95 use one-based nearest-rank ceil(p*n/100) and p99 fields under n<100 are descriptive only.",
+    "Post-promotion 524K and 960K verification probes were single-stream live :8000 checks (n=1 per depth) verifying 100% 1P1D KV transfer and TTFT speedup rather than repeating the full 15-run sweep.",
+    "Inkling 2 Mini 1P1D comparison uses its 2026-12-03 campaign under temp=0.6 vs Qwen4 temp=0.6 capacity sweep and temp=1.0 Thinking Mode post-promotion live config."
+  ]
+}

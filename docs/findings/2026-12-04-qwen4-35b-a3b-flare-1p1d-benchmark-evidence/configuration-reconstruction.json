@@ -1,0 +1,51 @@
+{
+  "schema": "anvil-serving.configuration-reconstruction/v1",
+  "campaign": "2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark",
+  "targets": {
+    "Qwen4_1P1D_Benchmark": {
+      "label": "Qwen4-35B-A3B FLARE 1P1D (Candidate Benchmark Configuration)",
+      "node": "Primary Node",
+      "gpus": "2x NVIDIA RTX PRO 6000 Blackwell Workstation Edition (96 GiB each; GPU0 Prefill + GPU1 Decode)",
+      "model": "local-inference-lab/Qwen4-35B-A3B-FLARE",
+      "revision": "0580d86d36ef07f1feb54a348e064fa1ba627677",
+      "quantization": "Qwen4-35B-A3B W4A16/NVFP4/MXFP8 + NVFP4 PLE engram; FP8 KV; MTP-5",
+      "engine": "Patched Flare 1P1D (6871ea1) + Selene + Anvil Serving prefill_offload",
+      "router_endpoints": {
+        "prefill": "http://127.0.0.1:39361/v1",
+        "decode": "http://127.0.0.1:39362/v1",
+        "selene_metrics": "http://127.0.0.1:39370/metrics"
+      },
+      "selene_pool_during_sweep": {
+        "pool_memory": "16G",
+        "pool_staging": "6G"
+      },
+      "selene_pool_post_optimization": {
+        "pool_memory": "6G",
+        "pool_staging": "16G",
+        "total_gib": 22
+      },
+      "worker_settings": {
+        "p0": "GPU0, --max-concurrency 4, --mtp-draft-tokens 5, --kv-cache-limit memory, --prefix-cache-memory 0 (pool_only 11.8 GiB), --embedding-table-workers 4 (post-opt)",
+        "d1": "GPU1, --max-concurrency 4, --mtp-draft-tokens 5, --kv-cache-limit memory, --prefix-cache-memory 1G (0.9 GiB), --embedding-table-workers 4 (post-opt)",
+        "container_memory_limit_mib": 24576,
+        "host_memory_reserve_mib": 12288,
+        "security_opt": ["no-new-privileges:true", "seccomp=unconfined"],
+        "engram": "disk+io_uring weights, RAM resident scales (1.28 GiB), 4096 MiB row cache + lookahead prefetch"
+      },
+      "prefill_offload": {
+        "enabled": true,
+        "min_body_bytes": 8192
+      },
+      "router_contract_promoted": {
+        "roles": ["llm.primary", "llm.auxiliary", "vision.general", "vision.ocr"],
+        "context_limit": 1048576,
+        "max_output_tokens": 65536,
+        "modalities": ["text", "image"],
+        "images_per_request": 8,
+        "router_max_concurrency": 16,
+        "supported_reasoning_efforts": ["off", "low", "high", "xhigh"],
+        "extra_body_defaults": {"temperature": 1.0, "top_p": 0.95}
+      }
+    }
+  }
+}

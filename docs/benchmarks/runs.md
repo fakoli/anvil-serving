@@ -1,5 +1,15 @@
 # Benchmark run catalog
 
+## 2026-12-04 Qwen4-35B-A3B FLARE 1P1D qualification, optimization, and primary promotion
+
+- **Report and evidence:** [2026-12-04 Qwen4-35B-A3B FLARE 1P1D benchmark](../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark.md), [artifact index](../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/README.md), [summary JSON](../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/summary.json), [artifact manifest](../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/artifact-manifest.json)
+- **Hardware:** `Primary Node` (`2x RTX PRO 6000 Blackwell Workstation`, `96 GiB` each; `GPU0` Prefill + `GPU1` Decode)
+- **Decisions:** User-authorized primary promotion (`current`, `promoted`) to `local-inference-lab/Qwen4-35B-A3B-FLARE` `1P1D` (`1,048,576` context, `65,536` max out, `C16`, `["text", "image"]`, `temp=1.0`, `top_p=0.95`, `supportedReasoningEfforts=["off","low","high","xhigh"]`), plus post-promotion Selene `--memory 6G --staging 16G` buddy-block rebalancing and `--embedding-table-workers 4`; `Inkling-2-Mini-FLARE` `1P1D` retained as rollback.
+
+| Stack | Scope & Workloads | Key Measured Outcomes | Notes & Limitations |
+|---|---|---|---|
+| **[`Qwen4-35B-A3B-FLARE`](models/qwen4-35b-a3b.md) `1P1D`** (`Primary Node`, `GPU0 P + GPU1 D`) | `4K C1..C16`, `Mixed C4/C8`, `32K–960K` `C1`, `context` (`262K`/`524K`), `aider`, `SWE-bench` `5` tasks, post-opt `524K`/`960K` probes | `119/119` (`0` fails); `C1` `15,056 tok/s` prefill; `Mixed C8` `303.0 tok/s` dec (`3.79 ms` ITL p95); `context` `4/4` & `4/4`; `SWE` `2/4` (`2/5`); vision `102/102` `P0->D1`; post-opt `524K` `32.412s` & `960K` `69.236s` (`NoWindows=0`) | Sweep at `temp=0.6` (`n=2..32`); `aider` Go `0/1` (`16K` reasoning cap); `--lossless-kv-compression gpu` unsupported without core cubin; post-opt `524K`/`960K` are `n=1` routed checks |
+
 ## 2026-12-03 Inkling 2 Mini FLARE 1P1D four-stack comparison and promotion
 
 - **Report and evidence:** [2026-12-03 Inkling 2 Mini FLARE 1P1D four-stack benchmark](../findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark.md), [artifact index](../findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/README.md), [summary JSON](../findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/summary.json), [artifact manifest](../findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/artifact-manifest.json)

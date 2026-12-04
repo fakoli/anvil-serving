@@ -1,0 +1,239 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set/v1",
+  "campaign": {
+    "id": "2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark",
+    "date": "2026-12-04",
+    "evidence_labels": [
+      "functional",
+      "capacity",
+      "quality",
+      "routed-client-acceptance"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "anvil-serving.benchmark/v1",
+    "anvil-serving.benchmark-results/v1",
+    "anvil-serving.benchmark-decision-summary/v1",
+    "anvil-serving.benchmark-graph-manifest/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "317f3e879e3690a8df2714b195e1dfce6c0db99e187c8c330423f2f5228dd624",
+          "bytes": 1528
+        }
+      ],
+      "reason": "Maps every retained role, chart, and companion finding."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        {
+          "path": "source-registry.json",
+          "sha256": "72cafaf454ce55e433a4f91696970624d018e5f1a971dae3ac2ea29327a08d53",
+          "bytes": 2353
+        }
+      ],
+      "reason": "Records pinned software revisions, evaluated models, and external suite versions."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        {
+          "path": "graph-manifest.json",
+          "sha256": "1ec3e0905a91d84e67a23c9aec8990ab68f2290c340ddbe71bfb9b7985487409",
+          "bytes": 4119
+        },
+        {
+          "path": "graphs/qwen4-1p1d-comparison.svg",
+          "sha256": "96223fd98b41aa84f4afd0166c98c5b590e4c2bae5842dd6a89c5ab79b01446c",
+          "bytes": 12419
+        },
+        {
+          "path": "graphs/qwen4-1p1d-comparison-data.json",
+          "sha256": "52ed00fce9daff95a3eb45b778ed32caa094a9e860d9d1f4461a8651a2156f19",
+          "bytes": 9018
+        }
+      ],
+      "reason": "Declarative chart manifest plus deterministic SVG and JSON outputs derived from raw JSON runs."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        {
+          "path": "frozen-plan.json",
+          "sha256": "5eceb6da4d90551f3c1a8521dfc37a5f436ecd7bbf879edf8d482c1cad99d06c",
+          "bytes": 2044
+        },
+        {
+          "path": "coverage-and-gaps.md",
+          "sha256": "1f37338f857a2ca85409b0c6b072ef9ac0e216066dc308aa5c2be83a22e684b6",
+          "bytes": 2664
+        }
+      ],
+      "reason": "Defines preflight, 4K/Mixed sweeps, 32K-960K C1 ladder, software suites, and optimization verification gaps."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        {
+          "path": "configuration-reconstruction.json",
+          "sha256": "cd6b1bbfbb5c26b83419c6887ff00d24d2116cccbdf568d86a707fa994ff22d9",
+          "bytes": 2327
+        }
+      ],
+      "reason": "Reconstructs sanitized 1P1D serving topology, router offload/reasoning contract, Engram workers, and Selene pool."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        {
+          "path": "raw/benchmark-results.json",
+          "sha256": "3470723d73e7daf7c41c0c475c1940ccc2810ac010fe9e89d2228d371ab9db84",
+          "bytes": 15491
+        },
+        {
+          "path": "raw/qwen4-1p1d-c1-4k.json",
+          "sha256": "9a005dec2fbba90b6070a6b089673949e10e84c3e4b5c936a5fcc3d625485e60",
+          "bytes": 20843
+        },
+        {
+          "path": "raw/qwen4-1p1d-c2-4k.json",
+          "sha256": "0cdab4f3f34ead0e373e66bda1b78153de3ae946a3d8b0adf7224f7e63245ecc",
+          "bytes": 23668
+        },
+        {
+          "path": "raw/qwen4-1p1d-c4-4k.json",
+          "sha256": "b7c7f75336533dc9eccd591347ca63d3814c1924c8be68886fdc2bdeafdb0ba9",
+          "bytes": 29324
+        },
+        {
+          "path": "raw/qwen4-1p1d-c8-4k.json",
+          "sha256": "6f1ffdc03e5f6c964bc6bd989d66b8bdd40ef3ab2923437a6d4d04206346646a",
+          "bytes": 34947
+        },
+        {
+          "path": "raw/qwen4-1p1d-c16-4k.json",
+          "sha256": "7abc01ff3a39ad5d089446ad2ab0be73ad23211efbe1bb828c76a2f1e11bafb1",
+          "bytes": 57444
+        },
+        {
+          "path": "raw/qwen4-1p1d-mixed-c4.json",
+          "sha256": "17288d6f1e075aadda1bd697f0800f051b02c424d91420b81092fffbb0f057c5",
+          "bytes": 29358
+        },
+        {
+          "path": "raw/qwen4-1p1d-mixed-c8.json",
+          "sha256": "a4c1f63fa7d0068caec8277c582fc424d4a048f6d0cb3dd677bc395f68dfd8a0",
+          "bytes": 35048
+        },
+        {
+          "path": "raw/qwen4-1p1d-c1-32k.json",
+          "sha256": "0e7f632e18c5da121391cf944fd3d30c187a58dd1cb28e9486c642e739a0dab6",
+          "bytes": 16592
+        },
+        {
+          "path": "raw/qwen4-1p1d-c1-64k.json",
+          "sha256": "18de3b73a622b865243c86bdab235f156fc1c6897446162e74558cc6e118669c",
+          "bytes": 15151
+        },
+        {
+          "path": "raw/qwen4-1p1d-c1-131k.json",
+          "sha256": "e91c5705520ee4678d7d2843eeb96cefd8f8aeb6bc29d240c6d4adf1fc92c216",
+          "bytes": 15127
+        },
+        {
+          "path": "raw/qwen4-1p1d-c1-262k.json",
+          "sha256": "b1c34ced1e1c869e011a7b7310474eba6e56280b9e2d0067932b852dfb006154",
+          "bytes": 15161
+        },
+        {
+          "path": "raw/qwen4-1p1d-c1-310k.json",
+          "sha256": "eade88488373cea91fbd7f988e98e27aa306945911c01d2a0c336e38a3b86965",
+          "bytes": 15144
+        },
+        {
+          "path": "raw/qwen4-1p1d-c1-524k.json",
+          "sha256": "e678e604ba23dd9821c22e43a0b5e030fb3fbd37f7ce0a065a48285509cf6d9c",
+          "bytes": 15141
+        },
+        {
+          "path": "raw/qwen4-1p1d-c1-768k.json",
+          "sha256": "13cd247d75ee469285a9d46afe01faaf8aeb3fcc87f72a0be099923c286bc327",
+          "bytes": 15151
+        },
+        {
+          "path": "raw/qwen4-1p1d-c1-960k.json",
+          "sha256": "6f32196ed91206573845ebc9c44fda2b5d8c419b565a9ecda3db8d9998f2e45f",
+          "bytes": 15150
+        }
+      ],
+      "reason": "Sanitized 15-file native capacity benchmark dataset plus structured software suite and optimization results."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        {
+          "path": "friction-log.md",
+          "sha256": "a73aa5c21d89613373a45219428959afe5164a64ec2845c4acf1ecc178be6643",
+          "bytes": 3317
+        }
+      ],
+      "reason": "Documents seccomp io_uring EPERM, preflight headroom, strict reasoning_effort 400s, NoWindows buddy sizing, and GKV1 revert."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        {
+          "path": "restoration.json",
+          "sha256": "7a00bb46aaff544bbf8ebfde0feb398188b31f26d361d0223c5658c4936d8f95",
+          "bytes": 1765
+        }
+      ],
+      "reason": "Records user-authorized promotion, Inkling-2-Mini rollback retention, client convergence, and post-revert live smokes."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        {
+          "path": "summary.json",
+          "sha256": "a4cf007a910633396da84c6a2c68ffa106e085e37cb2afba054b86403724496c",
+          "bytes": 4414
+        }
+      ],
+      "reason": "Structured decision summary feeding index generation and cross-reference checks."
+    },
+    {
+      "role": "publication-summary",
+      "status": "retained",
+      "files": [
+        {
+          "path": "publication-summary.md",
+          "sha256": "750caf9f29d7541eda6480877c9ca71c9ddf36c8fcc8044ae8b31962c4a88c67",
+          "bytes": 6270
+        }
+      ],
+      "reason": "Compact publication copy and traceable claim ledger."
+    }
+  ],
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 10 MiB",
+  "generated_from": "artifact-manifest-source.json"
+}

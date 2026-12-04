@@ -7,6 +7,13 @@ coverage control; benchmark results remain in the [run catalog](runs.md).
 
 ## `measured-on`
 
+`docs/findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark.md`;
+`docs/findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/README.md`;
+`docs/findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/summary.json`;
+`docs/findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/publication-summary.md`;
+`docs/benchmarks/models/qwen4-35b-a3b.md`
+(dual RTX PRO 6000 Blackwell Workstation Edition on `Primary Node`: `Qwen4-35B-A3B-FLARE` `1P1D` across `4K C1..C16`, `Mixed C4/C8`, `32K–960K` `C1`, `context`, `aider`, `SWE-bench_Verified`, native vision, and post-promotion Selene `6G+16G` optimization; user-authorized `1P1D` promotion to `llm.primary`).
+
 `docs/findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark.md`;
 `docs/findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/README.md`;
 `docs/findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/summary.json`;
