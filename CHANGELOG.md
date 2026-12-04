@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- Pluggable deterministic dataset extraction, filtering, and FLARE SFT export
+  pipeline (`anvil-serving datasets plugins|validate|run|inspect`) backed by a
+  compiled Rust batch engine (`dataset_engine/`) with stdlib Python parity:
+  - Read-only `pi` branching JSONL and `hermes` SQLite extractors into
+    `anvil.dataset.ir/v1`.
+  - Built-in `model_allowlist` (ToS-clean local-model allowlist),
+    `thinking_loop` (GLM-5.3 repetitive and length-exhausted thinking filter),
+    and `turn_hygiene` plugins, plus an `anvil.dataset.plugin/v1` external
+    `exec` plugin protocol with a reusable secret-redaction example plugin.
+  - `flare_qwen4_sft` exporter aligned with `qwen4-flare-v1`
+    (`reasoning_effort` in `{"high","off"}`, `preserve_thinking`, JSON-object
+    tool arguments, and `assistant_only` loss-mask metadata) with SHA-256
+    checksummed `anvil.dataset.manifest/v1` output.
+
 ## [3.3.0] - 2026-12-04
 
 ### Added

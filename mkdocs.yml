@@ -185,6 +185,7 @@ nav:
           - Product discovery: cli/product.md
           - Serve lifecycle: cli/serves.md
           - Models and recipes: cli/models.md
+          - Datasets: cli/datasets.md
           - Recipe trace artifacts: cli/recipe-traces.md
           - Recipe monitoring: cli/recipe-monitoring.md
           - Capability Gateway: cli/router.md

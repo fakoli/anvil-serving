@@ -7,6 +7,7 @@ from dataclasses import replace
 from .agent import commands as agent_commands
 from .connect import commands as connect_commands
 from .control_plane import commands as control_plane_commands
+from .datasets import commands as datasets_commands
 from .eval import commands as eval_commands
 from .family import CommandFamily
 from .fleet import commands as fleet_commands
@@ -37,6 +38,7 @@ ROOT_ORDER = (
     "product",
     "init",
     "models",
+    "datasets",
     "serves",
     "router",
     "eval",
@@ -104,6 +106,7 @@ FAMILIES = (
     fleet_commands,
     serves_commands,
     model_commands,
+    datasets_commands,
     eval_commands,
     voice_commands,
     media_commands,

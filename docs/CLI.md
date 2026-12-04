@@ -154,6 +154,11 @@ required operands, choices, and defaults.
 | `models cache inventory` | Inspect Docker or native Hugging Face model-cache storage. | `read` / `bounded` | - |
 | `models cache prune` | Plan or prune the model cache. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--execute` |
 | `models cache remove` | Preview Docker revisions or remove a guarded native-cache revision or dedicated volume. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--discard-volume`<br>`--expected-volume-fingerprint`<br>`--writers-quiesced`<br>`--auxiliary-caches-reviewed`<br>`--non-model-root-view` |
+| `datasets` | Extract, filter, and export local session logs for FLARE fine-tuning. | `read` / `bounded` | - |
+| `datasets plugins` | List built-in and configured dataset pipeline plugins. | `read` / `bounded` | `--config` |
+| `datasets validate` | Validate dataset pipeline configuration offline. | `read` / `bounded` | `--config`<br>`--sources`<br>`--pi-dir`<br>`--hermes-db`<br>`--out-dir` |
+| `datasets run` | Run deterministic extraction, filtering, and FLARE SFT export. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--config`<br>`--sources`<br>`--pi-dir`<br>`--hermes-db`<br>`--out-dir`<br>`--limit`<br>`--val-percent`<br>`--engine`<br>`--exec-plugin` |
+| `datasets inspect` | Inspect a generated dataset manifest.json artifact. | `read` / `bounded` | `--manifest` |
 | `serves` | Manage local model serve lifecycle. | `read` / `bounded` | - |
 | `serves render` | Render a model serve definition. | `mutate` / `bounded` | - |
 | `serves up` | Start manifest-owned model serves. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--no-deps` |

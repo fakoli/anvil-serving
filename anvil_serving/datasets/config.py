@@ -1,0 +1,413 @@
+"""Configuration loader and schema validator for ``anvil-serving datasets``."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tomllib
+from typing import Any
+
+from .plugins import (
+    BUILTIN_EXPORTERS,
+    BUILTIN_PLUGINS,
+    PLUGIN_PROTOCOL_VERSION,
+)
+
+DEFAULT_SOURCES = ("pi", "hermes")
+DEFAULT_OUT_DIR = Path.home() / ".anvil-serving" / "datasets" / "default"
+DEFAULT_PI_DIR = Path.home() / ".pi" / "agent" / "sessions"
+DEFAULT_HERMES_DB = Path.home() / ".hermes" / "state.db"
+
+
+class DatasetConfigError(ValueError):
+    """Raised when a dataset pipeline TOML config or CLI spec is invalid."""
+
+
+def _strict_int(
+    value: Any,
+    *,
+    name: str,
+    min_val: int | None = None,
+    max_val: int | None = None,
+) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise DatasetConfigError(f"{name} must be an integer, got {type(value).__name__}")
+    if min_val is not None and value < min_val:
+        raise DatasetConfigError(f"{name} must be >= {min_val}, got {value}")
+    if max_val is not None and value > max_val:
+        raise DatasetConfigError(f"{name} must be <= {max_val}, got {value}")
+    return value
+
+
+def _validate_str_list(cfg: dict[str, Any], key: str, plugin_id: str) -> None:
+    if key not in cfg:
+        return
+    val = cfg[key]
+    if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+        raise DatasetConfigError(f"plugin {plugin_id!r} config.{key} must be a list of strings")
+
+
+def _resolve_path(raw: str, base_dir: Path | None) -> str:
+    p = Path(raw).expanduser()
+    if not p.is_absolute() and base_dir is not None:
+        return str((base_dir / p).resolve())
+    return str(p)
+
+
+def _resolve_command_arg(part: str, *, is_exe: bool, base_dir: Path | None) -> str:
+    if part.startswith("~"):
+        return str(Path(part).expanduser())
+    if base_dir is None:
+        return part
+    if part.startswith(("./", "../")):
+        return str((base_dir / part).resolve())
+    if not is_exe and ("/" in part or part.endswith((".py", ".sh"))):
+        candidate = base_dir / part
+        if candidate.exists():
+            return str(candidate.resolve())
+    if is_exe and "/" in part:
+        p = Path(part)
+        if not p.is_absolute():
+            return str((base_dir / p).resolve())
+    return part
+
+
+@dataclass(frozen=True)
+class SourceConfig:
+    kind: str
+    path: str
+    limit: int | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"kind": self.kind, "path": self.path}
+        if self.limit is not None:
+            data["limit"] = self.limit
+        return data
+
+
+@dataclass(frozen=True)
+class PluginConfig:
+    id: str
+    stage: str
+    kind: str
+    version: str = "1.0.0"
+    command: tuple[str, ...] = ()
+    config: dict[str, Any] = field(default_factory=dict)
+    timeout_ms: int = 30_000
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "stage": self.stage,
+            "kind": self.kind,
+            "version": self.version,
+            "command": list(self.command),
+            "config": dict(self.config),
+            "timeout_ms": self.timeout_ms,
+        }
+
+    def as_display_dict(self) -> dict[str, Any]:
+        """CLI-safe projection using ``exec_argv`` to avoid envelope key redaction."""
+        return {
+            "id": self.id,
+            "stage": self.stage,
+            "kind": self.kind,
+            "version": self.version,
+            "exec_argv": list(self.command),
+            "config": dict(self.config),
+            "timeout_ms": self.timeout_ms,
+        }
+
+
+@dataclass(frozen=True)
+class TargetConfig:
+    engine: str = "flare"
+    model_family: str = "qwen4"
+    exporter: str = "flare_qwen4_sft"
+    val_percent: int = 10
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "engine": self.engine,
+            "model_family": self.model_family,
+            "exporter": self.exporter,
+            "val_percent": self.val_percent,
+        }
+
+
+@dataclass(frozen=True)
+class DatasetPipelineConfig:
+    sources: tuple[SourceConfig, ...]
+    plugins: tuple[PluginConfig, ...]
+    target: TargetConfig
+    out_dir: str
+
+    def config_sha256(self) -> str:
+        payload = {
+            "protocol": PLUGIN_PROTOCOL_VERSION,
+            "sources": [s.as_dict() for s in self.sources],
+            "plugins": [p.as_dict() for p in self.plugins],
+            "target": self.target.as_dict(),
+        }
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(canonical).hexdigest()
+
+    def to_run_spec(self, *, dry_run: bool, created_at_utc: str) -> dict[str, Any]:
+        return {
+            "sources": [s.as_dict() for s in self.sources],
+            "plugins": [p.as_dict() for p in self.plugins],
+            "target": self.target.as_dict(),
+            "out_dir": self.out_dir,
+            "config_sha256": self.config_sha256(),
+            "dry_run": dry_run,
+            "created_at_utc": created_at_utc,
+        }
+
+
+def default_plugins() -> tuple[PluginConfig, ...]:
+    return (
+        PluginConfig(id="model_allowlist", stage="filter", kind="builtin", version="1.0.0"),
+        PluginConfig(id="thinking_loop", stage="filter", kind="builtin", version="1.0.0"),
+        PluginConfig(id="turn_hygiene", stage="transform", kind="builtin", version="1.0.0"),
+    )
+
+
+def _parse_plugins(raw_plugins: Any, base_dir: Path | None) -> tuple[PluginConfig, ...]:
+    if raw_plugins is None:
+        return default_plugins()
+    if not isinstance(raw_plugins, list):
+        raise DatasetConfigError("[[plugins]] must be an array of tables")
+
+    out: list[PluginConfig] = []
+    seen_ids: set[str] = set()
+    for idx, item in enumerate(raw_plugins):
+        if not isinstance(item, dict):
+            raise DatasetConfigError(f"plugins[{idx}] must be a table")
+        if item.get("enabled", True) is False:
+            continue
+        pid = str(item.get("id", "")).strip()
+        if not pid:
+            raise DatasetConfigError(f"plugins[{idx}] requires a non-empty 'id'")
+        if pid in seen_ids:
+            raise DatasetConfigError(f"duplicate plugin id {pid!r}")
+        seen_ids.add(pid)
+
+        kind = str(item.get("kind", "builtin")).strip()
+        if kind not in {"builtin", "exec"}:
+            raise DatasetConfigError(f"plugin {pid!r} has unsupported kind {kind!r}")
+
+        if kind == "builtin":
+            if pid not in BUILTIN_PLUGINS:
+                raise DatasetConfigError(f"unknown builtin plugin {pid!r}")
+            meta = BUILTIN_PLUGINS[pid]
+            stage = str(item.get("stage", meta["stage"]))
+            version = str(item.get("version", meta["version"]))
+            command: tuple[str, ...] = ()
+        else:
+            stage = str(item.get("stage", "filter")).strip()
+            if stage not in {"filter", "transform"}:
+                raise DatasetConfigError(
+                    f"exec plugin {pid!r} stage must be 'filter' or 'transform', got {stage!r}"
+                )
+            version = str(item.get("version", "1.0.0"))
+            raw_cmd = item.get("command")
+            if not isinstance(raw_cmd, list) or not raw_cmd or not all(
+                isinstance(c, str) and c for c in raw_cmd
+            ):
+                raise DatasetConfigError(
+                    f"exec plugin {pid!r} requires a non-empty string list 'command'"
+                )
+            command = tuple(
+                _resolve_command_arg(part, is_exe=(part_idx == 0), base_dir=base_dir)
+                for part_idx, part in enumerate(raw_cmd)
+            )
+
+        cfg = item.get("config", {})
+        if not isinstance(cfg, dict):
+            raise DatasetConfigError(f"plugin {pid!r} 'config' must be a table")
+        if kind == "builtin" and pid == "model_allowlist":
+            for k in ("allow_exact", "allow_prefixes", "deny_patterns"):
+                _validate_str_list(cfg, k, pid)
+
+        timeout_ms = _strict_int(
+            item.get("timeout_ms", 30_000),
+            name=f"plugins[{idx}].timeout_ms",
+            min_val=1,
+        )
+
+        out.append(
+            PluginConfig(
+                id=pid,
+                stage=stage,
+                kind=kind,
+                version=version,
+                command=command,
+                config=dict(cfg),
+                timeout_ms=timeout_ms,
+            )
+        )
+    return tuple(out)
+
+
+def load_config(
+    config_path: str | Path | None = None,
+    *,
+    sources: list[str] | tuple[str, ...] | None = None,
+    pi_dir: str | None = None,
+    hermes_db: str | None = None,
+    out_dir: str | None = None,
+    limit: int | None = None,
+    val_percent: int | None = None,
+    extra_exec_plugins: list[str] | None = None,
+) -> DatasetPipelineConfig:
+    """Load pipeline config from TOML (optional) and apply deterministic CLI overrides."""
+    raw: dict[str, Any] = {}
+    base_dir: Path | None = None
+    if config_path is not None:
+        p = Path(config_path).expanduser()
+        if not p.is_file():
+            raise DatasetConfigError(f"config file does not exist: {p}")
+        base_dir = p.resolve().parent
+        try:
+            raw = tomllib.loads(p.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise DatasetConfigError(f"failed reading config {p}: {exc}") from exc
+
+    if limit is not None:
+        _strict_int(limit, name="--limit", min_val=1)
+
+    raw_target = raw.get("target", {})
+    if not isinstance(raw_target, dict):
+        raise DatasetConfigError("[target] must be a table")
+    exporter = str(raw_target.get("exporter", "flare_qwen4_sft")).strip()
+    if exporter not in BUILTIN_EXPORTERS:
+        raise DatasetConfigError(f"unsupported exporter {exporter!r}")
+    raw_vp = val_percent if val_percent is not None else raw_target.get("val_percent", 10)
+    vp = _strict_int(raw_vp, name="target.val_percent", min_val=0, max_val=100)
+    target = TargetConfig(
+        engine=str(raw_target.get("engine", "flare")),
+        model_family=str(raw_target.get("model_family", "qwen4")),
+        exporter=exporter,
+        val_percent=vp,
+    )
+
+    if out_dir is not None:
+        resolved_out = _resolve_path(out_dir, None)
+    elif raw.get("out_dir") is not None:
+        if not isinstance(raw["out_dir"], str) or not raw["out_dir"].strip():
+            raise DatasetConfigError("out_dir must be a non-empty string")
+        resolved_out = _resolve_path(raw["out_dir"], base_dir)
+    else:
+        resolved_out = str(DEFAULT_OUT_DIR)
+
+    raw_sources = raw.get("sources")
+    source_list: list[SourceConfig] = []
+    seen_sources: set[str] = set()
+
+    def _add_source(kind: str, raw_path: str, lim_val: Any, path_base: Path | None) -> None:
+        if kind in seen_sources:
+            raise DatasetConfigError(f"duplicate source kind {kind!r}")
+        seen_sources.add(kind)
+        parsed_lim = (
+            _strict_int(lim_val, name=f"sources[{kind}].limit", min_val=1)
+            if lim_val is not None
+            else None
+        )
+        source_list.append(
+            SourceConfig(
+                kind=kind,
+                path=_resolve_path(raw_path, path_base),
+                limit=parsed_lim,
+            )
+        )
+
+    if sources is not None:
+        selected = [s.strip().lower() for s in sources if s.strip()]
+        if not selected:
+            raise DatasetConfigError("--sources cannot be empty")
+        toml_by_kind: dict[str, dict[str, Any]] = {}
+        if isinstance(raw_sources, list):
+            for entry in raw_sources:
+                if isinstance(entry, dict) and entry.get("kind"):
+                    toml_by_kind[str(entry["kind"]).strip().lower()] = entry
+        for kind in selected:
+            if kind not in {"pi", "hermes"}:
+                raise DatasetConfigError(f"unsupported source kind {kind!r}; expected 'pi' or 'hermes'")
+            base_entry = toml_by_kind.get(kind, {})
+            override = pi_dir if kind == "pi" else hermes_db
+            if override is not None:
+                src_path = override
+                pbase = None
+            elif base_entry.get("path") is not None:
+                src_path = str(base_entry["path"])
+                pbase = base_dir
+            else:
+                src_path = str(DEFAULT_PI_DIR if kind == "pi" else DEFAULT_HERMES_DB)
+                pbase = None
+            src_lim = limit if limit is not None else base_entry.get("limit")
+            _add_source(kind, src_path, src_lim, pbase)
+    elif raw_sources is not None:
+        if not isinstance(raw_sources, list):
+            raise DatasetConfigError("[[sources]] must be an array of tables")
+        for idx, entry in enumerate(raw_sources):
+            if not isinstance(entry, dict):
+                raise DatasetConfigError(f"sources[{idx}] must be a table")
+            if entry.get("enabled", True) is False:
+                continue
+            kind = str(entry.get("kind", "")).strip().lower()
+            if kind not in {"pi", "hermes"}:
+                raise DatasetConfigError(f"sources[{idx}] unsupported kind {kind!r}")
+            override = pi_dir if kind == "pi" else hermes_db
+            if override is not None:
+                src_path = override
+                pbase = None
+            elif entry.get("path") is not None:
+                src_path = str(entry["path"])
+                pbase = base_dir
+            else:
+                src_path = str(DEFAULT_PI_DIR if kind == "pi" else DEFAULT_HERMES_DB)
+                pbase = None
+            src_lim = limit if limit is not None else entry.get("limit")
+            _add_source(kind, src_path, src_lim, pbase)
+    else:
+        for kind in DEFAULT_SOURCES:
+            src_path = (
+                (pi_dir or str(DEFAULT_PI_DIR))
+                if kind == "pi"
+                else (hermes_db or str(DEFAULT_HERMES_DB))
+            )
+            _add_source(kind, src_path, limit, None)
+
+    if not source_list:
+        raise DatasetConfigError("no enabled dataset sources configured")
+
+    plugins = list(_parse_plugins(raw.get("plugins"), base_dir))
+    existing_ids = {p.id for p in plugins}
+    for idx, cmd_str in enumerate(extra_exec_plugins or ()):
+        cleaned = cmd_str.strip()
+        if not cleaned:
+            raise DatasetConfigError("--exec-plugin cannot be empty")
+        pid = f"cli_exec_{idx}"
+        while pid in existing_ids:
+            pid = f"{pid}_x"
+        existing_ids.add(pid)
+        resolved = _resolve_path(cleaned, None)
+        plugins.append(
+            PluginConfig(
+                id=pid,
+                stage="transform",
+                kind="exec",
+                version="1.0.0",
+                command=(sys.executable, resolved) if cleaned.endswith(".py") else (resolved,),
+            )
+        )
+
+    return DatasetPipelineConfig(
+        sources=tuple(source_list),
+        plugins=tuple(plugins),
+        target=target,
+        out_dir=resolved_out,
+    )

@@ -64,3 +64,6 @@ graphify-out/
 
 # Local agent state
 .claude/*.local.md
+
+# Compiled Rust dataset batch engine artifacts
+dataset_engine/target/

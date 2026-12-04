@@ -1,0 +1,18 @@
+[package]
+name = "anvil-dataset-engine"
+version = "0.1.0"
+edition = "2021"
+description = "Fast deterministic batch dataset extraction, filtering, and FLARE export engine for Anvil Serving"
+license = "MIT"
+
+[[bin]]
+name = "anvil-dataset-engine"
+path = "src/main.rs"
+
+[dependencies]
+flate2 = "1"
+rayon = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
