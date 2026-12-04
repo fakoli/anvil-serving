@@ -37567,7 +37567,133 @@ var MODERN_PROTOCOL_VERSION = "2026-07-28";
 var DEFAULT_REQUEST_TIMEOUT_MS = 12e4;
 var MAX_REQUEST_TIMEOUT_MS = 186e4;
 var MAX_ERROR_TEXT = 4096;
+var MAX_DIAGNOSTIC_FIELD = 64;
+var MAX_DIAGNOSTIC_LINE = 512;
 var ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
+var SERVER_VERSION_POLICIES = ["strict", "same-major", "any"];
+var DEFAULT_SERVER_VERSION_POLICY = "same-major";
+var SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+function parseServerVersion(value) {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const match = SEMVER.exec(value);
+  if (!match) {
+    return null;
+  }
+  const major = match[1];
+  const minor = match[2];
+  const patch = match[3];
+  if (major === void 0 || minor === void 0 || patch === void 0) {
+    return null;
+  }
+  return {
+    major,
+    minor,
+    patch,
+    prerelease: match[4] ?? "",
+    build: match[5] ?? ""
+  };
+}
+function escapeControlCharacters(text) {
+  return text.replace(
+    /[\u0000-\u001f\u007f-\u009f]/g,
+    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`
+  );
+}
+function safeDiagnosticText(value, token, maxLen = MAX_DIAGNOSTIC_FIELD) {
+  const raw = value === void 0 || value === null ? "not advertised" : String(value);
+  const redacted = token ? raw.replaceAll(token, "<redacted>") : raw;
+  const escaped = escapeControlCharacters(redacted);
+  return escaped.length > maxLen ? `${escaped.slice(0, maxLen)}\u2026` : escaped;
+}
+function diagnosticField(value, token) {
+  return safeDiagnosticText(value, token, MAX_DIAGNOSTIC_FIELD);
+}
+function identityFailure(reason, clientVersion, remoteVersion, policy, token) {
+  return `controller identity mismatch: ${reason} (client anvil-serving ${clientVersion}; endpoint anvil-serving ${diagnosticField(remoteVersion, token)}; policy: ${policy})`;
+}
+function checkServerIdentity(remoteName, remoteVersion, clientVersion, policy, token = "") {
+  if (remoteName !== "anvil-serving") {
+    return {
+      ok: false,
+      kind: "reject",
+      detail: identityFailure(
+        remoteName === void 0 || remoteName === null ? "endpoint did not advertise serverInfo" : `endpoint identified as "${diagnosticField(remoteName, token)}", expected anvil-serving`,
+        clientVersion,
+        remoteVersion,
+        policy,
+        token
+      )
+    };
+  }
+  const remoteText = typeof remoteVersion === "string" ? remoteVersion : "";
+  if (remoteText === clientVersion) {
+    if (policy === "same-major") {
+      if (!parseServerVersion(clientVersion) || !parseServerVersion(remoteVersion)) {
+        return {
+          ok: false,
+          kind: "reject",
+          detail: identityFailure(
+            "version not interpretable under policy same-major; pass --server-version-policy strict or any to override",
+            clientVersion,
+            remoteVersion,
+            policy,
+            token
+          )
+        };
+      }
+    }
+    return { ok: true, kind: "match", detail: "" };
+  }
+  if (policy === "strict") {
+    return {
+      ok: false,
+      kind: "reject",
+      detail: identityFailure(
+        "endpoint version does not match the exact installed-version pin",
+        clientVersion,
+        remoteVersion,
+        policy,
+        token
+      )
+    };
+  }
+  const notice = `notice: controller endpoint anvil-serving ${diagnosticField(remoteVersion, token)} differs from client anvil-serving ${clientVersion} (policy: ${policy}; continuing)`;
+  if (policy === "any") {
+    return { ok: true, kind: "drift", detail: notice };
+  }
+  const client = parseServerVersion(clientVersion);
+  const endpoint = parseServerVersion(remoteVersion);
+  if (!client || !endpoint) {
+    return {
+      ok: false,
+      kind: "reject",
+      detail: identityFailure(
+        "version not interpretable under policy same-major; pass --server-version-policy strict or any to override",
+        clientVersion,
+        remoteVersion,
+        policy,
+        token
+      )
+    };
+  }
+  const compatible = client.major === endpoint.major && (client.major !== "0" || client.minor === endpoint.minor);
+  if (!compatible) {
+    return {
+      ok: false,
+      kind: "reject",
+      detail: identityFailure(
+        "endpoint version falls outside the policy range",
+        clientVersion,
+        remoteVersion,
+        policy,
+        token
+      )
+    };
+  }
+  return { ok: true, kind: "drift", detail: notice };
+}
 function usageError(message) {
   throw new Error(message);
 }
@@ -37586,7 +37712,8 @@ function parseOptions(argv, env) {
     options: {
       "controller-url": { type: "string" },
       "auth-env": { type: "string" },
-      "server-version": { type: "string" }
+      "server-version": { type: "string" },
+      "server-version-policy": { type: "string" }
     }
   });
   const controllerValue = parsed.values["controller-url"];
@@ -37594,6 +37721,12 @@ function parseOptions(argv, env) {
   const serverVersion = parsed.values["server-version"];
   if (!controllerValue || !authEnv || !serverVersion) {
     usageError("--controller-url, --auth-env, and --server-version are required");
+  }
+  const serverVersionPolicy = parsed.values["server-version-policy"] ?? DEFAULT_SERVER_VERSION_POLICY;
+  if (!SERVER_VERSION_POLICIES.includes(serverVersionPolicy)) {
+    usageError(
+      `--server-version-policy must be one of: ${SERVER_VERSION_POLICIES.join(", ")}`
+    );
   }
   if (!ENV_NAME.test(authEnv)) {
     usageError("auth-env must name an ENV VAR matching ^[A-Z][A-Z0-9_]*$");
@@ -37635,7 +37768,14 @@ function parseOptions(argv, env) {
       usageError("ANVIL_MCP_EXECUTION_CONTEXT must contain exactly three bounded identity fields: topology, execution_host, execution_runtime");
     }
   }
-  return { controllerUrl, authEnv, token, serverVersion, executionContext };
+  return {
+    controllerUrl,
+    authEnv,
+    token,
+    serverVersion,
+    serverVersionPolicy,
+    executionContext
+  };
 }
 function requestTimeout(argumentsValue, path = "/mcp") {
   if (path === "/v1/memory/mcp") return 31e4;
@@ -37652,10 +37792,8 @@ function requestTimeout(argumentsValue, path = "/mcp") {
 }
 function safeErrorText(error2, token) {
   const raw = error2 instanceof Error ? error2.message : String(error2);
-  return (token ? raw.replaceAll(token, "<redacted>") : raw).slice(
-    0,
-    MAX_ERROR_TEXT
-  );
+  const redacted = token ? raw.replaceAll(token, "<redacted>") : raw;
+  return escapeControlCharacters(redacted).slice(0, MAX_ERROR_TEXT);
 }
 function jsonObject(value) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -37709,10 +37847,21 @@ async function buildBridge(options) {
     maxTotalTimeout: 3e4
   });
   const remoteIdentity = remote.getServerVersion();
-  if (remoteIdentity?.name !== "anvil-serving" || remoteIdentity.version !== options.serverVersion) {
+  const decision = checkServerIdentity(
+    remoteIdentity?.name,
+    remoteIdentity?.version,
+    options.serverVersion,
+    options.serverVersionPolicy,
+    options.token
+  );
+  if (!decision.ok) {
     await remote.close();
-    usageError(
-      `controller identity mismatch: expected anvil-serving ${options.serverVersion}`
+    usageError(decision.detail);
+  }
+  if (decision.kind === "drift") {
+    process.stderr.write(
+      `${safeDiagnosticText(decision.detail, options.token, MAX_DIAGNOSTIC_LINE)}
+`
     );
   }
   const listed = await remote.listTools(void 0, {
@@ -37804,6 +37953,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   });
 }
 export {
+  SERVER_VERSION_POLICIES,
+  checkServerIdentity,
   main,
-  requestTimeout
+  parseServerVersion,
+  requestTimeout,
+  safeDiagnosticText,
+  safeErrorText
 };

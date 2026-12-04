@@ -18,13 +18,208 @@ const MODERN_PROTOCOL_VERSION = "2026-07-28";
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
 const MAX_REQUEST_TIMEOUT_MS = 1_860_000;
 const MAX_ERROR_TEXT = 4_096;
+const MAX_DIAGNOSTIC_FIELD = 64;
+const MAX_DIAGNOSTIC_LINE = 512;
 const ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
+
+export const SERVER_VERSION_POLICIES = ["strict", "same-major", "any"] as const;
+export type ServerVersionPolicy = (typeof SERVER_VERSION_POLICIES)[number];
+const DEFAULT_SERVER_VERSION_POLICY: ServerVersionPolicy = "same-major";
+
+// Strict SemVer 2.0.0 grammar; anything else (leading zeros, missing patch,
+// "v" prefixes, opaque strings) is not interpretable by the same-major policy.
+const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+
+export interface Semver {
+  // Canonical decimal strings, compared exactly: SemVer digit components are
+  // unbounded and Number() would lose precision on huge components.
+  major: string;
+  minor: string;
+  patch: string;
+  prerelease: string;
+  build: string;
+}
+
+export function parseServerVersion(value: unknown): Semver | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const match = SEMVER.exec(value);
+  if (!match) {
+    return null;
+  }
+  const major = match[1];
+  const minor = match[2];
+  const patch = match[3];
+  if (major === undefined || minor === undefined || patch === undefined) {
+    // Unreachable: a full match always captures the three components.
+    return null;
+  }
+  return {
+    major,
+    minor,
+    patch,
+    prerelease: match[4] ?? "",
+    build: match[5] ?? "",
+  };
+}
+
+export interface IdentityDecision {
+  ok: boolean;
+  kind: "match" | "drift" | "reject";
+  // For kind "drift": a bounded operator notice. For kind "reject": the
+  // fail-closed reason. Empty for an exact match.
+  detail: string;
+}
+
+/** Escape terminal/log control characters (C0, DEL, C1) to literal text. */
+function escapeControlCharacters(text: string): string {
+  return text.replace(
+    /[\u0000-\u001f\u007f-\u009f]/g,
+    (character) =>
+      `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
+/** Redact a token, escape terminal/log control characters, then bound length. */
+export function safeDiagnosticText(
+  value: unknown,
+  token: string,
+  maxLen = MAX_DIAGNOSTIC_FIELD,
+): string {
+  const raw =
+    value === undefined || value === null ? "not advertised" : String(value);
+  const redacted = token ? raw.replaceAll(token, "<redacted>") : raw;
+  const escaped = escapeControlCharacters(redacted);
+  return escaped.length > maxLen ? `${escaped.slice(0, maxLen)}\u2026` : escaped;
+}
+
+function diagnosticField(value: unknown, token: string): string {
+  return safeDiagnosticText(value, token, MAX_DIAGNOSTIC_FIELD);
+}
+
+function identityFailure(
+  reason: string,
+  clientVersion: string,
+  remoteVersion: unknown,
+  policy: ServerVersionPolicy,
+  token: string,
+): string {
+  return `controller identity mismatch: ${reason} (client anvil-serving ${clientVersion}; endpoint anvil-serving ${diagnosticField(remoteVersion, token)}; policy: ${policy})`;
+}
+
+/**
+ * Evaluate the endpoint serverInfo against the client's installed version.
+ * The name check is unconditional across policies; the version gate depends
+ * on the policy. Remote-sourced fields are bounded and control-escaped here so
+ * no controller-supplied string can forge log lines or carry a token echo
+ * into operator-visible output.
+ */
+export function checkServerIdentity(
+  remoteName: unknown,
+  remoteVersion: unknown,
+  clientVersion: string,
+  policy: ServerVersionPolicy,
+  token = "",
+): IdentityDecision {
+  if (remoteName !== "anvil-serving") {
+    return {
+      ok: false,
+      kind: "reject",
+      detail: identityFailure(
+        remoteName === undefined || remoteName === null
+          ? "endpoint did not advertise serverInfo"
+          : `endpoint identified as "${diagnosticField(remoteName, token)}", expected anvil-serving`,
+        clientVersion,
+        remoteVersion,
+        policy,
+        token,
+      ),
+    };
+  }
+  const remoteText =
+    typeof remoteVersion === "string" ? remoteVersion : "";
+  if (remoteText === clientVersion) {
+    if (policy === "same-major") {
+      // Validate the grammar even for identical versions: an opaque string
+      // that happens to match is not a verified compatibility claim.
+      if (!parseServerVersion(clientVersion) || !parseServerVersion(remoteVersion)) {
+        return {
+          ok: false,
+          kind: "reject",
+          detail: identityFailure(
+            "version not interpretable under policy same-major; pass --server-version-policy strict or any to override",
+            clientVersion,
+            remoteVersion,
+            policy,
+            token,
+          ),
+        };
+      }
+    }
+    return { ok: true, kind: "match", detail: "" };
+  }
+  if (policy === "strict") {
+    return {
+      ok: false,
+      kind: "reject",
+      detail: identityFailure(
+        "endpoint version does not match the exact installed-version pin",
+        clientVersion,
+        remoteVersion,
+        policy,
+        token,
+      ),
+    };
+  }
+  const notice = `notice: controller endpoint anvil-serving ${diagnosticField(remoteVersion, token)} differs from client anvil-serving ${clientVersion} (policy: ${policy}; continuing)`;
+  if (policy === "any") {
+    return { ok: true, kind: "drift", detail: notice };
+  }
+  // same-major: both sides must be interpretable SemVer; major must match;
+  // 0.x is pre-stability, so major.minor must match there as well. Prerelease
+  // and build metadata are validated by grammar but do not affect the
+  // compatibility decision.
+  const client = parseServerVersion(clientVersion);
+  const endpoint = parseServerVersion(remoteVersion);
+  if (!client || !endpoint) {
+    return {
+      ok: false,
+      kind: "reject",
+      detail: identityFailure(
+        "version not interpretable under policy same-major; pass --server-version-policy strict or any to override",
+        clientVersion,
+        remoteVersion,
+        policy,
+        token,
+      ),
+    };
+  }
+  const compatible =
+    client.major === endpoint.major &&
+    (client.major !== "0" || client.minor === endpoint.minor);
+  if (!compatible) {
+    return {
+      ok: false,
+      kind: "reject",
+      detail: identityFailure(
+        "endpoint version falls outside the policy range",
+        clientVersion,
+        remoteVersion,
+        policy,
+        token,
+      ),
+    };
+  }
+  return { ok: true, kind: "drift", detail: notice };
+}
 
 interface BridgeOptions {
   controllerUrl: URL;
   authEnv: string;
   token: string;
   serverVersion: string;
+  serverVersionPolicy: ServerVersionPolicy;
   executionContext: Record<string, string> | undefined;
 }
 
@@ -48,6 +243,7 @@ function parseOptions(argv: string[], env: NodeJS.ProcessEnv): BridgeOptions {
       "controller-url": { type: "string" },
       "auth-env": { type: "string" },
       "server-version": { type: "string" },
+      "server-version-policy": { type: "string" },
     },
   });
   const controllerValue = parsed.values["controller-url"];
@@ -55,6 +251,13 @@ function parseOptions(argv: string[], env: NodeJS.ProcessEnv): BridgeOptions {
   const serverVersion = parsed.values["server-version"];
   if (!controllerValue || !authEnv || !serverVersion) {
     usageError("--controller-url, --auth-env, and --server-version are required");
+  }
+  const serverVersionPolicy =
+    parsed.values["server-version-policy"] ?? DEFAULT_SERVER_VERSION_POLICY;
+  if (!SERVER_VERSION_POLICIES.includes(serverVersionPolicy as ServerVersionPolicy)) {
+    usageError(
+      `--server-version-policy must be one of: ${SERVER_VERSION_POLICIES.join(", ")}`,
+    );
   }
   if (!ENV_NAME.test(authEnv)) {
     usageError("auth-env must name an ENV VAR matching ^[A-Z][A-Z0-9_]*$");
@@ -100,7 +303,14 @@ function parseOptions(argv: string[], env: NodeJS.ProcessEnv): BridgeOptions {
       usageError("ANVIL_MCP_EXECUTION_CONTEXT must contain exactly three bounded identity fields: topology, execution_host, execution_runtime");
     }
   }
-  return { controllerUrl, authEnv, token, serverVersion, executionContext };
+  return {
+    controllerUrl,
+    authEnv,
+    token,
+    serverVersion,
+    serverVersionPolicy: serverVersionPolicy as ServerVersionPolicy,
+    executionContext,
+  };
 }
 
 export function requestTimeout(argumentsValue: unknown, path = "/mcp"): number {
@@ -122,12 +332,10 @@ export function requestTimeout(argumentsValue: unknown, path = "/mcp"): number {
   return DEFAULT_REQUEST_TIMEOUT_MS;
 }
 
-function safeErrorText(error: unknown, token: string): string {
+export function safeErrorText(error: unknown, token: string): string {
   const raw = error instanceof Error ? error.message : String(error);
-  return (token ? raw.replaceAll(token, "<redacted>") : raw).slice(
-    0,
-    MAX_ERROR_TEXT,
-  );
+  const redacted = token ? raw.replaceAll(token, "<redacted>") : raw;
+  return escapeControlCharacters(redacted).slice(0, MAX_ERROR_TEXT);
 }
 
 function jsonObject(value: unknown): Record<string, JSONValue> {
@@ -187,13 +395,20 @@ async function buildBridge(options: BridgeOptions): Promise<McpServer> {
   });
 
   const remoteIdentity = remote.getServerVersion();
-  if (
-    remoteIdentity?.name !== "anvil-serving" ||
-    remoteIdentity.version !== options.serverVersion
-  ) {
+  const decision = checkServerIdentity(
+    remoteIdentity?.name,
+    remoteIdentity?.version,
+    options.serverVersion,
+    options.serverVersionPolicy,
+    options.token,
+  );
+  if (!decision.ok) {
     await remote.close();
-    usageError(
-      `controller identity mismatch: expected anvil-serving ${options.serverVersion}`,
+    usageError(decision.detail);
+  }
+  if (decision.kind === "drift") {
+    process.stderr.write(
+      `${safeDiagnosticText(decision.detail, options.token, MAX_DIAGNOSTIC_LINE)}\n`,
     );
   }
 

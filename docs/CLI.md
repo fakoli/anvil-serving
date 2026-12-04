@@ -405,7 +405,7 @@ required operands, choices, and defaults.
 | `harness status` | Show harness status | `read` / `bounded` | - |
 | `harness status openclaw` | Show harness status for OpenClaw. | `read` / `bounded` | - |
 | `mcp` | Expose bounded MCP management tools. | `read` / `bounded` | - |
-| `mcp serve` | Run the MCP management server. | `read` / `protocol` | `--controller-url`<br>`--auth-env`<br>`--auth-file` |
+| `mcp serve` | Run the MCP management server. | `read` / `protocol` | `--controller-url`<br>`--auth-env`<br>`--auth-file`<br>`--server-version-policy` |
 | `mcp tools` | List bounded MCP tools. | `read` / `bounded` | - |
 | `controller` | Manage the private controller service. | `read` / `bounded` | - |
 | `controller serve` | Run the private controller. | `process` / `foreground` | `--propagation-profile`<br>`--propagation-profile-sha256` |

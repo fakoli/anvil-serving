@@ -46541,6 +46541,15 @@
           "requires_confirmation": false,
           "summary": "Protected UTF-8 file containing the controller token.",
           "value_name": "PATH"
+        },
+        {
+          "flags": [
+            "--server-version-policy"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Controller identity version policy for proxy mode: strict (exact installed-version pin), same-major (default), or any (name check only).",
+          "value_name": "POLICY"
         }
       ],
       "output_policy": "protocol",

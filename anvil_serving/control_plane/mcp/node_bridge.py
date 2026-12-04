@@ -15,6 +15,9 @@ from .security import safe_controller_url
 
 _FILE_AUTH_ENV = "ANVIL_MCP_CONTROLLER_TOKEN"
 
+SERVER_VERSION_POLICIES = ("strict", "same-major", "any")
+DEFAULT_SERVER_VERSION_POLICY = "same-major"
+
 
 def run_node_bridge(
     controller_url: str,
@@ -22,6 +25,7 @@ def run_node_bridge(
     server_version: str,
     *,
     auth_file: str = "",
+    server_version_policy: str = DEFAULT_SERVER_VERSION_POLICY,
     replace_process: bool = True,
     which: Callable[[str], str | None] = shutil.which,
     call: Callable[..., int] = subprocess.call,
@@ -33,6 +37,12 @@ def run_node_bridge(
         raise ToolError(
             "bad_auth_source",
             "exactly one of auth-env or auth-file is required",
+        )
+    if server_version_policy not in SERVER_VERSION_POLICIES:
+        raise ToolError(
+            "bad_server_version_policy",
+            "server-version-policy must be one of: "
+            + ", ".join(SERVER_VERSION_POLICIES),
         )
     child_environment: dict[str, str] | None = None
     bridge_auth_env = auth_env
@@ -62,6 +72,8 @@ def run_node_bridge(
             bridge_auth_env,
             "--server-version",
             server_version,
+            "--server-version-policy",
+            server_version_policy,
         ]
         if replace_process and os.name == "posix" and child_environment is None:
             os.execv(node, argv)

@@ -47,24 +47,30 @@ test("memory calls allow the gateway deadline without changing controller budget
   assert.equal(requestTimeout({ timeout_seconds: 300 }), 330_000);
 });
 
-function controllerResult(id, result) {
+function controllerResult(id, result, meta) {
   return {
     jsonrpc: "2.0",
     id,
     result: {
       resultType: "complete",
       ...result,
-      _meta: {
-        [SERVER_INFO_KEY]: {
-          name: "anvil-serving",
-          version: VERSION,
-        },
-      },
+      _meta: meta,
     },
   };
 }
 
-async function startController() {
+async function startController(options = {}) {
+  // options.serverName === null omits serverInfo entirely (genuine missing
+  // identity); options.serverVersion may be any string, including malformed.
+  const meta =
+    options.serverName === null
+      ? {}
+      : {
+          [SERVER_INFO_KEY]: {
+            name: options.serverName ?? "anvil-serving",
+            version: options.serverVersion ?? VERSION,
+          },
+        };
   const requests = [];
   const toolCalls = [];
   const server = createServer(async (request, response) => {
@@ -87,13 +93,22 @@ async function startController() {
 
     let payload;
     if (body.method === "server/discover") {
-      payload = controllerResult(body.id, {
-        supportedVersions: ["2026-07-28"],
-        capabilities: { tools: {} },
-        instructions: "Test controller.",
-        ttlMs: 30_000,
-        cacheScope: "private",
-      });
+      payload = options.rejectDiscover
+        ? {
+            jsonrpc: "2.0",
+            id: body.id,
+            error: {
+              code: -32022,
+              message: "unsupported MCP protocol version",
+            },
+          }
+        : controllerResult(body.id, {
+            supportedVersions: ["2026-07-28"],
+            capabilities: { tools: {} },
+            instructions: "Test controller.",
+            ttlMs: 30_000,
+            cacheScope: "private",
+          }, meta);
     } else if (body.method === "tools/list") {
       payload = controllerResult(body.id, {
         tools: [
@@ -137,7 +152,7 @@ async function startController() {
         ],
         ttlMs: 30_000,
         cacheScope: "private",
-      });
+      }, meta);
     } else if (body.method === "tools/call") {
       assert.equal(request.headers["mcp-name"], body.params.name);
       toolCalls.push(body.params);
@@ -148,6 +163,15 @@ async function startController() {
           error: {
             code: -32603,
             message: `upstream rejected bearer ${TOKEN}`,
+          },
+        };
+      } else if (body.params.arguments.value === "hostile-error") {
+        payload = {
+          jsonrpc: "2.0",
+          id: body.id,
+          error: {
+            code: -32603,
+            message: `upstream\nfailed \u001b[31m bearer ${TOKEN} ${"z".repeat(5000)}`,
           },
         };
       } else if (body.params.arguments.value === "large-image") {
@@ -163,7 +187,7 @@ async function startController() {
             byteLength: (MAX_NATIVE_IMAGE_BASE64_BYTES / 4) * 3,
           },
           isError: false,
-        });
+        }, meta);
       } else if (body.params.name === "media_workflow_run") {
         payload = controllerResult(body.id, {
           content: [
@@ -179,7 +203,7 @@ async function startController() {
             created: true,
           },
           isError: false,
-        });
+        }, meta);
       } else {
         payload = controllerResult(body.id, {
           content: [
@@ -192,7 +216,7 @@ async function startController() {
             value: body.params.arguments.value,
           },
           isError: false,
-        });
+        }, meta);
       }
     } else {
       payload = {
@@ -216,7 +240,7 @@ async function startController() {
   };
 }
 
-function bridgeTransport(Transport, controllerUrl) {
+function bridgeTransport(Transport, controllerUrl, extraArgs = []) {
   return new Transport({
     command: process.execPath,
     args: [
@@ -227,6 +251,7 @@ function bridgeTransport(Transport, controllerUrl) {
       "ANVIL_CONTROLLER_TOKEN",
       "--server-version",
       VERSION,
+      ...extraArgs,
     ],
     env: {
       ...process.env,
@@ -443,4 +468,409 @@ test("the bridge fails closed when its token environment is absent", async () =>
   assert.equal(code, 2);
   assert.match(stderr, /auth env var is unset or empty/);
   assert.doesNotMatch(stderr, new RegExp(TOKEN));
+});
+
+async function importBridge() {
+  return import(pathToFileURL(BRIDGE).href);
+}
+
+test("server version parsing accepts only strict semver 2.0.0", async () => {
+  const { parseServerVersion } = await importBridge();
+  for (const value of ["0.17.0", "3.3.0", "3.3.0-rc.1", "1.2.3+build.5", "3.3.0-rc.1+build.5", "10.20.30"]) {
+    assert.ok(parseServerVersion(value), value);
+  }
+  for (const value of ["3.3", "v3.3.0", "03.3.0", "3.3.0 ", "", "3.3.0-rc..1", "3.3.0+", "x.y.z", null, undefined, 3.3, {}, ["3.3.0"]]) {
+    assert.equal(parseServerVersion(value), null, JSON.stringify(value ?? null));
+  }
+});
+
+test("strict identity policy requires the exact installed version", async () => {
+  const { checkServerIdentity } = await importBridge();
+  const match = checkServerIdentity("anvil-serving", "3.3.0", "3.3.0", "strict");
+  assert.equal(match.ok, true);
+  assert.equal(match.kind, "match");
+  const drifted = checkServerIdentity("anvil-serving", "3.2.1", "3.3.0", "strict");
+  assert.equal(drifted.ok, false);
+  assert.equal(drifted.kind, "reject");
+  assert.match(drifted.detail, /endpoint version does not match the exact installed-version pin/);
+  assert.match(drifted.detail, /client anvil-serving 3\.3\.0; endpoint anvil-serving 3\.2\.1/);
+  assert.match(drifted.detail, /policy: strict/);
+  const missing = checkServerIdentity("anvil-serving", undefined, "3.3.0", "strict");
+  assert.equal(missing.ok, false);
+  const foreign = checkServerIdentity("evil-proxy", "3.3.0", "3.3.0", "strict");
+  assert.equal(foreign.ok, false);
+  assert.match(foreign.detail, /endpoint identified as "evil-proxy"/);
+  const absent = checkServerIdentity(undefined, undefined, "3.3.0", "strict");
+  assert.equal(absent.ok, false);
+  assert.match(absent.detail, /did not advertise serverInfo/);
+});
+
+test("same-major policy accepts minor drift in both directions", async () => {
+  const { checkServerIdentity } = await importBridge();
+  const backward = checkServerIdentity("anvil-serving", "3.2.1", "3.3.0", "same-major");
+  assert.equal(backward.ok, true);
+  assert.equal(backward.kind, "drift");
+  assert.match(backward.detail, /^notice:/);
+  const forward = checkServerIdentity("anvil-serving", "3.4.0", "3.3.0", "same-major");
+  assert.equal(forward.ok, true);
+  const prerelease = checkServerIdentity("anvil-serving", "3.3.0-rc.1", "3.3.0", "same-major");
+  assert.equal(prerelease.ok, true);
+  const majorMismatch = checkServerIdentity("anvil-serving", "4.0.0", "3.3.0", "same-major");
+  assert.equal(majorMismatch.ok, false);
+  assert.match(majorMismatch.detail, /policy: same-major/);
+  // 0.x is pre-stability: major.minor must match as well.
+  const zeroMinor = checkServerIdentity("anvil-serving", "0.18.0", "0.17.0", "same-major");
+  assert.equal(zeroMinor.ok, false);
+  const zeroPatch = checkServerIdentity("anvil-serving", "0.17.3", "0.17.0", "same-major");
+  assert.equal(zeroPatch.ok, true);
+  const uninterpretable = checkServerIdentity("anvil-serving", "latest", "3.3.0", "same-major");
+  assert.equal(uninterpretable.ok, false);
+  assert.match(uninterpretable.detail, /not interpretable under policy same-major/);
+  assert.match(uninterpretable.detail, /--server-version-policy strict or any/);
+  const uninterpretableClient = checkServerIdentity("anvil-serving", "3.3.0", "v3.3.0", "same-major");
+  assert.equal(uninterpretableClient.ok, false);
+  // Identical versions still validate the grammar under same-major; strict
+  // keeps exact-string behavior.
+  const identicalMalformed = checkServerIdentity("anvil-serving", "latest", "latest", "same-major");
+  assert.equal(identicalMalformed.ok, false);
+  assert.match(identicalMalformed.detail, /not interpretable/);
+  const identicalValid = checkServerIdentity("anvil-serving", "3.3.0", "3.3.0", "same-major");
+  assert.equal(identicalValid.ok, true);
+  assert.equal(identicalValid.kind, "match");
+  const identicalOpaqueUnderStrict = checkServerIdentity("anvil-serving", "latest", "latest", "strict");
+  assert.equal(identicalOpaqueUnderStrict.ok, true);
+  // Huge components compare exactly (string equality), not through Number().
+  const bigA = "9007199254740992.0.0";
+  const bigB = "9007199254740993.0.0";
+  assert.equal(checkServerIdentity("anvil-serving", bigB, bigA, "same-major").ok, false);
+  assert.equal(checkServerIdentity("anvil-serving", bigA, bigA, "same-major").ok, true);
+  // Every identity failure names client version, endpoint version, policy.
+  const foreignAny = checkServerIdentity("evil-proxy", "9.9.9", "1.0.0", "any");
+  assert.match(foreignAny.detail, /endpoint identified as "evil-proxy"/);
+  assert.match(foreignAny.detail, /client anvil-serving 1\.0\.0/);
+  assert.match(foreignAny.detail, /endpoint anvil-serving 9\.9\.9/);
+  assert.match(foreignAny.detail, /policy: any/);
+});
+
+test("any policy gates on the endpoint name only", async () => {
+  const { checkServerIdentity } = await importBridge();
+  const drifted = checkServerIdentity("anvil-serving", "9.9.9", "1.0.0", "any");
+  assert.equal(drifted.ok, true);
+  assert.equal(drifted.kind, "drift");
+  const noVersion = checkServerIdentity("anvil-serving", undefined, "1.0.0", "any");
+  assert.equal(noVersion.ok, true);
+  const foreign = checkServerIdentity("evil-proxy", "9.9.9", "1.0.0", "any");
+  assert.equal(foreign.ok, false);
+  const absent = checkServerIdentity(undefined, undefined, "1.0.0", "any");
+  assert.equal(absent.ok, false);
+});
+
+test("identity diagnostics are bounded, redacted, and control-safe", async () => {
+  const { checkServerIdentity, safeDiagnosticText } = await importBridge();
+  assert.equal(safeDiagnosticText(undefined, ""), "not advertised");
+  const adversarial = `evil\n\u001b[31m token=${TOKEN} ${"x".repeat(200)}`;
+  const decision = checkServerIdentity("anvil-serving", adversarial, "1.0.0", "any", TOKEN);
+  assert.equal(decision.ok, true);
+  assert.doesNotMatch(decision.detail, new RegExp(TOKEN));
+  assert.match(decision.detail, /<redacted>/);
+  // No raw control characters survive: newline/ESC become literal \uXXXX text.
+  assert.doesNotMatch(decision.detail, /[\u0000-\u001f\u007f-\u009f]/);
+  assert.match(decision.detail, /\\u000a/);
+  assert.match(decision.detail, /\\u001b/);
+  // Individual fields stay bounded.
+  const bounded = safeDiagnosticText("x".repeat(500), "", 64);
+  assert.ok(bounded.length <= 65);
+  assert.match(bounded, /\u2026$/);
+  // The tool-error sink uses the same redaction + control escaping.
+  const { safeErrorText } = await importBridge();
+  const hostile = new Error(`upstream\nfailed \u001b[31m bearer ${TOKEN} ${"y".repeat(5000)}`);
+  const errorText = safeErrorText(hostile, TOKEN);
+  assert.doesNotMatch(errorText, new RegExp(TOKEN));
+  assert.match(errorText, /<redacted>/);
+  assert.doesNotMatch(errorText, /[\u0000-\u001f\u007f-\u009f]/);
+  assert.match(errorText, /\\u000a/);
+  assert.ok(errorText.length <= 4096);
+});
+
+test("hostile controller errors are sanitized in tool results", async () => {
+  const controller = await startController();
+  const client = new LegacyClient({ name: "hostile-error-test", version: "1.0.0" });
+  try {
+    await client.connect(
+      bridgeTransport(LegacyStdioClientTransport, controller.url),
+    );
+    const result = await client.callTool({
+      name: "echo",
+      arguments: { value: "hostile-error" },
+    });
+    assert.equal(result.isError, true);
+    const errText = result.content[0].text;
+    assert.doesNotMatch(errText, new RegExp(TOKEN));
+    assert.match(errText, /<redacted>/);
+    assert.ok(
+      !/[\u0000-\u001f\u007f-\u009f]/.test(errText),
+      "raw control characters must not survive",
+    );
+    assert.match(errText, /\\u000a/);
+    assert.match(errText, /\\u001b/);
+    assert.ok(errText.length <= 4096);
+  } finally {
+    await client.close();
+    await controller.close();
+  }
+});
+
+test("the bridge enforces the configured identity policy at startup", async () => {
+  const strict = await startController({ serverVersion: "9.9.9" });
+  const drifted = await startController({ serverVersion: "3.2.1" });
+  const foreign = await startController({ serverName: "evil-proxy" });
+  const anonymous = await startController({ serverName: null });
+  const noProtocol = await startController({ rejectDiscover: true });
+  try {
+    const spawnAndCollect = async (controllerUrl, extraArgs, feedInitialize = true) => {
+      const child = spawn(
+        process.execPath,
+        [
+          BRIDGE,
+          "--controller-url",
+          controllerUrl,
+          "--auth-env",
+          "ANVIL_CONTROLLER_TOKEN",
+          "--server-version",
+          "3.3.0",
+          ...extraArgs,
+        ],
+        {
+          env: { PATH: process.env.PATH, ANVIL_CONTROLLER_TOKEN: TOKEN },
+          stdio: ["pipe", "pipe", "pipe"],
+        },
+      );
+      let stderr = "";
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk;
+      });
+      let stdout = "";
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk) => {
+        stdout += chunk;
+      });
+      child.stdin.resume();
+      if (feedInitialize) {
+        // The downstream factory runs when the stdio session starts; one
+        // initialize request is enough to trigger connect + identity check.
+        child.stdin.write(
+          `${JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: {
+              protocolVersion: "2025-11-25",
+              capabilities: {},
+              clientInfo: { name: "policy-probe", version: "1" },
+            },
+          })}\n`,
+        );
+      }
+      return {
+        child,
+        stderr: () => stderr,
+        stdout: () => stdout,
+      };
+    };
+    const untilSignal = async (run, pattern, timeoutMs = 8000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (run.child.exitCode !== null) {
+          return { exited: true, stderr: run.stderr(), stdout: run.stdout(), timedOut: false };
+        }
+        if (pattern.test(run.stderr()) || pattern.test(run.stdout())) {
+          return { exited: false, stderr: run.stderr(), stdout: run.stdout(), timedOut: false };
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return { exited: false, stderr: run.stderr(), stdout: run.stdout(), timedOut: true };
+    };
+
+    // strict policy: exact mismatch fails the session with both identities.
+    const strictRun = await spawnAndCollect(strict.url, ["--server-version-policy", "strict"]);
+    const strictOutcome = await untilSignal(strictRun, /controller identity mismatch/);
+    strictRun.child.kill();
+    assert.equal(strictOutcome.timedOut, false);
+    assert.match(strictOutcome.stderr, /client anvil-serving 3\.3\.0; endpoint anvil-serving 9\.9\.9/);
+    assert.match(strictOutcome.stderr, /policy: strict/);
+    assert.doesNotMatch(strictOutcome.stderr, new RegExp(TOKEN));
+
+    // default same-major: major drift fails the session.
+    const majorRun = await spawnAndCollect(strict.url, []);
+    const majorOutcome = await untilSignal(majorRun, /controller identity mismatch/);
+    majorRun.child.kill();
+    assert.equal(majorOutcome.timedOut, false);
+    assert.match(majorOutcome.stderr, /policy: same-major/);
+
+    // default same-major: minor drift is accepted with a bounded notice.
+    const driftRun = await spawnAndCollect(drifted.url, []);
+    const driftOutcome = await untilSignal(driftRun, /^notice:/m);
+    assert.equal(driftOutcome.timedOut, false);
+    assert.match(driftOutcome.stderr, /endpoint anvil-serving 3\.2\.1 differs from client anvil-serving 3\.3\.0/);
+    assert.match(driftOutcome.stderr, /policy: same-major/);
+    driftRun.child.kill();
+
+    // any policy: arbitrary versions accepted with a notice.
+    const anyRun = await spawnAndCollect(strict.url, ["--server-version-policy", "any"]);
+    const anyOutcome = await untilSignal(anyRun, /^notice:/m);
+    assert.equal(anyOutcome.timedOut, false);
+    assert.match(anyOutcome.stderr, /policy: any/);
+    anyRun.child.kill();
+
+    // a foreign endpoint name is rejected under every policy.
+    const foreignRun = await spawnAndCollect(foreign.url, ["--server-version-policy", "any"]);
+    const foreignOutcome = await untilSignal(foreignRun, /controller identity mismatch/);
+    foreignRun.child.kill();
+    assert.equal(foreignOutcome.timedOut, false);
+    assert.match(foreignOutcome.stderr, /endpoint identified as "evil-proxy"/);
+
+    // a genuinely missing serverInfo is rejected under every policy.
+    const anonymousRun = await spawnAndCollect(anonymous.url, ["--server-version-policy", "any"]);
+    const anonymousOutcome = await untilSignal(anonymousRun, /controller identity mismatch/);
+    anonymousRun.child.kill();
+    assert.equal(anonymousOutcome.timedOut, false);
+    assert.match(anonymousOutcome.stderr, /endpoint did not advertise serverInfo/);
+
+    // an unsupported protocol fails closed before any identity policy applies.
+    for (const policy of ["strict", "same-major", "any"]) {
+      const protocolRun = await spawnAndCollect(noProtocol.url, ["--server-version-policy", policy]);
+      const protocolOutcome = await untilSignal(protocolRun, /Internal server error/);
+      protocolRun.child.kill();
+      assert.equal(protocolOutcome.timedOut, false, policy);
+      assert.match(protocolOutcome.stdout, /"error"/, policy);
+      assert.doesNotMatch(protocolOutcome.stderr, /^notice:/m, policy);
+      assert.doesNotMatch(protocolOutcome.stderr, /controller identity mismatch/, policy);
+    }
+    assert.equal(noProtocol.toolCalls.length, 0);
+
+    // an unknown policy is rejected before connecting (parse-time, exit 2).
+    const badPolicy = await spawnAndCollect(strict.url, ["--server-version-policy", "loose"], false);
+    const [badPolicyCode] = await once(badPolicy.child, "exit");
+    assert.equal(badPolicyCode, 2);
+    assert.match(badPolicy.stderr(), /--server-version-policy must be one of/);
+    assert.equal(badPolicy.stderr().includes(TOKEN), false);
+  } finally {
+    await strict.close();
+    await drifted.close();
+    await foreign.close();
+    await anonymous.close();
+    await noProtocol.close();
+  }
+});
+
+test("same-major policy bridges a drifted controller end to end", async () => {
+  // 0.x pins major.minor: 0.17.0 client vs 0.17.3 endpoint is drift-accepted.
+  const controller = await startController({ serverVersion: "0.17.3" });
+  const client = new LegacyClient({ name: "drift-interop-test", version: "1.0.0" });
+  try {
+    await client.connect(
+      bridgeTransport(LegacyStdioClientTransport, controller.url, [
+        "--server-version-policy",
+        "same-major",
+      ]),
+    );
+    assert.equal(client.getServerVersion().name, "anvil-serving");
+    assert.deepEqual(
+      (await client.listTools()).tools.map((tool) => tool.name),
+      ["echo", "media_workflow_run"],
+    );
+    const result = await client.callTool({ name: "echo", arguments: { value: "drift" } });
+    assert.equal(result.isError, false);
+    assert.equal(result.structuredContent.value, "drift");
+    // Confirmation, dry-run, and idempotency semantics survive the drift.
+    const confirmed = await client.callTool({
+      name: "echo",
+      arguments: { value: "confirmed", confirm: true },
+    });
+    assert.equal(confirmed.isError, false);
+    const preview = await client.callTool({
+      name: "echo",
+      arguments: { value: "preview", confirm: true, dry_run: true },
+    });
+    assert.equal(preview.isError, false);
+    const callEntries = controller.requests.filter(
+      (entry) => entry.body.method === "tools/call",
+    );
+    assert.equal(callEntries.length, 3);
+    const plain = callEntries[0];
+    const confirm = callEntries[1];
+    const dryRun = callEntries[2];
+    assert.equal(plain.headers["x-anvil-idempotency-key"], undefined);
+    assert.equal(plain.body.params.context, undefined);
+    assert.match(
+      confirm.headers["x-anvil-idempotency-key"] ?? "",
+      /^[0-9a-f-]{36}$/,
+    );
+    assert.deepEqual(confirm.body.params.context, EXECUTION_CONTEXT);
+    assert.equal(dryRun.headers["x-anvil-idempotency-key"], undefined);
+    assert.equal(dryRun.body.params.context, undefined);
+  } finally {
+    await client.close();
+    await controller.close();
+  }
+});
+
+test("the modern client era also bridges a drifted controller", async () => {
+  const controller = await startController({ serverVersion: "3.2.1" });
+  const modern = new ModernClient(
+    { name: "drift-modern-test", version: "1.0.0" },
+    {
+      supportedProtocolVersions: ["2026-07-28"],
+      versionNegotiation: { mode: { pin: "2026-07-28" } },
+    },
+  );
+  try {
+    await modern.connect(
+      bridgeTransport(ModernStdioClientTransport, controller.url, [
+        "--server-version",
+        "3.3.0",
+        "--server-version-policy",
+        "same-major",
+      ]),
+    );
+    assert.equal(modern.getProtocolEra(), "modern");
+    assert.deepEqual(
+      (await modern.listTools()).tools.map((tool) => tool.name),
+      ["echo", "media_workflow_run"],
+    );
+    const result = await modern.callTool({
+      name: "echo",
+      arguments: { value: "modern-drift" },
+    });
+    assert.equal(result.isError, false);
+    assert.equal(result.structuredContent.value, "modern-drift");
+  } finally {
+    await modern.close();
+    await controller.close();
+  }
+});
+
+test("strict policy refuses a drifted controller for a live client", async () => {
+  const controller = await startController({ serverVersion: "0.17.3" });
+  const client = new LegacyClient({ name: "strict-refusal-test", version: "1.0.0" });
+  try {
+    await assert.rejects(
+      client.connect(
+        bridgeTransport(LegacyStdioClientTransport, controller.url, [
+          "--server-version-policy",
+          "strict",
+        ]),
+      ),
+    );
+    // The refusal reached the identity stage, not a transport artifact:
+    // discovery happened and no tool was ever dispatched downstream.
+    assert.ok(
+      controller.requests.some((entry) => entry.body.method === "server/discover"),
+    );
+    assert.equal(controller.toolCalls.length, 0);
+  } finally {
+    await client.close();
+    await controller.close();
+  }
 });

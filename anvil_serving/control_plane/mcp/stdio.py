@@ -93,14 +93,28 @@ def build_main_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="protected UTF-8 file containing the controller token",
     )
+    parser.add_argument(
+        "--server-version-policy",
+        metavar="POLICY",
+        choices=["strict", "same-major", "any"],
+        default=None,
+        help=(
+            "controller identity version policy for proxy mode: "
+            "strict (exact installed-version pin), same-major (default), "
+            "or any (name check only)"
+        ),
+    )
     return parser
 
 
-def parse_main_args(argv: list[str]) -> tuple[str, str, str, bool]:
+def parse_main_args(argv: list[str]) -> tuple[str, str, str, str | None, bool]:
     parser = build_main_parser()
     args = parser.parse_args(argv)
     list_tools_requested = bool(args.list_tools or args.action == "list-tools")
-    if list_tools_requested and (args.controller_url or args.auth_env or args.auth_file):
+    policy = args.server_version_policy
+    if list_tools_requested and (
+        args.controller_url or args.auth_env or args.auth_file or policy
+    ):
         parser.error("--list-tools cannot be combined with proxy mode")
     has_auth_source = bool(args.auth_env) or bool(args.auth_file)
     if (
@@ -110,10 +124,13 @@ def parse_main_args(argv: list[str]) -> tuple[str, str, str, bool]:
         parser.error(
             "--controller-url and exactly one of --auth-env or --auth-file must be provided together"
         )
+    if policy and not args.controller_url:
+        parser.error("--server-version-policy requires proxy mode (--controller-url)")
     return (
         args.controller_url or "",
         args.auth_env or "",
         args.auth_file or "",
+        policy,
         list_tools_requested,
     )
 
@@ -126,10 +143,16 @@ def main(
     resolve_controller_token: Callable[[str], str],
     resolve_controller_token_file: Callable[[str], str],
     serve: Callable[..., int],
-    serve_proxy: Callable[[str, str, str], int] | None = None,
+    serve_proxy: Callable[[str, str, str, str], int] | None = None,
 ) -> int:
     try:
-        controller_url, auth_env, auth_file, list_tools_requested = parse_main_args(argv)
+        (
+            controller_url,
+            auth_env,
+            auth_file,
+            server_version_policy,
+            list_tools_requested,
+        ) = parse_main_args(argv)
     except SystemExit as exc:
         if exc.code == 0:
             raise
@@ -152,7 +175,12 @@ def main(
             return 2
         if serve_proxy is not None:
             try:
-                return serve_proxy(controller_url, auth_env, auth_file)
+                return serve_proxy(
+                    controller_url,
+                    auth_env,
+                    auth_file,
+                    server_version_policy or "same-major",
+                )
             except ToolError as exc:
                 print(exc.message, file=sys.stderr)
                 return 2

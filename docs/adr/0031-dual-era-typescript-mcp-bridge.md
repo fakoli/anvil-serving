@@ -68,3 +68,41 @@ Tailscale boundary.
 - Tests cover the exact legacy SDK generation observed in OpenClaw, the modern
   SDK, schema rejection before dispatch, missing-token failure, token
   redaction, and the live Mini-to-Dark OpenClaw probe.
+
+## Addendum (2026-12-04): server identity version policy
+
+The original decision verified that the server identity is `anvil-serving`
+"at the exact installed version". In operator use, that exact-equality pin
+broke every harness MCP server when the deployed controller was rebuilt at a
+newer release while a harness config kept a pinned older CLI (issue #865):
+the bridge exited before advertising tools, and the failure surfaced only the
+client-side expected version.
+
+The bridge now separates identity from version pinning:
+
+- `serverInfo.name` must be `anvil-serving` under every policy. This is the
+  only trust claim the check can actually make: server info is self-reported,
+  and bearer authentication authenticates the client to the server, not the
+  reverse. Endpoint trust comes from the authenticated TLS/tailnet transport,
+  not from the version string.
+- `--server-version-policy` selects the version gate: `strict` preserves the
+  original exact pin, `same-major` (the default) requires the same major
+  version (same major and minor for `0.x` clients), and `any` accepts any
+  version under the name check. Protocol compatibility remains enforced by
+  the pinned `2026-07-28` negotiation regardless of policy. Prerelease and
+  build metadata must satisfy the SemVer 2.0.0 grammar under `same-major`
+  (identical opaque strings are rejected there too), but they do not affect
+  the compatibility decision; version components are compared as exact
+  canonical strings, so precision never degrades on huge components.
+- An accepted version difference emits one bounded stderr notice; every
+  identity failure names both the client and endpoint versions and the
+  policy in effect. Remote-sourced diagnostic fields are token-redacted,
+  control-escaped, and length-bounded before they reach any output.
+
+`same-major` is a deployment-consistency heuristic, not an authentication
+mechanism and not an application-semantics compatibility guarantee: the
+bridge compiles remote schemas, validates arguments, and applies
+confirmation/idempotency semantics that a sufficiently divergent endpoint
+could still change. Deployments that require paired client/server releases
+should keep `strict` (or re-pin the CLI) and treat the policy flag as an
+explicit, reviewed choice.
