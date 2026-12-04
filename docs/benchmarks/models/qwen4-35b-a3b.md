@@ -1,0 +1,62 @@
+# Qwen4-35B-A3B
+
+<!-- benchmark-dossier/v2 -->
+
+## Current status and review date
+
+!!! info "Decision snapshot (2026-12-04 Primary Node promotion & 1M staging optimization)"
+
+    - **Product role:** User-authorized `current`, `promoted` primary deployment (`llm.primary`, `llm.auxiliary`, `vision.general`, `vision.ocr`).
+    - **Selected configuration:** `local-inference-lab/Qwen4-35B-A3B-FLARE` (`revision 0580d86d36ef07f1feb54a348e064fa1ba627677`) in disaggregated `1P1D` mode (`GPU0` Prefill + `GPU1` Decode via `Selene` `--memory 6G --staging 16G` + `Anvil Serving` `prefill_offload` `min_body_bytes=8192`), `--max-concurrency 4` per rank (`C16` router tier), `--mtp-draft-tokens 5`, `--embedding-table-workers 4`, `1,048,576` context, `65,536` max output, native `qwen` vision (`images_per_request=8`), `temperature=1.0`, `top_p=0.95`, `supportedReasoningEfforts=["off", "low", "high", "xhigh"]`.
+    - **Measured hardware:** `Primary Node` (`2x NVIDIA RTX PRO 6000 Blackwell Workstation Edition`, `96 GiB` each).
+    - **Evidence and bounded result:** `functional`, `capacity`, `quality`, `routed-client-acceptance`; `119/119` across `4K C1..C16`, `Mixed C4/C8`, and `32K–960K C1` (`15,056 tok/s` `C1` prefill, `303.0 tok/s` `Mixed C8` decode p50 at `3.79 ms` ITL p95), `context` `4/4` (`262K`/`524K`), native vision + `102/102` `P0->D1` multimodal KV transfer, `SWE-bench_Verified` 5-task `scout` `2/4` graded (`2/5` overall), `aider` Py `1/1`, and post-promotion `6G+16G` optimization cutting `524K`/`960K` TTFT `2.02x–2.04x` (`32.412s` and `69.236s`, `100%` cached, `NoWindows=0`).
+    - **Decision:** `current`, `promoted` on `Primary Node`; [`JMNI-Labs/Inkling-2-Mini-FLARE`](inkling-2-mini.md) `1P1D` retained as rollback.
+    - **Important limitation:** Small sweep samples (`n=2..32`); upstream returns HTTP `400` on `reasoning_effort="medium"` or `"none"`; `aider` Go (`alphametics`) scored `0/1` (`16,384`-token reasoning budget exhaustion); `--lossless-kv-compression gpu` is unsupported without embedded core cubins; post-optimization `524K/960K` checks are `n=1` routed probes.
+    - **Evidence cutoff:** 2026-12-04.
+    - **Review date:** 2026-12-04.
+
+## Immutable identity
+
+- **Model artifact:** `local-inference-lab/Qwen4-35B-A3B-FLARE` (`revision 0580d86d36ef07f1feb54a348e064fa1ba627677`, signed & verified).
+- **Quantization & architecture:** `W4A16/NVFP4/MXFP8` + `NVFP4` PLE Engram (`9.6 GiB` disk weights + `1.28 GiB` resident scales + `4096 MiB` row cache), `FP8` KV (`748 KiB/page`, `64` tok/page, `70.94 GiB` KV cache per rank), `MTP-5`, native `qwen` vision (`1,048,576` image tokens, `--image-concurrency 4`).
+- **Engine & runtime:** Patched Flare `1P1D` (`6871ea1`, PR `#1/#2` rebased onto upstream `f705086` + `#716` Qwen4 PLE Engram) + `Selene` (`6871ea1`) + `Anvil Serving` `prefill_offload` (`ed8aff306` router; `feat/recipe-security-opt` worktree for `seccomp=unconfined` Engram `io_uring` support).
+- **Sanitized recipe reconstruction:** See [`configuration-reconstruction.json`](../../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/configuration-reconstruction.json) (private host paths and container IDs remain in operator storage).
+
+## Tested hardware and topology
+
+- **Primary topology (`1P1D`):** `Primary Node` (`2x NVIDIA RTX PRO 6000 Blackwell Workstation Edition`, `96 GiB` each; `GPU0` `P0` prefill-only worker + `GPU1` `D1` decode worker connected over `/dev/shm` `Selene` pool and routed via `prefill_offload` with `min_body_bytes = 8192`).
+
+## Engine, quantization, KV, context, and concurrency recipe
+
+- **Router contract (`llm.primary`, `llm.auxiliary`, `vision.general`, `vision.ocr`):** `1,048,576` context, `65,536` max output tokens, `C16` router concurrency, `modalities = ["text", "image"]` (`images_per_request = 8`), `supportedReasoningEfforts = ["off", "low", "high", "xhigh"]`, Thinking Mode defaults `temperature = 1.0`, `top_p = 0.95`.
+- **Worker settings:** `--gpus 0` per container (`24,576 MiB` container memory limit, `12,288 MiB` host reserve, `seccomp=unconfined`, `no-new-privileges:true`), `--max-concurrency 4`, `--mtp-draft-tokens 5`, `--kv-cache-limit memory`, `--embedding-table-workers 4`, `P0` `--prefix-cache-memory 0` (`11.8 GiB` `pool_only` capture buffer), `D1` `--prefix-cache-memory 1G` (`0.9 GiB` warm buffer).
+- **Selene pool:** `--user 10001:10001 --memory 6G --staging 16G` (`22 GiB` total) for a contiguous `16 GiB` buddy-allocator staging block covering `0..1M` `1P1D` exports.
+
+## Evidence by measurement class
+
+### 2026-12-04 qualification & post-promotion optimization
+
+- **Preflight & vision:** `eval preflight --reasoning-headroom-tokens 1024` passed all gates (`smoke` `0.8s`, `json` `stop`, `128K` needle `0.3s`, `tools` `20/20`). Valid `16x16`, `64x64`, and `256x256` PNG vision probes returned `HTTP 200` and proved `102/102` `P0->D1` multimodal KV transfer (`multimodal_tokens: {"image": 64}`).
+- **Fixed `4K` & `Mixed` sweeps (`temp=0.6`, `--max-tokens 4096`):** `119/119` requests passed (`0` failures). `C1` reached `15,056 tok/s` effective prefill (`326.1 tok/s` dec p50, `8.37s` wall); `C16` hit `867.1 tok/s` agg (`13.91s` wall); `Mixed C8` hit `303.0 tok/s` dec p50 and `3.21 / 3.79 ms` ITL p50/p95 (`39.73s` wall), outperforming Inkling 2 Mini `1P1D` (`200.8 tok/s`, `5.85 ms`, `51.8s`).
+- **Max-context `C1` ladder (`32K–960K`):** Initial `16G+6G` Selene sweep hit `100%` pool transfer through `310K` (`16,682–18,522 tok/s` prefill) but fell back to `D1` prefill at `>=524K` (`NoWindows = 8`). After rebalancing to `--memory 6G --staging 16G` + `--embedding-table-workers 4`, live `:8000` single-stream probes verified `100%` `P0->D1` transfer (`NoWindows = 0`), reducing `524K` TTFT from `66.03s` to **`32.412s` (`2.04x`)** and `960K` TTFT from `140.15s` to **`69.236s` (`2.02x`)**.
+- **Software suites:** `context` `4/4` (`262K`), `context-524k` `4/4` (`524K`), `aider` Py `1/1`, `aider` Go `alphametics` `0/1` (`low/0.6` and `high/1.0`), `SWE-bench_Verified` 5-task `scout` (`high`, 60-step cap) `2/4` graded (`50%`, `2/5` overall, resolving `sympy__sympy-12096` and `pydata__xarray-4356`).
+
+## Decision and promotion state
+
+!!! warning "Promotion remains human-gated"
+
+    Benchmark reports, dossier entries, and artifacts never authorize live promotion or routing changes on their own.
+
+After user authorization (`2026-12-04`), `local-inference-lab/Qwen4-35B-A3B-FLARE` `1P1D` is **`current`, `promoted`** on `Primary Node` (`llm.primary`, `llm.auxiliary`, `vision.general`, `vision.ocr`) via `route_revision = 2` (`RestartCount = 0`), with [`JMNI-Labs/Inkling-2-Mini-FLARE`](inkling-2-mini.md) `1P1D` retained for rollback.
+
+## Failures and gotchas
+
+- **Reasoning contract incompatibility (`HTTP 400`):** Clients must not send `reasoning_effort="medium"` or `"none"`; Pi and OpenClaw configs were converged to `["off", "low", "high", "xhigh"]` with `"medium" -> "high"` mapping.
+- **`eval preflight` headroom:** Default `--reasoning-headroom-tokens 0` clipped the `256`-token smoke response inside reasoning (`finish='length'`); use `--reasoning-headroom-tokens 1024`.
+- **`aider` Go `alphametics` (`0/1`):** Both `low/0.6` and `high/1.0` (`16K` response cap) failed (`16,384` reasoning tokens, `0` visible code tokens on follow-up).
+- **Selene power-of-two buddy allocator (`Arena`):** Non-power-of-two `--staging 14G` splits into `{8G, 4G, 2G}`, capping single exports at `8 GiB` (`~680K` tokens). Supporting `700K–1M` `1P1D` exports requires `--staging 16G` (with `--user 10001:10001` matching the Flare container UID).
+- **Engram `seccomp=unconfined` & `--lossless-kv-compression gpu`:** Disk+`io_uring` Engram requires allowlisted `security_opt` (`feat/recipe-security-opt`, pending merge/PyPI release). `--lossless-kv-compression gpu` is unsupported on this checkpoint because it lacks embedded GPU codec kernels; Prometheus metrics showed the default `4096 MiB` Engram row cache (`<1.5%` full, `~72 µs/gather` wait) needed neither `8G` inflation nor `ram` storage.
+
+## Dated run history
+
+- **2026-12-04:** [Qwen4-35B-A3B FLARE 1P1D Qualification, 1M Staging Optimization, and Primary Promotion](../../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark.md) (`Primary Node`, `2x RTX PRO 6000`, `1,048,576` context, `C16`, `current`, `promoted`; [artifact index](../../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/README.md)).

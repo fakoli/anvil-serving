@@ -12,6 +12,8 @@ For one comparable table of every finding, use
 
 ## December 2026
 
+**2026-12-04 Qwen4-35B-A3B FLARE 1P1D primary promotion and 1M staging optimization:** following the [2026-12-04 Qwen4-35B-A3B benchmark](../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark.md), user-authorized promotion switched `llm.primary` (plus `llm.auxiliary`, `vision.general`, `vision.ocr`) to `local-inference-lab/Qwen4-35B-A3B-FLARE` `1P1D` (`1,048,576` context, `65,536` max output, `C16`, `prefill_offload`, `["text", "image"]`, `images_per_request=8`, `temperature=1.0`, `top_p=0.95`, strict `supportedReasoningEfforts=["off", "low", "high", "xhigh"]`) via zero-restart `route_revision=2`, then rebalanced Selene to `--memory 6G --staging 16G` (fixing binary-buddy `NoWindows` through `960K`, cutting `524K`/`960K` TTFT `2.02x–2.04x`) with `--embedding-table-workers 4`; [`JMNI-Labs/Inkling-2-Mini-FLARE`](models/inkling-2-mini.md) `1P1D` remains retained for rollback.
+
 **2026-12-03 Inkling 2 Mini FLARE 1P1D primary promotion and secondary C2 cap:** following the [2026-12-03 four-stack campaign](../findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark.md), user-authorized promotion switched `llm.primary` (plus `llm.auxiliary`, `vision.general`, `vision.ocr`) to `JMNI-Labs/Inkling-2-Mini-FLARE` `1P1D` (`1,048,576` context, `65,536` max output, `C16`, `prefill_offload` + Selene, `41.77 GiB` host RSS after `pool_only()` commit `736ed84`), retained `AxonZeta/GLM-5.3-Flash-AZ-Focus-EXL3` `TP2` as rollback, and capped `Secondary Node` (`Swift-1.5 27B`, `llm.secondary`) at `max_concurrency = 2` after mixed long-context concurrent requests exhausted its `282,112`-token KV pool at `C4`/`C8`.
 
 ## November and October 2026

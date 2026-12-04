@@ -6,7 +6,7 @@
 
 !!! info "Decision snapshot (2026-12-03 Primary Node promotion)"
 
-    - **Product role:** User-authorized `current`, `promoted` primary deployment (`llm.primary`, `llm.auxiliary`, `vision.general`, `vision.ocr`).
+    - **Product role:** Retained `rollback` primary deployment (`current`, `promoted` as of `2026-12-03`; superseded as active `llm.primary` on `2026-12-04` by [`Qwen4-35B-A3B-FLARE`](qwen4-35b-a3b.md) `1P1D`).
     - **Selected configuration:** `JMNI-Labs/Inkling-2-Mini-FLARE` `1P1D` (`GPU0` Prefill + `GPU1` Decode via Selene shared-memory pool `16G + 6G` + Anvil Serving `prefill_offload` `min_body_bytes=8192`), `1,048,576` tokens configured context, `65,536` max output tokens, `C16` concurrency, OpenAI `supportedReasoningEfforts` (`low`, `medium`, `high`, `xhigh`).
     - **Measured hardware (primary route):** `Primary Node` (`2x NVIDIA RTX PRO 6000 Blackwell Workstation Edition`, `96 GiB` each); `Secondary Node` (`RTX 5090`) RTX 5090 bounded evaluation remains separate below.
     - **Evidence and bounded result:** `functional`, `capacity`, `quality`, `routed-client-acceptance`; `4K C16` `1,516.6 tok/s` agg (`32/32`), `Mixed C8` `16/16` (`200.8 tok/s` decode p50, `5.85 ms` ITL p95), `C1` `960K` `2/2`, `context`/`context-524k` `4/4`, `aider` `2/2`, `SWE-bench` `1/1` graded (`1/5` overall at 60-step cap); post-promotion `pool_only()` commit `736ed84` reduced host RSS from `46.02 GiB` to `41.77 GiB`.
@@ -126,5 +126,6 @@ host-memory admission; Q8 quality ended OOM.
 
 ## Dated run history
 
+- **2026-12-04:** Retained as `rollback` baseline after user-authorized `llm.primary` promotion of [`Qwen4-35B-A3B-FLARE`](qwen4-35b-a3b.md) `1P1D` ([2026-12-04 Qwen4-35B-A3B FLARE 1P1D benchmark](../../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark.md)).
 - **2026-12-03:** [Inkling 2 Mini FLARE 1P1D versus 2x TP1, GLM-5.3-Flash, and Swift-1.5 27B Four-Stack Benchmark](../../findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark.md) (`Primary Node`, `2x RTX PRO 6000`, `1,048,576` context, `C16`, `current`, `promoted`; [artifact index](../../findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/README.md)).
 - 2026-11-26 — bounded original and Q8 lanes, `no-promotion`.

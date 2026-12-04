@@ -1,0 +1,54 @@
+{
+  "schema": "anvil-serving.source-registry/v1",
+  "campaign": "2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark",
+  "date": "2026-12-04",
+  "sources": [
+    {
+      "id": "anvil-serving",
+      "kind": "control-plane-and-eval-harness",
+      "revision": "ed8aff306",
+      "notes": "Includes PR #858 (router prefill_offload + replica_strategy) plus isolated worktree feat/recipe-security-opt allowing seccomp=unconfined and no-new-privileges:true for disk+io_uring Engram recipes."
+    },
+    {
+      "id": "anvil-flare-fork",
+      "kind": "serving-engine",
+      "revision": "6871ea1",
+      "upstream_base": "Flare upstream f705086 + #716 Qwen4 PLE engram",
+      "notes": "Rebases 1P1D PR #1 (X-Flare-Prefill-Only + AnnounceBarrier) and PR #2 (bounded pool_only() capture buffer) onto Qwen4 PLE engram support."
+    },
+    {
+      "id": "selene",
+      "kind": "kv-transfer-pool",
+      "revision": "6871ea1",
+      "notes": "DRAM shared-memory KV cache transfer pool (--memory 16G --staging 6G during sweep; rebalanced to --memory 6G --staging 16G post-promotion to satisfy binary buddy allocator for 1M exports)."
+    },
+    {
+      "id": "aider-polyglot",
+      "kind": "external-benchmark",
+      "revision": "5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
+      "dataset_revision": "7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f"
+    },
+    {
+      "id": "swe-bench-verified",
+      "kind": "external-benchmark",
+      "revision": "f7bbbb2ccdf479001d6467c9e34af59e44a840f9",
+      "agent_revision": "a83fcae82d2a08f0ee0c688f9d137b3566c097f8"
+    }
+  ],
+  "evaluated_models": [
+    {
+      "target": "Primary Qwen4 1P1D",
+      "model": "local-inference-lab/Qwen4-35B-A3B-FLARE",
+      "checkpoint_revision": "0580d86d36ef07f1feb54a348e064fa1ba627677",
+      "engine": "Patched Flare 1P1D (6871ea1) + Selene + Anvil Serving prefill_offload",
+      "hardware": "Primary Node (2x RTX PRO 6000 Blackwell Workstation Edition: GPU0 Prefill + GPU1 Decode)"
+    },
+    {
+      "target": "Comparison Baseline (Inkling 2 Mini 1P1D)",
+      "model": "JMNI-Labs/Inkling-2-Mini-FLARE",
+      "checkpoint_revision": "not recorded in retained public packet",
+      "engine": "Patched Flare 1P1D (736ed84) + Selene + Anvil Serving prefill_offload",
+      "hardware": "Primary Node (2x RTX PRO 6000 Blackwell Workstation Edition: GPU0 Prefill + GPU1 Decode)"
+    }
+  ]
+}

@@ -1,0 +1,93 @@
+{
+  "schema": "anvil-serving.benchmark-graph-manifest/v1",
+  "title": "Qwen4-35B-A3B FLARE 1P1D Capacity & Context Ladder",
+  "subtitle": "2026-12-04 Primary Node (dual RTX PRO 6000, GPU0 Prefill + GPU1 Decode). Nearest-rank p50/p95 across small samples (n=2..32). Note: 524K-960K sweep points reflect initial 16G+6G pool (NoWindows fallback); post-promotion 6G+16G cut 524K/960K TTFT to 32.4s/69.2s.",
+  "metric_semantics": {
+    "decode_tok_s_p50": "Native capacity decode_tok_s_p50 (tok/s, higher is better).",
+    "mean_inter_token_latency_ms_p95": "Native capacity mean_inter_token_latency_ms_p95 (ms, lower is better).",
+    "time_to_first_output_p50_ms": "Native capacity time_to_first_output_p50_ms across C1 context rungs 32K..960K (ms, lower is better)."
+  },
+  "charts": [
+    {
+      "title": "4K concurrency decode speed (C1..C16)",
+      "metric": "metrics.decode_tok_s_p50",
+      "x_label": "4K fixed-context concurrency",
+      "y_label": "Tokens/sec p50 (higher is better)",
+      "series": [
+        {
+          "label": "Qwen4 1P1D (max_concurrency=4)",
+          "points": [
+            {"artifact": "raw/qwen4-1p1d-c1-4k.json", "x": "C1"},
+            {"artifact": "raw/qwen4-1p1d-c2-4k.json", "x": "C2"},
+            {"artifact": "raw/qwen4-1p1d-c4-4k.json", "x": "C4"},
+            {"artifact": "raw/qwen4-1p1d-c8-4k.json", "x": "C8"},
+            {"artifact": "raw/qwen4-1p1d-c16-4k.json", "x": "C16"}
+          ]
+        }
+      ]
+    },
+    {
+      "title": "4K & Mixed p95 ITL tail latency",
+      "metric": "metrics.mean_inter_token_latency_ms_p95",
+      "x_label": "Workload & concurrency",
+      "y_label": "Milliseconds p95 (lower is better)",
+      "series": [
+        {
+          "label": "Qwen4 1P1D",
+          "points": [
+            {"artifact": "raw/qwen4-1p1d-c1-4k.json", "x": "4K C1"},
+            {"artifact": "raw/qwen4-1p1d-c4-4k.json", "x": "4K C4"},
+            {"artifact": "raw/qwen4-1p1d-c8-4k.json", "x": "4K C8"},
+            {"artifact": "raw/qwen4-1p1d-c16-4k.json", "x": "4K C16"},
+            {"artifact": "raw/qwen4-1p1d-mixed-c4.json", "x": "Mix C4"},
+            {"artifact": "raw/qwen4-1p1d-mixed-c8.json", "x": "Mix C8"}
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Max-context C1 TTFO ladder (pre-opt 16G+6G)",
+      "metric": "metrics.time_to_first_output_p50_ms",
+      "x_label": "Prompt length (C1)",
+      "y_label": "TTFO milliseconds p50 (lower is better)",
+      "series": [
+        {
+          "label": "Qwen4 1P1D (16G+6G sweep)",
+          "points": [
+            {"artifact": "raw/qwen4-1p1d-c1-32k.json", "x": "32K"},
+            {"artifact": "raw/qwen4-1p1d-c1-64k.json", "x": "64K"},
+            {"artifact": "raw/qwen4-1p1d-c1-131k.json", "x": "131K"},
+            {"artifact": "raw/qwen4-1p1d-c1-262k.json", "x": "262K"},
+            {"artifact": "raw/qwen4-1p1d-c1-310k.json", "x": "310K"},
+            {"artifact": "raw/qwen4-1p1d-c1-524k.json", "x": "524K"},
+            {"artifact": "raw/qwen4-1p1d-c1-768k.json", "x": "768K"},
+            {"artifact": "raw/qwen4-1p1d-c1-960k.json", "x": "960K"}
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Max-context C1 decode speed (32K-960K)",
+      "metric": "metrics.decode_tok_s_p50",
+      "x_label": "Prompt length (C1)",
+      "y_label": "Tokens/sec p50 (higher is better)",
+      "series": [
+        {
+          "label": "Qwen4 1P1D",
+          "points": [
+            {"artifact": "raw/qwen4-1p1d-c1-32k.json", "x": "32K"},
+            {"artifact": "raw/qwen4-1p1d-c1-64k.json", "x": "64K"},
+            {"artifact": "raw/qwen4-1p1d-c1-131k.json", "x": "131K"},
+            {"artifact": "raw/qwen4-1p1d-c1-262k.json", "x": "262K"},
+            {"artifact": "raw/qwen4-1p1d-c1-310k.json", "x": "310K"},
+            {"artifact": "raw/qwen4-1p1d-c1-524k.json", "x": "524K"},
+            {"artifact": "raw/qwen4-1p1d-c1-768k.json", "x": "768K"},
+            {"artifact": "raw/qwen4-1p1d-c1-960k.json", "x": "960K"}
+          ]
+        }
+      ]
+    }
+  ],
+  "output": "graphs/qwen4-1p1d-comparison.svg",
+  "data_output": "graphs/qwen4-1p1d-comparison-data.json"
+}

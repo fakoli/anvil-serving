@@ -1,0 +1,35 @@
+{
+  "schema": "anvil-serving.restoration/v1",
+  "campaign": "2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark",
+  "stages": [
+    {
+      "stage": "user_authorized_primary_promotion_qwen4_1p1d",
+      "timestamp_utc": "2026-12-04T08:23:00Z",
+      "promotion_authorized": true,
+      "promoted_role": "llm.primary (plus llm.auxiliary, vision.general, vision.ocr)",
+      "promoted_model": "local-inference-lab/Qwen4-35B-A3B-FLARE",
+      "topology": "1P1D (GPU0 Prefill + GPU1 Decode + Selene shared-memory pool + prefill_offload)",
+      "router_revision": 2,
+      "router_restart_count": 0,
+      "previous_primary_rollback": "JMNI-Labs/Inkling-2-Mini-FLARE (recipes & stopped selene-1p1d preserved)",
+      "client_convergence": {
+        "primary_node": {"pi_smoke": "PASS (READY)", "hermes_oneshot_smoke": "PASS (READY)"},
+        "companion_node": {"pi_smoke": "PASS (READY)", "hermes_oneshot_smoke": "PASS (READY)", "openclaw_config_validate": "PASS"}
+      }
+    },
+    {
+      "stage": "post_promotion_6g_16g_optimization_and_gkv1_ab",
+      "timestamp_utc": "2026-12-04T09:07:00Z",
+      "status": "live_and_verified",
+      "selene_pool": "rebalanced to --memory 6G --staging 16G (--user 10001:10001)",
+      "engram_workers": 4,
+      "gkv1_ab_outcome": "reverted at Prepare model (core exported without embedded GPU codec kernels)",
+      "post_revert_live_smokes": {
+        "primary_text_8kb": {"http_status": 200, "prompt_tokens": 4478, "cached_tokens": 4478, "selene_copied": "3 -> 4", "no_windows": 0},
+        "primary_vision_64x64": {"http_status": 200, "prompt_tokens": 137},
+        "secondary": {"http_status": 200, "content": "READY"},
+        "router_health": {"http_status": 200, "route_revision": 2, "restart_count": 0}
+      }
+    }
+  ]
+}
