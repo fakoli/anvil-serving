@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-04
+
 ### Added
 
 - Capability router direct local tiers add an optional engine-agnostic
@@ -14,12 +16,11 @@ All notable changes to this project are documented here. The format is based on
   `min_body_bytes` with configurable opt-in headers, confirmation header
   verification, optional separate `auth_env`, `400`/`413`/`415`/`422`
   fail-fast propagation, `decode_local` vs `fail_closed` handling, and
-  live-route/promotion shared-owner checks.
-
-## [3.3.0] - 2026-11-30
-
-### Added
-
+  live-route/promotion shared-owner checks (`#858`).
+- Managed serve recipes accept an allowlisted `recipe.serve.security_opt`
+  array (`no-new-privileges:true`, `no-new-privileges=true`,
+  `seccomp=unconfined`, `seccomp:unconfined`) for disk-backed Engram
+  `io_uring` workloads (`#861`).
 - Anvil Scribe adds a v3 desktop API for the standalone Anvil Scribe desktop
   app, and existing glasses and phone clients stay byte-compatible. Every memo
   records an immutable `origin` and a server-assigned `trainingPolicy`;
