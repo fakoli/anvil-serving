@@ -178,16 +178,19 @@ it cannot turn these acceptance gates into capacity or speed evidence.
       all 17 required metric families. Fresh direct/routed/image/context and
       12 scored C1/C2/C4 acceptance requests passed; bounded Pi, Hermes,
       OpenClaw and WebUI checks are retained in the promotion record.
-    - **Decision:** human-approved `current`; operator's best current fit for
-      this deployment. Exact EXL3 r11 is retained as `rollback`.
+    - **Decision:** historical `2026-10-17` `current` primary entry for `NVIDIA FP4 r2`; as of `2026-12-03`, `AxonZeta/GLM-5.3-Flash-AZ-Focus-EXL3` (`TP2`) served as the `Target 1` incumbent baseline and is **superseded on `llm.primary` (retained as `rollback`)** following user-authorized promotion of [`JMNI-Labs/Inkling-2-Mini-FLARE` `1P1D`](inkling-2-mini.md). Exact EXL3 r11 remains an earlier historical rollback.
     - **Important limitation:** concurrent latency is mixed; sampled free GPU
       memory reached 0.87 GiB. Strict controlled output failed both recipes.
       No new SWE/endurance/MTP-off or four simultaneous full-window result.
       The older native workflow still blocks full fleet convergence.
-    - **Review dates:** historical promotion evidence cutoff 2026-10-17; dossier functional-evidence review 2026-11-13;
+    - **Review dates:** `2026-12-03` four-stack baseline & rollback status update; historical promotion evidence cutoff 2026-10-17; dossier functional-evidence review 2026-11-13;
       historical R19/r11 and earlier quality evidence remain separately dated.
 
 ### Review narrative
+
+#### 2026-12-03 — Four-stack baseline (`AxonZeta/GLM-5.3-Flash-AZ-Focus-EXL3` `TP2`) and supersession to rollback
+
+Evaluated as `Target 1` (`Primary Node`, `2x RTX PRO 6000` `TP2`, TensorFold EXL3 + DFlash2, `327,680` context, `--parallel 4`) in the [2026-12-03 four-stack benchmark](../../findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark.md): scaled `4K` concurrency `6/6..32/32` (`549.4 tok/s` agg at `C16`), passed `Mixed C4` (`12/12`, `129.3 tok/s` dec) and `Mixed C8` (`16/16`, `137.6 tok/s` dec, `13.13 ms` ITL p95), passed `C1` `310K` (`2/2`, `49.12s` TTFO p50), `context` `4/4` (`262K`), `aider` `1/2` (`Go 0/1`, `Py 1/1`), and `SWE-bench` `3/5` (`60%`). Following user-authorized promotion of [`JMNI-Labs/Inkling-2-Mini-FLARE` `1P1D`](inkling-2-mini.md) to `llm.primary`, `GLM-5.3-Flash-AZ-Focus-EXL3` was restored cleanly after Phase 2 (`2026-12-03T21:51:37Z`) and is retained as the documented `rollback` target.
 
 #### 2026-09-23 — Spark challenger and r11 incumbent strict-capacity control
 
@@ -683,7 +686,9 @@ model-intelligence ranking.
 
 ## Decision and promotion state
 
-As of 2026-10-17, human-approved NVIDIA FP4 r2 is the selected primary and
+**As of 2026-12-03:** `AxonZeta/GLM-5.3-Flash-AZ-Focus-EXL3` (`TP2`) served as the `Target 1` incumbent baseline in the [2026-12-03 four-stack campaign](../../findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark.md), was cleanly restored post-campaign, and is **superseded as `llm.primary` (retained as `rollback`)** following user-authorized promotion of [`JMNI-Labs/Inkling-2-Mini-FLARE` `1P1D`](inkling-2-mini.md).
+
+**Historical 2026-10-17 entry:** As of 2026-10-17, human-approved NVIDIA FP4 r2 is the selected primary and
 EXL3 r11 is retained rollback. The operator considers it the best current fit
 for this deployment, supported by the bounded comparison and acceptance above.
 The existing native workflow remains `recovery_required`; full fleet catalog,
@@ -765,6 +770,8 @@ The 524K EXL3/DFlash2 profile is its historical same-model rollback, and the
   an improvement.
 
 ## Dated run history
+
+- 2026-12-03 — [four-stack campaign baseline (`Target 1` `AZ-Focus` `EXL3` `TP2`) and supersession to `rollback`](../../findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark.md) ([artifact index](../../findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/README.md)).
 
 - 2026-11-09 — [Request-control rollout follow-up](../../findings/2026-11-09-tensorfold-reasoning-budget.md#source-and-rollout-follow-up-2026-11-09):
   merged local CLI/router deployment; separate ten-response Go check,

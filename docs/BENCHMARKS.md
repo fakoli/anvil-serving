@@ -1,5 +1,9 @@
 # Benchmark results
 
+## 2026-12-03 — Inkling 2 Mini FLARE 1P1D four-stack benchmark and primary promotion
+
+User-authorized primary deployment (`llm.primary`, `llm.auxiliary`, `vision.general`, `vision.ocr`) on `Primary Node` (`2x RTX PRO 6000`): **`JMNI-Labs/Inkling-2-Mini-FLARE` `1P1D`** (`1,048,576` context, `65,536` max output, `C16`, `prefill_offload` + Selene, `41.77 GiB` host RSS post-`pool_only()`). Secondary route `llm.secondary` on `Secondary Node` (`1x RTX 5090`, `Swift-1.5 27B`) is capped at `max_concurrency = 2` (`262,144` context). Incumbent `GLM-5.3-Flash-AZ-Focus-EXL3` `TP2` remains rollback. See [2026-12-03 finding](findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark.md), [artifact index](findings/2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/README.md), and [hardware views](benchmarks/runs.md).
+
 ## 2026-11-30 — Flare versus AZ-Focus bounded comparison
 
 The [Flare comparison](findings/2026-11-30-glm53-flare-az-focus.md) tied the retained AZ control at 50/60 questions but trailed 2/5 to 4/5 on five SWE issues and Flare scored 2/3 on raw agentic tasks. The AZ agentic 3/3 value is source-reported, undated and lacks its native artifact. Fresh dual RTX PRO 6000 Max-Q TP2 measurements favored AZ on the three-request cold check (3.39 versus 5.64 seconds), while the four-request fresh-batch, zero-reuse 32K/C4 wave favored Flare in nearest-rank p50 latency (11.84 versus 13.33 seconds). Small samples and different output lengths preclude a general speed ranking. AZ is the comparison control; no promotion. Subsequent recovery restored normal service and verified authenticated memory retain plus recall.

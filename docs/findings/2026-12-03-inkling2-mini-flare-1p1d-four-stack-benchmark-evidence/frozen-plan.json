@@ -1,0 +1,47 @@
+{
+  "schema": "anvil-serving.frozen-plan/v1",
+  "campaign": "2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark",
+  "date": "2026-12-03",
+  "stages": [
+    {
+      "stage": "1-fixed-4k-concurrency",
+      "workloads": ["C1 (n=6)", "C2 (n=8)", "C4 (n=12)", "C8 (n=16)", "C16 (n=32)"],
+      "flags": "--response-words 80 --temperature 0.6 --top-p 0.95 --prompt-cache-mode unique --request-canaries --controlled-output-policy observe",
+      "max_tokens": {"T1": 1024, "T2_nothink": 1024, "T3": 4096, "T4": 4096}
+    },
+    {
+      "stage": "2-mixed-context-saturation",
+      "workloads": ["Mixed C2 (n=8, T2)", "Mixed C4 (n=12, T1-T4)", "Mixed C8 (n=16, T1-T4)"],
+      "flags": "--ctx-tokens 0 --response-words 80 --prompt-cache-mode unique"
+    },
+    {
+      "stage": "3-max-context-c1-ladder",
+      "rungs": {
+        "T1": [32768, 131072, 262144, 310000],
+        "T2": [32768, 131072, 240000, 254000],
+        "T3": [32768, 131072, 262144, 310000, 524288, 768000, 960000],
+        "T4": [32768, 131072, 262144, 310000, 524288, 768000, 960000]
+      },
+      "sample_counts": {"32768": 3, "other_rungs": 2}
+    },
+    {
+      "stage": "4-software-suites",
+      "suites": [
+        "context (65K / 262K on T1/T3/T4; 65K / 250K on T2)",
+        "context-524k (65K / 524K on T3/T4)",
+        "aider Polyglot Go alphametics & Python affine-cipher",
+        "SWE-bench_Verified 5-task offline scout (60-step agent cap)"
+      ]
+    },
+    {
+      "stage": "5-restoration-and-authorized-promotion",
+      "actions": [
+        "Restore incumbent Primary Node route and capture clean restoration receipt",
+        "Execute user-authorized primary promotion to Inkling 2 Mini FLARE 1P1D (1M context, C16)",
+        "Apply llm.secondary router max_concurrency=2 cap on Secondary Node",
+        "Propagate Pi models.json (with OpenAI supportedReasoningEfforts compatibility fix), Hermes profiles, and OpenClaw configuration",
+        "Rebuild anvil-flare with pool_only() capture-buffer bound (commit 736ed84) and re-smoke live router and clients"
+      ]
+    }
+  ]
+}

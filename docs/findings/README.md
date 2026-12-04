@@ -1,5 +1,7 @@
 # Findings index
 
+**2026-12-03 Inkling 2 Mini FLARE 1P1D four-stack benchmark and primary promotion:** dual RTX PRO 6000 Blackwell Workstation (`1P1D` vs `2x TP1` replicas vs `GLM-5.3-Flash-AZ-Focus-EXL3 TP2`) and Secondary Node RTX 5090 (`Swift-1.5 27B` NVFP4) across `4K C1..C16`, `Mixed C2/C4/C8`, `32K–960K` `C1` context ladders, `context`, `aider`, and 5-task `SWE-bench_Verified`; user-authorized promotion of `Inkling-2-Mini-FLARE` `1P1D` (`1,048,576` context, `C16`, `41.77 GiB` post-`pool_only()` RSS) on `llm.primary` and `C2` cap on `llm.secondary`, [the 2026-12-03 Inkling 2 Mini FLARE 1P1D four-stack benchmark](2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark.md) and [artifact index](2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/README.md).
+
 **2026-11-30 GLM-5.3 Flare versus AZ-Focus:** the retained matched 60-question
 set tied 50/60, while Flare trailed the five-issue SWE scout (2/5 versus 4/5)
 and Flare scored 2/3 on the raw agentic check (AZ reported 3/3 is undated and lacks its native artifact). Fresh cold requests were 3/3 per arm

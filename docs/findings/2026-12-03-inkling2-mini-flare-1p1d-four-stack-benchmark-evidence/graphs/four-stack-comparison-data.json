@@ -1,0 +1,284 @@
+{
+  "charts": [
+    {
+      "metric": "metrics.decode_tok_s_p50",
+      "series": [
+        {
+          "label": "T1 GLM-5.3 TP2",
+          "points": [
+            {
+              "artifact": "raw/t1-glm53-c1-4k.json",
+              "artifact_sha256": "e8f43e88dcf61ac87e3b0b949c16816ca09cb4ca973c4de3899ca3d40407ed58",
+              "value": 506.2171291430688,
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/t1-glm53-c4-4k.json",
+              "artifact_sha256": "ef7ef25da274076527d5459793f4bffd208456f495174a5d19275e7d933ec745",
+              "value": 140.27118414274912,
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/t1-glm53-c16-4k.json",
+              "artifact_sha256": "51abc654a0e91e45338ed1b90498dada28c043611b493007e4bcc62f08a3e6d5",
+              "value": 170.1777522894068,
+              "x": "C16"
+            }
+          ]
+        },
+        {
+          "label": "T2 Swift-1.5 nothink",
+          "points": [
+            {
+              "artifact": "raw/t2-swift15-nothink-c1-4k.json",
+              "artifact_sha256": "83b5df96aa248a14f8f7cd243912034e58e46a6f97be659caed0aa30af4ccb29",
+              "value": 410.6515955754489,
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/t2-swift15-nothink-c4-4k.json",
+              "artifact_sha256": "81a786487bc25493ca5c28818ffa476f269ecbca042ab6b3eb2a3d37bccaca13",
+              "value": 69.52460258380943,
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/t2-swift15-nothink-c16-4k.json",
+              "artifact_sha256": "91cb6163624f965575cf0b04db965609a488d1d32a0e020da16c1fefde8417c9",
+              "value": 69.43030228080394,
+              "x": "C16"
+            }
+          ]
+        },
+        {
+          "label": "T3 Flare 1P1D",
+          "points": [
+            {
+              "artifact": "raw/t3-flare-1p1d-c1-4k.json",
+              "artifact_sha256": "95eadd960bfe8602870c844bc5e16ec392928146f92f3108a7bdf4f6e574b904",
+              "value": 397.48751442422696,
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/t3-flare-1p1d-c4-4k.json",
+              "artifact_sha256": "b6f8e68ea74383f5fe0a04feba4075162e64e885a75aeaf08bbd3dad9f6e2e4b",
+              "value": 261.70382008231144,
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/t3-flare-1p1d-c16-4k.json",
+              "artifact_sha256": "1cdeb1b761a7eb78f879bf4e54ec44c4997b829b4c590e09730386f9c004614b",
+              "value": 143.13544717287235,
+              "x": "C16"
+            }
+          ]
+        },
+        {
+          "label": "T4 Flare 2x TP1",
+          "points": [
+            {
+              "artifact": "raw/t4-flare-2xtp1-c1-4k.json",
+              "artifact_sha256": "fd4801a6a2dda20d83eda65d1a7f7a3fbb02d515dfd94f5f76e282ecb8c1322b",
+              "value": 406.69837054574924,
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/t4-flare-2xtp1-c4-4k.json",
+              "artifact_sha256": "1a1c7744de6b26dd744c1f4e62cc7bf407838ad12a2c8b941ef1c1189fdcbf7d",
+              "value": 322.4343475225524,
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/t4-flare-2xtp1-c16-4k.json",
+              "artifact_sha256": "31605d5251160208f65979d3ac72c02508eb29def1e282ab7a3ed9b33681c691",
+              "value": 164.6412255956525,
+              "x": "C16"
+            }
+          ]
+        }
+      ],
+      "title": "4K concurrency decode speed (C1 / C4 / C16)",
+      "x_label": "4K fixed-context concurrency",
+      "y_label": "Tokens/sec p50 (higher is better)"
+    },
+    {
+      "metric": "metrics.decode_tok_s_p50",
+      "series": [
+        {
+          "label": "T1 GLM-5.3 TP2",
+          "points": [
+            {
+              "artifact": "raw/t1-glm53-mixed-c4.json",
+              "artifact_sha256": "b54a5a884ba7ae6e9abf5853b48578a671c7a3f6774a555c0280babe9baf8d44",
+              "value": 129.27725763686885,
+              "x": "Mixed C4"
+            },
+            {
+              "artifact": "raw/t1-glm53-mixed-c8.json",
+              "artifact_sha256": "3115671861559f7169761304bae4c3052a3cbd95cb3cbc709b4feec33cb8408d",
+              "value": 137.6444855288453,
+              "x": "Mixed C8"
+            }
+          ]
+        },
+        {
+          "label": "T3 Flare 1P1D",
+          "points": [
+            {
+              "artifact": "raw/t3-flare-1p1d-mixed-c4.json",
+              "artifact_sha256": "4000e2601d2e8c19f0ed10e245fde446bbcc51ddcb4201b21509297ff046db70",
+              "value": 265.5563916580713,
+              "x": "Mixed C4"
+            },
+            {
+              "artifact": "raw/t3-flare-1p1d-mixed-c8.json",
+              "artifact_sha256": "c3ac4b5ceee8b0d34b5c86377be434bdee2ff049608502528bd67de3e7e51c83",
+              "value": 200.82925715841873,
+              "x": "Mixed C8"
+            }
+          ]
+        },
+        {
+          "label": "T4 Flare 2x TP1",
+          "points": [
+            {
+              "artifact": "raw/t4-flare-2xtp1-mixed-c4.json",
+              "artifact_sha256": "bcd4b6f847168be1fb950a73b1dc4e1e2cce18367ccadd60e2001bf42ba18ca1",
+              "value": 237.4258951521247,
+              "x": "Mixed C4"
+            },
+            {
+              "artifact": "raw/t4-flare-2xtp1-mixed-c8.json",
+              "artifact_sha256": "0ada01a5a824f9fde705701e3d31fcb80221ea31164e9a63e4833fe5bfbcf084",
+              "value": 157.61380466376914,
+              "x": "Mixed C8"
+            }
+          ]
+        }
+      ],
+      "title": "Mixed-context decode speed (C4 / C8)",
+      "x_label": "Mixed-context concurrency",
+      "y_label": "Tokens/sec p50 (higher is better)"
+    },
+    {
+      "metric": "metrics.mean_inter_token_latency_ms_p95",
+      "series": [
+        {
+          "label": "T1 GLM-5.3 TP2",
+          "points": [
+            {
+              "artifact": "raw/t1-glm53-mixed-c4.json",
+              "artifact_sha256": "b54a5a884ba7ae6e9abf5853b48578a671c7a3f6774a555c0280babe9baf8d44",
+              "value": 10.700245054128269,
+              "x": "Mixed C4"
+            },
+            {
+              "artifact": "raw/t1-glm53-mixed-c8.json",
+              "artifact_sha256": "3115671861559f7169761304bae4c3052a3cbd95cb3cbc709b4feec33cb8408d",
+              "value": 13.125210498961119,
+              "x": "Mixed C8"
+            }
+          ]
+        },
+        {
+          "label": "T3 Flare 1P1D",
+          "points": [
+            {
+              "artifact": "raw/t3-flare-1p1d-mixed-c4.json",
+              "artifact_sha256": "4000e2601d2e8c19f0ed10e245fde446bbcc51ddcb4201b21509297ff046db70",
+              "value": 4.992756921297467,
+              "x": "Mixed C4"
+            },
+            {
+              "artifact": "raw/t3-flare-1p1d-mixed-c8.json",
+              "artifact_sha256": "c3ac4b5ceee8b0d34b5c86377be434bdee2ff049608502528bd67de3e7e51c83",
+              "value": 5.847675536524474,
+              "x": "Mixed C8"
+            }
+          ]
+        },
+        {
+          "label": "T4 Flare 2x TP1",
+          "points": [
+            {
+              "artifact": "raw/t4-flare-2xtp1-mixed-c4.json",
+              "artifact_sha256": "bcd4b6f847168be1fb950a73b1dc4e1e2cce18367ccadd60e2001bf42ba18ca1",
+              "value": 6.53355767397021,
+              "x": "Mixed C4"
+            },
+            {
+              "artifact": "raw/t4-flare-2xtp1-mixed-c8.json",
+              "artifact_sha256": "0ada01a5a824f9fde705701e3d31fcb80221ea31164e9a63e4833fe5bfbcf084",
+              "value": 8.548042517264257,
+              "x": "Mixed C8"
+            }
+          ]
+        }
+      ],
+      "title": "Mixed-context p95 ITL tail latency",
+      "x_label": "Mixed-context concurrency",
+      "y_label": "Milliseconds p95 (lower is better)"
+    },
+    {
+      "metric": "metrics.time_to_first_output_p50_ms",
+      "series": [
+        {
+          "label": "T3 Flare 1P1D",
+          "points": [
+            {
+              "artifact": "raw/t3-flare-1p1d-c1-524k.json",
+              "artifact_sha256": "d16cd5f386c4dc53833e952bae00af1b9df15ddb05045e1c0f69ca32be1dfcb0",
+              "value": 63394.528310978785,
+              "x": "524K"
+            },
+            {
+              "artifact": "raw/t3-flare-1p1d-c1-768k.json",
+              "artifact_sha256": "9d9b41b42f5d18b5a2a1d1698465dc7c1ff99d67ec2573d187ff7363d3bc4b5f",
+              "value": 232344.4060960319,
+              "x": "768K"
+            },
+            {
+              "artifact": "raw/t3-flare-1p1d-c1-960k.json",
+              "artifact_sha256": "97a27cf43fdef98c2f7ccadba927f60c9cddef1167533514ae77d4dff9d1acdd",
+              "value": 344842.4080570694,
+              "x": "960K"
+            }
+          ]
+        },
+        {
+          "label": "T4 Flare 2x TP1",
+          "points": [
+            {
+              "artifact": "raw/t4-flare-2xtp1-c1-524k.json",
+              "artifact_sha256": "d3aa7d2916039b8888f68e9b5eb0ef87d718e6ecaaf8455bbfb159959b5f36c7",
+              "value": 61587.93953503482,
+              "x": "524K"
+            },
+            {
+              "artifact": "raw/t4-flare-2xtp1-c1-768k.json",
+              "artifact_sha256": "752c31eb13129374bd9ebcf2ddea8feab08f1f656f065534410100f6781208c0",
+              "value": 117615.35550304689,
+              "x": "768K"
+            },
+            {
+              "artifact": "raw/t4-flare-2xtp1-c1-960k.json",
+              "artifact_sha256": "b0e78bd04d59a0c298e54a8aece83e77188f410644cd230a5fa43d4a72b051bf",
+              "value": 173779.07222206704,
+              "x": "960K"
+            }
+          ]
+        }
+      ],
+      "title": "Ultra-long context C1 TTFO (524K-960K)",
+      "x_label": "Prompt length (C1)",
+      "y_label": "TTFO milliseconds p50 (lower is better)"
+    }
+  ],
+  "metric_semantics": {
+    "decode_tok_s_p50": "Native capacity decode_tok_s_p50 (tok/s, higher is better). Secondary Node excludes T2 Mixed C4/C8 (failed on 282,112-token KV exhaustion).",
+    "mean_inter_token_latency_ms_p95": "Native capacity mean_inter_token_latency_ms_p95 (ms, lower is better). Shows decode tail isolation between 1P1D and shared-GPU stacks under Mixed C4/C8.",
+    "time_to_first_output_p50_ms": "Native capacity time_to_first_output_p50_ms at C1 across 524K, 768K, and 960K (ms, lower is better; 310K max incumbent GLM-5.3 cannot run >=524K)."
+  },
+  "schema": "anvil-serving.benchmark-graph-data/v1",
+  "subtitle": "2026-12-03 Primary Node (dual RTX PRO 6000) & Secondary Node (RTX 5090). Nearest-rank p50/p95 across small samples (n=2..32). Secondary Node failed Mixed C4/C8 (KV full) and is excluded from mixed charts.",
+  "title": "Four-Stack & Flare 1P1D vs 2x TP1 Benchmark Comparison"
+}

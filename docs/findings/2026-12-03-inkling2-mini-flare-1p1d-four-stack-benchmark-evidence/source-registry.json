@@ -1,0 +1,68 @@
+{
+  "schema": "anvil-serving.source-registry/v1",
+  "campaign": "2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark",
+  "date": "2026-12-03",
+  "sources": [
+    {
+      "id": "anvil-serving",
+      "kind": "control-plane-and-eval-harness",
+      "revision": "5d709c987",
+      "notes": "Includes PR #858 (router prefill_offload + replica_strategy) and native capacity/context/aider/swe runners."
+    },
+    {
+      "id": "anvil-flare-fork",
+      "kind": "serving-engine",
+      "revision": "736ed84",
+      "upstream_base": "Flare v0.5.3",
+      "notes": "PR #1 X-Flare-Prefill-Only offload header + AnnounceBarrier; PR #2 pool_only() capture-buffer bound and duplicate header HTTP 400 validation."
+    },
+    {
+      "id": "selene",
+      "kind": "kv-transfer-pool",
+      "revision": "paired-with-anvil-flare-1p1d",
+      "notes": "DRAM shared-memory KV cache transfer pool (--memory 16G --staging 6G, 24 GiB /dev/shm)."
+    },
+    {
+      "id": "aider-polyglot",
+      "kind": "external-benchmark",
+      "revision": "5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
+      "dataset_revision": "7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f"
+    },
+    {
+      "id": "swe-bench-verified",
+      "kind": "external-benchmark",
+      "revision": "f7bbbb2ccdf479001d6467c9e34af59e44a840f9",
+      "agent_revision": "a83fcae82d2a08f0ee0c688f9d137b3566c097f8"
+    }
+  ],
+  "evaluated_models": [
+    {
+      "target": "T1 GLM-5.3 TP2",
+      "model": "AxonZeta/GLM-5.3-Flash-AZ-Focus-EXL3",
+      "checkpoint_revision": "not recorded in retained public packet",
+      "engine": "TensorFold EXL3 + DFlash2",
+      "hardware": "Primary Node (2x RTX PRO 6000 Blackwell Workstation Edition, TP2)"
+    },
+    {
+      "target": "T2 Swift-1.5 27B",
+      "model": "qwen38-swift15-ninfer-dflash2-c4-262k",
+      "checkpoint_revision": "All-NVFP4 W4A4 DFlash2 baked recipe",
+      "engine": "NInfer + DFlash2",
+      "hardware": "Secondary Node (1x RTX 5090 32 GiB)"
+    },
+    {
+      "target": "T3 Flare 1P1D",
+      "model": "JMNI-Labs/Inkling-2-Mini-FLARE",
+      "checkpoint_revision": "not recorded in retained public packet",
+      "engine": "Patched Flare 1P1D (fork PR #1/#2, commit 736ed84) + Selene + Anvil Serving prefill_offload",
+      "hardware": "Primary Node (2x RTX PRO 6000 Blackwell Workstation Edition: GPU0 Prefill + GPU1 Decode)"
+    },
+    {
+      "target": "T4 Flare 2x TP1",
+      "model": "JMNI-Labs/Inkling-2-Mini-FLARE",
+      "checkpoint_revision": "not recorded in retained public packet",
+      "engine": "Stock Flare v0.5.3 + Anvil Serving round_robin replicas",
+      "hardware": "Primary Node (2x RTX PRO 6000 Blackwell Workstation Edition: 2x TP1 replicas)"
+    }
+  ]
+}
