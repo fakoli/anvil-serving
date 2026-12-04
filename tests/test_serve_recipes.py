@@ -406,3 +406,47 @@ def test_shipped_laguna_recipe_is_verified_primary_rollback(request):
         "direction": "rollback",
         "compose_service": "primary-laguna-rollback",
     }
+
+
+def test_recipe_security_opt_roundtrip_and_docker_run_argv():
+    import copy
+    import tomllib
+
+    recipe = copy.deepcopy(_RECIPE)
+    recipe["serve"]["security_opt"] = ["no-new-privileges:true", "seccomp=unconfined"]
+    rendered = sr.format_recipe(recipe)
+    parsed = tomllib.loads("schema = 'x'\n" + rendered)["recipe"][0]
+    assert parsed["serve"]["security_opt"] == ["no-new-privileges:true", "seccomp=unconfined"]
+
+    argv = sr.docker_run_argv(parsed, gpu_device="0")
+    image_i = argv.index(parsed["serve"]["image"])
+    opt_pairs = [
+        (argv[i], argv[i + 1])
+        for i in range(image_i - 1)
+        if argv[i] == "--security-opt"
+    ]
+    assert opt_pairs == [
+        ("--security-opt", "no-new-privileges:true"),
+        ("--security-opt", "seccomp=unconfined"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "bad_security_opt",
+    [
+        "seccomp=unconfined",
+        ["seccomp=/etc/seccomp.json"],
+        ["label=disable"],
+        ["apparmor=unconfined"],
+        ["seccomp=unconfined\n"],
+        ["seccomp=unconfined", "seccomp=unconfined"],
+        [123],
+    ],
+)
+def test_validate_recipe_rejects_disallowed_or_duplicate_security_opt(bad_security_opt):
+    import copy
+
+    recipe = copy.deepcopy(_RECIPE)
+    recipe["serve"]["security_opt"] = bad_security_opt
+    with pytest.raises(sr.RecipeError, match="security_opt"):
+        sr.validate_recipe(recipe)

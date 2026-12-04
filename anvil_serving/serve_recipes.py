@@ -84,6 +84,12 @@ MAX_DISCOVERED_RECIPE_CONTAINERS = 256
 MAX_RECIPE_REGISTRY_BYTES = 8 * 1024 * 1024
 MAX_RECIPE_CAPTURE_BYTES = 256 * 1024
 PUBLIC_GPU_DEVICE_PLACEHOLDER = "GPU-REPLACE-WITH-HOST-DISCOVERED-UUID"
+_ALLOWED_SECURITY_OPTS = frozenset({
+    "no-new-privileges:true",
+    "no-new-privileges=true",
+    "seccomp=unconfined",
+    "seccomp:unconfined",
+})
 
 _RECIPE_LIST_ARGV = (
     "docker", "ps", "-a", "--no-trunc", "--filter",
@@ -483,6 +489,16 @@ def validate_recipe(recipe: dict, *, require_loadable: bool = False) -> None:
         recipe_memory.limits(serve)
     except ValueError as exc:
         raise RecipeError(str(exc)) from exc
+    security_opt = serve.get("security_opt", [])
+    if (
+        not isinstance(security_opt, list)
+        or not all(isinstance(item, str) and item in _ALLOWED_SECURITY_OPTS for item in security_opt)
+        or len(security_opt) != len(set(security_opt))
+    ):
+        raise RecipeError(
+            "recipe.serve.security_opt must be an array of unique allowlisted options "
+            "(no-new-privileges:true, no-new-privileges=true, seccomp=unconfined, seccomp:unconfined)"
+        )
     download = recipe.get("download") or {}
     custom_cache_mount = "cache_mount" in download
     cache_mount = _validate_container_path(
@@ -898,6 +914,8 @@ def docker_run_argv(
         argv += ["--shm-size", serve["shm_size"]]
     for ulimit in serve.get("ulimits", []):
         argv += ["--ulimit", ulimit]
+    for opt in serve.get("security_opt", []):
+        argv += ["--security-opt", opt]
     entrypoint = serve.get("entrypoint")
     if entrypoint:
         argv += ["--entrypoint", entrypoint[0]]
