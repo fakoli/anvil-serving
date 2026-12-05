@@ -195,6 +195,82 @@ def test_package_config_guards_and_promoted_refusal(tmp_path: Path) -> None:
         load_package_config(cfg_valid_checks).preflight_checks
         == "smoke,needle,long-tools,streaming-tools,responses"
     )
+    assert load_package_config(cfg_valid_checks).preflight_reasoning_headroom_tokens == 0
+
+    cfg_max_hr = _write_toml(
+        tmp_path / "max_headroom.toml",
+        f"""
+        package_id = "max-hr-pkg"
+        output_dir = "{tmp_path / 'out-max-hr'}"
+        export_format = "merged_bf16"
+        trainer_python = "{sys.executable}"
+        base_model_path = "{base_dir}"
+        adapter_dir = "{adir}"
+        run_preflight = true
+        preflight_base_url = "http://127.0.0.1:39365/v1"
+        preflight_reasoning_headroom_tokens = 65280
+        """,
+    )
+    assert load_package_config(cfg_max_hr).preflight_reasoning_headroom_tokens == 65280
+
+    cfg_hr = _write_toml(
+        tmp_path / "headroom.toml",
+        f"""
+        package_id = "hr-pkg"
+        output_dir = "{tmp_path / 'out-hr'}"
+        export_format = "merged_bf16"
+        trainer_python = "{sys.executable}"
+        base_model_path = "{base_dir}"
+        adapter_dir = "{adir}"
+        run_preflight = true
+        preflight_base_url = "http://127.0.0.1:39365/v1"
+        preflight_reasoning_headroom_tokens = 1024
+        """,
+    )
+    loaded_hr = load_package_config(cfg_hr)
+    assert loaded_hr.preflight_reasoning_headroom_tokens == 1024
+    dry_hr = run_packaging(loaded_hr, dry_run=True)
+    assert "--reasoning-headroom-tokens" in dry_hr["preflight_args"]
+    hr_idx = dry_hr["preflight_args"].index("--reasoning-headroom-tokens")
+    assert dry_hr["preflight_args"][hr_idx + 1] == "1024"
+
+    recorded_cmds: list[list[str]] = []
+
+    def _exec_hr_runner(args, *, timeout=None):
+        recorded_cmds.append(list(args))
+        if "_merge_worker.py" in str(args[1]):
+            spec = json.loads(Path(args[3]).read_text(encoding="utf-8"))
+            mdir = Path(spec["merged_output_dir"])
+            mdir.mkdir(parents=True, exist_ok=True)
+            (mdir / "model.safetensors").write_bytes(b"weights")
+            Path(spec["metrics_path"]).write_text(
+                json.dumps({"run_id": spec["run_id"], "ok": True}), encoding="utf-8"
+            )
+            return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
+        return subprocess.CompletedProcess(args, 0, stdout='{"ok": true}', stderr="")
+
+    exec_hr = run_packaging(loaded_hr, dry_run=False, _run_cmd=_exec_hr_runner)
+    assert exec_hr["ok"] is True
+    assert exec_hr["stages"]["preflight"]["ok"] is True
+    pf_cmds = [cmd for cmd in recorded_cmds if "preflight" in cmd]
+    assert len(pf_cmds) == 1
+    assert "--reasoning-headroom-tokens" in pf_cmds[0]
+    assert pf_cmds[0][pf_cmds[0].index("--reasoning-headroom-tokens") + 1] == "1024"
+
+    for bad_hr in ("-1", "true", '"1024"', "65281", "65536"):
+        cfg_bad_hr = _write_toml(
+            tmp_path / "bad_hr.toml",
+            f"""
+            package_id = "bad-hr"
+            output_dir = "{tmp_path / 'out'}"
+            trainer_python = "{sys.executable}"
+            base_model_path = "{base_dir}"
+            adapter_dir = "{adir}"
+            preflight_reasoning_headroom_tokens = {bad_hr}
+            """,
+        )
+        with pytest.raises(PackageConfigError, match="preflight_reasoning_headroom_tokens"):
+            load_package_config(cfg_bad_hr)
 
     cfg_local = _write_toml(
         tmp_path / "local_pf.toml",

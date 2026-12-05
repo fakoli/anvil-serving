@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import subprocess
 
 import pytest
@@ -13,6 +14,7 @@ from anvil_serving.forge import (
     ManagedRecipeTarget,
     MaintenanceConfigError,
     MaintenanceSpec,
+    build_preflight_args,
     load_maintenance_config,
     run_maintenance_window,
 )
@@ -659,3 +661,40 @@ def test_native_service_status_polling_and_validation_hardening(tmp_path, capsys
     bad_cli_env = json.loads(capsys.readouterr().out)
     assert bad_cli_env["ok"] is False
     assert bad_cli_env["error"]["code"] == "invalid_maintenance_config"
+
+
+def test_preflight_reasoning_headroom_tokens_validation_and_args(tmp_path: Path) -> None:
+    default_toml = tmp_path / "maint_default.toml"
+    default_toml.write_text('workload = ["true"]\n[[targets]]\nmodel = "m1"\n', encoding="utf-8")
+    spec_default = load_maintenance_config(default_toml)
+    assert spec_default.targets[0].preflight_reasoning_headroom_tokens == 0
+    assert "--reasoning-headroom-tokens" not in build_preflight_args(spec_default.targets[0])
+
+    hr_toml = tmp_path / "maint_hr.toml"
+    hr_toml.write_text(
+        'workload = ["true"]\n[[targets]]\nmodel = "m1"\npreflight_reasoning_headroom_tokens = 1024\n',
+        encoding="utf-8",
+    )
+    spec_hr = load_maintenance_config(hr_toml)
+    assert spec_hr.targets[0].preflight_reasoning_headroom_tokens == 1024
+    pf_args = build_preflight_args(spec_hr.targets[0])
+    assert "--reasoning-headroom-tokens" in pf_args
+    idx = pf_args.index("--reasoning-headroom-tokens")
+    assert pf_args[idx + 1] == "1024"
+    assert spec_hr.targets[0].identity_dict()["preflight_reasoning_headroom_tokens"] == 1024
+
+    max_hr_toml = tmp_path / "maint_max_hr.toml"
+    max_hr_toml.write_text(
+        'workload = ["true"]\n[[targets]]\nmodel = "m1"\npreflight_reasoning_headroom_tokens = 65280\n',
+        encoding="utf-8",
+    )
+    assert load_maintenance_config(max_hr_toml).targets[0].preflight_reasoning_headroom_tokens == 65280
+
+    for raw_val in ("-1", "true", '"1024"', "65281", "65536"):
+        bad_toml = tmp_path / "maint_bad_hr.toml"
+        bad_toml.write_text(
+            f'workload = ["true"]\n[[targets]]\nmodel = "m1"\npreflight_reasoning_headroom_tokens = {raw_val}\n',
+            encoding="utf-8",
+        )
+        with pytest.raises(MaintenanceConfigError, match="preflight_reasoning_headroom_tokens"):
+            load_maintenance_config(bad_toml)

@@ -20,5 +20,8 @@ serve_port = 39365
 served_model_name = "qwen4-forge-candidate"
 context_tokens = 131072
 run_preflight = false
+# preflight_checks = "smoke"
+# Set > 0 (e.g. 1024) for thinking models so reasoning tokens do not clip short smoke responses.
+# preflight_reasoning_headroom_tokens = 1024
 # preflight_base_url = "http://127.0.0.1:39365/v1"
 # maintenance_config_path = "./maintenance.toml"

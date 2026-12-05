@@ -47,6 +47,8 @@ container = "anvil-primary-serve"
 preflight_base_url = "http://127.0.0.1:30001/v1"
 preflight_model = "primary-candidate"
 preflight_checks = "smoke"
+# Optional (> 0): pass --reasoning-headroom-tokens N for thinking models (0 keeps CLI default).
+preflight_reasoning_headroom_tokens = 1024
 verify_preflight = true
 ```
 
@@ -187,7 +189,7 @@ anvil-serving forge eval report --summary ./ab-eval-out/comparison-summary.json
 Merge trained LoRA adapters back into standalone BF16 weights (`PeftModel.merge_and_unload()`),
 optionally export an NVFP4/CSF `.safetensors` artifact via Ignition's positional `export` CLI
 (`ignition export <merged_dir> --output <file>.safetensors ...`), run bounded `eval preflight`
-checks, and emit a digest-anchored `candidate-recipe.toml` (`schema = "anvil-serving.serve-recipes/v1"`,
+checks (supporting `preflight_reasoning_headroom_tokens > 0` for thinking models), and emit a digest-anchored `candidate-recipe.toml` (`schema = "anvil-serving.serve-recipes/v1"`,
 `status = "candidate"`). Emitted candidate recipes validate directly with
 `anvil-serving models recipes show/load --registry <candidate-recipe.toml>`, and packaging
 never mutates promoted recipes or live routes (`promotion_applied = false`).

@@ -6,47 +6,68 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-05
+
 ### Added
 
 - **Anvil Forge** promoted to a first-class product family (`anvil-forge`,
   owning `datasets` and `forge`, `anvil-serving product journey anvil-forge`)
   with standalone-repo-ready architecture and API documentation in
-  `docs/forge/DESIGN.md`, managed GPU maintenance wrappers (`forge maintenance`),
-  declarative isolated LoRA training (`forge train`), SHA-256 adapter lineage
-  registry (`forge adapters`), 3-arm A/B evaluation (`forge eval`), and FLARE /
-  BF16 candidate packaging (`forge package`).
+  `docs/forge/DESIGN.md`, a curated user journey in
+  `docs/journeys/anvil-forge.md`, managed GPU maintenance windows
+  (`forge maintenance`), declarative isolated BF16/PEFT LoRA training
+  (`forge train` with optional `max_memory_gib` per-GPU cap), SHA-256 adapter
+  lineage registry (`forge adapters`), isolated 3-arm A/B evaluation
+  (`forge eval`), and FLARE NVFP4/CSF & BF16 packaging (`forge package`).
+- Optional `preflight_reasoning_headroom_tokens` (`0..65280`, respecting the
+  default `256` visible-answer allocation under the `65536` combined limit) on
+  `forge maintenance` targets and `forge package` configurations to forward
+  `--reasoning-headroom-tokens N` during managed `eval preflight` gates so
+  thinking models do not clip short smoke completions.
+- Pluggable deterministic dataset extraction, normalization, and export
+  pipeline (`anvil-serving datasets plugins|validate|run|inspect`) backed by a
+  compiled Rust batch engine (`dataset_engine/`) with stdlib Python parity:
+  - Read-only extractors for `pi`, `hermes`, `claude`, `codex`, `jsonl`,
+    `anvil_docs`, and `anvil_state` into `anvil.dataset.ir/v1` with
+    `IrMetadata.split_group` leakage protection (`anvil_state:<ws>:<prd_id>`,
+    `anvil_docs:<rel>`).
+  - Built-in plugins `model_allowlist` (including `anvil.first_party`),
+    `thinking_loop`, `turn_hygiene`, `redact_secrets`, `quality_filter`,
+    `dedup_sessions`, `turn_chunker`, and `harness_balance`, plus the
+    `anvil.dataset.plugin/v1` external `exec` protocol and example plugin.
+  - Canonical `tool_schemas` and `multimodal_policy` (`strip_with_placeholder`,
+    `drop_session`, `preserve_metadata`), plus `flare_qwen4_sft`
+    (`qwen4-flare-v1`, `assistant_only` loss-mask metadata), `openai_sft`
+    (`openai-chat-v1`), and `preference_jsonl` (`preference-dpo-v1`) exporters
+    with SHA-256 checksummed `anvil.dataset.manifest/v1` output.
+- Published the sanitized end-to-end Anvil Forge v2 Qwen4-35B-A3B LoRA and
+  3-arm A/B campaign finding and 10-role evidence bundle
+  (`docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2.md`, `challenger`,
+  `no-promotion`, verified `1P1D` FLARE restoration).
 - Sanctioned `same-boot-restart-stop` router maintenance recovery
   (`router-same-boot-restart-authorization/v1`, `router-managed-incarnation/v3`)
   for managed-container incarnations restarted on the same host boot outside
   lifecycle custody, guarded by fenced ledger/sidecar correlation, restarted
   Docker identity binding, and repeated unrestricted root PID-namespace
   extinction proofs, plus `same_boot_live_candidates` in
-  `router recovery-status --ledger`.
+  `router recovery-status --ledger` (`#864`).
 - `router routes rebase` support for `[[router.audio_routes]]` (and
   `audio_max_*` gateway caps) as an isolated non-projected migration family,
   plus clean `current-instrumented-stop` rebases without requiring a failed
-  startup-abort declaration.
-- Pluggable deterministic dataset extraction, filtering, and FLARE SFT export
-  pipeline (`anvil-serving datasets plugins|validate|run|inspect`) backed by a
-  compiled Rust batch engine (`dataset_engine/`) with stdlib Python parity:
-  - Read-only `pi` branching JSONL and `hermes` SQLite extractors into
-    `anvil.dataset.ir/v1`.
-  - Built-in `model_allowlist` (ToS-clean local-model allowlist),
-    `thinking_loop` (GLM-5.3 repetitive and length-exhausted thinking filter),
-    and `turn_hygiene` plugins, plus an `anvil.dataset.plugin/v1` external
-    `exec` plugin protocol with a reusable secret-redaction example plugin.
-  - `flare_qwen4_sft` exporter aligned with `qwen4-flare-v1`
-    (`reasoning_effort` in `{"high","off"}`, `preserve_thinking`, JSON-object
-    tool arguments, and `assistant_only` loss-mask metadata) with SHA-256
-    checksummed `anvil.dataset.manifest/v1` output.
+  startup-abort declaration (`#864`).
 - `anvil-serving mcp serve --server-version-policy` (`strict`, `same-major`,
   or `any`; default `same-major`) selects the controller identity version
   gate of the packaged TypeScript MCP bridge in proxy mode. Protocol
   compatibility remains enforced by the pinned `2026-07-28` negotiation
-  regardless of policy.
+  regardless of policy (`#866`).
 
 ### Changed
 
+- Updated `examples/datasets/datasets.example.toml`,
+  `examples/forge/qwen4-lora.example.toml`,
+  `examples/forge/flare-package.example.toml`, and `docs/cli/forge.md` to match
+  the ToS-clean v2 pipeline, `max_memory_gib`, and
+  `preflight_reasoning_headroom_tokens`.
 - The MCP bridge controller identity check no longer requires the endpoint
   to report the exact installed client version by default. `serverInfo.name`
   remains a hard requirement under every policy; `same-major` accepts
@@ -58,6 +79,19 @@ All notable changes to this project are documented here. The format is based on
   text — are token-redacted, control-escaped, and length-bounded; ordinary
   tool results forwarded from the controller are unchanged. See the ADR-0031
   addendum and issue #865.
+
+### Upgrade notes
+
+- Upgrade host CLIs (`pip install --upgrade anvil-serving` / rebuild Docker
+  images for `anvil-serving:3.4.0`) to pick up the `datasets` and `forge`
+  families alongside router `same-boot-restart-stop` and `audio_routes` rebase
+  support.
+- `anvil-serving mcp serve` defaults to `--server-version-policy same-major`
+  (accepting `3.x` controller drift with a bounded notice); pass
+  `--server-version-policy strict` to restore exact `x.y.z` controller version
+  pinning.
+- Existing Scribe/Agent/Router client contracts remain backwards-compatible;
+  Connect stays on `connect-v0.3.0`.
 
 ## [3.3.0] - 2026-12-04
 
@@ -3259,7 +3293,12 @@ The `harness-router` PRD (all 18 tasks, milestones M0–M3) landed in this relea
 - **The T017 traffic fixture is synthetic.** Traffic-metrics behavior is exercised against a
   synthetic fixture, not yet against real routed production traffic.
 
-[Unreleased]: https://github.com/fakoli/anvil-serving/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/fakoli/anvil-serving/compare/v3.4.0...HEAD
+[3.4.0]: https://github.com/fakoli/anvil-serving/compare/v3.3.0...v3.4.0
+[3.3.0]: https://github.com/fakoli/anvil-serving/compare/v3.2.1...v3.3.0
+[3.2.1]: https://github.com/fakoli/anvil-serving/compare/v3.2.0...v3.2.1
+[3.2.0]: https://github.com/fakoli/anvil-serving/compare/v3.1.0...v3.2.0
+[3.1.0]: https://github.com/fakoli/anvil-serving/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/fakoli/anvil-serving/compare/v2.0.2...v3.0.0
 [2.0.2]: https://github.com/fakoli/anvil-serving/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/fakoli/anvil-serving/compare/v2.0.0...v2.0.1
