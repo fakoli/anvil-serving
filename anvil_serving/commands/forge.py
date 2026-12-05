@@ -66,6 +66,23 @@ _ADAPTER_RETIRE_OPTIONS = (
     _option("--registry", value_name="PATH", summary="Override adapter registry JSON path."),
 )
 
+_EVAL_COMMON_OPTIONS = (
+    _option("--config", value_name="PATH", summary="Declarative A/B evaluation TOML config."),
+    _option("--arms", value_name="LIST", summary="Comma-separated arms (live_serve,base_bf16,adapter_bf16)."),
+    _option("--task-pack", value_name="PATH", summary="Override task pack JSON path."),
+    _option("--output-dir", value_name="PATH", summary="Override evaluation output directory."),
+    _option("--adapter-id", value_name="ID", summary="Override registered adapter id."),
+    _option("--registry", value_name="PATH", summary="Override adapter registry JSON path."),
+    _option("--maintenance-config", value_name="PATH", summary="Override maintenance window TOML config."),
+    _option("--live-base-url", value_name="URL", summary="Override 127.0.0.1 live serve OpenAI base URL."),
+    _option("--live-model", value_name="MODEL", summary="Override live serve model id."),
+    _option("--reasoning-effort", value_name="EFFORT", summary="Override default reasoning effort."),
+)
+
+_EVAL_REPORT_OPTIONS = (
+    _option("--summary", value_name="PATH", summary="Path to comparison-summary.json."),
+)
+
 
 @command_family(category="Forge")
 def commands() -> CommandNode:
@@ -195,6 +212,47 @@ def commands() -> CommandNode:
                     ),
                 ),
                 docs_anchor="docs/cli/forge.md#adapters",
+            ),
+            _node(
+                "eval",
+                "Validate and run 3-arm A/B evaluations with tamper-resistant grading.",
+                children=(
+                    _node(
+                        "validate",
+                        "Validate an A/B eval config, task pack, and optional adapter lineage.",
+                        options=_EVAL_COMMON_OPTIONS,
+                        handler=_handler(
+                            "anvil_serving.forge.cli",
+                            attribute="run_cli",
+                            argv_prefix=("eval", "validate"),
+                        ),
+                        docs_anchor="docs/cli/forge.md#eval-validate",
+                    ),
+                    _node(
+                        "run",
+                        "Run a 3-arm A/B evaluation across live_serve, base_bf16, and adapter_bf16.",
+                        options=CONFIRM_OPTIONS + _EVAL_COMMON_OPTIONS,
+                        handler=_handler(
+                            "anvil_serving.forge.cli",
+                            attribute="run_cli",
+                            argv_prefix=("eval", "run"),
+                        ),
+                        mutation_class="mutate",
+                        docs_anchor="docs/cli/forge.md#eval-run",
+                    ),
+                    _node(
+                        "report",
+                        "Render a Markdown scorecard from comparison-summary.json.",
+                        options=_EVAL_REPORT_OPTIONS,
+                        handler=_handler(
+                            "anvil_serving.forge.cli",
+                            attribute="run_cli",
+                            argv_prefix=("eval", "report"),
+                        ),
+                        docs_anchor="docs/cli/forge.md#eval-report",
+                    ),
+                ),
+                docs_anchor="docs/cli/forge.md#eval",
             ),
         ),
         docs_anchor="docs/cli/forge.md",
