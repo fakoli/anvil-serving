@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- **Anvil Forge** promoted to a first-class product family (`anvil-forge`,
+  owning `datasets` and `forge`, `anvil-serving product journey anvil-forge`)
+  with standalone-repo-ready architecture and API documentation in
+  `docs/forge/DESIGN.md`, managed GPU maintenance wrappers (`forge maintenance`),
+  declarative isolated LoRA training (`forge train`), SHA-256 adapter lineage
+  registry (`forge adapters`), 3-arm A/B evaluation (`forge eval`), and FLARE /
+  BF16 candidate packaging (`forge package`).
 - Sanctioned `same-boot-restart-stop` router maintenance recovery
   (`router-same-boot-restart-authorization/v1`, `router-managed-incarnation/v3`)
   for managed-container incarnations restarted on the same host boot outside

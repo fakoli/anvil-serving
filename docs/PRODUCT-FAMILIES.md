@@ -4,7 +4,7 @@ Anvil Serving is one umbrella product for operating, qualifying, and exposing
 local AI capabilities through explicit, reviewable contracts. It is broader
 than the request router and narrower than a general orchestration platform.
 
-The public product has nine families. Anvil Voice, Anvil Media, Anvil Scribe
+The public product has ten families. Anvil Forge, Anvil Voice, Anvil Media, Anvil Scribe
 and Anvil Agent are branded, first-class domains inside Anvil Serving; they are not separate repositories,
 installations, or release lines. Run `anvil-serving product families` for the
 same map from installed code, or `anvil-serving product journey FAMILY` for an
@@ -14,9 +14,10 @@ ordered CLI journey.
 
 | Product family | Promise | Primary commands | Does not own |
 | --- | --- | --- | --- |
-| [Model Serving](#model-serving) | Discover, pin, start, inspect, switch, and stop local model serves. | `init`, `models`, `serves`, `datasets`, `forge` | Caller capability choice or automatic promotion. |
+| [Model Serving](#model-serving) | Discover, pin, start, inspect, switch, and stop local model serves. | `init`, `models`, `serves` | Caller capability choice or automatic promotion. |
 | [Capability Gateway](#capability-gateway) | Expose exact aliases through one authenticated protocol boundary. | `router` | Intent classification, semantic model selection, or any fallback beyond one operator-declared unavailable redirect. |
 | [Evaluation & Evidence](#evaluation-evidence) | Prove compatibility and retain comparison-safe evidence. | `eval` | Serve, route, or promotion mutation from a result alone. |
+| [Anvil Forge](#anvil-forge) | Curate ToS-clean local trajectories into qualified, lineage-tracked LoRA adapters and candidate packages. | `datasets`, `forge` | Direct caller routing or bypassing human promotion gates. |
 | [Anvil Voice](#anvil-voice) | Operate qualified STT, TTS, and realtime voice paths. | `voice` | Undeclared placement or hidden split-host fallback. |
 | [Anvil Media](#anvil-media) | Run bounded named image/video workflows with durable jobs and artifacts. | `media` | Raw backend graphs, paths, installs, placement, or fallback. |
 | [Anvil Scribe](#anvil-scribe) | Record dictation first, then rewrite it on demand with saved profiles and a private history. | `scribe` | Direct model-serve calls, unscoped credentials, or feeding memos to training or evaluation. |
@@ -86,6 +87,30 @@ its own.
 
 See [Evaluation & benchmark commands](cli/eval.md) and the
 [evidence methodology](benchmarks/methodology.md).
+
+## Anvil Forge
+
+Anvil Forge owns deterministic local trajectory curation, managed GPU
+maintenance windows, isolated PEFT/Unsloth LoRA training, adapter lineage
+registries, 3-arm A/B evaluation, and candidate FLARE/BF16 packaging. It emits
+isolated `status = "candidate"` recipes (`anvil-serving.serve-recipes/v1`) and
+never promotes a candidate to live routes automatically.
+
+1. Preview dataset extraction, filtering, and FLARE SFT export with
+   `anvil-serving datasets run --config <FILE> --dry-run`.
+2. Inspect local GPU memory and managed recipe custody with
+   `anvil-serving forge maintenance snapshot --json`.
+3. Preview isolated LoRA fine-tuning inside a maintenance window with
+   `anvil-serving forge train run --config <FILE> --dry-run`.
+4. Audit registered adapter checksums and lineage with
+   `anvil-serving forge adapters list`.
+5. Preview 3-arm A/B comparison (live serve vs base BF16 vs LoRA) with
+   `anvil-serving forge eval run --config <FILE> --dry-run`.
+6. Preview offline weight merge, Ignition NVFP4/CSF export, and candidate
+   recipe creation with `anvil-serving forge package run --config <FILE> --dry-run`.
+
+See [Anvil Forge architecture and standalone design](forge/DESIGN.md),
+[Datasets commands](cli/datasets.md), and [Forge commands](cli/forge.md).
 
 ## Anvil Voice
 
@@ -229,10 +254,10 @@ Continue with [Control Plane & Fleet commands](cli/control-plane.md),
 The normal promotion path deliberately crosses boundaries:
 
 ```text
-Model Serving candidate
-  -> Evaluation & Evidence gate
+Anvil Forge candidate package
+  -> Evaluation & Evidence preflight / A/B gate
   -> human review
-  -> guarded Model Serving promotion
+  -> guarded Model Serving candidate/promotion
   -> Capability Gateway acceptance
   -> Control Plane & Fleet parity and client checks
 ```

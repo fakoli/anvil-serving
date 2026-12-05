@@ -1,6 +1,6 @@
 # Forge
 
-[CLI overview](../CLI.md) · [Product families](../PRODUCT-FAMILIES.md#model-serving)
+[CLI overview](../CLI.md) · [Product families](../PRODUCT-FAMILIES.md#anvil-forge) · [Anvil Forge design](../forge/DESIGN.md)
 
 `anvil-serving forge` provides managed training and evaluation lifecycle
 wrappers that preserve production serving state around exclusive GPU work.

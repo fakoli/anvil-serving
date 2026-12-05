@@ -206,7 +206,7 @@ known and tracked rather than hidden:
 None of these gaps change what is published today; they are the operation
 log of a component moving from *works* to *operated*.
 
-Anvil Connect is one of the seven product families — see
+Anvil Connect is one of the ten product families — see
 [Product families and user journeys](PRODUCT-FAMILIES.md#anvil-connect) for
 its authority boundary and ordered journey, or run
 `anvil-serving product journey anvil-connect`.

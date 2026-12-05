@@ -107,6 +107,9 @@ nav:
           - SPEED-Bench integration: benchmarks/speed-bench.md
           - Isolated reasoning-limit probe: benchmarks/reasoning-limit-probe.md
           - Shadow Jev evidence pilot: benchmarks/jev-pilot.md
+      - Anvil Forge:
+          - Overview: journeys/anvil-forge.md
+          - Architecture and standalone design: forge/DESIGN.md
       - Anvil Voice:
           - Overview: journeys/anvil-voice.md
           - Voice pipeline: VOICE.md

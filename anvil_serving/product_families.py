@@ -81,7 +81,7 @@ PRODUCT_FAMILIES = (
             "Owns model artifacts, recipes, serve lifecycle, and reservations; it does "
             "not choose a capability for callers or promote a candidate automatically."
         ),
-        commands=("init", "models", "serves", "datasets", "forge"),
+        commands=("init", "models", "serves"),
         docs_anchor="docs/PRODUCT-FAMILIES.md#model-serving",
         journey=(
             JourneyStep(
@@ -189,6 +189,60 @@ PRODUCT_FAMILIES = (
                 "Inspect retained evidence before any promotion decision.",
                 "anvil-serving eval benchmark evidence list",
                 "Recorded runs can be compared without mutating serving state.",
+            ),
+        ),
+    ),
+    ProductFamily(
+        id="anvil-forge",
+        name="Anvil Forge",
+        promise=(
+            "Turn local ToS-clean session logs and project state into qualified, "
+            "lineage-tracked LoRA adapters and candidate serve packages."
+        ),
+        boundary=(
+            "Owns deterministic dataset pipelines, managed GPU maintenance windows, "
+            "isolated LoRA training, adapter lineage registries, 3-arm A/B evaluation, "
+            "and candidate FLARE/BF16 packaging; it never deploys to callers directly or "
+            "bypasses human promotion gates."
+        ),
+        commands=("datasets", "forge"),
+        docs_anchor="docs/PRODUCT-FAMILIES.md#anvil-forge",
+        journey=(
+            JourneyStep(
+                "extract-dataset",
+                "Preview deterministic extraction, filtering, and FLARE SFT dataset export.",
+                "anvil-serving datasets run --config <FILE> --dry-run",
+                "Dataset source counts and filter pipeline invariants are checked without disk writes.",
+            ),
+            JourneyStep(
+                "snapshot-gpu",
+                "Capture local GPU memory, host RAM, and running managed recipe containers.",
+                "anvil-serving forge maintenance snapshot --json",
+                "Current serving custody is visible before scheduling exclusive GPU work.",
+            ),
+            JourneyStep(
+                "train-adapter",
+                "Preview declarative LoRA training inside an optional maintenance window.",
+                "anvil-serving forge train run --config <FILE> --dry-run",
+                "Manifest SHA-256, worker arguments, and restoration steps are validated offline.",
+            ),
+            JourneyStep(
+                "track-adapters",
+                "List registered LoRA adapters and their artifact checksums.",
+                "anvil-serving forge adapters list",
+                "Candidate, qualified, promoted, and retired lineage stays auditable on disk.",
+            ),
+            JourneyStep(
+                "evaluate-adapter",
+                "Preview a 3-arm deterministic A/B evaluation across base, LoRA, and live serve.",
+                "anvil-serving forge eval run --config <FILE> --dry-run",
+                "Task-pack integrity, deterministic graders, and serve restoration plan are verified.",
+            ),
+            JourneyStep(
+                "package-candidate",
+                "Preview offline LoRA weight merge, Ignition NVFP4/CSF export, and candidate recipe emission.",
+                "anvil-serving forge package run --config <FILE> --dry-run",
+                "Isolated candidate-recipe output and preflight plan are verified without altering promoted serves.",
             ),
         ),
     ),
@@ -485,6 +539,8 @@ _ALIASES = {
     "gateway": "capability-gateway",
     "evaluation": "evaluation-evidence",
     "eval": "evaluation-evidence",
+    "forge": "anvil-forge",
+    "datasets": "anvil-forge",
     "voice": "anvil-voice",
     "media": "anvil-media",
     "scribe": "anvil-scribe",
