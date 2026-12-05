@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 import json
+import math
 from pathlib import Path
 import sys
 import tomllib
@@ -42,12 +43,158 @@ def _strict_int(
     return value
 
 
-def _validate_str_list(cfg: dict[str, Any], key: str, plugin_id: str) -> None:
+def _validate_str_list(
+    cfg: dict[str, Any], key: str, plugin_id: str, *, allow_empty_str: bool = True
+) -> None:
     if key not in cfg:
         return
     val = cfg[key]
     if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
         raise DatasetConfigError(f"plugin {plugin_id!r} config.{key} must be a list of strings")
+    if not allow_empty_str and any(not x.strip() for x in val):
+        raise DatasetConfigError(
+            f"plugin {plugin_id!r} config.{key} items must be non-empty strings"
+        )
+
+
+def _validate_bool_opt(cfg: dict[str, Any], key: str, plugin_id: str) -> None:
+    if key in cfg and not isinstance(cfg[key], bool):
+        raise DatasetConfigError(
+            f"plugin {plugin_id!r} config.{key} must be a boolean, got {type(cfg[key]).__name__}"
+        )
+
+
+def _validate_finite_unit_float(cfg: dict[str, Any], key: str, plugin_id: str) -> None:
+    if key not in cfg:
+        return
+    val = cfg[key]
+    if (
+        isinstance(val, bool)
+        or not isinstance(val, (int, float))
+        or not math.isfinite(float(val))
+        or float(val) < 0.0
+        or float(val) > 1.0
+    ):
+        raise DatasetConfigError(
+            f"plugin {plugin_id!r} config.{key} must be a finite number in [0.0, 1.0]"
+        )
+
+
+def _validate_plugin_config(pid: str, cfg: dict[str, Any]) -> None:
+    allowed_keys_by_plugin: dict[str, set[str]] = {
+        "model_allowlist": {"allow_exact", "allow_prefixes", "deny_patterns"},
+        "thinking_loop": {
+            "mode",
+            "min_chars",
+            "max_truncated_thinking_chars",
+            "chunk_dup_threshold",
+            "ngram_dup_threshold",
+            "min_compression_ratio",
+        },
+        "turn_hygiene": {"max_total_chars"},
+        "redact_secrets": set(),
+        "quality_filter": {
+            "min_assistant_turns",
+            "max_tool_error_ratio",
+            "require_final_assistant_text",
+            "require_any_keywords",
+            "exclude_any_keywords",
+        },
+        "dedup_sessions": {"include_system"},
+        "turn_chunker": {
+            "max_chunk_chars",
+            "overlap_turns",
+            "min_chunk_assistant_turns",
+        },
+        "harness_balance": {"max_per_harness"},
+    }
+    if pid in allowed_keys_by_plugin:
+        unknown = sorted(set(cfg) - allowed_keys_by_plugin[pid])
+        if unknown:
+            raise DatasetConfigError(
+                f"plugin {pid!r} has unknown config key(s): {', '.join(unknown)}"
+            )
+
+    if pid == "model_allowlist":
+        for k in ("allow_exact", "allow_prefixes", "deny_patterns"):
+            _validate_str_list(cfg, k, pid, allow_empty_str=False)
+    elif pid == "thinking_loop":
+        if "mode" in cfg:
+            mode = cfg["mode"]
+            if not isinstance(mode, str) or mode not in {"drop_session", "drop_turn"}:
+                raise DatasetConfigError(
+                    f"plugin {pid!r} config.mode must be 'drop_session' or 'drop_turn'"
+                )
+        for int_key in ("min_chars", "max_truncated_thinking_chars"):
+            if int_key in cfg:
+                _strict_int(
+                    cfg[int_key],
+                    name=f"plugin {pid!r} config.{int_key}",
+                    min_val=1,
+                )
+        for float_key in (
+            "chunk_dup_threshold",
+            "ngram_dup_threshold",
+            "min_compression_ratio",
+        ):
+            _validate_finite_unit_float(cfg, float_key, pid)
+    elif pid == "turn_hygiene":
+        if "max_total_chars" in cfg:
+            _strict_int(
+                cfg["max_total_chars"],
+                name=f"plugin {pid!r} config.max_total_chars",
+                min_val=0,
+            )
+    elif pid == "quality_filter":
+        if "min_assistant_turns" in cfg:
+            _strict_int(
+                cfg["min_assistant_turns"],
+                name=f"plugin {pid!r} config.min_assistant_turns",
+                min_val=1,
+            )
+        _validate_finite_unit_float(cfg, "max_tool_error_ratio", pid)
+        _validate_bool_opt(cfg, "require_final_assistant_text", pid)
+        for k in ("require_any_keywords", "exclude_any_keywords"):
+            _validate_str_list(cfg, k, pid, allow_empty_str=False)
+    elif pid == "dedup_sessions":
+        _validate_bool_opt(cfg, "include_system", pid)
+    elif pid == "turn_chunker":
+        if "max_chunk_chars" in cfg:
+            _strict_int(
+                cfg["max_chunk_chars"],
+                name=f"plugin {pid!r} config.max_chunk_chars",
+                min_val=512,
+            )
+        if "overlap_turns" in cfg:
+            _strict_int(
+                cfg["overlap_turns"],
+                name=f"plugin {pid!r} config.overlap_turns",
+                min_val=0,
+                max_val=10,
+            )
+        if "min_chunk_assistant_turns" in cfg:
+            _strict_int(
+                cfg["min_chunk_assistant_turns"],
+                name=f"plugin {pid!r} config.min_chunk_assistant_turns",
+                min_val=1,
+            )
+    elif pid == "harness_balance":
+        if "max_per_harness" in cfg:
+            caps = cfg["max_per_harness"]
+            if not isinstance(caps, dict):
+                raise DatasetConfigError(
+                    f"plugin {pid!r} config.max_per_harness must be a table of harness -> int"
+                )
+            for h_key, cap_val in caps.items():
+                if not isinstance(h_key, str) or not h_key.strip():
+                    raise DatasetConfigError(
+                        f"plugin {pid!r} config.max_per_harness keys must be non-empty strings"
+                    )
+                _strict_int(
+                    cap_val,
+                    name=f"plugin {pid!r} config.max_per_harness[{h_key!r}]",
+                    min_val=1,
+                )
 
 
 def _resolve_path(raw: str, base_dir: Path | None) -> str:
@@ -186,33 +333,48 @@ def _parse_plugins(raw_plugins: Any, base_dir: Path | None) -> tuple[PluginConfi
     for idx, item in enumerate(raw_plugins):
         if not isinstance(item, dict):
             raise DatasetConfigError(f"plugins[{idx}] must be a table")
-        if item.get("enabled", True) is False:
+        enabled = item.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise DatasetConfigError(f"plugins[{idx}].enabled must be a boolean")
+        if not enabled:
             continue
-        pid = str(item.get("id", "")).strip()
-        if not pid:
-            raise DatasetConfigError(f"plugins[{idx}] requires a non-empty 'id'")
+        raw_id = item.get("id")
+        if not isinstance(raw_id, str) or not raw_id.strip():
+            raise DatasetConfigError(f"plugins[{idx}] requires a non-empty string 'id'")
+        pid = raw_id.strip()
         if pid in seen_ids:
             raise DatasetConfigError(f"duplicate plugin id {pid!r}")
         seen_ids.add(pid)
 
-        kind = str(item.get("kind", "builtin")).strip()
-        if kind not in {"builtin", "exec"}:
-            raise DatasetConfigError(f"plugin {pid!r} has unsupported kind {kind!r}")
+        raw_kind = item.get("kind", "builtin")
+        if not isinstance(raw_kind, str) or raw_kind.strip() not in {"builtin", "exec"}:
+            raise DatasetConfigError(f"plugin {pid!r} has unsupported kind {raw_kind!r}")
+        kind = raw_kind.strip()
+
+        raw_ver = item.get("version", "1.0.0")
+        if not isinstance(raw_ver, str) or not raw_ver.strip():
+            raise DatasetConfigError(f"plugin {pid!r} 'version' must be a non-empty string")
+        version = raw_ver.strip()
 
         if kind == "builtin":
             if pid not in BUILTIN_PLUGINS:
                 raise DatasetConfigError(f"unknown builtin plugin {pid!r}")
             meta = BUILTIN_PLUGINS[pid]
-            stage = str(item.get("stage", meta["stage"]))
-            version = str(item.get("version", meta["version"]))
+            raw_stage = item.get("stage", meta["stage"])
+            if not isinstance(raw_stage, str) or raw_stage.strip() != meta["stage"]:
+                raise DatasetConfigError(
+                    f"builtin plugin {pid!r} stage must be {meta['stage']!r}, got {raw_stage!r}"
+                )
+            stage = meta["stage"]
+            version = str(item.get("version", meta["version"])).strip() or str(meta["version"])
             command: tuple[str, ...] = ()
         else:
-            stage = str(item.get("stage", "filter")).strip()
-            if stage not in {"filter", "transform"}:
+            raw_stage = item.get("stage", "filter")
+            if not isinstance(raw_stage, str) or raw_stage.strip() not in {"filter", "transform"}:
                 raise DatasetConfigError(
-                    f"exec plugin {pid!r} stage must be 'filter' or 'transform', got {stage!r}"
+                    f"exec plugin {pid!r} stage must be 'filter' or 'transform', got {raw_stage!r}"
                 )
-            version = str(item.get("version", "1.0.0"))
+            stage = raw_stage.strip()
             raw_cmd = item.get("command")
             if not isinstance(raw_cmd, list) or not raw_cmd or not all(
                 isinstance(c, str) and c for c in raw_cmd
@@ -228,9 +390,8 @@ def _parse_plugins(raw_plugins: Any, base_dir: Path | None) -> tuple[PluginConfi
         cfg = item.get("config", {})
         if not isinstance(cfg, dict):
             raise DatasetConfigError(f"plugin {pid!r} 'config' must be a table")
-        if kind == "builtin" and pid == "model_allowlist":
-            for k in ("allow_exact", "allow_prefixes", "deny_patterns"):
-                _validate_str_list(cfg, k, pid)
+        if kind == "builtin":
+            _validate_plugin_config(pid, cfg)
 
         timeout_ms = _strict_int(
             item.get("timeout_ms", 30_000),
@@ -282,19 +443,28 @@ def load_config(
     raw_target = raw.get("target", {})
     if not isinstance(raw_target, dict):
         raise DatasetConfigError("[target] must be a table")
-    exporter = str(raw_target.get("exporter", "flare_qwen4_sft")).strip()
-    if exporter not in BUILTIN_EXPORTERS:
-        raise DatasetConfigError(f"unsupported exporter {exporter!r}")
+    raw_engine = raw_target.get("engine", "flare")
+    raw_family = raw_target.get("model_family", "qwen4")
+    if not isinstance(raw_engine, str) or not raw_engine.strip():
+        raise DatasetConfigError("target.engine must be a non-empty string")
+    if not isinstance(raw_family, str) or not raw_family.strip():
+        raise DatasetConfigError("target.model_family must be a non-empty string")
+    raw_exporter = raw_target.get("exporter", "flare_qwen4_sft")
+    if not isinstance(raw_exporter, str) or raw_exporter.strip() not in BUILTIN_EXPORTERS:
+        raise DatasetConfigError(f"unsupported exporter {raw_exporter!r}")
+    exporter = raw_exporter.strip()
     raw_vp = val_percent if val_percent is not None else raw_target.get("val_percent", 10)
     vp = _strict_int(raw_vp, name="target.val_percent", min_val=0, max_val=100)
     target = TargetConfig(
-        engine=str(raw_target.get("engine", "flare")),
-        model_family=str(raw_target.get("model_family", "qwen4")),
+        engine=raw_engine.strip(),
+        model_family=raw_family.strip(),
         exporter=exporter,
         val_percent=vp,
     )
 
     if out_dir is not None:
+        if not isinstance(out_dir, str) or not out_dir.strip():
+            raise DatasetConfigError("--out-dir must be a non-empty string")
         resolved_out = _resolve_path(out_dir, None)
     elif raw.get("out_dir") is not None:
         if not isinstance(raw["out_dir"], str) or not raw["out_dir"].strip():
@@ -308,6 +478,8 @@ def load_config(
     seen_sources: set[str] = set()
 
     def _add_source(kind: str, raw_path: str, lim_val: Any, path_base: Path | None) -> None:
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise DatasetConfigError(f"sources[{kind}].path must be a non-empty string")
         if kind in seen_sources:
             raise DatasetConfigError(f"duplicate source kind {kind!r}")
         seen_sources.add(kind)

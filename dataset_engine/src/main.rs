@@ -7,7 +7,9 @@ mod plugins;
 mod sources;
 
 use crate::exporters::flare_qwen4_sft::export_flare_qwen4_sft;
-use crate::filters::{apply_builtin_filter, FilterOutcome};
+use crate::filters::{
+    apply_builtin_filter, dedup_sessions, harness_balance, turn_chunker, FilterOutcome,
+};
 use crate::ir::{
     AppliedPluginInfo, DatasetManifest, DropRecord, ManifestArtifacts, ManifestCounts,
     ManifestTarget, RunSpec, ENGINE_VERSION, MANIFEST_SCHEMA_VERSION,
@@ -48,6 +50,41 @@ fn builtin_plugins_catalog() -> Value {
                 "kind": "builtin",
                 "version": "1.0.0",
                 "summary": "Drop empty/orphan turns, normalize tool_call arguments to JSON objects, and window cleanly."
+            },
+            {
+                "id": "redact_secrets",
+                "stage": "transform",
+                "kind": "builtin",
+                "version": "1.0.0",
+                "summary": "Redact secret tokens (API keys, Bearer tokens, PEM blocks) across messages, thinking, and tool args."
+            },
+            {
+                "id": "quality_filter",
+                "stage": "filter",
+                "kind": "builtin",
+                "version": "1.0.0",
+                "summary": "Filter by assistant turn count, tool error ratio, final assistant response, and keyword rules."
+            },
+            {
+                "id": "dedup_sessions",
+                "stage": "filter",
+                "kind": "builtin",
+                "version": "1.0.0",
+                "summary": "Deterministically deduplicate identical normalized conversation trajectories."
+            },
+            {
+                "id": "turn_chunker",
+                "stage": "transform",
+                "kind": "builtin",
+                "version": "1.0.0",
+                "summary": "Chunk oversized sessions with overlap while preserving atomic tool call/result groups and train/val split affinity."
+            },
+            {
+                "id": "harness_balance",
+                "stage": "filter",
+                "kind": "builtin",
+                "version": "1.0.0",
+                "summary": "Deterministically cap surviving sessions per harness."
             }
         ],
         "exporters": [
@@ -106,46 +143,69 @@ fn run_pipeline(spec: RunSpec) -> Result<Value, String> {
         });
 
         match plugin.kind.as_str() {
-            "builtin" => {
-                // Only clone the three metadata strings needed for DropRecord, not the entire message body.
-                let outcomes: Vec<((String, String, String), Result<FilterOutcome, String>)> = active
-                    .into_par_iter()
-                    .map(|sess| {
-                        let drop_meta = (
-                            sess.session_id.clone(),
-                            sess.harness.clone(),
-                            sess.source_model.clone(),
+            "builtin" => match plugin.id.as_str() {
+                "dedup_sessions" | "turn_chunker" | "harness_balance" => {
+                    let (kept, batch_drops) = match plugin.id.as_str() {
+                        "dedup_sessions" => dedup_sessions::apply_batch(&plugin.config, active),
+                        "turn_chunker" => turn_chunker::apply_batch(&plugin.config, active),
+                        "harness_balance" => harness_balance::apply_batch(&plugin.config, active),
+                        _ => unreachable!(),
+                    };
+                    for (sess, reason) in batch_drops {
+                        record_drop(
+                            &mut dropped_by_plugin,
+                            &mut drops,
+                            sess.session_id,
+                            sess.harness,
+                            sess.source_model,
+                            &plugin.id,
+                            reason,
                         );
-                        let res = apply_builtin_filter(&plugin.id, &plugin.config, sess);
-                        (drop_meta, res)
-                    })
-                    .collect();
+                    }
+                    active = kept;
+                }
+                _ => {
+                    // Only clone the three metadata strings needed for DropRecord, not the entire message body.
+                    let outcomes: Vec<((String, String, String), Result<FilterOutcome, String>)> =
+                        active
+                            .into_par_iter()
+                            .map(|sess| {
+                                let drop_meta = (
+                                    sess.session_id.clone(),
+                                    sess.harness.clone(),
+                                    sess.source_model.clone(),
+                                );
+                                let res = apply_builtin_filter(&plugin.id, &plugin.config, sess);
+                                (drop_meta, res)
+                            })
+                            .collect();
 
-                let mut next_active = Vec::with_capacity(outcomes.len());
-                for ((sid, harness, smodel), outcome_res) in outcomes {
-                    match outcome_res? {
-                        FilterOutcome::Keep {
-                            session,
-                            turns_dropped: td,
-                        } => {
-                            turns_dropped += td;
-                            next_active.push(session);
-                        }
-                        FilterOutcome::Drop { reason } => {
-                            record_drop(
-                                &mut dropped_by_plugin,
-                                &mut drops,
-                                sid,
-                                harness,
-                                smodel,
-                                &plugin.id,
-                                reason,
-                            );
+                    let mut next_active = Vec::with_capacity(outcomes.len());
+                    for ((sid, harness, smodel), outcome_res) in outcomes {
+                        match outcome_res? {
+                            FilterOutcome::Keep {
+                                session,
+                                turns_dropped: td,
+                            } => {
+                                turns_dropped += td;
+                                next_active.push(session);
+                            }
+                            FilterOutcome::Drop { reason } => {
+                                record_drop(
+                                    &mut dropped_by_plugin,
+                                    &mut drops,
+                                    sid,
+                                    harness,
+                                    smodel,
+                                    &plugin.id,
+                                    reason,
+                                );
+                            }
                         }
                     }
+                    active = next_active;
                 }
-                active = next_active;
-            }
+            },
             "exec" => {
                 let (kept, exec_drops) = run_exec_plugin_batch(plugin, active)?;
                 for (orig, reason) in exec_drops {
@@ -416,5 +476,36 @@ mod tests {
             apply_builtin_filter("thinking_loop", &json!({}), s_ok).unwrap(),
             FilterOutcome::Keep { .. }
         ));
+    }
+
+    #[test]
+    fn test_redact_secrets_and_chunk_base_split() {
+        let dyn_oai = format!("{}{}", "sk-", "testtoken1234567890abcdef");
+        let dyn_ghp = format!("{}{}", "ghp_", "testtoken1234567890abcdef");
+        let dyn_pem = format!(
+            "{}{}\nMOCKKEYDATA\n{}{}",
+            "-----BEGIN ", "EC PRIVATE KEY-----", "-----END ", "EC PRIVATE KEY-----"
+        );
+        let text = format!("key={dyn_oai} gh={dyn_ghp} pem={dyn_pem}");
+        let sess = make_session("pi:sec", "llm.primary", Some(&dyn_oai), &text, Some("stop"));
+        let FilterOutcome::Keep { session, .. } =
+            apply_builtin_filter("redact_secrets", &json!({}), sess).unwrap()
+        else {
+            panic!("expected keep");
+        };
+        assert!(!session.messages[1].content.contains(&dyn_oai));
+        assert!(!session.messages[1].content.contains(&dyn_ghp));
+        assert!(session.messages[1].content.contains("[REDACTED:OPENAI_KEY]"));
+        assert!(session.messages[1].content.contains("[REDACTED:GITHUB_TOKEN]"));
+        assert!(session.messages[1].content.contains("[REDACTED:PRIVATE_KEY]"));
+        assert!(session
+            .metadata
+            .filter_tags
+            .iter()
+            .any(|t| t == "redacted:secrets"));
+
+        assert_eq!(turn_chunker::base_session_id("pi:abc#c0"), "pi:abc");
+        assert_eq!(turn_chunker::base_session_id("pi:abc#c12"), "pi:abc");
+        assert_eq!(turn_chunker::base_session_id("pi:abc#notes"), "pi:abc#notes");
     }
 }

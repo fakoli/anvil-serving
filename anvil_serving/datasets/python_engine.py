@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -688,6 +689,480 @@ def _apply_turn_hygiene(cfg: dict[str, Any], sess: dict[str, Any]) -> tuple[str,
     return ("keep", sess, turns_dropped)
 
 
+_PEM_BEGIN_PREFIX = "-----BEGIN "
+_PEM_KEY_SUFFIXES = ("PRIVATE KEY-----", "PRIVATE KEY BLOCK-----")
+_PEM_END_PREFIX = "-----END "
+
+_BYTE_UNDERSCORE = ord("_")
+_BYTE_DASH = ord("-")
+_OPENAI_CHARSET = frozenset(b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-")
+_ALNUM_BYTES = frozenset(b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+_ALNUM_UNDERSCORE = frozenset(b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_")
+_UPPER_ALNUM = frozenset(b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+_SLACK_CHARSET = frozenset(b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-")
+_BEARER_CHARSET = frozenset(b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._~+/=-")
+_GH_PREFIXES = (b"ghp_", b"gho_", b"ghu_", b"ghs_", b"ghr_")
+
+
+def _find_pem_marker_end(text: str, start: int) -> int | None:
+    best: int | None = None
+    for suffix in _PEM_KEY_SUFFIXES:
+        idx = text.find(suffix, start)
+        if idx != -1:
+            candidate = idx + len(suffix)
+            if best is None or candidate < best:
+                best = candidate
+    return best
+
+
+def _redact_pem_blocks(text: str) -> tuple[str, bool]:
+    if _PEM_BEGIN_PREFIX not in text:
+        return text, False
+    out: list[str] = []
+    changed = False
+    i = 0
+    while True:
+        begin_idx = text.find(_PEM_BEGIN_PREFIX, i)
+        if begin_idx == -1:
+            break
+        after_begin = begin_idx + len(_PEM_BEGIN_PREFIX)
+        header_end = _find_pem_marker_end(text, after_begin)
+        if header_end is None:
+            out.append(text[i:])
+            return "".join(out), changed
+        if "\n" in text[after_begin:header_end]:
+            out.append(text[i:after_begin])
+            i = after_begin
+            continue
+        end_prefix = text.find(_PEM_END_PREFIX, header_end)
+        if end_prefix == -1:
+            out.append(text[i:])
+            return "".join(out), changed
+        after_end = end_prefix + len(_PEM_END_PREFIX)
+        footer_end = _find_pem_marker_end(text, after_end)
+        if footer_end is None:
+            out.append(text[i:])
+            return "".join(out), changed
+        if "\n" in text[after_end:footer_end]:
+            out.append(text[i:after_begin])
+            i = after_begin
+            continue
+        out.append(text[i:begin_idx])
+        out.append("[REDACTED:PRIVATE_KEY]")
+        changed = True
+        i = footer_end
+    out.append(text[i:])
+    return "".join(out), changed
+
+
+def _is_left_boundary_bytes(raw: bytes, idx: int) -> bool:
+    if idx == 0:
+        return True
+    return raw[idx - 1] not in _ALNUM_UNDERSCORE
+
+
+def _match_secret_bytes(raw: bytes, i: int) -> tuple[int, bytes] | None:
+    if not _is_left_boundary_bytes(raw, i):
+        return None
+    n = len(raw)
+
+    if raw.startswith(b"github_pat_", i):
+        end = i + 11
+        while end < n and raw[end] in _ALNUM_UNDERSCORE:
+            end += 1
+        if end - (i + 11) >= 20:
+            return end, b"[REDACTED:GITHUB_TOKEN]"
+
+    for gh_prefix in _GH_PREFIXES:
+        if raw.startswith(gh_prefix, i):
+            plen = len(gh_prefix)
+            end = i + plen
+            while end < n and raw[end] in _ALNUM_BYTES:
+                end += 1
+            if end - (i + plen) >= 20:
+                return end, b"[REDACTED:GITHUB_TOKEN]"
+
+    if raw.startswith(b"sk-", i):
+        end = i + 3
+        while end < n and raw[end] in _OPENAI_CHARSET:
+            end += 1
+        if end - (i + 3) >= 20:
+            return end, b"[REDACTED:OPENAI_KEY]"
+
+    if raw.startswith(b"hf_", i):
+        end = i + 3
+        while end < n and raw[end] in _ALNUM_BYTES:
+            end += 1
+        if end - (i + 3) >= 20:
+            return end, b"[REDACTED:HF_TOKEN]"
+
+    if raw.startswith(b"AKIA", i) and i + 20 <= n:
+        body_ok = all(b in _UPPER_ALNUM for b in raw[i + 4 : i + 20])
+        right_ok = i + 20 == n or raw[i + 20] not in _ALNUM_UNDERSCORE
+        if body_ok and right_ok:
+            return i + 20, b"[REDACTED:AWS_KEY]"
+
+    if raw.startswith(b"xox", i) and i + 5 <= n and raw[i + 3] in b"baprs" and raw[i + 4] == _BYTE_DASH:
+        end = i + 5
+        while end < n and raw[end] in _SLACK_CHARSET:
+            end += 1
+        if end - (i + 5) >= 10:
+            return end, b"[REDACTED:SLACK_TOKEN]"
+
+    if i + 7 <= n and raw[i : i + 7].lower() == b"bearer ":
+        tok_start = i + 7
+        while tok_start < n and raw[tok_start] in (32, 9):
+            tok_start += 1
+        if not raw.startswith(b"[REDACTED:", tok_start):
+            end = tok_start
+            while end < n and raw[end] in _BEARER_CHARSET:
+                end += 1
+            if end - tok_start >= 16:
+                return end, b"Bearer [REDACTED:BEARER_TOKEN]"
+
+    return None
+
+
+def _redact_text(text: str) -> tuple[str, bool]:
+    after_pem, pem_changed = _redact_pem_blocks(text)
+    raw = after_pem.encode("utf-8", errors="surrogatepass")
+    n = len(raw)
+    out: list[bytes] = []
+    changed = pem_changed
+    last_copied = 0
+    i = 0
+    trigger_bytes = frozenset(b"gshAxBb")
+
+    while i < n:
+        match = _match_secret_bytes(raw, i) if raw[i] in trigger_bytes else None
+        if match is not None:
+            end, replacement = match
+            out.append(raw[last_copied:i])
+            out.append(replacement)
+            changed = True
+            last_copied = end
+            i = end
+        else:
+            b = raw[i]
+            if b < 0x80:
+                i += 1
+            elif b < 0xE0:
+                i += 2
+            elif b < 0xF0:
+                i += 3
+            else:
+                i += 4
+
+    if not changed:
+        return text, False
+    out.append(raw[last_copied:])
+    return b"".join(out).decode("utf-8", errors="surrogatepass"), True
+
+
+def _redact_value(val: Any) -> tuple[Any, bool]:
+    if isinstance(val, str):
+        return _redact_text(val)
+    if isinstance(val, list):
+        changed = False
+        new_list: list[Any] = []
+        for item in val:
+            nv, ch = _redact_value(item)
+            if ch:
+                changed = True
+            new_list.append(nv)
+        return (new_list if changed else val), changed
+    if isinstance(val, dict):
+        changed = False
+        new_dict: dict[str, Any] = {}
+        for k, v in val.items():
+            nv, ch = _redact_value(v)
+            if ch:
+                changed = True
+            new_dict[k] = nv
+        return (new_dict if changed else val), changed
+    return val, False
+
+
+def _apply_redact_secrets(cfg: dict[str, Any], sess: dict[str, Any]) -> tuple[str, Any, int]:
+    del cfg
+    any_redacted = False
+    for msg in sess["messages"]:
+        new_c, ch_c = _redact_text(msg.get("content") or "")
+        if ch_c:
+            msg["content"] = new_c
+            any_redacted = True
+        rc = msg.get("reasoning_content")
+        if isinstance(rc, str):
+            new_rc, ch_r = _redact_text(rc)
+            if ch_r:
+                msg["reasoning_content"] = new_rc
+                any_redacted = True
+        for tc in msg.get("tool_calls") or ():
+            fn = tc.get("function") or {}
+            new_args, ch_a = _redact_value(fn.get("arguments"))
+            if ch_a:
+                fn["arguments"] = new_args
+                any_redacted = True
+    if any_redacted:
+        tags = sess.setdefault("metadata", {}).setdefault("filter_tags", [])
+        if "redacted:secrets" not in tags:
+            tags.append("redacted:secrets")
+    return ("keep", sess, 0)
+
+
+def _is_tool_error(content: str) -> bool:
+    trimmed = content.strip()
+    if trimmed.startswith(("Error", "Traceback")):
+        return True
+    if trimmed.startswith("Command exited with code "):
+        rest = trimmed[len("Command exited with code ") :]
+        code_tok = rest.split(None, 1)[0] if rest.split() else ""
+        stripped = code_tok[1:] if code_tok.startswith(("+", "-")) else code_tok
+        if stripped.isascii() and stripped.isdigit() and int(code_tok) != 0:
+            return True
+    if (
+        '"isError": true' in trimmed
+        or '"isError":true' in trimmed
+        or '"is_error": true' in trimmed
+        or '"is_error":true' in trimmed
+    ):
+        return True
+    return False
+
+
+def _apply_quality_filter(cfg: dict[str, Any], sess: dict[str, Any]) -> tuple[str, Any, int]:
+    min_assistant_turns = int(cfg.get("min_assistant_turns", 1))
+    max_tool_error_ratio = float(cfg.get("max_tool_error_ratio", 0.75))
+    require_final = bool(cfg.get("require_final_assistant_text", False))
+    require_kws = [
+        str(k).strip().lower() for k in (cfg.get("require_any_keywords") or ()) if str(k).strip()
+    ]
+    exclude_kws = [
+        str(k).strip().lower() for k in (cfg.get("exclude_any_keywords") or ()) if str(k).strip()
+    ]
+
+    assistant_count = sum(1 for m in sess["messages"] if m["role"] == "assistant")
+    if assistant_count < min_assistant_turns:
+        return ("drop", "too_few_assistant_turns", 0)
+
+    tool_total = 0
+    tool_errors = 0
+    for msg in sess["messages"]:
+        if msg["role"] == "tool":
+            tool_total += 1
+            if _is_tool_error(msg.get("content") or ""):
+                tool_errors += 1
+    if tool_total > 0 and (float(tool_errors) / float(tool_total)) > max_tool_error_ratio:
+        return ("drop", "high_tool_error_ratio", 0)
+
+    if require_final:
+        last_non_sys = next(
+            (m for m in reversed(sess["messages"]) if m["role"] not in {"system", "developer"}),
+            None,
+        )
+        valid_final = bool(
+            last_non_sys is not None
+            and last_non_sys["role"] == "assistant"
+            and (last_non_sys.get("content") or "").strip()
+            and not (last_non_sys.get("tool_calls") or ())
+        )
+        if not valid_final:
+            return ("drop", "missing_final_assistant_text", 0)
+
+    if require_kws or exclude_kws:
+        parts: list[str] = []
+        for msg in sess["messages"]:
+            if msg.get("content"):
+                parts.append(msg["content"].lower())
+            if msg.get("reasoning_content"):
+                parts.append(str(msg["reasoning_content"]).lower())
+            for tc in msg.get("tool_calls") or ():
+                fn = tc.get("function") or {}
+                if fn.get("name"):
+                    parts.append(str(fn["name"]).lower())
+                parts.append(
+                    json.dumps(
+                        fn.get("arguments"),
+                        sort_keys=True,
+                        separators=(",", ":"),
+                        ensure_ascii=False,
+                    ).lower()
+                )
+        corpus = "\n".join(parts)
+        if require_kws and not any(kw in corpus for kw in require_kws):
+            return ("drop", "missing_required_keyword", 0)
+        if any(kw in corpus for kw in exclude_kws):
+            return ("drop", "excluded_keyword", 0)
+
+    sess.setdefault("metadata", {}).setdefault("filter_tags", []).append("quality_filter:pass")
+    return ("keep", sess, 0)
+
+
+def _split_chunk_session_id(session_id: str) -> tuple[str, str | None]:
+    base, sep, suffix = session_id.rpartition("#c")
+    if sep and suffix and suffix.isascii() and suffix.isdigit():
+        trimmed = suffix.lstrip("0") or "0"
+        return base, trimmed
+    return session_id, None
+
+
+def _base_session_id(session_id: str) -> str:
+    return _split_chunk_session_id(session_id)[0]
+
+
+def _apply_dedup_sessions_batch(
+    cfg: dict[str, Any], sessions: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[tuple[dict[str, Any], str]]]:
+    include_system = bool(cfg.get("include_system", False))
+    ordered = sorted(sessions, key=lambda s: s["session_id"])
+    seen: set[str] = set()
+    kept: list[dict[str, Any]] = []
+    dropped: list[tuple[dict[str, Any], str]] = []
+    for sess in ordered:
+        turns = [
+            [m["role"], (m.get("content") or "").strip()]
+            for m in sess["messages"]
+            if m["role"] in {"user", "assistant"}
+            or (include_system and m["role"] in {"system", "developer"})
+        ]
+        digest = _sha256_hex(
+            json.dumps(turns, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        )
+        if digest not in seen:
+            seen.add(digest)
+            kept.append(sess)
+        else:
+            dropped.append((sess, "duplicate_session"))
+    return kept, dropped
+
+
+def _group_atomic_units(messages: list[dict[str, Any]]) -> list[tuple[list[int], int]]:
+    units: list[tuple[list[int], int]] = []
+    i = 0
+    while i < len(messages):
+        if messages[i]["role"] == "assistant" and (messages[i].get("tool_calls") or ()):
+            idxs = [i]
+            chars = _message_char_len(messages[i])
+            j = i + 1
+            while j < len(messages) and messages[j]["role"] == "tool":
+                idxs.append(j)
+                chars += _message_char_len(messages[j])
+                j += 1
+            units.append((idxs, chars))
+            i = j
+        else:
+            units.append(([i], _message_char_len(messages[i])))
+            i += 1
+    return units
+
+
+def _apply_turn_chunker_batch(
+    cfg: dict[str, Any], sessions: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[tuple[dict[str, Any], str]]]:
+    max_chunk_chars = int(cfg.get("max_chunk_chars", 16_000))
+    overlap_turns = int(cfg.get("overlap_turns", 2))
+    min_chunk_assistant_turns = int(cfg.get("min_chunk_assistant_turns", 1))
+
+    kept: list[dict[str, Any]] = []
+    dropped: list[tuple[dict[str, Any], str]] = []
+
+    for sess in sessions:
+        total_chars = sum(_message_char_len(m) for m in sess["messages"])
+        if total_chars <= max_chunk_chars:
+            kept.append(sess)
+            continue
+
+        sys_end = 0
+        for m in sess["messages"]:
+            if m["role"] in {"system", "developer"}:
+                sys_end += 1
+            else:
+                break
+        sys_prefix = sess["messages"][:sys_end]
+        rest = sess["messages"][sys_end:]
+        sys_chars = sum(_message_char_len(m) for m in sys_prefix)
+
+        units = _group_atomic_units(rest)
+        if not units:
+            dropped.append((sess, "chunk_too_few_assistant_turns"))
+            continue
+
+        chunks_msgs: list[list[dict[str, Any]]] = []
+        pos = 0
+        last_emitted_end = 0
+        while pos < len(units):
+            end = pos
+            used = sys_chars
+            while end < len(units):
+                u_chars = units[end][1]
+                if end > pos and used + u_chars > max_chunk_chars:
+                    break
+                used += u_chars
+                end += 1
+
+            if end > last_emitted_end:
+                msgs = [copy.deepcopy(m) for m in sys_prefix]
+                for u_idx in range(pos, end):
+                    for msg_idx in units[u_idx][0]:
+                        msgs.append(copy.deepcopy(rest[msg_idx]))
+                asst_cnt = sum(1 for m in msgs if m["role"] == "assistant")
+                if asst_cnt >= min_chunk_assistant_turns:
+                    chunks_msgs.append(msgs)
+                last_emitted_end = end
+
+            if end >= len(units):
+                break
+            packed = end - pos
+            step = max(1, packed - overlap_turns)
+            pos += step
+
+        if not chunks_msgs:
+            dropped.append((sess, "chunk_too_few_assistant_turns"))
+            continue
+
+        for c_idx, c_msgs in enumerate(chunks_msgs):
+            chunk_sess = copy.deepcopy(sess)
+            chunk_sess["session_id"] = f"{sess['session_id']}#c{c_idx}"
+            chunk_sess["messages"] = c_msgs
+            tags = chunk_sess.setdefault("metadata", {}).setdefault("filter_tags", [])
+            if "chunked" not in tags:
+                tags.append("chunked")
+            kept.append(chunk_sess)
+
+    return kept, dropped
+
+
+def _apply_harness_balance_batch(
+    cfg: dict[str, Any], sessions: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[tuple[dict[str, Any], str]]]:
+    raw_caps = cfg.get("max_per_harness") or {}
+    caps = {str(k): int(v) for k, v in raw_caps.items()}
+    if not caps:
+        return sessions, []
+
+    def _sort_key(s: dict[str, Any]) -> tuple[str, int, int, str, str]:
+        base_id, c_norm = _split_chunk_session_id(s["session_id"])
+        has_chunk = 1 if c_norm is not None else 0
+        digit_len = len(c_norm) if c_norm is not None else 0
+        digits = c_norm if c_norm is not None else ""
+        return (_sha256_hex(base_id.encode("utf-8")), has_chunk, digit_len, digits, s["session_id"])
+
+    ordered = sorted(sessions, key=_sort_key)
+    counts: dict[str, int] = {}
+    kept: list[dict[str, Any]] = []
+    dropped: list[tuple[dict[str, Any], str]] = []
+    for sess in ordered:
+        h = sess["harness"]
+        if h in caps:
+            cur = counts.get(h, 0)
+            if cur >= caps[h]:
+                dropped.append((sess, "harness_cap_exceeded"))
+                continue
+            counts[h] = cur + 1
+        kept.append(sess)
+    return kept, dropped
+
+
 def _run_exec_plugin(
     plugin: dict[str, Any], sessions: list[dict[str, Any]]
 ) -> tuple[list[dict[str, Any]], list[tuple[dict[str, Any], str]]]:
@@ -773,7 +1248,8 @@ def _deterministic_split(session_id: str, val_percent: int) -> str:
         return "train"
     if val_percent >= 100:
         return "val"
-    bucket = int(_sha256_hex(session_id.encode("utf-8"))[:2], 16) % 100
+    base_id = _base_session_id(session_id)
+    bucket = int(_sha256_hex(base_id.encode("utf-8"))[:2], 16) % 100
     return "val" if bucket < val_percent else "train"
 
 
@@ -833,22 +1309,37 @@ def run_python_engine(spec: dict[str, Any]) -> dict[str, Any]:
             }
         )
         if kind == "builtin":
-            next_active: list[dict[str, Any]] = []
-            for sess in active:
-                if pid == "model_allowlist":
-                    act, val, td = _apply_model_allowlist(cfg, sess)
-                elif pid == "thinking_loop":
-                    act, val, td = _apply_thinking_loop(cfg, sess)
-                elif pid == "turn_hygiene":
-                    act, val, td = _apply_turn_hygiene(cfg, sess)
+            if pid in {"dedup_sessions", "turn_chunker", "harness_balance"}:
+                if pid == "dedup_sessions":
+                    kept, batch_drops = _apply_dedup_sessions_batch(cfg, active)
+                elif pid == "turn_chunker":
+                    kept, batch_drops = _apply_turn_chunker_batch(cfg, active)
                 else:
-                    raise RuntimeError(f"unknown builtin plugin: {pid}")
-                if act == "keep":
-                    turns_dropped += td
-                    next_active.append(val)
-                else:
-                    _rec_drop(sess, pid, val)
-            active = next_active
+                    kept, batch_drops = _apply_harness_balance_batch(cfg, active)
+                for sess, reason in batch_drops:
+                    _rec_drop(sess, pid, reason)
+                active = kept
+            else:
+                next_active: list[dict[str, Any]] = []
+                for sess in active:
+                    if pid == "model_allowlist":
+                        act, val, td = _apply_model_allowlist(cfg, sess)
+                    elif pid == "thinking_loop":
+                        act, val, td = _apply_thinking_loop(cfg, sess)
+                    elif pid == "turn_hygiene":
+                        act, val, td = _apply_turn_hygiene(cfg, sess)
+                    elif pid == "redact_secrets":
+                        act, val, td = _apply_redact_secrets(cfg, sess)
+                    elif pid == "quality_filter":
+                        act, val, td = _apply_quality_filter(cfg, sess)
+                    else:
+                        raise RuntimeError(f"unknown builtin plugin: {pid}")
+                    if act == "keep":
+                        turns_dropped += td
+                        next_active.append(val)
+                    else:
+                        _rec_drop(sess, pid, val)
+                active = next_active
         elif kind == "exec":
             kept, exec_drops = _run_exec_plugin(plugin, active)
             for sess, reason in exec_drops:

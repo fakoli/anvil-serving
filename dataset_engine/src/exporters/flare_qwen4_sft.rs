@@ -118,7 +118,8 @@ fn deterministic_split(session_id: &str, val_percent: u8) -> &'static str {
     if val_percent >= 100 {
         return "val";
     }
-    let hex = sha256_hex(session_id.as_bytes());
+    let base_id = crate::filters::turn_chunker::base_session_id(session_id);
+    let hex = sha256_hex(base_id.as_bytes());
     let bucket = u8::from_str_radix(&hex[..2], 16).unwrap_or(0) % 100;
     if bucket < val_percent {
         "val"
