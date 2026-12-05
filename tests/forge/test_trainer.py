@@ -72,7 +72,7 @@ def test_stdlib_only_imports_in_anvil_serving_forge():
                 hit = set(names) & forbidden
                 if not hit:
                     continue
-                if py_file.name == "_train_worker.py":
+                if py_file.name in {"_train_worker.py", "ab_server_template.py"}:
                     assert node.col_offset > 0, f"top-level third-party import {hit} in {py_file}"
                 else:
                     pytest.fail(f"forbidden third-party import {hit} in {py_file}:{node.lineno}")

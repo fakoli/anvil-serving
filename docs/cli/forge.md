@@ -18,6 +18,9 @@ wrappers that preserve production serving state around exclusive GPU work.
 | `anvil-serving forge adapters inspect` | Inspect one registered adapter and verify SHA-256 checksums across all adapter files. |
 | `anvil-serving forge adapters register` | Register an adapter directory and bind it to its dataset manifest, training receipt, and artifact digests. |
 | `anvil-serving forge adapters retire` | Transition a registered adapter to `retired` state with an audit reason. |
+| `anvil-serving forge eval validate` | Validate an A/B evaluation TOML config, `anvil.forge.eval-tasks/v1` task pack, and optional adapter lineage offline. |
+| `anvil-serving forge eval run` | Execute 3-arm (`live_serve`, `base_bf16`, `adapter_bf16`) A/B evaluation inside optional maintenance windows with tamper checks and deterministic graders. |
+| `anvil-serving forge eval report` | Render a Markdown A/B comparison scorecard from `comparison-summary.json`. |
 
 ## Safety and lifecycle guarantees
 
@@ -143,4 +146,36 @@ Retire an adapter while preserving its lineage history:
 
 ```bash
 anvil-serving forge adapters retire my-qwen4-v2 --reason "superseded by v3" --confirm --json
+```
+
+## 3-Arm A/B evaluation {#eval}
+
+Evaluate `live_serve`, `base_bf16` (adapter disabled), and `adapter_bf16` (LoRA enabled)
+arms using identical prompts, `reasoning_effort`, protected-file SHA-256 tamper checks,
+tool-leakage/repetition-loop detection, and independent deterministic graders (`examples/forge/tasks-anvil-core.json`).
+
+### `anvil-serving forge eval validate` {#eval-validate}
+
+Validate `examples/forge/ab-eval.example.toml` and its task pack offline:
+
+```bash
+anvil-serving forge eval validate --config ./examples/forge/ab-eval.example.toml --json
+```
+
+### `anvil-serving forge eval run` {#eval-run}
+
+Preview the A/B server launch plan and task-pack digest with `--dry-run`, or execute inside
+the declared maintenance window with `--confirm`:
+
+```bash
+anvil-serving forge eval run --config ./examples/forge/ab-eval.example.toml --dry-run --json
+anvil-serving forge eval run --config ./examples/forge/ab-eval.example.toml --confirm --json
+```
+
+### `anvil-serving forge eval report` {#eval-report}
+
+Render a Markdown scorecard from a saved `comparison-summary.json`:
+
+```bash
+anvil-serving forge eval report --summary ./ab-eval-out/comparison-summary.json
 ```

@@ -14,6 +14,15 @@ from ..operator_output import (
     SafetyError,
     UsageError,
 )
+from .ab_eval import (
+    VALID_THINKING,
+    EvalConfigError,
+    EvalExecutionError,
+    load_eval_config,
+    load_task_pack,
+    render_comparison_report,
+    run_ab_eval,
+)
 from .config import TrainerConfigError, load_training_config
 from .maintenance import (
     ManagedRecipeTarget,
@@ -58,13 +67,31 @@ def _add_train_common_args(subp: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_eval_common_args(subp: argparse.ArgumentParser) -> None:
+    subp.add_argument("--config", required=True, metavar="PATH", help="Declarative A/B evaluation TOML config.")
+    subp.add_argument("--arms", metavar="LIST", help="Comma-separated arms (live_serve,base_bf16,adapter_bf16).")
+    subp.add_argument("--task-pack", metavar="PATH", help="Override task pack JSON path.")
+    subp.add_argument("--output-dir", metavar="PATH", help="Override evaluation output directory.")
+    subp.add_argument("--adapter-id", metavar="ID", help="Override registered adapter id.")
+    subp.add_argument("--registry", metavar="PATH", help="Override adapter registry JSON path.")
+    subp.add_argument("--maintenance-config", metavar="PATH", help="Override maintenance window TOML config.")
+    subp.add_argument("--live-base-url", metavar="URL", help="Override 127.0.0.1 live serve OpenAI base URL.")
+    subp.add_argument("--live-model", metavar="MODEL", help="Override live serve model id.")
+    subp.add_argument(
+        "--reasoning-effort",
+        choices=VALID_THINKING,
+        metavar="EFFORT",
+        help="Override default reasoning effort.",
+    )
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="anvil-serving forge",
         description="Manage GPU maintenance windows and LoRA fine-tuning workflows.",
     )
     sub_domain = parser.add_subparsers(
-        dest="domain", required=True, metavar="{maintenance,train,adapters}"
+        dest="domain", required=True, metavar="{maintenance,train,adapters,eval}"
     )
     p_maint = sub_domain.add_parser(
         "maintenance",
@@ -256,6 +283,42 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_aret.add_argument("--confirm", action="store_true", help=argparse.SUPPRESS)
     p_aret.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
+    p_eval = sub_domain.add_parser(
+        "eval",
+        help="Validate and run 3-arm A/B evaluations with tamper-resistant grading.",
+    )
+    sub_eval = p_eval.add_subparsers(
+        dest="action", required=True, metavar="{validate,run,report}"
+    )
+    p_eval_val = sub_eval.add_parser(
+        "validate",
+        help="Validate an A/B eval TOML config, task pack, and optional adapter lineage.",
+    )
+    _add_eval_common_args(p_eval_val)
+    p_eval_val.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
+    p_eval_run = sub_eval.add_parser(
+        "run",
+        help="Execute a 3-arm A/B evaluation across live_serve, base_bf16, and adapter_bf16.",
+    )
+    _add_eval_common_args(p_eval_run)
+    p_eval_run.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate config, task pack, and server plan without running tasks or mutating GPUs.",
+    )
+    p_eval_run.add_argument("--confirm", action="store_true", help=argparse.SUPPRESS)
+    p_eval_run.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
+    p_eval_rep = sub_eval.add_parser(
+        "report",
+        help="Render a Markdown A/B comparison scorecard from comparison-summary.json.",
+    )
+    p_eval_rep.add_argument(
+        "--summary", required=True, metavar="PATH", help="Path to comparison-summary.json."
+    )
+    p_eval_rep.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
 
     return parser
 
@@ -535,6 +598,119 @@ def _handle_adapters(args: argparse.Namespace) -> CommandResult:
     return CommandResult(error=err, human_stderr=f"{err.message}\n")
 
 
+def _load_eval_from_args(args: argparse.Namespace) -> Any:
+    arms_override = None
+    if args.arms is not None:
+        arms_override = [part.strip() for part in str(args.arms).split(",") if part.strip()]
+        if not arms_override:
+            raise EvalConfigError("--arms must specify at least one arm")
+    return load_eval_config(
+        args.config,
+        arms_override=arms_override,
+        task_pack_override=args.task_pack,
+        output_dir_override=args.output_dir,
+        adapter_id_override=args.adapter_id,
+        registry_path_override=args.registry,
+        maintenance_config_override=args.maintenance_config,
+        live_base_url_override=args.live_base_url,
+        live_model_override=args.live_model,
+        reasoning_effort_override=args.reasoning_effort,
+    )
+
+
+def _handle_eval(args: argparse.Namespace) -> CommandResult:
+    if args.action == "validate":
+        try:
+            cfg = _load_eval_from_args(args)
+            pack = load_task_pack(cfg.task_pack_path)
+            if cfg.maintenance_config_path:
+                load_maintenance_config(cfg.maintenance_config_path)
+        except (EvalConfigError, MaintenanceConfigError, AdapterRegistryError) as exc:
+            err = UsageError(f"forge eval validate: {exc}", code="invalid_eval_config")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        payload = {
+            "ok": True,
+            "config": cfg.as_dict(),
+            "task_pack": {
+                "pack_id": pack["pack_id"],
+                "task_pack_path": pack["task_pack_path"],
+                "task_pack_sha256": pack["task_pack_sha256"],
+                "task_count": pack["task_count"],
+            },
+        }
+        summary = (
+            f"forge eval validate: ok (eval_id={cfg.eval_id}, arms={','.join(cfg.arms)}, "
+            f"tasks={pack['task_count']}, runner={cfg.runner})\n"
+        )
+        return CommandResult(data=payload, human_stdout=summary)
+
+    if args.action == "run":
+        if not args.dry_run and not args.confirm and not guard.confirmation_authorized():
+            err = SafetyError(
+                "confirmation required for forge eval run (pass --confirm or --dry-run)",
+                code="confirmation_required",
+            )
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        try:
+            cfg = _load_eval_from_args(args)
+            receipt = run_ab_eval(cfg, dry_run=bool(args.dry_run))
+        except (EvalConfigError, MaintenanceConfigError, AdapterRegistryError) as exc:
+            err = UsageError(f"forge eval run: {exc}", code="invalid_eval_config")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        except (EvalExecutionError, MaintenanceError, OSError, ValueError) as exc:
+            err = OperatorError(f"forge eval run: {exc}", code="eval_failed")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+
+        summary = (
+            f"forge eval run ({receipt['status']}): eval_id={cfg.eval_id} "
+            f"arms={','.join(cfg.arms)} elapsed_ms={receipt.get('elapsed_ms', 0)}\n"
+        )
+        if receipt["ok"]:
+            return CommandResult(data=receipt, human_stdout=summary)
+        maint = receipt.get("maintenance_result") or {}
+        if maint and not maint.get("restoration_ok", True):
+            err = PartialResultError(
+                "forge eval run failed and could not restore all promoted serves",
+                code="maintenance_restoration_failed",
+                details={"status": receipt["status"], "summary_path": receipt.get("summary_path")},
+            )
+            return CommandResult(data=receipt, error=err, human_stderr=f"{err.message}\n")
+        err = OperatorError(
+            f"forge eval run failed (status={receipt['status']}): {receipt.get('error') or 'arm failure'}",
+            code="eval_failed",
+            details={"status": receipt["status"], "summary_path": receipt.get("summary_path")},
+        )
+        return CommandResult(data=receipt, error=err, human_stderr=f"{err.message}\n")
+
+    if args.action == "report":
+        import json as _json
+        import os as _os
+        from .config import _reject_localhost_or_url as _reject_url
+
+        try:
+            _reject_url(str(args.summary), name="summary")
+            sum_path = Path(_os.path.abspath(_os.path.expanduser(str(args.summary))))
+            if not sum_path.is_file():
+                raise EvalConfigError(f"comparison summary not found: {sum_path}")
+            loaded = _json.loads(
+                sum_path.read_text(encoding="utf-8"),
+                parse_constant=lambda tok: (_ for _ in ()).throw(
+                    ValueError(f"non-finite JSON constant: {tok}")
+                ),
+            )
+            md = render_comparison_report(loaded)
+        except (EvalConfigError, OSError, ValueError) as exc:
+            err = UsageError(f"forge eval report: {exc}", code="invalid_eval_summary")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        return CommandResult(
+            data={"ok": True, "summary_path": str(sum_path), "report_markdown": md},
+            human_stdout=md,
+        )
+
+    err = UsageError(f"unsupported forge eval action: {args.action}", code="invalid_action")
+    return CommandResult(error=err, human_stderr=f"{err.message}\n")
+
+
 def run_cli(argv: list[str] | None = None) -> CommandResult:
     """Execute one ``forge`` subcommand and return a structured ``CommandResult``."""
     args = _build_parser().parse_args(argv)
@@ -543,6 +719,8 @@ def run_cli(argv: list[str] | None = None) -> CommandResult:
         return _handle_train(args)
     if args.domain == "adapters":
         return _handle_adapters(args)
+    if args.domain == "eval":
+        return _handle_eval(args)
     if args.domain != "maintenance":
         err = UsageError(f"unsupported forge domain: {args.domain}", code="invalid_forge_domain")
         return CommandResult(error=err, human_stderr=f"{err.message}\n")

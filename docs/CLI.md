@@ -172,6 +172,10 @@ required operands, choices, and defaults.
 | `forge adapters inspect` | Inspect a registered adapter and verify SHA-256 artifact integrity. | `read` / `bounded` | `--registry`<br>`--no-verify` |
 | `forge adapters register` | Register a LoRA adapter with verified SHA-256 digests and lineage. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--id`<br>`--adapter-dir`<br>`--base-model`<br>`--base-model-revision`<br>`--family-preset`<br>`--dataset-manifest`<br>`--dataset-manifest-sha256`<br>`--training-receipt`<br>`--state`<br>`--notes`<br>`--overwrite`<br>`--registry` |
 | `forge adapters retire` | Mark a registered LoRA adapter as retired. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--reason`<br>`--registry` |
+| `forge eval` | Validate and run 3-arm A/B evaluations with tamper-resistant grading. | `read` / `bounded` | - |
+| `forge eval validate` | Validate an A/B eval config, task pack, and optional adapter lineage. | `read` / `bounded` | `--config`<br>`--arms`<br>`--task-pack`<br>`--output-dir`<br>`--adapter-id`<br>`--registry`<br>`--maintenance-config`<br>`--live-base-url`<br>`--live-model`<br>`--reasoning-effort` |
+| `forge eval run` | Run a 3-arm A/B evaluation across live_serve, base_bf16, and adapter_bf16. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--config`<br>`--arms`<br>`--task-pack`<br>`--output-dir`<br>`--adapter-id`<br>`--registry`<br>`--maintenance-config`<br>`--live-base-url`<br>`--live-model`<br>`--reasoning-effort` |
+| `forge eval report` | Render a Markdown scorecard from comparison-summary.json. | `read` / `bounded` | `--summary` |
 | `serves` | Manage local model serve lifecycle. | `read` / `bounded` | - |
 | `serves render` | Render a model serve definition. | `mutate` / `bounded` | - |
 | `serves up` | Start manifest-owned model serves. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--no-deps` |
