@@ -4604,7 +4604,7 @@
           ],
           "output_policy": null,
           "requires_confirmation": false,
-          "summary": "Comma-separated sources (pi,hermes).",
+          "summary": "Comma-separated sources (pi,hermes,claude,codex,jsonl,anvil_docs,anvil_state).",
           "value_name": "LIST"
         },
         {
@@ -4623,6 +4623,51 @@
           "output_policy": null,
           "requires_confirmation": false,
           "summary": "Override Hermes state.db path.",
+          "value_name": "PATH"
+        },
+        {
+          "flags": [
+            "--claude-dir"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Override Claude Code sessions path.",
+          "value_name": "PATH"
+        },
+        {
+          "flags": [
+            "--codex-dir"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Override Codex sessions path.",
+          "value_name": "PATH"
+        },
+        {
+          "flags": [
+            "--jsonl-path"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Override generic JSONL input path.",
+          "value_name": "PATH"
+        },
+        {
+          "flags": [
+            "--anvil-docs-dir"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Override Anvil documentation directory/file path.",
+          "value_name": "PATH"
+        },
+        {
+          "flags": [
+            "--anvil-state-path"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Override Anvil State workspaces directory or state.db path.",
           "value_name": "PATH"
         },
         {
@@ -4797,7 +4842,7 @@
           ],
           "output_policy": null,
           "requires_confirmation": false,
-          "summary": "Comma-separated sources (pi,hermes).",
+          "summary": "Comma-separated sources (pi,hermes,claude,codex,jsonl,anvil_docs,anvil_state).",
           "value_name": "LIST"
         },
         {
@@ -4816,6 +4861,51 @@
           "output_policy": null,
           "requires_confirmation": false,
           "summary": "Override Hermes state.db path.",
+          "value_name": "PATH"
+        },
+        {
+          "flags": [
+            "--claude-dir"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Override Claude Code sessions path.",
+          "value_name": "PATH"
+        },
+        {
+          "flags": [
+            "--codex-dir"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Override Codex sessions path.",
+          "value_name": "PATH"
+        },
+        {
+          "flags": [
+            "--jsonl-path"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Override generic JSONL input path.",
+          "value_name": "PATH"
+        },
+        {
+          "flags": [
+            "--anvil-docs-dir"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Override Anvil documentation directory/file path.",
+          "value_name": "PATH"
+        },
+        {
+          "flags": [
+            "--anvil-state-path"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Override Anvil State workspaces directory or state.db path.",
           "value_name": "PATH"
         },
         {

@@ -19,7 +19,24 @@ IR_SCHEMA_VERSION = "anvil.dataset.ir/v1"
 MANIFEST_SCHEMA_VERSION = "anvil.dataset.manifest/v1"
 PYTHON_ENGINE_VERSION = "0.1.0"
 
-_DEFAULT_ALLOW_EXACT = ("llm.primary", "llm.secondary", "llm.thinking")
+_DEFAULT_ALLOW_EXACT = ("llm.primary", "llm.secondary", "llm.thinking", "anvil.first_party")
+_LOCAL_MODEL_ALIASES = frozenset({"llm.primary", "llm.secondary", "llm.thinking"})
+_ANVIL_DOCS_SYSTEM = (
+    "You are an expert assistant for Anvil Serving and Anvil State workflows."
+)
+_ANVIL_STATE_SYSTEM = (
+    "You are an expert assistant for Anvil State project coordination, "
+    "planning, verification, and adversarial review."
+)
+_DEFAULT_ANVIL_STATE_EXCLUDE_PREFIXES = (
+    "fixture-",
+    "anvil-smoke",
+    "actual-native-",
+    "json-audit-",
+    "ledger-summary-",
+)
+_DEFAULT_ANVIL_STATE_KINDS = ("prd_to_tasks", "task_to_evidence", "review_verdict")
+_ANVIL_DOCS_SKIP_DIRS = frozenset({".git", "node_modules", "target", ".venv", "__pycache__"})
 _DEFAULT_DENY_PATTERNS = (
     "gpt-",
     "claude-",
@@ -442,6 +459,1203 @@ def _load_hermes_sessions(db_path: str, limit: int | None) -> tuple[list[dict[st
         return sessions, len(srows), 0
     finally:
         conn.close()
+
+
+def _collect_files_by_extension(
+    raw_path: str,
+    label: str,
+    ext: str,
+    skip_dirs: frozenset[str] = frozenset(),
+) -> list[tuple[str, Path]]:
+    root = Path(raw_path)
+    if not root.exists():
+        raise RuntimeError(f"{label} path does not exist: {raw_path}")
+    if root.is_file():
+        return [(root.name or "input", root)]
+    found: list[tuple[str, Path]] = []
+    visited: set[Path] = set()
+    suffix = f".{ext}"
+
+    def _walk(cur: Path) -> None:
+        try:
+            canon = cur.resolve()
+        except OSError:
+            canon = cur
+        if canon in visited:
+            return
+        visited.add(canon)
+        for entry in sorted(cur.iterdir(), key=lambda p: p.name):
+            if entry.is_dir():
+                if entry.name in skip_dirs:
+                    continue
+                _walk(entry)
+            elif entry.is_file() and entry.name.endswith(suffix) and entry.name != suffix:
+                found.append((entry.relative_to(root).as_posix(), entry))
+
+    _walk(root)
+    found.sort(key=lambda item: item[0])
+    return found
+
+
+def _non_empty_val_str_trimmed(val: Any) -> str | None:
+    if isinstance(val, str):
+        s = val.strip()
+        return s if s else None
+    if isinstance(val, int) and not isinstance(val, bool):
+        return str(val)
+    if isinstance(val, float):
+        return str(val)
+    return None
+
+
+def _make_tool_call_dict(cid: str, name: str, raw_args: Any) -> dict[str, Any]:
+    return {
+        "id": cid,
+        "type": "function",
+        "function": {
+            "name": name,
+            "arguments": _normalize_arguments_object(raw_args),
+        },
+    }
+
+
+def _extract_part_texts(
+    val: Any, allowed_types: frozenset[str], *, serialize_other: bool = False
+) -> str:
+    if isinstance(val, str):
+        return val
+    if isinstance(val, list):
+        parts: list[str] = []
+        for item in val:
+            if isinstance(item, str):
+                if item:
+                    parts.append(item)
+            elif isinstance(item, dict):
+                t = item.get("type") or ""
+                if t in allowed_types:
+                    txt = item.get("text")
+                    if isinstance(txt, str) and txt:
+                        parts.append(txt)
+        return "\n".join(parts)
+    if serialize_other and val is not None:
+        return json.dumps(_sort_json_value(val), separators=(",", ":"), ensure_ascii=False)
+    return ""
+
+
+def _extract_claude_text_value(val: Any) -> str:
+    return _extract_part_texts(val, frozenset({"", "text"}), serialize_other=True)
+
+
+def _parse_claude_file(
+    rel: str,
+    path: Path,
+    *,
+    strip_cloud_thinking: bool,
+    include_sidechains: bool,
+) -> dict[str, Any] | None:
+    raw = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    parent_by_uuid: dict[str, str | None] = {}
+    kept_entries: list[dict[str, Any]] = []
+    uuid_to_kept_idx: dict[str, int] = {}
+    session_id: str | None = None
+    session_ts = ""
+
+    for line in raw.split("\n"):
+        trimmed = line.strip()
+        if not trimmed:
+            continue
+        val = json.loads(trimmed)
+        if not isinstance(val, dict):
+            raise ValueError(f"expected JSON object in {path}")
+
+        if session_id is None:
+            sid = val.get("sessionId")
+            if isinstance(sid, str) and sid:
+                session_id = sid
+        if not session_ts:
+            ts = val.get("timestamp")
+            if isinstance(ts, str) and ts:
+                session_ts = ts
+
+        u = val.get("uuid")
+        if isinstance(u, str) and u:
+            pu = val.get("parentUuid")
+            parent_by_uuid[u] = pu if isinstance(pu, str) and pu else None
+
+        etype = val.get("type") or ""
+        if etype not in {"user", "assistant"}:
+            continue
+        if val.get("isApiErrorMessage") is True:
+            continue
+        if not include_sidechains and val.get("isSidechain") is True:
+            continue
+        if not isinstance(val.get("message"), dict):
+            continue
+
+        idx = len(kept_entries)
+        if isinstance(u, str) and u:
+            uuid_to_kept_idx[u] = idx
+        kept_entries.append(val)
+
+    if not kept_entries:
+        return None
+
+    last_idx = len(kept_entries) - 1
+    leaf_uuid = kept_entries[last_idx].get("uuid")
+    if isinstance(leaf_uuid, str) and leaf_uuid:
+        rev: list[int] = []
+        seen_kept: set[int] = set()
+        cur_kept: int | None = last_idx
+        while cur_kept is not None and cur_kept not in seen_kept:
+            seen_kept.add(cur_kept)
+            rev.append(cur_kept)
+            pu = kept_entries[cur_kept].get("parentUuid")
+            next_uuid: str | None = pu if isinstance(pu, str) and pu else None
+            walked: set[str] = set()
+            found_kept: int | None = None
+            while next_uuid is not None and next_uuid not in walked:
+                walked.add(next_uuid)
+                if next_uuid in uuid_to_kept_idx:
+                    found_kept = uuid_to_kept_idx[next_uuid]
+                    break
+                next_uuid = parent_by_uuid.get(next_uuid)
+            cur_kept = found_kept
+        rev.reverse()
+        branch_indices = rev
+    else:
+        branch_indices = list(range(len(kept_entries)))
+
+    current_model = ""
+    seen_models: set[str] = set()
+    messages: list[dict[str, Any]] = []
+
+    for idx in branch_indices:
+        entry = kept_entries[idx]
+        etype = entry.get("type") or ""
+        msg = entry.get("message")
+        if not isinstance(msg, dict):
+            continue
+        raw_m = msg.get("model")
+        if isinstance(raw_m, str):
+            m_clean = raw_m.strip()
+            if m_clean and m_clean != "<synthetic>":
+                current_model = m_clean
+                seen_models.add(m_clean)
+
+        role = msg.get("role")
+        if not isinstance(role, str) or not role:
+            role = etype
+
+        if role == "user":
+            content = msg.get("content")
+            if isinstance(content, str):
+                if content:
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": content,
+                            "reasoning_content": None,
+                            "tool_calls": [],
+                            "tool_call_id": None,
+                            "tool_name": None,
+                            "finish_reason": None,
+                        }
+                    )
+            elif isinstance(content, list):
+                text_parts: list[str] = []
+                for item in content:
+                    if isinstance(item, str):
+                        if item:
+                            text_parts.append(item)
+                        continue
+                    if not isinstance(item, dict):
+                        continue
+                    btype = item.get("type") or ""
+                    if btype == "tool_result":
+                        tuid = item.get("tool_use_id")
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "content": _extract_claude_text_value(item.get("content")),
+                                "reasoning_content": None,
+                                "tool_calls": [],
+                                "tool_call_id": tuid if isinstance(tuid, str) and tuid else None,
+                                "tool_name": None,
+                                "finish_reason": None,
+                            }
+                        )
+                    elif btype in {"", "text"}:
+                        txt = item.get("text")
+                        if isinstance(txt, str) and txt:
+                            text_parts.append(txt)
+                if text_parts:
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": "\n".join(text_parts),
+                            "reasoning_content": None,
+                            "tool_calls": [],
+                            "tool_call_id": None,
+                            "tool_name": None,
+                            "finish_reason": None,
+                        }
+                    )
+        elif role == "assistant":
+            turn_model = current_model
+            if isinstance(raw_m, str):
+                mc = raw_m.strip()
+                if mc and mc != "<synthetic>":
+                    turn_model = mc
+            allow_thinking = (not strip_cloud_thinking) or (
+                turn_model.strip().lower() in _LOCAL_MODEL_ALIASES
+            )
+
+            text_parts = []
+            think_parts: list[str] = []
+            tool_calls: list[dict[str, Any]] = []
+            content = msg.get("content")
+            if isinstance(content, str):
+                if content:
+                    text_parts.append(content)
+            elif isinstance(content, list):
+                for block in content:
+                    if not isinstance(block, dict):
+                        continue
+                    btype = block.get("type") or ""
+                    if btype == "text":
+                        txt = block.get("text")
+                        if isinstance(txt, str) and txt:
+                            text_parts.append(txt)
+                    elif btype == "thinking":
+                        if allow_thinking:
+                            th = block.get("thinking")
+                            if isinstance(th, str) and th:
+                                think_parts.append(th)
+                    elif btype == "tool_use":
+                        name = block.get("name") or ""
+                        if isinstance(name, str) and name:
+                            tool_calls.append(
+                                {
+                                    "id": _value_as_id_str(block.get("id")),
+                                    "type": "function",
+                                    "function": {
+                                        "name": name,
+                                        "arguments": _normalize_arguments_object(
+                                            block.get("input")
+                                        ),
+                                    },
+                                }
+                            )
+            if not text_parts and not think_parts and not tool_calls:
+                continue
+            sr = msg.get("stop_reason")
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": "\n".join(text_parts),
+                    "reasoning_content": "\n".join(think_parts) if think_parts else None,
+                    "tool_calls": tool_calls,
+                    "tool_call_id": None,
+                    "tool_name": None,
+                    "finish_reason": sr if isinstance(sr, str) and sr else None,
+                }
+            )
+
+    if not messages:
+        return None
+    sid = session_id or Path(rel).stem or "unknown"
+    return {
+        "schema_version": IR_SCHEMA_VERSION,
+        "session_id": f"claude:{sid}",
+        "harness": "claude",
+        "source_model": current_model,
+        "source_provider": "claude",
+        "timestamp": session_ts,
+        "tools": [],
+        "messages": messages,
+        "metadata": {
+            "source_file": rel,
+            "source_models": sorted(seen_models),
+            "filter_tags": [],
+        },
+    }
+
+
+def _load_claude_sessions(
+    raw_path: str, limit: int | None, config: dict[str, Any]
+) -> tuple[list[dict[str, Any]], int, int]:
+    strip_cloud_thinking = bool(config.get("strip_cloud_thinking", True))
+    include_sidechains = bool(config.get("include_sidechains", False))
+    files = _collect_files_by_extension(raw_path, "claude", "jsonl")
+    if limit is not None:
+        files = files[:limit]
+    sessions: list[dict[str, Any]] = []
+    parse_errors = 0
+    for rel, path in files:
+        try:
+            sess = _parse_claude_file(
+                rel,
+                path,
+                strip_cloud_thinking=strip_cloud_thinking,
+                include_sidechains=include_sidechains,
+            )
+            if sess is not None:
+                sessions.append(sess)
+        except Exception:
+            parse_errors += 1
+    return sessions, len(files), parse_errors
+
+
+def _extract_codex_message_text(content: Any) -> str:
+    return _extract_part_texts(content, frozenset({"", "text", "input_text", "output_text"}))
+
+
+def _parse_codex_file(rel: str, path: Path) -> dict[str, Any] | None:
+    raw = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    session_id: str | None = None
+    source_provider = "codex"
+    timestamp = ""
+    base_instructions = ""
+    current_model = ""
+    seen_models: set[str] = set()
+    messages: list[dict[str, Any]] = []
+
+    for line in raw.split("\n"):
+        trimmed = line.strip()
+        if not trimmed:
+            continue
+        val = json.loads(trimmed)
+        if not isinstance(val, dict):
+            raise ValueError(f"expected JSON object in {path}")
+        etype = val.get("type") or ""
+        pl = val.get("payload")
+        if etype == "session_meta" and isinstance(pl, dict):
+            if session_id is None:
+                sid = (
+                    _non_empty_val_str_trimmed(pl.get("session_id"))
+                    if isinstance(pl.get("session_id"), str)
+                    else None
+                ) or (
+                    _non_empty_val_str_trimmed(pl.get("id"))
+                    if isinstance(pl.get("id"), str)
+                    else None
+                )
+                if sid:
+                    session_id = sid
+            prov = pl.get("model_provider")
+            if isinstance(prov, str) and prov.strip():
+                source_provider = prov.strip()
+            if not timestamp:
+                for cand in (pl.get("timestamp"), val.get("timestamp")):
+                    if isinstance(cand, str) and cand.strip():
+                        timestamp = cand.strip()
+                        break
+            if not base_instructions:
+                bi = pl.get("base_instructions")
+                if isinstance(bi, str) and bi.strip():
+                    base_instructions = bi
+                elif isinstance(bi, dict):
+                    bt = bi.get("text")
+                    if isinstance(bt, str) and bt.strip():
+                        base_instructions = bt
+        elif etype == "turn_context" and isinstance(pl, dict):
+            m = pl.get("model")
+            if isinstance(m, str) and m.strip():
+                current_model = m.strip()
+                seen_models.add(current_model)
+        elif etype == "response_item" and isinstance(pl, dict):
+            ptype = pl.get("type") or ""
+            if ptype == "reasoning":
+                continue
+            if ptype == "message":
+                raw_role = pl.get("role") or ""
+                if raw_role in {"developer", "system"}:
+                    role = "system"
+                elif raw_role in {"user", "assistant"}:
+                    role = raw_role
+                else:
+                    continue
+                text = _extract_codex_message_text(pl.get("content"))
+                if text:
+                    messages.append(
+                        {
+                            "role": role,
+                            "content": text,
+                            "reasoning_content": None,
+                            "tool_calls": [],
+                            "tool_call_id": None,
+                            "tool_name": None,
+                            "finish_reason": None,
+                        }
+                    )
+            elif ptype in {"function_call", "custom_tool_call"}:
+                name = pl.get("name") or ""
+                if not isinstance(name, str) or not name:
+                    continue
+                cid = _value_as_id_str(pl.get("call_id")) or _value_as_id_str(pl.get("id"))
+                raw_args = pl.get("arguments") if ptype == "function_call" else pl.get("input")
+                tc = {
+                    "id": cid,
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "arguments": _normalize_arguments_object(raw_args),
+                    },
+                }
+                if messages and messages[-1]["role"] == "assistant":
+                    messages[-1]["tool_calls"].append(tc)
+                else:
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": "",
+                            "reasoning_content": None,
+                            "tool_calls": [tc],
+                            "tool_call_id": None,
+                            "tool_name": None,
+                            "finish_reason": None,
+                        }
+                    )
+            elif ptype in {"function_call_output", "custom_tool_call_output"}:
+                cid = _value_as_id_str(pl.get("call_id"))
+                raw_out = pl.get("output")
+                if isinstance(raw_out, str):
+                    out_s = raw_out
+                elif raw_out is None:
+                    out_s = ""
+                else:
+                    out_s = json.dumps(
+                        _sort_json_value(raw_out), separators=(",", ":"), ensure_ascii=False
+                    )
+                messages.append(
+                    {
+                        "role": "tool",
+                        "content": out_s,
+                        "reasoning_content": None,
+                        "tool_calls": [],
+                        "tool_call_id": cid if cid else None,
+                        "tool_name": None,
+                        "finish_reason": None,
+                    }
+                )
+
+    if not messages:
+        return None
+    if base_instructions.strip() and messages[0]["role"] != "system":
+        messages.insert(
+            0,
+            {
+                "role": "system",
+                "content": base_instructions,
+                "reasoning_content": None,
+                "tool_calls": [],
+                "tool_call_id": None,
+                "tool_name": None,
+                "finish_reason": None,
+            },
+        )
+    sid = session_id or Path(rel).stem or "unknown"
+    return {
+        "schema_version": IR_SCHEMA_VERSION,
+        "session_id": f"codex:{sid}",
+        "harness": "codex",
+        "source_model": current_model,
+        "source_provider": source_provider,
+        "timestamp": timestamp,
+        "tools": [],
+        "messages": messages,
+        "metadata": {
+            "source_file": rel,
+            "source_models": sorted(seen_models),
+            "filter_tags": [],
+        },
+    }
+
+
+def _load_codex_sessions(
+    raw_path: str, limit: int | None, _config: dict[str, Any]
+) -> tuple[list[dict[str, Any]], int, int]:
+    files = _collect_files_by_extension(raw_path, "codex", "jsonl")
+    if limit is not None:
+        files = files[:limit]
+    sessions: list[dict[str, Any]] = []
+    parse_errors = 0
+    for rel, path in files:
+        try:
+            sess = _parse_codex_file(rel, path)
+            if sess is not None:
+                sessions.append(sess)
+        except Exception:
+            parse_errors += 1
+    return sessions, len(files), parse_errors
+
+
+def _parse_jsonl_openai_messages(items: list[Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        raw_role = str(item.get("role") or "").strip().lower()
+        if raw_role == "developer":
+            role = "system"
+        elif raw_role in {"system", "user", "assistant", "tool"}:
+            role = raw_role
+        else:
+            continue
+        content = item.get("content") if isinstance(item.get("content"), str) else ""
+        rc = item.get("reasoning_content")
+        tcid = item.get("tool_call_id")
+        tname = item.get("tool_name")
+        fr = item.get("finish_reason")
+        tcs: list[dict[str, Any]] = []
+        if role == "assistant" and isinstance(item.get("tool_calls"), list):
+            for tc in item["tool_calls"]:
+                if not isinstance(tc, dict):
+                    continue
+                fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                raw_fn_name = fn.get("name")
+                raw_top_name = tc.get("name")
+                name = (
+                    (raw_fn_name.strip() if isinstance(raw_fn_name, str) and raw_fn_name.strip() else None)
+                    or (raw_top_name.strip() if isinstance(raw_top_name, str) and raw_top_name.strip() else None)
+                )
+                if not name:
+                    continue
+                raw_args = fn.get("arguments") if "arguments" in fn else tc.get("arguments")
+                tcs.append(_make_tool_call_dict(_value_as_id_str(tc.get("id")), name, raw_args))
+        out.append(
+            {
+                "role": role,
+                "content": content,
+                "reasoning_content": rc if isinstance(rc, str) and rc else None,
+                "tool_calls": tcs,
+                "tool_call_id": tcid if isinstance(tcid, str) and tcid else None,
+                "tool_name": tname if isinstance(tname, str) and tname else None,
+                "finish_reason": fr if isinstance(fr, str) and fr else None,
+            }
+        )
+    return out
+
+
+def _parse_jsonl_sharegpt(items: list[Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        raw_from = str(item.get("from") or item.get("role") or "").strip().lower()
+        if raw_from in {"human", "user"}:
+            role = "user"
+        elif raw_from in {"gpt", "assistant", "model"}:
+            role = "assistant"
+        elif raw_from == "system":
+            role = "system"
+        elif raw_from in {"tool", "observation"}:
+            role = "tool"
+        else:
+            continue
+        raw_val = item.get("value") if "value" in item else item.get("content")
+        content = raw_val if isinstance(raw_val, str) else ""
+        out.append(
+            {
+                "role": role,
+                "content": content,
+                "reasoning_content": None,
+                "tool_calls": [],
+                "tool_call_id": None,
+                "tool_name": None,
+                "finish_reason": None,
+            }
+        )
+    return out
+
+
+def _load_jsonl_sessions(
+    raw_path: str, limit: int | None, config: dict[str, Any]
+) -> tuple[list[dict[str, Any]], int, int]:
+    default_model = str(config.get("default_model") or "").strip() or "anvil.first_party"
+    files = _collect_files_by_extension(raw_path, "jsonl", "jsonl")
+    sessions: list[dict[str, Any]] = []
+    parse_errors = 0
+    for rel, path in files:
+        try:
+            raw = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+        except OSError:
+            parse_errors += 1
+            continue
+        for line_idx, line in enumerate(raw.split("\n")):
+            trimmed = line.strip()
+            if not trimmed:
+                continue
+            try:
+                val = json.loads(trimmed)
+            except json.JSONDecodeError:
+                parse_errors += 1
+                continue
+            if not isinstance(val, dict):
+                parse_errors += 1
+                continue
+            if isinstance(val.get("messages"), list):
+                messages = _parse_jsonl_openai_messages(val["messages"])
+            elif isinstance(val.get("conversations"), list):
+                messages = _parse_jsonl_sharegpt(val["conversations"])
+            else:
+                continue
+            if not messages:
+                continue
+            raw_id = (
+                _non_empty_val_str_trimmed(val.get("session_id"))
+                or _non_empty_val_str_trimmed(val.get("id"))
+                or f"{rel}#{line_idx + 1}"
+            )
+            sid = raw_id if raw_id.startswith("jsonl:") else f"jsonl:{raw_id}"
+            harness = _non_empty_val_str_trimmed(val.get("harness")) or "jsonl"
+            smodel = (
+                _non_empty_val_str_trimmed(val.get("source_model"))
+                or _non_empty_val_str_trimmed(val.get("model"))
+                or default_model
+            )
+            sprov = _non_empty_val_str_trimmed(val.get("source_provider")) or "jsonl"
+            ts = val.get("timestamp") if isinstance(val.get("timestamp"), str) else ""
+            sessions.append(
+                {
+                    "schema_version": IR_SCHEMA_VERSION,
+                    "session_id": sid,
+                    "harness": harness,
+                    "source_model": smodel,
+                    "source_provider": sprov,
+                    "timestamp": ts,
+                    "tools": [],
+                    "messages": messages,
+                    "metadata": {
+                        "source_file": rel,
+                        "source_models": [smodel],
+                        "filter_tags": [],
+                    },
+                }
+            )
+            if limit is not None and len(sessions) >= limit:
+                return sessions, len(files), parse_errors
+    return sessions, len(files), parse_errors
+
+
+def _load_anvil_docs_sessions(
+    raw_path: str, limit: int | None, config: dict[str, Any]
+) -> tuple[list[dict[str, Any]], int, int]:
+    min_chars = int(config.get("min_section_chars", 80))
+    files = _collect_files_by_extension(
+        raw_path, "anvil_docs", "md", skip_dirs=_ANVIL_DOCS_SKIP_DIRS
+    )
+    sessions: list[dict[str, Any]] = []
+    parse_errors = 0
+
+    for rel, path in files:
+        try:
+            raw = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+        except OSError:
+            parse_errors += 1
+            continue
+        lines = raw.split("\n")
+        start_idx = 0
+        if lines and lines[0].strip() == "---":
+            for i in range(1, len(lines)):
+                if lines[i].strip() == "---":
+                    start_idx = i + 1
+                    break
+
+        doc_title: str | None = None
+        in_fence = False
+        sections: list[tuple[str, list[str]]] = []
+        current_heading: str | None = None
+        current_lines: list[str] = []
+        intro_lines: list[str] = []
+
+        for line in lines[start_idx:]:
+            trimmed = line.strip()
+            if trimmed.startswith("```") or trimmed.startswith("~~~"):
+                in_fence = not in_fence
+            if not in_fence:
+                if trimmed.startswith("# "):
+                    rest = trimmed[2:].strip()
+                    if doc_title is None and rest:
+                        doc_title = rest
+                    continue
+                if trimmed.startswith("### ") or trimmed.startswith("## "):
+                    heading = trimmed[4:].strip() if trimmed.startswith("### ") else trimmed[3:].strip()
+                    if heading:
+                        if current_heading is not None:
+                            sections.append((current_heading, current_lines))
+                            current_lines = []
+                        current_heading = heading
+                        continue
+            if current_heading is not None:
+                current_lines.append(line)
+            else:
+                intro_lines.append(line)
+        if current_heading is not None:
+            sections.append((current_heading, current_lines))
+
+        title = doc_title or path.stem or "documentation"
+        if not sections:
+            sections = [(title, intro_lines)]
+
+        split_group = f"anvil_docs:{rel}"
+        sec_idx = 0
+        for heading, body_lines in sections:
+            body = "\n".join(body_lines).strip()
+            if len(body) < min_chars:
+                continue
+            sessions.append(
+                {
+                    "schema_version": IR_SCHEMA_VERSION,
+                    "session_id": f"anvil_docs:{rel}#{sec_idx}",
+                    "harness": "anvil_docs",
+                    "source_model": "anvil.first_party",
+                    "source_provider": "anvil_docs",
+                    "timestamp": "",
+                    "tools": [],
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": _ANVIL_DOCS_SYSTEM,
+                            "reasoning_content": None,
+                            "tool_calls": [],
+                            "tool_call_id": None,
+                            "tool_name": None,
+                            "finish_reason": None,
+                        },
+                        {
+                            "role": "user",
+                            "content": f"Explain {heading} in Anvil documentation ({title}, `{rel}`).",
+                            "reasoning_content": None,
+                            "tool_calls": [],
+                            "tool_call_id": None,
+                            "tool_name": None,
+                            "finish_reason": None,
+                        },
+                        {
+                            "role": "assistant",
+                            "content": body,
+                            "reasoning_content": None,
+                            "tool_calls": [],
+                            "tool_call_id": None,
+                            "tool_name": None,
+                            "finish_reason": "stop",
+                        },
+                    ],
+                    "metadata": {
+                        "source_file": rel,
+                        "split_group": split_group,
+                        "source_models": ["anvil.first_party"],
+                        "filter_tags": [],
+                    },
+                }
+            )
+            sec_idx += 1
+
+    sessions.sort(key=lambda s: s["session_id"])
+    if limit is not None:
+        sessions = sessions[:limit]
+    return sessions, len(files), parse_errors
+
+
+def _truncate_chars(text: str, max_chars: int) -> str:
+    if len(text) > max_chars:
+        return f"{text[:max_chars]}\n...[truncated]"
+    return text
+
+
+def _format_list_or_text(raw: str) -> str:
+    trimmed = raw.strip()
+    if not trimmed or trimmed in {"[]", "{}"}:
+        return ""
+    try:
+        val = json.loads(trimmed)
+    except json.JSONDecodeError:
+        return trimmed
+    if isinstance(val, list):
+        lines: list[str] = []
+        for item in val:
+            if isinstance(item, str):
+                st = item.strip()
+                if st:
+                    lines.append(f"- {st}")
+            elif item is not None:
+                lines.append(
+                    "- "
+                    + json.dumps(
+                        _sort_json_value(item), separators=(",", ":"), ensure_ascii=False
+                    )
+                )
+        return "\n".join(lines)
+    if isinstance(val, dict) and isinstance(val.get("commands"), list):
+        cmd_lines = [
+            f"- `{c.strip()}`"
+            for c in val["commands"]
+            if isinstance(c, str) and c.strip()
+        ]
+        if cmd_lines:
+            return "\n".join(cmd_lines)
+    return trimmed
+
+
+def _make_anvil_state_session(
+    ws_name: str,
+    prd_id: str,
+    session_id: str,
+    db_path: Path,
+    user_prompt: str,
+    assistant_reply: str,
+) -> dict[str, Any]:
+    return {
+        "schema_version": IR_SCHEMA_VERSION,
+        "session_id": session_id,
+        "harness": "anvil_state",
+        "source_model": "anvil.first_party",
+        "source_provider": "anvil_state",
+        "timestamp": "",
+        "tools": [],
+        "messages": [
+            {
+                "role": "system",
+                "content": _ANVIL_STATE_SYSTEM,
+                "reasoning_content": None,
+                "tool_calls": [],
+                "tool_call_id": None,
+                "tool_name": None,
+                "finish_reason": None,
+            },
+            {
+                "role": "user",
+                "content": user_prompt,
+                "reasoning_content": None,
+                "tool_calls": [],
+                "tool_call_id": None,
+                "tool_name": None,
+                "finish_reason": None,
+            },
+            {
+                "role": "assistant",
+                "content": assistant_reply,
+                "reasoning_content": None,
+                "tool_calls": [],
+                "tool_call_id": None,
+                "tool_name": None,
+                "finish_reason": "stop",
+            },
+        ],
+        "metadata": {
+            "source_file": str(db_path),
+            "split_group": f"anvil_state:{ws_name}:{prd_id}",
+            "source_models": ["anvil.first_party"],
+            "filter_tags": [],
+        },
+    }
+
+
+def _discover_anvil_state_dbs(
+    root: Path,
+    exclude_prefixes: list[str],
+    include_workspaces: set[str],
+) -> list[tuple[str, Path]]:
+    if not root.exists():
+        raise RuntimeError(f"anvil_state path does not exist: {root}")
+    if root.is_file():
+        parent = root.parent
+        ws_parent = parent.parent if parent.name == ".anvil" else parent
+        return [(ws_parent.name or "default", root)]
+    direct_db = root / "state.db"
+    if direct_db.is_file():
+        ws_dir = root.parent if root.name == ".anvil" else root
+        return [(ws_dir.name or "default", direct_db)]
+    found: list[tuple[str, Path]] = []
+    for entry in root.iterdir():
+        if not entry.is_dir():
+            continue
+        ws_name = entry.name
+        if include_workspaces and ws_name not in include_workspaces:
+            continue
+        if any(ws_name.startswith(p) for p in exclude_prefixes):
+            continue
+        db = entry / ".anvil" / "state.db"
+        if db.is_file():
+            found.append((ws_name, db))
+    found.sort(key=lambda item: item[0])
+    return found
+
+
+def _load_single_anvil_workspace(
+    ws_name: str,
+    db_path: Path,
+    *,
+    kinds: set[str],
+    exclude_prds: set[str],
+    max_excerpt_chars: int,
+) -> list[dict[str, Any]]:
+    uri = f"{db_path.resolve().as_uri()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+    try:
+        tables = {
+            _col_str(r[0])
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        sessions: list[dict[str, Any]] = []
+
+        if "prd_to_tasks" in kinds and {"prds", "features", "tasks"} <= tables:
+            for row in conn.execute(
+                "SELECT id, COALESCE(title, ''), COALESCE(summary, ''), "
+                "COALESCE(goals, ''), COALESCE(non_goals, '') FROM prds ORDER BY id ASC"
+            ).fetchall():
+                prd_id, title, summary, goals, non_goals = (_col_str(c) for c in row)
+                if not prd_id or prd_id in exclude_prds:
+                    continue
+                req_lines: list[str] = []
+                if "requirements" in tables:
+                    for rid_raw, rtxt_raw in conn.execute(
+                        "SELECT id, COALESCE(text, '') FROM requirements WHERE prd_id = ? ORDER BY id ASC",
+                        (prd_id,),
+                    ).fetchall():
+                        rtxt = _col_str(rtxt_raw).strip()
+                        if rtxt:
+                            req_lines.append(f"- {_col_str(rid_raw)}: {rtxt}")
+                if not summary.strip() and not req_lines:
+                    continue
+
+                feat_lines: list[str] = []
+                for fid_raw, ft_raw, fd_raw in conn.execute(
+                    "SELECT id, COALESCE(title, ''), COALESCE(description, '') "
+                    "FROM features WHERE prd_id = ? ORDER BY id ASC",
+                    (prd_id,),
+                ).fetchall():
+                    fid, ftitle, fdesc = _col_str(fid_raw), _col_str(ft_raw), _col_str(fd_raw).strip()
+                    feat_lines.append(
+                        f"- **{fid}**: {ftitle}" + (f" — {fdesc}" if fdesc else "")
+                    )
+
+                task_blocks: list[str] = []
+                for trow in conn.execute(
+                    "SELECT id, COALESCE(feature_id, ''), COALESCE(title, ''), COALESCE(priority, ''), "
+                    "COALESCE(dependencies, ''), COALESCE(acceptance_criteria, ''), COALESCE(verification, '') "
+                    "FROM tasks WHERE prd_id = ? ORDER BY id ASC",
+                    (prd_id,),
+                ).fetchall():
+                    tid, fid, ttitle, prio, deps, ac, ver = (_col_str(c) for c in trow)
+                    blk = [f"### {tid}: {ttitle}"]
+                    if fid or prio:
+                        blk.append(f"Feature: `{fid}` | Priority: `{prio}`")
+                    deps_fmt = _format_list_or_text(deps)
+                    if deps_fmt:
+                        blk.append(f"Dependencies:\n{deps_fmt}")
+                    ac_fmt = _format_list_or_text(ac)
+                    if ac_fmt:
+                        blk.append(f"Acceptance criteria:\n{ac_fmt}")
+                    ver_fmt = _format_list_or_text(ver)
+                    if ver_fmt:
+                        blk.append(f"Verification:\n{ver_fmt}")
+                    task_blocks.append("\n".join(blk))
+
+                if not task_blocks:
+                    continue
+
+                heading_title = title.strip() or prd_id
+                prompt_parts = [
+                    f"Generate an Anvil State feature and task plan for PRD `{prd_id}` ({heading_title})."
+                ]
+                if summary.strip():
+                    prompt_parts.append(f"## Summary\n{summary.strip()}")
+                goals_fmt = _format_list_or_text(goals)
+                if goals_fmt:
+                    prompt_parts.append(f"## Goals\n{goals_fmt}")
+                ng_fmt = _format_list_or_text(non_goals)
+                if ng_fmt:
+                    prompt_parts.append(f"## Non-Goals\n{ng_fmt}")
+                if req_lines:
+                    prompt_parts.append("## Requirements\n" + "\n".join(req_lines))
+
+                reply_parts: list[str] = []
+                if feat_lines:
+                    reply_parts.append("## Features\n" + "\n".join(feat_lines))
+                reply_parts.append("## Tasks\n" + "\n\n".join(task_blocks))
+
+                sessions.append(
+                    _make_anvil_state_session(
+                        ws_name,
+                        prd_id,
+                        f"anvil_state:{ws_name}:{prd_id}:prd_to_tasks",
+                        db_path,
+                        "\n\n".join(prompt_parts),
+                        "\n\n".join(reply_parts),
+                    )
+                )
+
+        if "task_to_evidence" in kinds and {"tasks", "evidence"} <= tables:
+            trows = conn.execute(
+                "SELECT id, COALESCE(prd_id, ''), COALESCE(feature_id, ''), COALESCE(title, ''), "
+                "COALESCE(description, ''), COALESCE(acceptance_criteria, ''), COALESCE(verification, '') "
+                "FROM tasks WHERE status = 'done' ORDER BY id ASC"
+            ).fetchall()
+            for trow in trows:
+                tid, prd_id, fid, title, desc, ac, ver = (_col_str(c) for c in trow)
+                if prd_id in exclude_prds:
+                    continue
+                ev = conn.execute(
+                    "SELECT COALESCE(commands_run, ''), COALESCE(files_changed, ''), "
+                    "COALESCE(output_excerpt, ''), COALESCE(known_limitations, '') "
+                    "FROM evidence WHERE task_id = ? "
+                    "ORDER BY COALESCE(submitted_at, '') DESC, id DESC LIMIT 1",
+                    (tid,),
+                ).fetchone()
+                if ev is None:
+                    continue
+                cmds, files, excerpt, limits = (_col_str(c) for c in ev)
+                files_fmt = _format_list_or_text(files)
+                cmds_fmt = _format_list_or_text(cmds)
+                if not files_fmt and not cmds_fmt:
+                    continue
+
+                prompt_parts = [
+                    f"Produce verified Anvil State completion evidence for task `{tid}` (feature `{fid}`): {title}."
+                ]
+                if desc.strip():
+                    prompt_parts.append(f"## Description\n{desc.strip()}")
+                ac_fmt = _format_list_or_text(ac)
+                if ac_fmt:
+                    prompt_parts.append(f"## Acceptance Criteria\n{ac_fmt}")
+                ver_fmt = _format_list_or_text(ver)
+                if ver_fmt:
+                    prompt_parts.append(f"## Required Verification\n{ver_fmt}")
+
+                reply_parts = []
+                if files_fmt:
+                    reply_parts.append(f"## Files Changed\n{files_fmt}")
+                if cmds_fmt:
+                    reply_parts.append(f"## Verification Commands\n{cmds_fmt}")
+                if excerpt.strip():
+                    reply_parts.append(
+                        f"## Output Excerpt\n{_truncate_chars(excerpt.strip(), max_excerpt_chars)}"
+                    )
+                if limits.strip():
+                    reply_parts.append(f"## Known Limitations\n{limits.strip()}")
+
+                sessions.append(
+                    _make_anvil_state_session(
+                        ws_name,
+                        prd_id or "_none",
+                        f"anvil_state:{ws_name}:{tid}:task_to_evidence",
+                        db_path,
+                        "\n\n".join(prompt_parts),
+                        "\n\n".join(reply_parts),
+                    )
+                )
+
+        if "review_verdict" in kinds and {"reviews", "tasks"} <= tables:
+            rrows = conn.execute(
+                "SELECT r.id, r.target_id, COALESCE(r.decision, ''), "
+                "COALESCE(r.rejection_category, ''), COALESCE(r.notes, ''), "
+                "COALESCE(r.claim_id, ''), COALESCE(t.prd_id, ''), COALESCE(t.title, ''), "
+                "COALESCE(t.acceptance_criteria, '') "
+                "FROM reviews r JOIN tasks t ON t.id = r.target_id "
+                "WHERE r.target_kind = 'task' AND length(trim(coalesce(r.notes, ''))) >= 20 "
+                "ORDER BY r.id ASC"
+            ).fetchall()
+            has_ev = "evidence" in tables
+            for rrow in rrows:
+                rev_id, tid, decision, rej_cat, notes, claim_id, prd_id, title, ac = (
+                    _col_str(c) for c in rrow
+                )
+                if prd_id in exclude_prds:
+                    continue
+                ev = None
+                if has_ev and claim_id:
+                    ev = conn.execute(
+                        "SELECT COALESCE(commands_run, ''), COALESCE(files_changed, ''), COALESCE(output_excerpt, '') "
+                        "FROM evidence WHERE task_id = ? AND claim_id = ? "
+                        "ORDER BY COALESCE(submitted_at, '') DESC, id DESC LIMIT 1",
+                        (tid, claim_id),
+                    ).fetchone()
+                if ev is None and has_ev:
+                    ev = conn.execute(
+                        "SELECT COALESCE(commands_run, ''), COALESCE(files_changed, ''), COALESCE(output_excerpt, '') "
+                        "FROM evidence WHERE task_id = ? "
+                        "ORDER BY COALESCE(submitted_at, '') DESC, id DESC LIMIT 1",
+                        (tid,),
+                    ).fetchone()
+
+                prompt_parts = [
+                    f"Perform an adversarial Anvil State task review for `{tid}`: {title}."
+                ]
+                ac_fmt = _format_list_or_text(ac)
+                if ac_fmt:
+                    prompt_parts.append(f"## Acceptance Criteria\n{ac_fmt}")
+                if ev is not None:
+                    cmds, files, excerpt = (_col_str(c) for c in ev)
+                    files_fmt = _format_list_or_text(files)
+                    if files_fmt:
+                        prompt_parts.append(f"## Submitted Files\n{files_fmt}")
+                    cmds_fmt = _format_list_or_text(cmds)
+                    if cmds_fmt:
+                        prompt_parts.append(f"## Submitted Commands\n{cmds_fmt}")
+                    if excerpt.strip():
+                        prompt_parts.append(
+                            f"## Submitted Output Excerpt\n{_truncate_chars(excerpt.strip(), max_excerpt_chars)}"
+                        )
+
+                reply_lines = [f"Decision: {decision}"]
+                if rej_cat.strip():
+                    reply_lines.append(f"Category: {rej_cat.strip()}")
+                reply_lines.append(f"Notes: {notes.strip()}")
+
+                sessions.append(
+                    _make_anvil_state_session(
+                        ws_name,
+                        prd_id or "_none",
+                        f"anvil_state:{ws_name}:{tid}:review:{rev_id}",
+                        db_path,
+                        "\n\n".join(prompt_parts),
+                        "\n".join(reply_lines),
+                    )
+                )
+
+        return sessions
+    finally:
+        conn.close()
+
+
+def _load_anvil_state_sessions(
+    raw_path: str, limit: int | None, config: dict[str, Any]
+) -> tuple[list[dict[str, Any]], int, int]:
+    kinds = set(config.get("kinds") or _DEFAULT_ANVIL_STATE_KINDS)
+    exclude_prefixes = list(
+        config.get("exclude_workspace_prefixes")
+        if "exclude_workspace_prefixes" in config
+        else _DEFAULT_ANVIL_STATE_EXCLUDE_PREFIXES
+    )
+    include_workspaces = set(config.get("include_workspaces") or ())
+    exclude_prds = set(config.get("exclude_prds") or ())
+    max_excerpt_chars = int(config.get("max_excerpt_chars", 2000))
+
+    workspaces = _discover_anvil_state_dbs(
+        Path(raw_path), exclude_prefixes, include_workspaces
+    )
+    sessions: list[dict[str, Any]] = []
+    parse_errors = 0
+    for ws_name, db_path in workspaces:
+        try:
+            sessions.extend(
+                _load_single_anvil_workspace(
+                    ws_name,
+                    db_path,
+                    kinds=kinds,
+                    exclude_prds=exclude_prds,
+                    max_excerpt_chars=max_excerpt_chars,
+                )
+            )
+        except Exception:
+            parse_errors += 1
+
+    sessions.sort(key=lambda s: s["session_id"])
+    if limit is not None:
+        sessions = sessions[:limit]
+    return sessions, len(workspaces), parse_errors
 
 
 def _str_list(cfg: dict[str, Any], key: str, defaults: tuple[str, ...]) -> list[str]:
@@ -1243,12 +2457,16 @@ def _run_exec_plugin(
     return kept, dropped
 
 
-def _deterministic_split(session_id: str, val_percent: int) -> str:
+def _deterministic_split(sess: dict[str, Any], val_percent: int) -> str:
     if val_percent <= 0:
         return "train"
     if val_percent >= 100:
         return "val"
-    base_id = _base_session_id(session_id)
+    custom = (sess.get("metadata") or {}).get("split_group")
+    if isinstance(custom, str) and custom.strip():
+        base_id = custom.strip()
+    else:
+        base_id = _base_session_id(sess["session_id"])
     bucket = int(_sha256_hex(base_id.encode("utf-8"))[:2], 16) % 100
     return "val" if bucket < val_percent else "train"
 
@@ -1264,10 +2482,21 @@ def run_python_engine(spec: dict[str, Any]) -> dict[str, Any]:
     for src in spec["sources"]:
         kind = src["kind"]
         lim = src.get("limit")
+        scfg = src.get("config") or {}
         if kind == "pi":
             sess, scanned, errs = _load_pi_sessions(src["path"], lim)
         elif kind == "hermes":
             sess, scanned, errs = _load_hermes_sessions(src["path"], lim)
+        elif kind == "claude":
+            sess, scanned, errs = _load_claude_sessions(src["path"], lim, scfg)
+        elif kind == "codex":
+            sess, scanned, errs = _load_codex_sessions(src["path"], lim, scfg)
+        elif kind == "jsonl":
+            sess, scanned, errs = _load_jsonl_sessions(src["path"], lim, scfg)
+        elif kind == "anvil_docs":
+            sess, scanned, errs = _load_anvil_docs_sessions(src["path"], lim, scfg)
+        elif kind == "anvil_state":
+            sess, scanned, errs = _load_anvil_state_sessions(src["path"], lim, scfg)
         else:
             raise RuntimeError(f"unsupported source kind: {kind}")
         sources_scanned += scanned
@@ -1394,7 +2623,7 @@ def run_python_engine(spec: dict[str, Any]) -> dict[str, Any]:
                     m["role"] == "assistant" and bool(m.get("reasoning_content"))
                     for m in sess["messages"]
                 )
-                split = _deterministic_split(sess["session_id"], val_percent)
+                split = _deterministic_split(sess, val_percent)
                 msgs_out: list[dict[str, Any]] = []
                 for m in sess["messages"]:
                     mo: dict[str, Any] = {"role": m["role"], "content": m["content"]}

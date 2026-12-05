@@ -409,6 +409,7 @@ mod tests {
             ],
             metadata: IrMetadata {
                 source_file: None,
+                split_group: None,
                 source_models: vec![model.to_string()],
                 filter_tags: Vec::new(),
                 extra: Map::new(),
@@ -507,5 +508,38 @@ mod tests {
         assert_eq!(turn_chunker::base_session_id("pi:abc#c0"), "pi:abc");
         assert_eq!(turn_chunker::base_session_id("pi:abc#c12"), "pi:abc");
         assert_eq!(turn_chunker::base_session_id("pi:abc#notes"), "pi:abc#notes");
+    }
+
+    #[test]
+    fn test_first_party_allowlist_and_docs_source() {
+        let s_fp = make_session("anvil_state:ws:prd:1", "anvil.first_party", None, "ok", Some("stop"));
+        assert!(matches!(
+            apply_builtin_filter("model_allowlist", &json!({}), s_fp).unwrap(),
+            FilterOutcome::Keep { .. }
+        ));
+
+        let tmp = std::env::temp_dir().join(format!("anvil_docs_ut_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let md_path = tmp.join("guide.md");
+        fs::write(
+            &md_path,
+            "# Anvil Guide\n\n## Lifecycle\n\n```bash\n# comment inside fence\nanvil init\n```\nRun `anvil status --json` and inspect the state directory carefully before claiming work.\n",
+        )
+        .unwrap();
+
+        let res = crate::sources::anvil_docs::load_anvil_docs_sessions(
+            tmp.to_str().unwrap(),
+            None,
+            &json!({"min_section_chars": 20}),
+        )
+        .unwrap();
+        let _ = fs::remove_dir_all(&tmp);
+        assert_eq!(res.sessions.len(), 1);
+        assert_eq!(res.sessions[0].source_model, "anvil.first_party");
+        assert_eq!(
+            res.sessions[0].metadata.split_group.as_deref(),
+            Some("anvil_docs:guide.md")
+        );
     }
 }

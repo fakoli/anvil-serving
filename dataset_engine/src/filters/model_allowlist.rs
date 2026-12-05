@@ -4,7 +4,8 @@ use crate::filters::FilterOutcome;
 use crate::ir::IrSession;
 use serde_json::Value;
 
-const DEFAULT_ALLOW_EXACT: &[&str] = &["llm.primary", "llm.secondary", "llm.thinking"];
+const DEFAULT_ALLOW_EXACT: &[&str] =
+    &["llm.primary", "llm.secondary", "llm.thinking", "anvil.first_party"];
 const DEFAULT_DENY_PATTERNS: &[&str] = &[
     "gpt-",
     "claude-",

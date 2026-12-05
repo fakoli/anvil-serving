@@ -241,6 +241,7 @@ pub fn load_hermes_sessions(db_path: &str, limit: Option<usize>) -> Result<Inges
             messages,
             metadata: IrMetadata {
                 source_file: Some(db_path.to_string()),
+                split_group: None,
                 source_models: models.into_iter().collect(),
                 filter_tags: Vec::new(),
                 extra: Map::new(),
