@@ -11,6 +11,7 @@ Related references:
 
 - [Product family overview](../journeys/anvil-forge.md) and [Product families](../PRODUCT-FAMILIES.md#anvil-forge)
 - CLI manuals: [Datasets](../cli/datasets.md) and [Forge](../cli/forge.md)
+- Live campaign proof: [2026-12-05 Anvil Forge v2 Qwen4 LoRA & A/B eval finding](../findings/2026-12-05-anvil-forge-qwen4-lora-v2.md)
 - Dataset batch engine: `dataset_engine/` (Rust binary with stdlib Python parity)
 
 ---

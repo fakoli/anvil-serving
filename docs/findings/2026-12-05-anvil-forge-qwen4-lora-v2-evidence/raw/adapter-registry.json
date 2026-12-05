@@ -1,0 +1,114 @@
+{
+  "adapters": {
+    "qwen4-35b-a3b-forge-v2": {
+      "adapter_dir": "<FORGE_WORK_DIR>/lora-qwen4-v2/adapter",
+      "adapter_id": "qwen4-35b-a3b-forge-v2",
+      "adapter_sha256": "7a4cd16988df82bc774ffd727de09ea40c24921cdfe47c9b9da8f7f17a929485",
+      "artifact_count": 7,
+      "artifact_digests": {
+        "README.md": "1e6f5b6b18070e4057c054185cc6268adbc68f52e148f71d6d735193ba5690dc",
+        "adapter_config.json": "c5f0d69fc2e984ef0c1ed565e96342a260d49f55fc351524e40d505dcc48514b",
+        "adapter_model.safetensors": "1987d35ff9f3b919683c578aa094bf8a317c294d25a94368bed568ac651e4095",
+        "encoding_qwen4.py": "65b904c1196040fce39387469b9c94a80d005a031eef441fdcdc282f2ee50ad7",
+        "tiktoken.model": "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315",
+        "tokenization_qwen4.py": "ce4252e2cbc736892abbb28b20270c3aa72246c42699367d926de1128e6eaa18",
+        "tokenizer_config.json": "41264b7806e471a7d487b67013549fd5ffc509e4af7ea879f545235100e5813e"
+      },
+      "base_model": "<MODELS_DIR>/qwen4-35b-a3b-bf16-base",
+      "base_model_revision": null,
+      "dataset_manifest_path": "<FORGE_WORK_DIR>/dataset-v2/manifest.json",
+      "dataset_manifest_sha256": "923f22a91c3535ed50018e83310d9281be563f4c1b77d0bca77800ed08c5d5af",
+      "eval_scorecards": [
+        {
+          "arms": [
+            "live_serve",
+            "base_bf16",
+            "adapter_bf16"
+          ],
+          "eval_id": "qwen4-forge-v2-core-ab",
+          "metrics": {
+            "arms": {
+              "adapter_bf16": {
+                "pass_rate": 0.125,
+                "passed_count": 1,
+                "repetition_loop_events": 0,
+                "tampered_file_events": 0,
+                "tool_leakage_events": 0,
+                "total_elapsed_s": 213.817,
+                "total_tasks": 8
+              },
+              "base_bf16": {
+                "pass_rate": 0.125,
+                "passed_count": 1,
+                "repetition_loop_events": 0,
+                "tampered_file_events": 0,
+                "tool_leakage_events": 0,
+                "total_elapsed_s": 245.191,
+                "total_tasks": 8
+              },
+              "live_serve": {
+                "pass_rate": 0.125,
+                "passed_count": 1,
+                "repetition_loop_events": 0,
+                "tampered_file_events": 0,
+                "tool_leakage_events": 0,
+                "total_elapsed_s": 11.51,
+                "total_tasks": 8
+              }
+            },
+            "deltas": {
+              "adapter_vs_base_leakage_diff": 0,
+              "adapter_vs_base_pass_delta": 0.0,
+              "adapter_vs_base_passed_diff": 0,
+              "adapter_vs_live_pass_delta": 0.0
+            }
+          },
+          "passed": false,
+          "recorded_at": "2026-12-05T14:07:51+00:00",
+          "report_path": "<FORGE_WORK_DIR>/ab-eval-v2/comparison-report.md",
+          "report_sha256": "116622d4c021527b7ca6647e393abcf6ddfbbae2f3a0aecff33adfeab6b01f43",
+          "summary_path": "<FORGE_WORK_DIR>/ab-eval-v2/comparison-summary.json",
+          "summary_sha256": "755cfa02315c70794b96a7ad6d5bfb815e07aca8b813477603c16db2cabd432a",
+          "task_pack": "anvil-core-workflows-v1"
+        }
+      ],
+      "family_preset": "qwen4_moe",
+      "lifecycle_state": "candidate",
+      "notes": null,
+      "registered_at": "2026-12-05T13:58:22+00:00",
+      "retired_at": null,
+      "retired_reason": null,
+      "training_metrics_summary": {
+        "baseline_val_examples_scored": 483,
+        "effective_max_seq_len": 4096,
+        "elapsed_seconds": 4028.6,
+        "epochs": 1,
+        "eval_loss": 1.638991,
+        "eval_loss_before": 1.943722,
+        "eval_perplexity": 5.15,
+        "eval_perplexity_before": 6.9847,
+        "grad_accum": 4,
+        "initial_step_loss": 3.60603,
+        "learning_rate": 0.0001,
+        "lora_alpha": 32,
+        "lora_r": 16,
+        "post_val_examples_scored": 483,
+        "total_params": 55983806320,
+        "train_examples": 3720,
+        "train_loss": 1.70186,
+        "train_steps": 930,
+        "train_truncated": 777,
+        "trainable_params": 19169280,
+        "trainable_pct": 0.0342,
+        "val_examples": 483,
+        "val_truncated": 117
+      },
+      "training_receipt_path": "<FORGE_WORK_DIR>/lora-qwen4-v2/training-receipt.json",
+      "training_receipt_sha256": "c91f3b8afe1265d440d0d1de8dc9c343d1b42b25fcfc672ae5cd5ab90c9cd955",
+      "training_run_id": "e6c02167f6e449bdac1ba48b4aa558ac",
+      "updated_at": "2026-12-05T14:07:51+00:00"
+    }
+  },
+  "schema_version": "anvil.forge.adapter-registry/v1",
+  "updated_at": "2026-12-05T14:07:51+00:00"
+}

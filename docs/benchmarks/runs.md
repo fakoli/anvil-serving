@@ -1,5 +1,15 @@
 # Benchmark run catalog
 
+## 2026-12-05 Anvil Forge Qwen4-35B-A3B v2 LoRA and 3-arm A/B evaluation
+
+- **Report and evidence:** [2026-12-05 Anvil Forge Qwen4-35B-A3B v2 campaign](../findings/2026-12-05-anvil-forge-qwen4-lora-v2.md), [artifact index](../findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/README.md), [summary JSON](../findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/summary.json), [artifact manifest](../findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/artifact-manifest.json)
+- **Hardware:** `Primary Node` (`2x RTX PRO 6000 Blackwell Workstation`, `97,887 MiB` each; `125,645 MiB` host RAM)
+- **Decisions:** `challenger`, `no-promotion` (`promotion_authorized = false`, `promotion_applied = false`). Retained `qwen4-35b-a3b-forge-v2` as `candidate`; reverse-order restoration left [`Qwen4-35B-A3B-FLARE`](models/qwen4-35b-a3b.md) `1P1D` (`P0` `:39361` / `D1` `:39362`) active and preflight-verified (`1.073s` / `1.032s`).
+
+| Stack / Candidate | Scope & Workloads | Key Measured Outcomes | Notes & Limitations |
+|---|---|---|---|
+| **`qwen4-35b-a3b-forge-v2` (`r=16` BF16 LoRA) vs `base_bf16` & live `1P1D` FLARE** | Rust `datasets run` (`4,203` kept across `anvil_docs`, `anvil_state`, `hermes`, `pi`), `forge train run` (`max_seq_len=4096`, `930` steps), `forge eval run` (`examples/forge/tasks-anvil-core.json`, `8` tasks, `low`) | Val perplexity **`6.9847 -> 5.1500` (`-26.27%`)** (`4,028.6s`); 3-arm A/B tied **`1/8` (`12.5%`)** (`0` leakage, `0` A/B loops, `213.82s` vs `245.19s` wall time); `1P1D` preflight `1.073s` / `1.032s` | Single epoch; `claude`/`codex` omitted by `model_allowlist`; `777/3,720` train sequences truncated at `4096`; `post-lora-eval` emitted 6x `</parameter>` on `Grep`; no `ignition` packaging |
+
 ## 2026-12-04 Qwen4-35B-A3B FLARE 1P1D qualification, optimization, and primary promotion
 
 - **Report and evidence:** [2026-12-04 Qwen4-35B-A3B FLARE 1P1D benchmark](../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark.md), [artifact index](../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/README.md), [summary JSON](../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/summary.json), [artifact manifest](../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/artifact-manifest.json)
