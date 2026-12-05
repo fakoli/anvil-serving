@@ -176,6 +176,9 @@ required operands, choices, and defaults.
 | `forge eval validate` | Validate an A/B eval config, task pack, and optional adapter lineage. | `read` / `bounded` | `--config`<br>`--arms`<br>`--task-pack`<br>`--output-dir`<br>`--adapter-id`<br>`--registry`<br>`--maintenance-config`<br>`--live-base-url`<br>`--live-model`<br>`--reasoning-effort` |
 | `forge eval run` | Run a 3-arm A/B evaluation across live_serve, base_bf16, and adapter_bf16. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--config`<br>`--arms`<br>`--task-pack`<br>`--output-dir`<br>`--adapter-id`<br>`--registry`<br>`--maintenance-config`<br>`--live-base-url`<br>`--live-model`<br>`--reasoning-effort` |
 | `forge eval report` | Render a Markdown scorecard from comparison-summary.json. | `read` / `bounded` | `--summary` |
+| `forge package` | Merge LoRA weights, export candidate FLARE packages, and emit candidate serve recipes. | `read` / `bounded` | - |
+| `forge package validate` | Validate a FLARE packaging config, adapter digests, and promotion guards. | `read` / `bounded` | `--config`<br>`--output-dir`<br>`--adapter-id`<br>`--registry`<br>`--candidate-recipe`<br>`--export-format`<br>`--maintenance-config`<br>`--run-preflight`<br>`--overwrite-candidate` |
+| `forge package run` | Execute offline weight merge, optional ignition export, and candidate recipe generation. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--config`<br>`--output-dir`<br>`--adapter-id`<br>`--registry`<br>`--candidate-recipe`<br>`--export-format`<br>`--maintenance-config`<br>`--run-preflight`<br>`--overwrite-candidate` |
 | `serves` | Manage local model serve lifecycle. | `read` / `bounded` | - |
 | `serves render` | Render a model serve definition. | `mutate` / `bounded` | - |
 | `serves up` | Start manifest-owned model serves. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--no-deps` |

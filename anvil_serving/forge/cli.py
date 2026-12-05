@@ -32,11 +32,19 @@ from .maintenance import (
     load_maintenance_config,
     run_maintenance_window,
 )
+from .package import (
+    VALID_EXPORT_FORMATS,
+    PackageConfigError,
+    PackageExecutionError,
+    load_package_config,
+    run_packaging,
+)
 from .registry import (
     ADAPTER_LIFECYCLE_STATES,
     INITIAL_REGISTER_STATES,
     AdapterRegistryError,
     AdapterRegistryIOError,
+    compute_adapter_digests,
     inspect_adapter,
     list_adapters,
     register_adapter,
@@ -85,13 +93,40 @@ def _add_eval_common_args(subp: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_package_common_args(subp: argparse.ArgumentParser) -> None:
+    subp.add_argument("--config", required=True, metavar="PATH", help="Declarative FLARE packaging TOML config.")
+    subp.add_argument("--output-dir", metavar="PATH", help="Override packaging output directory.")
+    subp.add_argument("--adapter-id", metavar="ID", help="Override registered adapter id.")
+    subp.add_argument("--registry", metavar="PATH", help="Override adapter registry JSON path.")
+    subp.add_argument("--candidate-recipe", metavar="PATH", help="Override candidate recipe TOML output path.")
+    subp.add_argument(
+        "--export-format",
+        choices=VALID_EXPORT_FORMATS,
+        metavar="FMT",
+        help="Override export format (flare_nvfp4_csf, merged_bf16).",
+    )
+    subp.add_argument("--maintenance-config", metavar="PATH", help="Override maintenance window TOML config.")
+    subp.add_argument(
+        "--run-preflight",
+        action="store_true",
+        default=None,
+        help="Run eval preflight against configured candidate endpoint without auto-promoting.",
+    )
+    subp.add_argument(
+        "--overwrite-candidate",
+        action="store_true",
+        default=None,
+        help="Overwrite an existing unpromoted candidate recipe TOML.",
+    )
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="anvil-serving forge",
         description="Manage GPU maintenance windows and LoRA fine-tuning workflows.",
     )
     sub_domain = parser.add_subparsers(
-        dest="domain", required=True, metavar="{maintenance,train,adapters,eval}"
+        dest="domain", required=True, metavar="{maintenance,train,adapters,eval,package}"
     )
     p_maint = sub_domain.add_parser(
         "maintenance",
@@ -319,6 +354,33 @@ def _build_parser() -> argparse.ArgumentParser:
         "--summary", required=True, metavar="PATH", help="Path to comparison-summary.json."
     )
     p_eval_rep.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
+    p_pkg = sub_domain.add_parser(
+        "package",
+        help="Merge LoRA weights, export candidate FLARE packages, and emit candidate serve recipes.",
+    )
+    sub_pkg = p_pkg.add_subparsers(
+        dest="action", required=True, metavar="{validate,run}"
+    )
+    p_pkg_val = sub_pkg.add_parser(
+        "validate",
+        help="Validate a FLARE packaging TOML config, adapter digests, and promotion guards.",
+    )
+    _add_package_common_args(p_pkg_val)
+    p_pkg_val.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
+    p_pkg_run = sub_pkg.add_parser(
+        "run",
+        help="Run offline merge, optional ignition export, candidate recipe generation, and preflight.",
+    )
+    _add_package_common_args(p_pkg_run)
+    p_pkg_run.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate config, adapter digests, and packaging plan without writing or touching GPUs.",
+    )
+    p_pkg_run.add_argument("--confirm", action="store_true", help=argparse.SUPPRESS)
+    p_pkg_run.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
 
     return parser
 
@@ -711,6 +773,93 @@ def _handle_eval(args: argparse.Namespace) -> CommandResult:
     return CommandResult(error=err, human_stderr=f"{err.message}\n")
 
 
+def _load_package_from_args(args: argparse.Namespace) -> Any:
+    return load_package_config(
+        args.config,
+        output_dir_override=args.output_dir,
+        adapter_id_override=args.adapter_id,
+        registry_path_override=args.registry,
+        candidate_recipe_override=args.candidate_recipe,
+        export_format_override=args.export_format,
+        maintenance_config_override=args.maintenance_config,
+        run_preflight_override=args.run_preflight,
+        overwrite_candidate_override=args.overwrite_candidate,
+    )
+
+
+def _handle_package(args: argparse.Namespace) -> CommandResult:
+    if args.action == "validate":
+        try:
+            cfg = _load_package_from_args(args)
+            if not Path(cfg.base_model_path).is_dir():
+                raise PackageConfigError(f"base_model_path directory not found: {cfg.base_model_path}")
+            digests, agg_sha = compute_adapter_digests(cfg.adapter_dir)
+            if cfg.maintenance_config_path:
+                load_maintenance_config(cfg.maintenance_config_path)
+        except (AdapterRegistryIOError, OSError) as exc:
+            err = OperatorError(f"forge package validate: {exc}", code="adapter_registry_io_error")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        except (PackageConfigError, MaintenanceConfigError, AdapterRegistryError) as exc:
+            err = UsageError(f"forge package validate: {exc}", code="invalid_package_config")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        payload = {
+            "ok": True,
+            "config": cfg.as_dict(),
+            "adapter_sha256": agg_sha,
+            "adapter_artifact_count": len(digests),
+            "promotion_applied": False,
+        }
+        summary = (
+            f"forge package validate: ok (package_id={cfg.package_id}, format={cfg.export_format}, "
+            f"adapter_sha256={agg_sha[:12]}, candidate_recipe={cfg.candidate_recipe_path})\n"
+        )
+        return CommandResult(data=payload, human_stdout=summary)
+
+    if args.action == "run":
+        if not args.dry_run and not args.confirm and not guard.confirmation_authorized():
+            err = SafetyError(
+                "confirmation required for forge package run (pass --confirm or --dry-run)",
+                code="confirmation_required",
+            )
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        try:
+            cfg = _load_package_from_args(args)
+            receipt = run_packaging(cfg, dry_run=bool(args.dry_run))
+        except (PackageConfigError, MaintenanceConfigError, AdapterRegistryError) as exc:
+            if isinstance(exc, AdapterRegistryIOError):
+                err = OperatorError(f"forge package run: {exc}", code="adapter_registry_io_error")
+                return CommandResult(error=err, human_stderr=f"{err.message}\n")
+            err = UsageError(f"forge package run: {exc}", code="invalid_package_config")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        except (PackageExecutionError, MaintenanceError, OSError, ValueError) as exc:
+            err = OperatorError(f"forge package run: {exc}", code="packaging_failed")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+
+        summary = (
+            f"forge package run ({receipt['status']}): package_id={cfg.package_id} "
+            f"format={cfg.export_format} promotion_applied=False elapsed_ms={receipt.get('elapsed_ms', 0)}\n"
+        )
+        if receipt["ok"]:
+            return CommandResult(data=receipt, human_stdout=summary)
+        maint = receipt.get("maintenance_result") or {}
+        if maint and not maint.get("restoration_ok", True):
+            err = PartialResultError(
+                "forge package run failed and could not restore all promoted serves",
+                code="maintenance_restoration_failed",
+                details={"status": receipt["status"], "receipt_path": receipt.get("receipt_path")},
+            )
+            return CommandResult(data=receipt, error=err, human_stderr=f"{err.message}\n")
+        err = OperatorError(
+            f"forge package run failed (status={receipt['status']}): {receipt.get('error') or 'packaging failure'}",
+            code="packaging_failed",
+            details={"status": receipt["status"], "receipt_path": receipt.get("receipt_path")},
+        )
+        return CommandResult(data=receipt, error=err, human_stderr=f"{err.message}\n")
+
+    err = UsageError(f"unsupported forge package action: {args.action}", code="invalid_action")
+    return CommandResult(error=err, human_stderr=f"{err.message}\n")
+
+
 def run_cli(argv: list[str] | None = None) -> CommandResult:
     """Execute one ``forge`` subcommand and return a structured ``CommandResult``."""
     args = _build_parser().parse_args(argv)
@@ -721,6 +870,8 @@ def run_cli(argv: list[str] | None = None) -> CommandResult:
         return _handle_adapters(args)
     if args.domain == "eval":
         return _handle_eval(args)
+    if args.domain == "package":
+        return _handle_package(args)
     if args.domain != "maintenance":
         err = UsageError(f"unsupported forge domain: {args.domain}", code="invalid_forge_domain")
         return CommandResult(error=err, human_stderr=f"{err.message}\n")

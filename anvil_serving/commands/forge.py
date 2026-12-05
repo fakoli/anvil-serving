@@ -83,6 +83,18 @@ _EVAL_REPORT_OPTIONS = (
     _option("--summary", value_name="PATH", summary="Path to comparison-summary.json."),
 )
 
+_PACKAGE_COMMON_OPTIONS = (
+    _option("--config", value_name="PATH", summary="Declarative FLARE packaging TOML config."),
+    _option("--output-dir", value_name="PATH", summary="Override packaging output directory."),
+    _option("--adapter-id", value_name="ID", summary="Override registered adapter id."),
+    _option("--registry", value_name="PATH", summary="Override adapter registry JSON path."),
+    _option("--candidate-recipe", value_name="PATH", summary="Override candidate recipe TOML output path."),
+    _option("--export-format", value_name="FMT", summary="Override export format (flare_nvfp4_csf, merged_bf16)."),
+    _option("--maintenance-config", value_name="PATH", summary="Override maintenance window TOML config."),
+    _option("--run-preflight", summary="Run eval preflight against configured candidate endpoint without auto-promoting."),
+    _option("--overwrite-candidate", summary="Overwrite an existing unpromoted candidate recipe TOML."),
+)
+
 
 @command_family(category="Forge")
 def commands() -> CommandNode:
@@ -253,6 +265,36 @@ def commands() -> CommandNode:
                     ),
                 ),
                 docs_anchor="docs/cli/forge.md#eval",
+            ),
+            _node(
+                "package",
+                "Merge LoRA weights, export candidate FLARE packages, and emit candidate serve recipes.",
+                children=(
+                    _node(
+                        "validate",
+                        "Validate a FLARE packaging config, adapter digests, and promotion guards.",
+                        options=_PACKAGE_COMMON_OPTIONS,
+                        handler=_handler(
+                            "anvil_serving.forge.cli",
+                            attribute="run_cli",
+                            argv_prefix=("package", "validate"),
+                        ),
+                        docs_anchor="docs/cli/forge.md#package-validate",
+                    ),
+                    _node(
+                        "run",
+                        "Execute offline weight merge, optional ignition export, and candidate recipe generation.",
+                        options=CONFIRM_OPTIONS + _PACKAGE_COMMON_OPTIONS,
+                        handler=_handler(
+                            "anvil_serving.forge.cli",
+                            attribute="run_cli",
+                            argv_prefix=("package", "run"),
+                        ),
+                        mutation_class="mutate",
+                        docs_anchor="docs/cli/forge.md#package-run",
+                    ),
+                ),
+                docs_anchor="docs/cli/forge.md#package",
             ),
         ),
         docs_anchor="docs/cli/forge.md",
