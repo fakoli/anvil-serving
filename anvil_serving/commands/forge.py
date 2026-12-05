@@ -35,6 +35,37 @@ _TRAIN_OPTIONS = (
     _option("--dry-run-tokenize", summary="Validate worker tokenization only without loading model weights."),
 )
 
+_ADAPTER_LIST_OPTIONS = (
+    _option("--registry", value_name="PATH", summary="Override adapter registry JSON path."),
+    _option("--state", value_name="STATE", summary="Filter by lifecycle state (candidate, qualified, promoted, retired)."),
+    _option("--base-model", value_name="MODEL", summary="Filter by base model identifier or path."),
+)
+
+_ADAPTER_INSPECT_OPTIONS = (
+    _option("--registry", value_name="PATH", summary="Override adapter registry JSON path."),
+    _option("--no-verify", summary="Skip recomputing SHA-256 checksums across adapter files."),
+)
+
+_ADAPTER_REGISTER_OPTIONS = (
+    _option("--id", value_name="ID", summary="Unique adapter id slug."),
+    _option("--adapter-dir", value_name="PATH", summary="Adapter directory path (optional with --training-receipt)."),
+    _option("--base-model", value_name="MODEL", summary="Base model path or identifier."),
+    _option("--base-model-revision", value_name="REV", summary="Expected base model revision."),
+    _option("--family-preset", value_name="PRESET", summary="Model family LoRA target preset."),
+    _option("--dataset-manifest", value_name="PATH", summary="Dataset manifest.json path."),
+    _option("--dataset-manifest-sha256", value_name="HEX", summary="Expected SHA-256 digest of dataset manifest.json."),
+    _option("--training-receipt", value_name="PATH", summary="Optional training-receipt.json for lineage verification."),
+    _option("--state", value_name="STATE", summary="Initial lifecycle state (candidate, qualified, retired; default: candidate)."),
+    _option("--notes", value_name="TEXT", summary="Optional registration notes."),
+    _option("--overwrite", summary="Replace an existing adapter entry with the same --id."),
+    _option("--registry", value_name="PATH", summary="Override adapter registry JSON path."),
+)
+
+_ADAPTER_RETIRE_OPTIONS = (
+    _option("--reason", value_name="TEXT", summary="Reason for retiring this adapter."),
+    _option("--registry", value_name="PATH", summary="Override adapter registry JSON path."),
+)
+
 
 @command_family(category="Forge")
 def commands() -> CommandNode:
@@ -111,6 +142,59 @@ def commands() -> CommandNode:
                     ),
                 ),
                 docs_anchor="docs/cli/forge.md#train",
+            ),
+            _node(
+                "adapters",
+                "Track, verify, and retire LoRA adapters and their dataset/training lineage.",
+                children=(
+                    _node(
+                        "list",
+                        "List registered LoRA adapters.",
+                        options=_ADAPTER_LIST_OPTIONS,
+                        handler=_handler(
+                            "anvil_serving.forge.cli",
+                            attribute="run_cli",
+                            argv_prefix=("adapters", "list"),
+                        ),
+                        docs_anchor="docs/cli/forge.md#adapters-list",
+                    ),
+                    _node(
+                        "inspect",
+                        "Inspect a registered adapter and verify SHA-256 artifact integrity.",
+                        options=_ADAPTER_INSPECT_OPTIONS,
+                        handler=_handler(
+                            "anvil_serving.forge.cli",
+                            attribute="run_cli",
+                            argv_prefix=("adapters", "inspect"),
+                        ),
+                        docs_anchor="docs/cli/forge.md#adapters-inspect",
+                    ),
+                    _node(
+                        "register",
+                        "Register a LoRA adapter with verified SHA-256 digests and lineage.",
+                        options=CONFIRM_OPTIONS + _ADAPTER_REGISTER_OPTIONS,
+                        handler=_handler(
+                            "anvil_serving.forge.cli",
+                            attribute="run_cli",
+                            argv_prefix=("adapters", "register"),
+                        ),
+                        mutation_class="mutate",
+                        docs_anchor="docs/cli/forge.md#adapters-register",
+                    ),
+                    _node(
+                        "retire",
+                        "Mark a registered LoRA adapter as retired.",
+                        options=CONFIRM_OPTIONS + _ADAPTER_RETIRE_OPTIONS,
+                        handler=_handler(
+                            "anvil_serving.forge.cli",
+                            attribute="run_cli",
+                            argv_prefix=("adapters", "retire"),
+                        ),
+                        mutation_class="mutate",
+                        docs_anchor="docs/cli/forge.md#adapters-retire",
+                    ),
+                ),
+                docs_anchor="docs/cli/forge.md#adapters",
             ),
         ),
         docs_anchor="docs/cli/forge.md",

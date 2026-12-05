@@ -167,6 +167,11 @@ required operands, choices, and defaults.
 | `forge train` | Validate declarative LoRA configs, verify dataset digests, and run isolated training. | `read` / `bounded` | - |
 | `forge train validate` | Validate a LoRA training config and verify pinned dataset manifest digests. | `read` / `bounded` | `--config`<br>`--dataset-manifest`<br>`--expected-manifest-sha256`<br>`--base-model`<br>`--output-dir`<br>`--trainer-python`<br>`--maintenance-config`<br>`--max-seq-len`<br>`--epochs`<br>`--dry-run-tokenize` |
 | `forge train run` | Run declarative LoRA training in an isolated trainer Python environment. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--config`<br>`--dataset-manifest`<br>`--expected-manifest-sha256`<br>`--base-model`<br>`--output-dir`<br>`--trainer-python`<br>`--maintenance-config`<br>`--max-seq-len`<br>`--epochs`<br>`--dry-run-tokenize` |
+| `forge adapters` | Track, verify, and retire LoRA adapters and their dataset/training lineage. | `read` / `bounded` | - |
+| `forge adapters list` | List registered LoRA adapters. | `read` / `bounded` | `--registry`<br>`--state`<br>`--base-model` |
+| `forge adapters inspect` | Inspect a registered adapter and verify SHA-256 artifact integrity. | `read` / `bounded` | `--registry`<br>`--no-verify` |
+| `forge adapters register` | Register a LoRA adapter with verified SHA-256 digests and lineage. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--id`<br>`--adapter-dir`<br>`--base-model`<br>`--base-model-revision`<br>`--family-preset`<br>`--dataset-manifest`<br>`--dataset-manifest-sha256`<br>`--training-receipt`<br>`--state`<br>`--notes`<br>`--overwrite`<br>`--registry` |
+| `forge adapters retire` | Mark a registered LoRA adapter as retired. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--reason`<br>`--registry` |
 | `serves` | Manage local model serve lifecycle. | `read` / `bounded` | - |
 | `serves render` | Render a model serve definition. | `mutate` / `bounded` | - |
 | `serves up` | Start manifest-owned model serves. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--no-deps` |
