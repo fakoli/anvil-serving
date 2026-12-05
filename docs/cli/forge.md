@@ -14,6 +14,10 @@ wrappers that preserve production serving state around exclusive GPU work.
 | `anvil-serving forge maintenance run` | Unload declared promoted recipes via `models recipes unload`, run one bounded workload inside `try / finally`, and guarantee reverse-order restoration (`models recipes load` + `models recipes status` + `eval preflight`). |
 | `anvil-serving forge train validate` | Validate a declarative LoRA `train.toml` spec and verify `manifest.json` + JSONL SHA-256 checksums offline. |
 | `anvil-serving forge train run` | Run isolated LoRA fine-tuning (optionally inside a managed maintenance window), emitting `training-metrics.json` and `training-receipt.json`. |
+| `anvil-serving forge adapters list` | List registered LoRA adapters and filter by lifecycle state or base model. |
+| `anvil-serving forge adapters inspect` | Inspect one registered adapter and verify SHA-256 checksums across all adapter files. |
+| `anvil-serving forge adapters register` | Register an adapter directory and bind it to its dataset manifest, training receipt, and artifact digests. |
+| `anvil-serving forge adapters retire` | Transition a registered adapter to `retired` state with an audit reason. |
 
 ## Safety and lifecycle guarantees
 
@@ -91,4 +95,52 @@ When `maintenance_config_path` is set, training automatically runs inside
 ```bash
 anvil-serving forge train run --config ./examples/forge/qwen4-lora.example.toml --dry-run --json
 anvil-serving forge train run --config ./examples/forge/qwen4-lora.example.toml --confirm --json
+```
+
+## Adapter registry & lineage {#adapters}
+
+Adapter metadata lives in `<ANVIL_SERVING_HOME>/forge/adapters.json` (or `--registry PATH`)
+under schema `anvil.forge.adapter-registry/v1` and tracks lifecycle states
+`candidate`, `qualified`, `promoted`, and `retired`.
+
+### `anvil-serving forge adapters list` {#adapters-list}
+
+List registered adapters, optionally filtering by lifecycle state or base model:
+
+```bash
+anvil-serving forge adapters list --state candidate --json
+```
+
+### `anvil-serving forge adapters inspect` {#adapters-inspect}
+
+Inspect lineage and recompute SHA-256 digests for every file in the registered adapter
+directory (pass `--no-verify` to skip disk hashing):
+
+```bash
+anvil-serving forge adapters inspect my-qwen4-v2 --json
+```
+
+### `anvil-serving forge adapters register` {#adapters-register}
+
+Register a trained LoRA adapter, verifying artifact digests and lineage against its
+`training-receipt.json` and dataset `manifest.json`:
+
+```bash
+anvil-serving forge adapters register \
+  --id my-qwen4-v2 \
+  --training-receipt ./artifacts/training-receipt.json \
+  --dry-run --json
+
+anvil-serving forge adapters register \
+  --id my-qwen4-v2 \
+  --training-receipt ./artifacts/training-receipt.json \
+  --confirm --json
+```
+
+### `anvil-serving forge adapters retire` {#adapters-retire}
+
+Retire an adapter while preserving its lineage history:
+
+```bash
+anvil-serving forge adapters retire my-qwen4-v2 --reason "superseded by v3" --confirm --json
 ```

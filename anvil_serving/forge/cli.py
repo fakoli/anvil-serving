@@ -23,6 +23,16 @@ from .maintenance import (
     load_maintenance_config,
     run_maintenance_window,
 )
+from .registry import (
+    ADAPTER_LIFECYCLE_STATES,
+    INITIAL_REGISTER_STATES,
+    AdapterRegistryError,
+    AdapterRegistryIOError,
+    inspect_adapter,
+    list_adapters,
+    register_adapter,
+    retire_adapter,
+)
 from .trainer import TrainerError, run_training, verify_dataset_manifest
 
 
@@ -53,7 +63,9 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="anvil-serving forge",
         description="Manage GPU maintenance windows and LoRA fine-tuning workflows.",
     )
-    sub_domain = parser.add_subparsers(dest="domain", required=True, metavar="{maintenance,train}")
+    sub_domain = parser.add_subparsers(
+        dest="domain", required=True, metavar="{maintenance,train,adapters}"
+    )
     p_maint = sub_domain.add_parser(
         "maintenance",
         help="Capture host snapshots, unload promoted serves cleanly, run bounded work, and guarantee restoration.",
@@ -160,6 +172,90 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_trun.add_argument("--confirm", action="store_true", help=argparse.SUPPRESS)
     p_trun.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
+    p_adapters = sub_domain.add_parser(
+        "adapters",
+        help="Track, verify, and retire LoRA adapters and their dataset/training lineage.",
+    )
+    sub_adap = p_adapters.add_subparsers(
+        dest="action", required=True, metavar="{list,inspect,register,retire}"
+    )
+
+    p_alist = sub_adap.add_parser("list", help="List registered LoRA adapters.")
+    p_alist.add_argument("--registry", metavar="PATH", help="Override adapter registry JSON path.")
+    p_alist.add_argument(
+        "--state",
+        choices=ADAPTER_LIFECYCLE_STATES,
+        metavar="STATE",
+        help="Filter by lifecycle state (candidate, qualified, promoted, retired).",
+    )
+    p_alist.add_argument("--base-model", metavar="MODEL", help="Filter by base model identifier or path.")
+    p_alist.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
+    p_ainsp = sub_adap.add_parser("inspect", help="Inspect one registered adapter and verify SHA-256 digests.")
+    p_ainsp.add_argument("adapter_id", metavar="ADAPTER_ID", help="Adapter id in the registry.")
+    p_ainsp.add_argument("--registry", metavar="PATH", help="Override adapter registry JSON path.")
+    p_ainsp.add_argument(
+        "--no-verify",
+        action="store_true",
+        help="Skip recomputing SHA-256 checksums across adapter files.",
+    )
+    p_ainsp.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
+    p_areg = sub_adap.add_parser("register", help="Register a LoRA adapter and record its lineage.")
+    p_areg.add_argument("--id", required=True, dest="adapter_id", metavar="ID", help="Unique adapter id slug.")
+    p_areg.add_argument(
+        "--adapter-dir",
+        metavar="PATH",
+        help="Adapter directory path (optional when --training-receipt provides it).",
+    )
+    p_areg.add_argument("--base-model", metavar="MODEL", help="Base model path or identifier.")
+    p_areg.add_argument("--base-model-revision", metavar="REV", help="Expected base model revision.")
+    p_areg.add_argument("--family-preset", metavar="PRESET", help="Model family LoRA target preset.")
+    p_areg.add_argument("--dataset-manifest", metavar="PATH", help="Dataset manifest.json path.")
+    p_areg.add_argument(
+        "--dataset-manifest-sha256",
+        metavar="HEX",
+        help="Expected 64-char SHA-256 digest of dataset manifest.json.",
+    )
+    p_areg.add_argument(
+        "--training-receipt",
+        metavar="PATH",
+        help="Optional training-receipt.json to verify and populate lineage from.",
+    )
+    p_areg.add_argument(
+        "--state",
+        default="candidate",
+        choices=INITIAL_REGISTER_STATES,
+        metavar="STATE",
+        help="Initial lifecycle state (candidate, qualified, retired; default: candidate).",
+    )
+    p_areg.add_argument("--notes", metavar="TEXT", help="Optional registration notes.")
+    p_areg.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Replace an existing entry with the same --id.",
+    )
+    p_areg.add_argument("--registry", metavar="PATH", help="Override adapter registry JSON path.")
+    p_areg.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Verify digests and lineage without modifying the registry file.",
+    )
+    p_areg.add_argument("--confirm", action="store_true", help=argparse.SUPPRESS)
+    p_areg.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
+    p_aret = sub_adap.add_parser("retire", help="Mark a registered adapter as retired.")
+    p_aret.add_argument("adapter_id", metavar="ADAPTER_ID", help="Adapter id in the registry.")
+    p_aret.add_argument("--reason", required=True, metavar="TEXT", help="Reason for retiring this adapter.")
+    p_aret.add_argument("--registry", metavar="PATH", help="Override adapter registry JSON path.")
+    p_aret.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview retirement without modifying the registry file.",
+    )
+    p_aret.add_argument("--confirm", action="store_true", help=argparse.SUPPRESS)
+    p_aret.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
 
     return parser
 
@@ -311,12 +407,142 @@ def _handle_train(args: argparse.Namespace) -> CommandResult:
     return CommandResult(error=err, human_stderr=f"{err.message}\n")
 
 
+def _handle_adapters(args: argparse.Namespace) -> CommandResult:
+    if args.action == "list":
+        try:
+            report = list_adapters(
+                registry_path=args.registry,
+                lifecycle_state=args.state,
+                base_model=args.base_model,
+            )
+        except (AdapterRegistryIOError, OSError) as exc:
+            err = OperatorError(f"forge adapters list: {exc}", code="adapter_registry_io_error")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        except AdapterRegistryError as exc:
+            err = UsageError(f"forge adapters list: {exc}", code="invalid_adapter_registry")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        adapters = report["adapters"]
+        lines = [f"forge adapters list: count={report['count']} registry={report['registry_path']}"]
+        for entry in adapters:
+            lines.append(
+                f"  - {entry['adapter_id']} state={entry['lifecycle_state']} "
+                f"sha256={str(entry.get('adapter_sha256', ''))[:12]} base={entry.get('base_model')}"
+            )
+        return CommandResult(data=report, human_stdout="\n".join(lines) + "\n")
+
+    if args.action == "inspect":
+        verify = not bool(args.no_verify)
+        try:
+            report = inspect_adapter(
+                args.adapter_id,
+                registry_path=args.registry,
+                verify_integrity=verify,
+            )
+        except (AdapterRegistryIOError, OSError) as exc:
+            err = OperatorError(f"forge adapters inspect: {exc}", code="adapter_registry_io_error")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        except AdapterRegistryError as exc:
+            err = UsageError(f"forge adapters inspect: {exc}", code="adapter_inspect_failed")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        entry = report["adapter"]
+        integrity = report["integrity"]
+        summary = (
+            f"forge adapters inspect {entry['adapter_id']}: state={entry['lifecycle_state']} "
+            f"verified={integrity['verified']} integrity_ok={report['integrity_ok']} "
+            f"files={entry['artifact_count']} sha256={str(entry.get('adapter_sha256', ''))[:12]}\n"
+        )
+        if verify and not report["integrity_ok"]:
+            detail_msg = integrity.get("error") or "artifact or lineage verification failed"
+            err = OperatorError(
+                f"forge adapters inspect: integrity check failed for {entry['adapter_id']}: {detail_msg}",
+                code="adapter_integrity_failed",
+                details={
+                    "error": integrity.get("error"),
+                    "missing_files": integrity.get("missing_files", []),
+                    "mismatched_files": integrity.get("mismatched_files", []),
+                    "unexpected_files": integrity.get("unexpected_files", []),
+                    "dataset_manifest_sha256_match": integrity.get("dataset_manifest_sha256_match"),
+                    "training_receipt_sha256_match": integrity.get("training_receipt_sha256_match"),
+                    "scorecard_checks": integrity.get("scorecard_checks", []),
+                },
+            )
+            return CommandResult(data=report, error=err, human_stderr=f"{err.message}\n")
+        return CommandResult(data=report, human_stdout=summary)
+
+    if args.action == "register":
+        if not args.dry_run and not args.confirm and not guard.confirmation_authorized():
+            err = SafetyError(
+                "confirmation required for forge adapters register (pass --confirm or --dry-run)",
+                code="confirmation_required",
+            )
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        try:
+            receipt = register_adapter(
+                adapter_id=args.adapter_id,
+                adapter_dir=args.adapter_dir,
+                base_model=args.base_model,
+                base_model_revision=args.base_model_revision,
+                family_preset=args.family_preset,
+                dataset_manifest_path=args.dataset_manifest,
+                dataset_manifest_sha256=args.dataset_manifest_sha256,
+                training_receipt_path=args.training_receipt,
+                lifecycle_state=args.state,
+                notes=args.notes,
+                registry_path=args.registry,
+                overwrite=bool(args.overwrite),
+                dry_run=bool(args.dry_run),
+            )
+        except (AdapterRegistryIOError, OSError) as exc:
+            err = OperatorError(f"forge adapters register: {exc}", code="adapter_registry_io_error")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        except AdapterRegistryError as exc:
+            err = UsageError(f"forge adapters register: {exc}", code="adapter_register_failed")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        entry = receipt["adapter"]
+        mode = "dry-run" if receipt.get("dry_run") else "registered"
+        summary = (
+            f"forge adapters register ({mode}): id={entry['adapter_id']} state={entry['lifecycle_state']} "
+            f"files={entry['artifact_count']} sha256={entry['adapter_sha256'][:12]}\n"
+        )
+        return CommandResult(data=receipt, human_stdout=summary)
+
+    if args.action == "retire":
+        if not args.dry_run and not args.confirm and not guard.confirmation_authorized():
+            err = SafetyError(
+                "confirmation required for forge adapters retire (pass --confirm or --dry-run)",
+                code="confirmation_required",
+            )
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        try:
+            receipt = retire_adapter(
+                args.adapter_id,
+                reason=args.reason,
+                registry_path=args.registry,
+                dry_run=bool(args.dry_run),
+            )
+        except (AdapterRegistryIOError, OSError) as exc:
+            err = OperatorError(f"forge adapters retire: {exc}", code="adapter_registry_io_error")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        except AdapterRegistryError as exc:
+            err = UsageError(f"forge adapters retire: {exc}", code="adapter_retire_failed")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        entry = receipt["adapter"]
+        mode = "dry-run" if receipt.get("dry_run") else "retired"
+        summary = f"forge adapters retire ({mode}): id={entry['adapter_id']} reason={entry.get('retired_reason')}\n"
+        return CommandResult(data=receipt, human_stdout=summary)
+
+    err = UsageError(f"unsupported forge adapters action: {args.action}", code="invalid_action")
+    return CommandResult(error=err, human_stderr=f"{err.message}\n")
+
+
 def run_cli(argv: list[str] | None = None) -> CommandResult:
     """Execute one ``forge`` subcommand and return a structured ``CommandResult``."""
     args = _build_parser().parse_args(argv)
 
     if args.domain == "train":
         return _handle_train(args)
+    if args.domain == "adapters":
+        return _handle_adapters(args)
     if args.domain != "maintenance":
         err = UsageError(f"unsupported forge domain: {args.domain}", code="invalid_forge_domain")
         return CommandResult(error=err, human_stderr=f"{err.message}\n")
