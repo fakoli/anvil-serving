@@ -1,0 +1,68 @@
+# Forge
+
+[CLI overview](../CLI.md) · [Product families](../PRODUCT-FAMILIES.md#model-serving)
+
+`anvil-serving forge` provides managed training and evaluation lifecycle
+wrappers that preserve production serving state around exclusive GPU work.
+
+## Command map {#maintenance}
+
+| Command | Purpose |
+| --- | --- |
+| `anvil-serving forge maintenance snapshot` | Capture local GPU VRAM (`nvidia-smi`), host RAM (`/proc/meminfo`), and running managed recipe containers (`models recipes running --json`). |
+| `anvil-serving forge maintenance validate` | Validate a `maintenance.toml` spec offline, checking target definitions, timeouts, `127.0.0.1` preflight URLs, and managed-recipe invariants. |
+| `anvil-serving forge maintenance run` | Unload declared promoted recipes via `models recipes unload`, run one bounded workload inside `try / finally`, and guarantee reverse-order restoration (`models recipes load` + `models recipes status` + `eval preflight`). |
+
+## Safety and lifecycle guarantees
+
+- **Managed recipe verbs only:** Maintenance windows never issue raw `docker stop`, `docker rm`, or `docker run` commands. Config keys such as `raw_docker`, `docker_command`, `skip_managed_recipes`, or `skip_restore` fail offline validation immediately.
+- **Guaranteed `finally` restoration:** If unloading partially fails or the bounded workload exits non-zero, raises an error, or times out, every previously unloaded recipe is still reloaded in reverse order and verified via `anvil-serving models recipes status` (and `anvil-serving eval preflight` unless `--no-preflight` / `verify_preflight = false`).
+- **Atomic receipts:** When `receipt_path` / `--receipt` is provided on a confirmed run, the maintenance receipt (`anvil.forge.maintenance-receipt/v1`) is written via `tempfile.mkstemp` + `os.fsync` + `os.replace`. `--dry-run` previews the exact managed plan and initial snapshot without mutations or disk writes.
+
+## Configuration schema (`maintenance.toml`)
+
+```toml
+workload = ["python3", "train_lora.py", "--config", "run.toml"]
+workload_cwd = "."
+workload_timeout_seconds = 7200
+health_timeout_seconds = 300
+health_poll_seconds = 2.0
+preflight_timeout_seconds = 120
+receipt_path = "./artifacts/maintenance-receipt.json"
+
+[[targets]]
+model = "primary-candidate"
+container = "anvil-primary-serve"
+preflight_base_url = "http://127.0.0.1:30001/v1"
+preflight_model = "primary-candidate"
+preflight_checks = "smoke"
+verify_preflight = true
+```
+
+## CLI reference {#cli-reference}
+
+### `anvil-serving forge maintenance snapshot` {#maintenance-snapshot}
+
+Inspect current GPU VRAM, host RAM, and running managed recipes in JSON or text:
+
+```bash
+anvil-serving forge maintenance snapshot --json
+```
+
+### `anvil-serving forge maintenance validate` {#maintenance-validate}
+
+Validate a `maintenance.toml` configuration offline before running:
+
+```bash
+anvil-serving forge maintenance validate --config ./maintenance.toml --json
+```
+
+### `anvil-serving forge maintenance run` {#maintenance-run}
+
+Preview the exact unload, workload, reload, status, and preflight plan first,
+then run with `--confirm`:
+
+```bash
+anvil-serving forge maintenance run --config ./maintenance.toml --dry-run --json
+anvil-serving forge maintenance run --config ./maintenance.toml --confirm --json
+```

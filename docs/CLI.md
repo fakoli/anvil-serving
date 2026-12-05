@@ -159,6 +159,11 @@ required operands, choices, and defaults.
 | `datasets validate` | Validate dataset pipeline configuration offline. | `read` / `bounded` | `--config`<br>`--sources`<br>`--pi-dir`<br>`--hermes-db`<br>`--claude-dir`<br>`--codex-dir`<br>`--jsonl-path`<br>`--anvil-docs-dir`<br>`--anvil-state-path`<br>`--out-dir` |
 | `datasets run` | Run deterministic extraction, filtering, and FLARE SFT export. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--config`<br>`--sources`<br>`--pi-dir`<br>`--hermes-db`<br>`--claude-dir`<br>`--codex-dir`<br>`--jsonl-path`<br>`--anvil-docs-dir`<br>`--anvil-state-path`<br>`--out-dir`<br>`--limit`<br>`--val-percent`<br>`--engine`<br>`--exec-plugin` |
 | `datasets inspect` | Inspect a generated dataset manifest.json artifact. | `read` / `bounded` | `--manifest` |
+| `forge` | Manage GPU maintenance windows, LoRA training, and promotion workflows. | `read` / `bounded` | - |
+| `forge maintenance` | Unload promoted serves cleanly via managed verbs, run bounded work, and guarantee restoration. | `read` / `bounded` | - |
+| `forge maintenance snapshot` | Capture GPU VRAM, host RAM, and running recipe state. | `read` / `bounded` | - |
+| `forge maintenance validate` | Validate a maintenance-window configuration offline. | `read` / `bounded` | `--config`<br>`--recipe`<br>`--container`<br>`--registry`<br>`--workload-cmd`<br>`--workload-cwd`<br>`--workload-timeout`<br>`--health-timeout`<br>`--preflight-timeout`<br>`--preflight-base-url`<br>`--preflight-model`<br>`--preflight-checks`<br>`--no-preflight`<br>`--receipt` |
+| `forge maintenance run` | Run bounded GPU work inside a maintenance window with guaranteed restoration. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--config`<br>`--recipe`<br>`--container`<br>`--registry`<br>`--workload-cmd`<br>`--workload-cwd`<br>`--workload-timeout`<br>`--health-timeout`<br>`--preflight-timeout`<br>`--preflight-base-url`<br>`--preflight-model`<br>`--preflight-checks`<br>`--no-preflight`<br>`--receipt` |
 | `serves` | Manage local model serve lifecycle. | `read` / `bounded` | - |
 | `serves render` | Render a model serve definition. | `mutate` / `bounded` | - |
 | `serves up` | Start manifest-owned model serves. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--no-deps` |
