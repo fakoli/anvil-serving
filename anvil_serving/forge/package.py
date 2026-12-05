@@ -101,6 +101,7 @@ _KNOWN_CONFIG_KEYS = frozenset(
         "preflight_base_url",
         "preflight_checks",
         "preflight_model",
+        "preflight_reasoning_headroom_tokens",
         "preflight_timeout_seconds",
         "registry_path",
         "run_preflight",
@@ -326,6 +327,7 @@ class PackageConfig:
     preflight_base_url: str | None = None
     preflight_model: str | None = None
     preflight_checks: str = "smoke"
+    preflight_reasoning_headroom_tokens: int = 0
     merge_timeout_seconds: int = 3600
     export_timeout_seconds: int = 3600
     preflight_timeout_seconds: int = 120
@@ -361,6 +363,7 @@ class PackageConfig:
             "preflight_base_url": self.preflight_base_url,
             "preflight_model": self.preflight_model,
             "preflight_checks": self.preflight_checks,
+            "preflight_reasoning_headroom_tokens": self.preflight_reasoning_headroom_tokens,
             "merge_timeout_seconds": self.merge_timeout_seconds,
             "export_timeout_seconds": self.export_timeout_seconds,
             "preflight_timeout_seconds": self.preflight_timeout_seconds,
@@ -491,6 +494,12 @@ def validate_package_config(cfg: PackageConfig) -> None:
     _strict_int(cfg.merge_timeout_seconds, name="merge_timeout_seconds", min_val=1, max_val=86400)
     _strict_int(cfg.export_timeout_seconds, name="export_timeout_seconds", min_val=1, max_val=86400)
     _strict_int(cfg.preflight_timeout_seconds, name="preflight_timeout_seconds", min_val=1, max_val=3600)
+    _strict_int(
+        cfg.preflight_reasoning_headroom_tokens,
+        name="preflight_reasoning_headroom_tokens",
+        min_val=0,
+        max_val=65280,
+    )
     _strict_bool(cfg.overwrite_candidate_recipe, name="overwrite_candidate_recipe")
     _strict_bool(cfg.run_preflight, name="run_preflight")
     _validate_preflight_checks_csv(cfg.preflight_checks)
@@ -751,6 +760,12 @@ def load_package_config(
         preflight_base_url=preflight_base_url,
         preflight_model=preflight_model,
         preflight_checks=_validate_preflight_checks_csv(raw.get("preflight_checks", "smoke")),
+        preflight_reasoning_headroom_tokens=_strict_int(
+            raw.get("preflight_reasoning_headroom_tokens", 0),
+            name="preflight_reasoning_headroom_tokens",
+            min_val=0,
+            max_val=65280,
+        ),
         merge_timeout_seconds=_strict_int(
             raw.get("merge_timeout_seconds", 3600), name="merge_timeout_seconds", min_val=1, max_val=86400
         ),
@@ -936,6 +951,14 @@ def run_packaging(
             config.preflight_checks,
             "--timeout",
             str(config.preflight_timeout_seconds),
+            *(
+                [
+                    "--reasoning-headroom-tokens",
+                    str(config.preflight_reasoning_headroom_tokens),
+                ]
+                if config.preflight_reasoning_headroom_tokens > 0
+                else []
+            ),
             "--confirm",
             "--json",
         ]

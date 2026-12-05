@@ -70,6 +70,7 @@ _ALLOWED_TARGET_KEYS = frozenset(
         "preflight_base_url",
         "preflight_model",
         "preflight_checks",
+        "preflight_reasoning_headroom_tokens",
         "verify_preflight",
     }
 )
@@ -109,6 +110,7 @@ class ManagedRecipeTarget:
     preflight_base_url: str | None = None
     preflight_model: str | None = None
     preflight_checks: str = "smoke"
+    preflight_reasoning_headroom_tokens: int = 0
     verify_preflight: bool = True
 
     def identity_dict(self) -> dict[str, Any]:
@@ -120,6 +122,7 @@ class ManagedRecipeTarget:
             "preflight_base_url": self.preflight_base_url,
             "preflight_model": self.preflight_model,
             "preflight_checks": self.preflight_checks,
+            "preflight_reasoning_headroom_tokens": self.preflight_reasoning_headroom_tokens,
             "verify_preflight": self.verify_preflight,
         }
 
@@ -249,6 +252,12 @@ def validate_maintenance_spec(spec: MaintenanceSpec) -> None:
                 target.preflight_checks,
                 name=f"targets[{idx}].preflight_checks",
             )
+        _strict_int(
+            target.preflight_reasoning_headroom_tokens,
+            name=f"targets[{idx}].preflight_reasoning_headroom_tokens",
+            min_val=0,
+            max_val=65280,
+        )
 
     _strict_int(spec.workload_timeout_seconds, name="workload_timeout_seconds", min_val=1, max_val=86400)
     _strict_int(spec.health_timeout_seconds, name="health_timeout_seconds", min_val=1, max_val=3600)
@@ -377,6 +386,12 @@ def load_maintenance_config(
                     )
                     if verify_pf
                     else str(pf_checks),
+                    preflight_reasoning_headroom_tokens=_strict_int(
+                        entry.get("preflight_reasoning_headroom_tokens", 0),
+                        name=f"targets[{idx}].preflight_reasoning_headroom_tokens",
+                        min_val=0,
+                        max_val=65280,
+                    ),
                     verify_preflight=verify_pf,
                 )
             )
@@ -531,6 +546,10 @@ def build_preflight_args(
         if target.registry:
             args.extend(["--registry", target.registry])
     args.extend(["--checks", target.preflight_checks, "--timeout", str(timeout_seconds)])
+    if target.preflight_reasoning_headroom_tokens > 0:
+        args.extend(
+            ["--reasoning-headroom-tokens", str(target.preflight_reasoning_headroom_tokens)]
+        )
     if dry_run:
         args.append("--dry-run")
     else:

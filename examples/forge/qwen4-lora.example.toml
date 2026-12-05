@@ -5,6 +5,8 @@ output_dir = "./lora/qwen4-35b-a3b-v2"
 
 family_preset = "qwen4_moe"
 max_seq_len = 4096
+# Optional: cap per-GPU placement under accelerate device_map="auto" to avoid validation OOM on multi-GPU hosts.
+# max_memory_gib = 68
 lora_r = 16
 lora_alpha = 32
 lora_dropout = 0.05

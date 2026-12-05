@@ -601,7 +601,8 @@ def test_datasets_cli_end_to_end_and_error_handling(tmp_path, capsys):
     val_env = json.loads(capsys.readouterr().out)
     assert val_env["ok"] is True
     # Confirm exec_argv is NOT redacted by operator_output
-    assert val_env["data"]["plugins"][3]["exec_argv"][0] == "python3"
+    exec_plugins = [p for p in val_env["data"]["plugins"] if p["kind"] == "exec"]
+    assert exec_plugins and exec_plugins[0]["exec_argv"][0] == "python3"
 
     # Dry-run succeeds without --confirm and writes nothing
     assert (
