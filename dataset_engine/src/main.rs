@@ -7,6 +7,8 @@ mod plugins;
 mod sources;
 
 use crate::exporters::flare_qwen4_sft::export_flare_qwen4_sft;
+use crate::exporters::openai_sft::export_openai_sft;
+use crate::exporters::preference_jsonl::{build_preference_pairs, export_preference_jsonl};
 use crate::filters::{
     apply_builtin_filter, dedup_sessions, harness_balance, turn_chunker, FilterOutcome,
 };
@@ -85,6 +87,20 @@ fn builtin_plugins_catalog() -> Value {
                 "kind": "builtin",
                 "version": "1.0.0",
                 "summary": "Deterministically cap surviving sessions per harness."
+            },
+            {
+                "id": "tool_schemas",
+                "stage": "transform",
+                "kind": "builtin",
+                "version": "1.0.0",
+                "summary": "Attach canonical OpenAI-style tool schema definitions per harness."
+            },
+            {
+                "id": "multimodal_policy",
+                "stage": "transform",
+                "kind": "builtin",
+                "version": "1.0.0",
+                "summary": "Enforce explicit handling of multimodal content parts (strip_with_placeholder, drop_session, preserve_metadata)."
             }
         ],
         "exporters": [
@@ -92,6 +108,16 @@ fn builtin_plugins_catalog() -> Value {
                 "id": "flare_qwen4_sft",
                 "version": "1.0.0",
                 "summary": "Emit Qwen4 FLARE SFT JSONL aligned to frontend.chat-template with assistant-only loss mask metadata."
+            },
+            {
+                "id": "openai_sft",
+                "version": "1.0.0",
+                "summary": "Emit standard OpenAI chat-completions SFT JSONL with stringified tool_calls arguments."
+            },
+            {
+                "id": "preference_jsonl",
+                "version": "1.0.0",
+                "summary": "Emit DPO/ORPO preference pairs from explicit rejected turns or paired anvil_state rejection verdicts."
             }
         ]
     })
@@ -227,45 +253,116 @@ fn run_pipeline(spec: RunSpec) -> Result<Value, String> {
         }
     }
 
-    if spec.target.exporter != "flare_qwen4_sft" {
+    let exporter_id = spec.target.exporter.as_str();
+    if !matches!(
+        exporter_id,
+        "flare_qwen4_sft" | "openai_sft" | "preference_jsonl"
+    ) {
         return Err(format!("unsupported exporter: {}", spec.target.exporter));
     }
 
-    let sessions_kept = active.len();
-    let sessions_dropped = drops.len();
-
-    let (train_records, val_records, artifacts, target_meta, manifest_path) = if spec.dry_run {
-        (
-            0,
-            0,
-            ManifestArtifacts {
-                train_jsonl: String::new(),
-                val_jsonl: String::new(),
-                train_sha256: String::new(),
-                val_sha256: String::new(),
-                dropped_report_jsonl: String::new(),
-            },
-            ManifestTarget {
-                engine: spec.target.engine.clone(),
-                model_family: spec.target.model_family.clone(),
-                exporter: spec.target.exporter.clone(),
-                val_percent: spec.target.val_percent,
-                chat_template_contract: "qwen4-flare-v1".to_string(),
-                loss_mask_policy: "assistant_only".to_string(),
-            },
-            Value::Null,
-        )
-    } else {
-        let summary = export_flare_qwen4_sft(&spec.out_dir, &active, &drops, &spec.target)?;
-        let mpath = Path::new(&spec.out_dir).join("manifest.json");
-        (
-            summary.train_records,
-            summary.val_records,
-            summary.artifacts,
-            summary.target_meta,
-            Value::String(mpath.to_string_lossy().to_string()),
-        )
-    };
+    let (sessions_kept, sessions_dropped, train_records, val_records, artifacts, target_meta, manifest_path) =
+        if exporter_id == "preference_jsonl" {
+            let (pairs, unpaired) = build_preference_pairs(&active);
+            for (sess, reason) in unpaired {
+                record_drop(
+                    &mut dropped_by_plugin,
+                    &mut drops,
+                    sess.session_id.clone(),
+                    sess.harness.clone(),
+                    sess.source_model.clone(),
+                    "preference_jsonl",
+                    reason.to_string(),
+                );
+            }
+            let kept_count = pairs.len();
+            let dropped_count = drops.len();
+            if spec.dry_run {
+                (
+                    kept_count,
+                    dropped_count,
+                    0,
+                    0,
+                    ManifestArtifacts {
+                        train_jsonl: String::new(),
+                        val_jsonl: String::new(),
+                        train_sha256: String::new(),
+                        val_sha256: String::new(),
+                        dropped_report_jsonl: String::new(),
+                    },
+                    ManifestTarget {
+                        engine: spec.target.engine.clone(),
+                        model_family: spec.target.model_family.clone(),
+                        exporter: spec.target.exporter.clone(),
+                        val_percent: spec.target.val_percent,
+                        chat_template_contract: "preference-dpo-v1".to_string(),
+                        loss_mask_policy: "preference_pair".to_string(),
+                    },
+                    Value::Null,
+                )
+            } else {
+                let summary =
+                    export_preference_jsonl(&spec.out_dir, &pairs, &drops, &spec.target)?;
+                let mpath = Path::new(&spec.out_dir).join("manifest.json");
+                (
+                    kept_count,
+                    dropped_count,
+                    summary.train_records,
+                    summary.val_records,
+                    summary.artifacts,
+                    summary.target_meta,
+                    Value::String(mpath.to_string_lossy().to_string()),
+                )
+            }
+        } else {
+            let kept_count = active.len();
+            let dropped_count = drops.len();
+            if spec.dry_run {
+                let contract = if exporter_id == "openai_sft" {
+                    "openai-chat-v1"
+                } else {
+                    "qwen4-flare-v1"
+                };
+                (
+                    kept_count,
+                    dropped_count,
+                    0,
+                    0,
+                    ManifestArtifacts {
+                        train_jsonl: String::new(),
+                        val_jsonl: String::new(),
+                        train_sha256: String::new(),
+                        val_sha256: String::new(),
+                        dropped_report_jsonl: String::new(),
+                    },
+                    ManifestTarget {
+                        engine: spec.target.engine.clone(),
+                        model_family: spec.target.model_family.clone(),
+                        exporter: spec.target.exporter.clone(),
+                        val_percent: spec.target.val_percent,
+                        chat_template_contract: contract.to_string(),
+                        loss_mask_policy: "assistant_only".to_string(),
+                    },
+                    Value::Null,
+                )
+            } else {
+                let summary = if exporter_id == "openai_sft" {
+                    export_openai_sft(&spec.out_dir, &active, &drops, &spec.target)?
+                } else {
+                    export_flare_qwen4_sft(&spec.out_dir, &active, &drops, &spec.target)?
+                };
+                let mpath = Path::new(&spec.out_dir).join("manifest.json");
+                (
+                    kept_count,
+                    dropped_count,
+                    summary.train_records,
+                    summary.val_records,
+                    summary.artifacts,
+                    summary.target_meta,
+                    Value::String(mpath.to_string_lossy().to_string()),
+                )
+            }
+        };
 
     let elapsed_ms = started.elapsed().as_millis();
     let manifest = DatasetManifest {
@@ -391,6 +488,7 @@ mod tests {
                     content: "Please inspect the build.".to_string(),
                     reasoning_content: None,
                     tool_calls: Vec::new(),
+                    multimodal_parts: Vec::new(),
                     tool_call_id: None,
                     tool_name: None,
                     finish_reason: None,
@@ -401,6 +499,7 @@ mod tests {
                     content: content.to_string(),
                     reasoning_content: think.map(|s| s.to_string()),
                     tool_calls: Vec::new(),
+                    multimodal_parts: Vec::new(),
                     tool_call_id: None,
                     tool_name: None,
                     finish_reason: finish.map(|s| s.to_string()),
@@ -410,6 +509,7 @@ mod tests {
             metadata: IrMetadata {
                 source_file: None,
                 split_group: None,
+                rejected_response: None,
                 source_models: vec![model.to_string()],
                 filter_tags: Vec::new(),
                 extra: Map::new(),
@@ -541,5 +641,45 @@ mod tests {
             res.sessions[0].metadata.split_group.as_deref(),
             Some("anvil_docs:guide.md")
         );
+    }
+
+    #[test]
+    fn test_tool_schemas_and_multimodal_policy() {
+        let mut s = make_session("pi:mm", "llm.primary", None, "Done", Some("stop"));
+        s.messages[0].multimodal_parts = vec![json!({"kind": "image", "media_type": "image/png", "source_type": "base64"})];
+
+        let FilterOutcome::Keep { session: s_tools, .. } =
+            apply_builtin_filter("tool_schemas", &json!({}), s.clone()).unwrap()
+        else {
+            panic!("expected keep");
+        };
+        assert_eq!(s_tools.tools.len(), 4);
+        assert!(s_tools
+            .metadata
+            .filter_tags
+            .iter()
+            .any(|t| t == "tool_schemas:attached"));
+
+        let FilterOutcome::Keep { session: s_ph, .. } = apply_builtin_filter(
+            "multimodal_policy",
+            &json!({"policy": "strip_with_placeholder"}),
+            s.clone(),
+        )
+        .unwrap()
+        else {
+            panic!("expected keep");
+        };
+        assert!(s_ph.messages[0].multimodal_parts.is_empty());
+        assert!(s_ph.messages[0].content.contains("[multimodal:image:image/png]"));
+
+        assert!(matches!(
+            apply_builtin_filter(
+                "multimodal_policy",
+                &json!({"policy": "drop_session"}),
+                s,
+            )
+            .unwrap(),
+            FilterOutcome::Drop { reason } if reason == "multimodal_content_dropped"
+        ));
     }
 }

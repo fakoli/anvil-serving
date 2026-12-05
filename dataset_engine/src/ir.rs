@@ -47,6 +47,8 @@ pub struct IrMessage {
     pub reasoning_content: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<ToolCall>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub multimodal_parts: Vec<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -63,6 +65,8 @@ pub struct IrMetadata {
     pub source_file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejected_response: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub source_models: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

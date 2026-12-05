@@ -64,6 +64,8 @@ flowchart LR
 | `dedup_sessions` | `filter` | `include_system = false` | Deterministically deduplicates identical normalized `(role, content)` trajectories (`duplicate_session`). |
 | `turn_chunker` | `transform` | `max_chunk_chars = 16000`, `overlap_turns = 2`, `min_chunk_assistant_turns = 1` | Splits oversized conversations into `<id>#c0`, `<id>#c1`, ... preserving system prefix and atomic tool call/result groups; split hashing strips `#c<idx>` so all chunks land in the same train/val split. |
 | `harness_balance` | `filter` | `max_per_harness = {}` | Deterministically caps surviving sessions per harness by base session ID hash (`harness_cap_exceeded`). |
+| `tool_schemas` | `transform` | `use_builtin_presets = true`, `attach_by_harness = {}`, `overwrite_existing = false`, `only_if_tool_calls_present = false` | Attaches canonical OpenAI-style function tool schemas per harness (`pi`, `hermes`, `claude`, `codex`) or custom definitions; tags `tool_schemas:attached`. |
+| `multimodal_policy` | `transform` | `policy = "strip_with_placeholder"` (`"drop_session"`, `"preserve_metadata"`) | Replaces multimodal descriptors with `[multimodal:<kind>(:<media_type>)]`, drops sessions with `multimodal_content_dropped`, or preserves `multimodal_parts` metadata; tags `multimodal:placeholder` / `multimodal:preserved`. |
 
 ## External plugin protocol (`anvil.dataset.plugin/v1`)
 
@@ -88,13 +90,14 @@ with `kind = "exec"` or on the CLI via `--exec-plugin PATH`:
 See [`examples/datasets/datasets.example.toml`](https://github.com/fakoli/anvil-serving/blob/main/examples/datasets/datasets.example.toml)
 and [`examples/datasets/redact_secrets_plugin.py`](https://github.com/fakoli/anvil-serving/blob/main/examples/datasets/redact_secrets_plugin.py).
 
-## FLARE Qwen4 SFT target contract (`flare_qwen4_sft`)
+## Exporters (`flare_qwen4_sft`, `openai_sft`, `preference_jsonl`)
 
-Emitted `train.jsonl` and `val.jsonl` records target Qwen4's FLARE chat template contract (`qwen4-flare-v1`):
-
-- `reasoning_effort` is strictly `"high"` (when plaintext `reasoning_content` is present) or `"off"`.
-- `preserve_thinking` is `true` and `loss_mask_policy` is `"assistant_only"` (masking system, user, and tool-output tokens during SFT).
-- Every `tool_calls[].function.arguments` field is a JSON object, and every `tool` message links to a preceding `tool_call_id`.
+- **`flare_qwen4_sft` (default, contract `qwen4-flare-v1`):**
+  - `reasoning_effort` is strictly `"high"` (when plaintext `reasoning_content` is present) or `"off"`.
+  - `preserve_thinking` is `true` and `loss_mask_policy` is `"assistant_only"` (masking system, user, and tool-output tokens during SFT).
+  - Every `tool_calls[].function.arguments` field is a JSON object, and every `tool` message links to a preceding `tool_call_id`.
+- **`openai_sft` (contract `openai-chat-v1`):** Emits `{id, messages, [tools], metadata: {harness, source_model, split}}` with OpenAI-standard compact JSON-stringified `tool_calls[].function.arguments` and optional safe `multimodal_parts` metadata.
+- **`preference_jsonl` (contract `preference-dpo-v1`, `loss_mask_policy = "preference_pair"`):** Emits `{id, split, prompt, chosen, rejected, metadata}` DPO/ORPO pairs from explicit `rejected` / `rejected_response` fields or paired `anvil_state` `task_to_evidence` + `Decision: rejected` review verdicts (recording unpaired sessions in `dropped.jsonl` with `no_preference_pair`).
 - Train/validation assignment is deterministic from `sha256(metadata.split_group)` when present (used by `anvil_state` per `(workspace, prd_id)` and `anvil_docs` per file), otherwise from `sha256(base_session_id)` (stripping any `#c<idx>` chunk suffix so all chunks of one conversation land in the same split; `--val-percent`, default `10`).
 - `dropped.jsonl` records only metadata (`session_id`, `harness`, `source_model`, `plugin`, `reason`) so dropped private text is not copied into telemetry ledgers.
 

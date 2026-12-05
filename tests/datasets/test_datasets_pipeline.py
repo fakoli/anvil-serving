@@ -1827,3 +1827,218 @@ path = "{null_codex}"
     if find_rust_engine_binary() is not None:
         broken_rs = run_pipeline(load_config(broken_toml), engine="rust", dry_run=True)
         assert broken_rs["manifest"]["counts"]["parse_errors"] == 1
+
+
+def test_t003_tool_schemas_multimodal_and_exporters_parity(tmp_path: Path) -> None:
+    # 1. Mixed multimodal (pi image_url / base64 stripped) + tool_calls + openai_sft parity
+    pi_dir = tmp_path / "pi"
+    _write_pi_session(
+        pi_dir / "s_mm.jsonl",
+        [
+            {"type": "session", "id": "mm-1", "timestamp": "2026-12-01T00:00:00Z"},
+            {"type": "model_change", "id": "m1", "modelId": "llm.primary", "provider": "anvil"},
+            {
+                "type": "message",
+                "id": "u1",
+                "parentId": "m1",
+                "message": {
+                    "role": "user",
+                    "content": [
+                        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "SECRETBASE64"}}
+                    ],
+                },
+            },
+            {
+                "type": "message",
+                "id": "a1",
+                "parentId": "u1",
+                "message": {
+                    "role": "assistant",
+                    "stopReason": "toolUse",
+                    "content": [
+                        {"type": "toolCall", "id": "c1", "name": "read", "arguments": {"path": "README.md"}}
+                    ],
+                },
+            },
+            {
+                "type": "message",
+                "id": "t1",
+                "parentId": "a1",
+                "message": {"role": "toolResult", "toolCallId": "c1", "content": "ok"},
+            },
+            {
+                "type": "message",
+                "id": "a2",
+                "parentId": "t1",
+                "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "Done."}]},
+            },
+        ],
+    )
+
+    # Policy 1: strip_with_placeholder + tool_schemas + openai_sft
+    oai_toml = tmp_path / "openai.toml"
+    oai_toml.write_text(
+        f"""
+[target]
+engine = "openai"
+model_family = "qwen4"
+exporter = "openai_sft"
+val_percent = 0
+
+[[sources]]
+kind = "pi"
+path = "{pi_dir}"
+
+[[plugins]]
+id = "model_allowlist"
+stage = "filter"
+kind = "builtin"
+
+[[plugins]]
+id = "turn_hygiene"
+stage = "transform"
+kind = "builtin"
+
+[[plugins]]
+id = "multimodal_policy"
+stage = "transform"
+kind = "builtin"
+[plugins.config]
+policy = "strip_with_placeholder"
+
+[[plugins]]
+id = "tool_schemas"
+stage = "transform"
+kind = "builtin"
+""",
+        encoding="utf-8",
+    )
+    oai_py = run_pipeline(load_config(oai_toml, out_dir=str(tmp_path / "oai_py")), engine="python")
+    oai_line = (tmp_path / "oai_py" / "train.jsonl").read_text(encoding="utf-8").strip()
+    oai_rec = json.loads(oai_line)
+    assert "SECRETBASE64" not in oai_line
+    assert "[multimodal:image:image/png]" in oai_rec["messages"][0]["content"]
+    assert len(oai_rec["tools"]) == 4
+    assert isinstance(oai_rec["messages"][1]["tool_calls"][0]["function"]["arguments"], str)
+    assert oai_py["manifest"]["target"]["chat_template_contract"] == "openai-chat-v1"
+    if find_rust_engine_binary() is not None:
+        oai_rs = run_pipeline(load_config(oai_toml, out_dir=str(tmp_path / "oai_rs")), engine="rust")
+        assert oai_rs["manifest"]["artifacts"]["train_sha256"] == oai_py["manifest"]["artifacts"]["train_sha256"]
+        assert (tmp_path / "oai_rs" / "train.jsonl").read_bytes() == (tmp_path / "oai_py" / "train.jsonl").read_bytes()
+
+    # Policy 2 & 3: drop_session and preserve_metadata
+    drop_toml = tmp_path / "mm_drop.toml"
+    drop_toml.write_text(
+        oai_toml.read_text(encoding="utf-8").replace("strip_with_placeholder", "drop_session"),
+        encoding="utf-8",
+    )
+    d_res = run_pipeline(load_config(drop_toml), engine="python", dry_run=True)
+    assert d_res["manifest"]["counts"]["dropped_by_plugin"]["multimodal_policy"]["multimodal_content_dropped"] == 1
+
+    pres_toml = tmp_path / "mm_pres.toml"
+    pres_toml.write_text(
+        oai_toml.read_text(encoding="utf-8")
+        .replace("strip_with_placeholder", "preserve_metadata")
+        .replace('exporter = "openai_sft"', 'exporter = "flare_qwen4_sft"'),
+        encoding="utf-8",
+    )
+    pres_py = run_pipeline(load_config(pres_toml, out_dir=str(tmp_path / "pres_py")), engine="python")
+    pres_rec = json.loads((tmp_path / "pres_py" / "train.jsonl").read_text(encoding="utf-8").strip())
+    assert pres_rec["messages"][0]["multimodal_parts"] == [
+        {"kind": "image", "media_type": "image/png", "source_type": "base64"}
+    ]
+    assert "SECRETBASE64" not in json.dumps(pres_rec)
+    if find_rust_engine_binary() is not None:
+        pres_rs = run_pipeline(load_config(pres_toml, out_dir=str(tmp_path / "pres_rs")), engine="rust")
+        assert pres_rs["manifest"]["artifacts"]["train_sha256"] == pres_py["manifest"]["artifacts"]["train_sha256"]
+        assert (tmp_path / "pres_rs" / "train.jsonl").read_bytes() == (tmp_path / "pres_py" / "train.jsonl").read_bytes()
+
+    # 2. preference_jsonl exporter: explicit JSONL pair + anvil_state contrast pair + unpaired drops
+    ws_root = tmp_path / "pref_ws"
+    _create_anvil_state_db(ws_root / "ws1" / ".anvil" / "state.db")
+    rej_secret = "sk-" + "synthRejectedSecret0123456789abcd"
+    pref_jsonl = tmp_path / "pref.jsonl"
+    pref_jsonl.write_text(
+        json.dumps(
+            {
+                "id": "p-exp",
+                "prompt": "How do I validate dataset config?",
+                "chosen": "Run anvil-serving datasets validate --config path.toml --json.",
+                "rejected": f"Edit SQLite directly with token {rej_secret}.",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    pref_toml = tmp_path / "pref.toml"
+    pref_toml.write_text(
+        f"""
+[target]
+exporter = "preference_jsonl"
+val_percent = 0
+
+[[sources]]
+kind = "jsonl"
+path = "{pref_jsonl}"
+
+[[sources]]
+kind = "anvil_state"
+path = "{ws_root}"
+
+[[plugins]]
+id = "model_allowlist"
+stage = "filter"
+kind = "builtin"
+
+[[plugins]]
+id = "redact_secrets"
+stage = "transform"
+kind = "builtin"
+""",
+        encoding="utf-8",
+    )
+    pref_py = run_pipeline(load_config(pref_toml, out_dir=str(tmp_path / "pref_py")), engine="python")
+    pc = pref_py["manifest"]["counts"]
+    # 1 explicit pair + 1 anvil_state contrast pair (prd_to_tasks dropped as no_preference_pair)
+    assert pc["sessions_kept"] == 2
+    assert pc["dropped_by_plugin"]["preference_jsonl"]["no_preference_pair"] == 1
+    assert pref_py["manifest"]["target"]["chat_template_contract"] == "preference-dpo-v1"
+    pref_train_text = (tmp_path / "pref_py" / "train.jsonl").read_text(encoding="utf-8")
+    assert rej_secret not in pref_train_text
+    assert "[REDACTED:OPENAI_KEY]" in pref_train_text
+    if find_rust_engine_binary() is not None:
+        pref_rs = run_pipeline(load_config(pref_toml, out_dir=str(tmp_path / "pref_rs")), engine="rust")
+        assert pref_rs["manifest"]["counts"] == pc
+        assert pref_rs["manifest"]["artifacts"]["train_sha256"] == pref_py["manifest"]["artifacts"]["train_sha256"]
+        assert (tmp_path / "pref_rs" / "train.jsonl").read_bytes() == (tmp_path / "pref_py" / "train.jsonl").read_bytes()
+        assert (tmp_path / "pref_rs" / "dropped.jsonl").read_bytes() == (tmp_path / "pref_py" / "dropped.jsonl").read_bytes()
+
+    # Corrupt non-SQLite state.db parity check
+    corrupt_ws = tmp_path / "corrupt_ws"
+    bad_db = corrupt_ws / "c1" / ".anvil" / "state.db"
+    bad_db.parent.mkdir(parents=True)
+    bad_db.write_text("NOT A SQLITE DATABASE", encoding="utf-8")
+    corrupt_toml = tmp_path / "corrupt.toml"
+    corrupt_toml.write_text(f'[[sources]]\nkind = "anvil_state"\npath = "{corrupt_ws}"\n', encoding="utf-8")
+    cpy = run_pipeline(load_config(corrupt_toml), engine="python", dry_run=True)
+    assert cpy["manifest"]["counts"]["parse_errors"] == 1
+    if find_rust_engine_binary() is not None:
+        crs = run_pipeline(load_config(corrupt_toml), engine="rust", dry_run=True)
+        assert crs["manifest"]["counts"]["parse_errors"] == 1
+
+    # Strict config validation for T003 plugins
+    bad_mm = tmp_path / "bad_mm.toml"
+    bad_mm.write_text(
+        f'[[sources]]\nkind = "pi"\npath = "{pi_dir}"\n[[plugins]]\nid = "multimodal_policy"\n[plugins.config]\npolicy = "invalid"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(DatasetConfigError, match="strip_with_placeholder"):
+        load_config(bad_mm)
+
+    bad_ts = tmp_path / "bad_ts.toml"
+    bad_ts.write_text(
+        f'[[sources]]\nkind = "pi"\npath = "{pi_dir}"\n[[plugins]]\nid = "tool_schemas"\n[plugins.config.attach_by_harness]\npi = ["not_a_dict"]\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(DatasetConfigError, match="list of tool objects"):
+        load_config(bad_ts)

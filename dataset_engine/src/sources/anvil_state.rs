@@ -112,6 +112,7 @@ fn make_session(
                 content: ANVIL_STATE_SYSTEM.to_string(),
                 reasoning_content: None,
                 tool_calls: Vec::new(),
+                multimodal_parts: Vec::new(),
                 tool_call_id: None,
                 tool_name: None,
                 finish_reason: None,
@@ -122,6 +123,7 @@ fn make_session(
                 content: user_prompt,
                 reasoning_content: None,
                 tool_calls: Vec::new(),
+                multimodal_parts: Vec::new(),
                 tool_call_id: None,
                 tool_name: None,
                 finish_reason: None,
@@ -132,6 +134,7 @@ fn make_session(
                 content: assistant_reply,
                 reasoning_content: None,
                 tool_calls: Vec::new(),
+                multimodal_parts: Vec::new(),
                 tool_call_id: None,
                 tool_name: None,
                 finish_reason: Some("stop".to_string()),
@@ -141,6 +144,7 @@ fn make_session(
         metadata: IrMetadata {
             source_file: Some(db_path.to_string_lossy().to_string()),
             split_group: Some(format!("anvil_state:{ws_name}:{prd_id}")),
+            rejected_response: None,
             source_models: vec!["anvil.first_party".to_string()],
             filter_tags: Vec::new(),
             extra: Map::new(),
@@ -254,12 +258,14 @@ fn load_workspace_db(
     let _ = conn.busy_timeout(Duration::from_millis(5000));
 
     let mut tables = HashSet::new();
-    if let Ok(mut stmt) = conn.prepare("SELECT name FROM sqlite_master WHERE type='table'") {
-        if let Ok(rows) = stmt.query_map([], |row| col_to_string(row, 0)) {
-            for name in rows.flatten() {
-                tables.insert(name);
-            }
-        }
+    let mut stmt = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+        .map_err(|e| format!("failed querying sqlite_master: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| col_to_string(row, 0))
+        .map_err(|e| format!("failed iterating sqlite_master: {e}"))?;
+    for row in rows {
+        tables.insert(row.map_err(|e| format!("sqlite_master row error: {e}"))?);
     }
 
     let mut sessions = Vec::new();
