@@ -28,6 +28,41 @@ BUILTIN_PLUGINS: dict[str, dict[str, Any]] = {
         "version": "1.0.0",
         "summary": "Drop empty/orphan turns, normalize tool_call arguments to JSON objects, and window cleanly.",
     },
+    "redact_secrets": {
+        "id": "redact_secrets",
+        "stage": "transform",
+        "kind": "builtin",
+        "version": "1.0.0",
+        "summary": "Redact secret tokens (API keys, Bearer tokens, PEM blocks) across messages, thinking, and tool args.",
+    },
+    "quality_filter": {
+        "id": "quality_filter",
+        "stage": "filter",
+        "kind": "builtin",
+        "version": "1.0.0",
+        "summary": "Filter by assistant turn count, tool error ratio, final assistant response, and keyword rules.",
+    },
+    "dedup_sessions": {
+        "id": "dedup_sessions",
+        "stage": "filter",
+        "kind": "builtin",
+        "version": "1.0.0",
+        "summary": "Deterministically deduplicate identical normalized conversation trajectories.",
+    },
+    "turn_chunker": {
+        "id": "turn_chunker",
+        "stage": "transform",
+        "kind": "builtin",
+        "version": "1.0.0",
+        "summary": "Chunk oversized sessions with overlap while preserving atomic tool call/result groups and train/val split affinity.",
+    },
+    "harness_balance": {
+        "id": "harness_balance",
+        "stage": "filter",
+        "kind": "builtin",
+        "version": "1.0.0",
+        "summary": "Deterministically cap surviving sessions per harness.",
+    },
 }
 
 BUILTIN_EXPORTERS: dict[str, dict[str, Any]] = {

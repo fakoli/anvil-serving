@@ -573,6 +573,18 @@ def test_datasets_cli_end_to_end_and_error_handling(tmp_path, capsys):
     plugins_env = json.loads(capsys.readouterr().out)
     assert plugins_env["ok"] is True
     assert plugins_env["data"]["protocol"] == "anvil.dataset.plugin/v1"
+    builtin_ids = [p["id"] for p in plugins_env["data"]["builtin_plugins"]]
+    for expected_id in (
+        "model_allowlist",
+        "thinking_loop",
+        "turn_hygiene",
+        "redact_secrets",
+        "quality_filter",
+        "dedup_sessions",
+        "turn_chunker",
+        "harness_balance",
+    ):
+        assert expected_id in builtin_ids
 
     assert (
         cli.main(
@@ -676,3 +688,612 @@ def test_datasets_cli_end_to_end_and_error_handling(tmp_path, capsys):
     assert cli.main(["datasets", "inspect", "--manifest", str(bad_manifest), "--json"]) == 2
     bad_env = json.loads(capsys.readouterr().out)
     assert bad_env["ok"] is False
+
+
+def test_t001_builtin_plugins_rust_python_full_parity(tmp_path):
+    """Exercise redact_secrets, quality_filter, dedup_sessions, turn_chunker, and harness_balance."""
+    pi_dir = tmp_path / "pi"
+    sess_root = pi_dir / "ws"
+    sess_root.mkdir(parents=True)
+
+    # Construct synthetic tokens dynamically so static scanners never see literal key prefixes
+    tok_oai = "sk-" + "synthOpenAiKey0123456789abcd"
+    tok_ghp = "ghp_" + "synthGithubToken0123456789ab"
+    tok_pat = "github_pat_" + "synthPatToken_0123456789abcd"
+    tok_hf = "hf_" + "synthHfToken0123456789abcd"
+    tok_aws = "AKIA" + "0123456789ABCDEF"
+    tok_slk = "xoxb-" + "1234567890-abcdef"
+    tok_br = "Bearer " + "AbCdEfGhIjKlMnOpQrSt01"
+    tok_pem = "\n".join(
+        [
+            "-----BEGIN " + "EC PRIVATE KEY-----",
+            "MOCKBASE64KEYDATAONLYFORTESTING",
+            "-----END " + "EC PRIVATE KEY-----",
+        ]
+    )
+
+    def _write_pi(name: str, lines: list[dict]) -> None:
+        p = sess_root / name
+        p.write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+
+    # 1. Long session with secrets + atomic tool_call/tool pairs -> chunked + zero-leak split
+    long_filler = "anvil-serving verification notes " + ("abcdefghij " * 30)
+    _write_pi(
+        "s_long_secret.jsonl",
+        [
+            {"type": "session", "id": "long1", "timestamp": "2026-12-04T00:00:00Z"},
+            {"type": "model_change", "id": "mc", "parentId": None, "provider": "anvil", "modelId": "llm.primary"},
+            {
+                "type": "message",
+                "id": "u1",
+                "parentId": "mc",
+                "message": {
+                    "role": "user",
+                    "content": [{"type": "text", "text": f"Check {tok_oai} {tok_ghp} {tok_pat}"}],
+                },
+            },
+            {
+                "type": "message",
+                "id": "a1",
+                "parentId": "u1",
+                "message": {
+                    "role": "assistant",
+                    "model": "llm.primary",
+                    "stopReason": "toolUse",
+                    "content": [
+                        {"type": "thinking", "thinking": f"Inspect {tok_hf} and {tok_aws}"},
+                        {
+                            "type": "toolCall",
+                            "id": "tc_1",
+                            "name": "bash",
+                            "arguments": {"cmd": f"curl -H '{tok_br}' http://127.0.0.1:8000", "pem": tok_pem},
+                        },
+                    ],
+                },
+            },
+            {
+                "type": "message",
+                "id": "tr1",
+                "parentId": "a1",
+                "message": {
+                    "role": "toolResult",
+                    "toolCallId": "tc_1",
+                    "content": [{"type": "text", "text": f"ok {tok_slk} {long_filler}"}],
+                },
+            },
+            {
+                "type": "message",
+                "id": "a2",
+                "parentId": "tr1",
+                "message": {
+                    "role": "assistant",
+                    "model": "llm.primary",
+                    "stopReason": "stop",
+                    "content": [{"type": "text", "text": f"First phase complete: {long_filler}"}],
+                },
+            },
+            {
+                "type": "message",
+                "id": "u2",
+                "parentId": "a2",
+                "message": {
+                    "role": "user",
+                    "content": [{"type": "text", "text": "Run second verification step."}],
+                },
+            },
+            {
+                "type": "message",
+                "id": "a3",
+                "parentId": "u2",
+                "message": {
+                    "role": "assistant",
+                    "model": "llm.primary",
+                    "stopReason": "stop",
+                    "content": [{"type": "text", "text": "All anvil-serving checks passed."}],
+                },
+            },
+        ],
+    )
+
+    # 2 & 3. Duplicate conversations -> second one dropped by dedup_sessions
+    for fname, sid in (("s_dup_a.jsonl", "dupA"), ("s_dup_b.jsonl", "dupB")):
+        _write_pi(
+            fname,
+            [
+                {"type": "session", "id": sid, "timestamp": "2026-12-04T00:01:00Z"},
+                {"type": "model_change", "id": "mc", "parentId": None, "provider": "anvil", "modelId": "llm.primary"},
+                {
+                    "type": "message",
+                    "id": "u1",
+                    "parentId": "mc",
+                    "message": {"role": "user", "content": [{"type": "text", "text": "Inspect anvil-serving"}]},
+                },
+                {
+                    "type": "message",
+                    "id": "a1",
+                    "parentId": "u1",
+                    "message": {
+                        "role": "assistant",
+                        "model": "llm.primary",
+                        "stopReason": "stop",
+                        "content": [{"type": "text", "text": "Service healthy."}],
+                    },
+                },
+            ],
+        )
+
+    # 4. High tool error ratio session -> dropped by quality_filter
+    _write_pi(
+        "s_bad_tools.jsonl",
+        [
+            {"type": "session", "id": "badtools", "timestamp": "2026-12-04T00:02:00Z"},
+            {"type": "model_change", "id": "mc", "parentId": None, "provider": "anvil", "modelId": "llm.primary"},
+            {
+                "type": "message",
+                "id": "u1",
+                "parentId": "mc",
+                "message": {"role": "user", "content": [{"type": "text", "text": "Run anvil-serving test"}]},
+            },
+            {
+                "type": "message",
+                "id": "a1",
+                "parentId": "u1",
+                "message": {
+                    "role": "assistant",
+                    "model": "llm.primary",
+                    "stopReason": "toolUse",
+                    "content": [{"type": "toolCall", "id": "tc1", "name": "bash", "arguments": {"cmd": "false"}}],
+                },
+            },
+            {
+                "type": "message",
+                "id": "tr1",
+                "parentId": "a1",
+                "message": {
+                    "role": "toolResult",
+                    "toolCallId": "tc1",
+                    "content": [{"type": "text", "text": "Command exited with code 2"}],
+                },
+            },
+            {
+                "type": "message",
+                "id": "a2",
+                "parentId": "tr1",
+                "message": {
+                    "role": "assistant",
+                    "model": "llm.primary",
+                    "stopReason": "stop",
+                    "content": [{"type": "text", "text": "Failed cleanly."}],
+                },
+            },
+        ],
+    )
+
+    # 5. Missing keyword -> dropped by quality_filter
+    _write_pi(
+        "s_no_kw.jsonl",
+        [
+            {"type": "session", "id": "nokw", "timestamp": "2026-12-04T00:03:00Z"},
+            {"type": "model_change", "id": "mc", "parentId": None, "provider": "anvil", "modelId": "llm.primary"},
+            {
+                "type": "message",
+                "id": "u1",
+                "parentId": "mc",
+                "message": {"role": "user", "content": [{"type": "text", "text": "Hello unrelated topic"}]},
+            },
+            {
+                "type": "message",
+                "id": "a1",
+                "parentId": "u1",
+                "message": {
+                    "role": "assistant",
+                    "model": "llm.primary",
+                    "stopReason": "stop",
+                    "content": [{"type": "text", "text": "Hi there."}],
+                },
+            },
+        ],
+    )
+
+    # 6 & 7. Extra valid sessions so harness_balance caps pi at 4 total outputs
+    for fname, sid in (("s_extra.jsonl", "extra1"), ("s_extra2.jsonl", "extra2")):
+        _write_pi(
+            fname,
+            [
+                {"type": "session", "id": sid, "timestamp": "2026-12-04T00:04:00Z"},
+                {"type": "model_change", "id": "mc", "parentId": None, "provider": "anvil", "modelId": "llm.primary"},
+                {
+                    "type": "message",
+                    "id": "u1",
+                    "parentId": "mc",
+                    "message": {"role": "user", "content": [{"type": "text", "text": f"Check anvil-serving {sid}"}]},
+                },
+                {
+                    "type": "message",
+                    "id": "a1",
+                    "parentId": "u1",
+                    "message": {
+                        "role": "assistant",
+                        "model": "llm.primary",
+                        "stopReason": "stop",
+                        "content": [{"type": "text", "text": "All clear."}],
+                    },
+                },
+            ],
+        )
+
+    cfg_toml = tmp_path / "t001.toml"
+    cfg_toml.write_text(
+        f"""out_dir = "{tmp_path / 'out_py'}"
+
+[target]
+engine = "flare"
+model_family = "qwen4"
+exporter = "flare_qwen4_sft"
+val_percent = 50
+
+[[sources]]
+kind = "pi"
+path = "{pi_dir}"
+
+[[plugins]]
+id = "model_allowlist"
+stage = "filter"
+kind = "builtin"
+
+[[plugins]]
+id = "redact_secrets"
+stage = "transform"
+kind = "builtin"
+
+[[plugins]]
+id = "turn_hygiene"
+stage = "transform"
+kind = "builtin"
+
+[[plugins]]
+id = "quality_filter"
+stage = "filter"
+kind = "builtin"
+[plugins.config]
+min_assistant_turns = 1
+max_tool_error_ratio = 0.25
+require_final_assistant_text = true
+require_any_keywords = ["anvil-serving"]
+
+[[plugins]]
+id = "dedup_sessions"
+stage = "filter"
+kind = "builtin"
+[plugins.config]
+include_system = false
+
+[[plugins]]
+id = "turn_chunker"
+stage = "transform"
+kind = "builtin"
+[plugins.config]
+max_chunk_chars = 650
+overlap_turns = 1
+min_chunk_assistant_turns = 1
+
+[[plugins]]
+id = "harness_balance"
+stage = "filter"
+kind = "builtin"
+[plugins.config.max_per_harness]
+pi = 4
+""",
+        encoding="utf-8",
+    )
+
+    py_cfg = load_config(cfg_toml, out_dir=str(tmp_path / "out_py"))
+    py_res = run_pipeline(py_cfg, engine="python")
+    py_counts = py_res["manifest"]["counts"]
+    assert py_counts["sessions_ingested"] == 7
+    assert py_counts["dropped_by_plugin"]["quality_filter"]["high_tool_error_ratio"] == 1
+    assert py_counts["dropped_by_plugin"]["quality_filter"]["missing_required_keyword"] == 1
+    assert py_counts["dropped_by_plugin"]["dedup_sessions"]["duplicate_session"] == 1
+    assert py_counts["dropped_by_plugin"]["harness_balance"]["harness_cap_exceeded"] >= 1
+    assert py_counts["sessions_kept"] == 4
+
+    all_records = []
+    splits_by_base: dict[str, set[str]] = {}
+    chunks_by_base: dict[str, int] = {}
+    for split_name in ("train.jsonl", "val.jsonl"):
+        p = tmp_path / "out_py" / split_name
+        for ln in p.read_text(encoding="utf-8").splitlines():
+            if not ln.strip():
+                continue
+            rec = json.loads(ln)
+            all_records.append(rec)
+            base_id = rec["id"].rsplit("#c", 1)[0]
+            splits_by_base.setdefault(base_id, set()).add(rec["split"])
+            chunks_by_base[base_id] = chunks_by_base.get(base_id, 0) + 1
+            # Atomic tool pairing invariant in every chunk
+            seen_tc_ids: set[str] = set()
+            for msg in rec["messages"]:
+                if msg["role"] == "assistant":
+                    for tc in msg.get("tool_calls") or ():
+                        seen_tc_ids.add(tc["id"])
+                elif msg["role"] == "tool":
+                    assert msg["tool_call_id"] in seen_tc_ids
+
+    # Zero train/val leakage across chunked session
+    assert chunks_by_base.get("pi:long1", 0) >= 2
+    assert len(splits_by_base["pi:long1"]) == 1
+    assert all(len(s) == 1 for s in splits_by_base.values())
+
+    joined = json.dumps(all_records)
+    for raw_secret in (tok_oai, tok_ghp, tok_pat, tok_hf, tok_aws, tok_slk, tok_br, "MOCKBASE64KEYDATAONLYFORTESTING"):
+        assert raw_secret not in joined
+    for marker in (
+        "[REDACTED:OPENAI_KEY]",
+        "[REDACTED:GITHUB_TOKEN]",
+        "[REDACTED:HF_TOKEN]",
+        "[REDACTED:AWS_KEY]",
+        "[REDACTED:SLACK_TOKEN]",
+        "[REDACTED:BEARER_TOKEN]",
+        "[REDACTED:PRIVATE_KEY]",
+    ):
+        assert marker in joined
+
+    rust_bin = find_rust_engine_binary()
+    if rust_bin is not None:
+        rs_cfg = load_config(cfg_toml, out_dir=str(tmp_path / "out_rs"))
+        rs_res = run_pipeline(rs_cfg, engine="rust")
+        assert rs_res["manifest"]["counts"] == py_counts
+        assert rs_res["manifest"]["artifacts"]["train_sha256"] == py_res["manifest"]["artifacts"]["train_sha256"]
+        assert rs_res["manifest"]["artifacts"]["val_sha256"] == py_res["manifest"]["artifacts"]["val_sha256"]
+        assert (tmp_path / "out_rs" / "train.jsonl").read_bytes() == (tmp_path / "out_py" / "train.jsonl").read_bytes()
+        assert (tmp_path / "out_rs" / "val.jsonl").read_bytes() == (tmp_path / "out_py" / "val.jsonl").read_bytes()
+        assert (tmp_path / "out_rs" / "dropped.jsonl").read_bytes() == (tmp_path / "out_py" / "dropped.jsonl").read_bytes()
+
+
+def test_t001_config_validation_rejects_invalid_plugin_settings(tmp_path):
+    bad_configs = [
+        '[plugins.config]\nbogus = 1\n',
+        'id = "quality_filter"\n[plugins.config]\nmax_tool_error_ratio = true\n',
+        'id = "quality_filter"\n[plugins.config]\nmax_tool_error_ratio = 1.5\n',
+        'id = "quality_filter"\n[plugins.config]\nrequire_any_keywords = [""]\n',
+        'id = "dedup_sessions"\n[plugins.config]\ninclude_system = "yes"\n',
+        'id = "turn_chunker"\n[plugins.config]\nmax_chunk_chars = 100\n',
+        'id = "turn_chunker"\n[plugins.config]\noverlap_turns = 99\n',
+        'id = "harness_balance"\n[plugins.config.max_per_harness]\npi = 0\n',
+        'id = "model_allowlist"\n[plugins.config]\nallow_exakt = ["x"]\n',
+        'id = "model_allowlist"\n[plugins.config]\nallow_exact = [""]\n',
+        'id = "thinking_loop"\n[plugins.config]\nmode = "drop_none"\n',
+        'id = "thinking_loop"\n[plugins.config]\nmin_chars = true\n',
+        'id = "thinking_loop"\n[plugins.config]\nchunk_dup_threshold = 1.5\n',
+        'id = "turn_hygiene"\n[plugins.config]\nmax_total_chars = true\n',
+        'id = "turn_hygiene"\n[plugins.config]\nmax_total_chars = -5\n',
+        'id = "turn_hygiene"\nstage = "filter"\n',
+        'id = "redact_secrets"\nenabled = "yes"\n',
+        '[target]\nengine = ""\n',
+        '[[sources]]\nkind = "pi"\npath = ""\n',
+    ]
+    for idx, snippet in enumerate(bad_configs):
+        cfg_file = tmp_path / f"bad_{idx}.toml"
+        if snippet.startswith(("id =", "stage =")):
+            body = f"[[plugins]]\n{snippet}"
+        elif snippet.startswith(("[target]", "[[sources]]")):
+            body = snippet
+        else:
+            body = f'[[plugins]]\nid = "redact_secrets"\n{snippet}'
+        cfg_file.write_text(body, encoding="utf-8")
+        with pytest.raises(DatasetConfigError):
+            load_config(cfg_file)
+
+
+def test_t001_edge_cases_and_parity_matrix(tmp_path):
+    """Verify Rust<->Python parity across remaining edge cases for all 5 T001 plugins."""
+    pi_dir = tmp_path / "pi"
+    sess_root = pi_dir / "ws"
+    sess_root.mkdir(parents=True)
+
+    tok_gho = "gho_" + "oauthToken0123456789abcdef"
+    tok_ghs = "ghs_" + "serverToken0123456789abcde"
+    tok_bearer_lower = "bearer   " + "lowercaseBearer0123456"
+    tok_slack_p = "xoxp-" + "9988776655-abcdef"
+    tok_pgp = "\n".join(
+        [
+            "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----",
+            "MOCKPGPKEYBLOCKDATAONLY",
+            "-----END " + "PGP PRIVATE KEY BLOCK-----",
+        ]
+    )
+    safe_sk_substring = "my_sk-" + "notATokenBecauseUnderscore123456"
+    safe_aws_substring = "AKIA" + "0123456789ABCDEFZ"
+    already_redacted = "Bearer [REDACTED:BEARER_TOKEN]"
+
+    def _write_pi(name: str, lines: list[dict]) -> None:
+        (sess_root / name).write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+
+    # 1. Kept session: Unicode keyword ("Café"), exit code 0 non-error + 1 error (exact ratio 0.5 <= 0.5),
+    # new redaction prefixes + idempotency + boundary negatives, and chunking.
+    pad1 = "word " * 20
+    pad2 = "note " * 90
+    _write_pi(
+        "s_edge_keep.jsonl",
+        [
+            {"type": "session", "id": "edgekeep", "timestamp": "2026-12-04T01:00:00Z"},
+            {"type": "model_change", "id": "mc", "parentId": None, "provider": "anvil", "modelId": "llm.primary"},
+            {
+                "type": "message",
+                "id": "u1",
+                "parentId": "mc",
+                "message": {
+                    "role": "user",
+                    "content": [{"type": "text", "text": f"Café check {tok_gho} {safe_sk_substring} {already_redacted} {pad1}"}],
+                },
+            },
+            {
+                "type": "message",
+                "id": "a1",
+                "parentId": "u1",
+                "message": {
+                    "role": "assistant",
+                    "model": "llm.primary",
+                    "stopReason": "toolUse",
+                    "content": [
+                        {"type": "thinking", "thinking": f"Note {tok_ghs} and {safe_aws_substring}"},
+                        {"type": "toolCall", "id": "tc1", "name": "bash", "arguments": {"z": tok_bearer_lower, "a": tok_slack_p}},
+                        {"type": "toolCall", "id": "tc2", "name": "bash", "arguments": {"pem": tok_pgp}},
+                    ],
+                },
+            },
+            {
+                "type": "message",
+                "id": "tr1",
+                "parentId": "a1",
+                "message": {"role": "toolResult", "toolCallId": "tc1", "content": [{"type": "text", "text": "Command exited with code 0"}]},
+            },
+            {
+                "type": "message",
+                "id": "tr2",
+                "parentId": "tr1",
+                "message": {"role": "toolResult", "toolCallId": "tc2", "content": [{"type": "text", "text": "Error: one non-fatal miss"}]},
+            },
+            {
+                "type": "message",
+                "id": "u2",
+                "parentId": "tr2",
+                "message": {"role": "user", "content": [{"type": "text", "text": f"Second turn {pad2}"}]},
+            },
+            {
+                "type": "message",
+                "id": "a2",
+                "parentId": "u2",
+                "message": {"role": "assistant", "model": "llm.primary", "stopReason": "stop", "content": [{"type": "text", "text": "Done cleanly."}]},
+            },
+        ],
+    )
+
+    # 2. Dropped by quality_filter: exclude_any_keywords
+    _write_pi(
+        "s_excl.jsonl",
+        [
+            {"type": "session", "id": "excl1", "timestamp": "2026-12-04T01:01:00Z"},
+            {"type": "model_change", "id": "mc", "parentId": None, "provider": "anvil", "modelId": "llm.primary"},
+            {"type": "message", "id": "u1", "parentId": "mc", "message": {"role": "user", "content": "CAFÉ forbidden_kw"}},
+            {"type": "message", "id": "a1", "parentId": "u1", "message": {"role": "assistant", "model": "llm.primary", "content": "t1"}},
+            {"type": "message", "id": "u2", "parentId": "a1", "message": {"role": "user", "content": "u2"}},
+            {"type": "message", "id": "a2", "parentId": "u2", "message": {"role": "assistant", "model": "llm.primary", "content": "done"}},
+        ],
+    )
+
+    # 3. Dropped by quality_filter: too_few_assistant_turns (1 < 2)
+    _write_pi(
+        "s_short.jsonl",
+        [
+            {"type": "session", "id": "short1", "timestamp": "2026-12-04T01:02:00Z"},
+            {"type": "model_change", "id": "mc", "parentId": None, "provider": "anvil", "modelId": "llm.primary"},
+            {"type": "message", "id": "u1", "parentId": "mc", "message": {"role": "user", "content": "café quick"}},
+            {"type": "message", "id": "a1", "parentId": "u1", "message": {"role": "assistant", "model": "llm.primary", "content": "only one"}},
+        ],
+    )
+
+    # 4. Dropped by quality_filter: missing_final_assistant_text (trailing tool_calls without text)
+    _write_pi(
+        "s_nofinal.jsonl",
+        [
+            {"type": "session", "id": "nofinal1", "timestamp": "2026-12-04T01:03:00Z"},
+            {"type": "model_change", "id": "mc", "parentId": None, "provider": "anvil", "modelId": "llm.primary"},
+            {"type": "message", "id": "u1", "parentId": "mc", "message": {"role": "user", "content": "café step1"}},
+            {"type": "message", "id": "a1", "parentId": "u1", "message": {"role": "assistant", "model": "llm.primary", "content": "ok"}},
+            {"type": "message", "id": "u2", "parentId": "a1", "message": {"role": "user", "content": "step2"}},
+            {
+                "type": "message",
+                "id": "a2",
+                "parentId": "u2",
+                "message": {
+                    "role": "assistant",
+                    "model": "llm.primary",
+                    "content": [{"type": "toolCall", "id": "tc9", "name": "bash", "arguments": {"cmd": "ls"}}],
+                },
+            },
+        ],
+    )
+
+    cfg_toml = tmp_path / "edge.toml"
+    cfg_toml.write_text(
+        f"""
+[target]
+exporter = "flare_qwen4_sft"
+val_percent = 10
+
+[[sources]]
+kind = "pi"
+path = "{pi_dir}"
+
+[[plugins]]
+id = "redact_secrets"
+stage = "transform"
+kind = "builtin"
+
+[[plugins]]
+id = "quality_filter"
+stage = "filter"
+kind = "builtin"
+[plugins.config]
+min_assistant_turns = 2
+max_tool_error_ratio = 0.5
+require_final_assistant_text = true
+require_any_keywords = ["café"]
+exclude_any_keywords = ["FORBIDDEN_KW"]
+
+[[plugins]]
+id = "dedup_sessions"
+stage = "filter"
+kind = "builtin"
+[plugins.config]
+include_system = true
+
+[[plugins]]
+id = "turn_chunker"
+stage = "transform"
+kind = "builtin"
+[plugins.config]
+max_chunk_chars = 750
+overlap_turns = 0
+min_chunk_assistant_turns = 1
+
+[[plugins]]
+id = "harness_balance"
+stage = "filter"
+kind = "builtin"
+[plugins.config.max_per_harness]
+hermes = 10
+""",
+        encoding="utf-8",
+    )
+
+    py_res = run_pipeline(load_config(cfg_toml, out_dir=str(tmp_path / "edge_py")), engine="python")
+    py_counts = py_res["manifest"]["counts"]
+    assert py_counts["dropped_by_plugin"]["quality_filter"]["too_few_assistant_turns"] == 1
+    assert py_counts["dropped_by_plugin"]["quality_filter"]["excluded_keyword"] == 1
+    assert py_counts["dropped_by_plugin"]["quality_filter"]["missing_final_assistant_text"] == 1
+    assert py_counts["sessions_kept"] >= 2
+
+    out_text = (tmp_path / "edge_py" / "train.jsonl").read_text(encoding="utf-8") + (
+        tmp_path / "edge_py" / "val.jsonl"
+    ).read_text(encoding="utf-8")
+    assert tok_gho not in out_text
+    assert tok_ghs not in out_text
+    assert tok_bearer_lower not in out_text
+    assert "MOCKPGPKEYBLOCKDATAONLY" not in out_text
+    assert "[REDACTED:GITHUB_TOKEN]" in out_text
+    assert "Bearer [REDACTED:BEARER_TOKEN]" in out_text
+    assert "[REDACTED:PRIVATE_KEY]" in out_text
+    assert "[REDACTED:SLACK_TOKEN]" in out_text
+    assert safe_sk_substring in out_text
+    assert safe_aws_substring in out_text
+    assert "[REDACTED:[REDACTED:" not in out_text
+
+    if find_rust_engine_binary() is not None:
+        rs_res = run_pipeline(load_config(cfg_toml, out_dir=str(tmp_path / "edge_rs")), engine="rust")
+        assert rs_res["manifest"]["counts"] == py_counts
+        assert rs_res["manifest"]["artifacts"]["train_sha256"] == py_res["manifest"]["artifacts"]["train_sha256"]
+        assert rs_res["manifest"]["artifacts"]["val_sha256"] == py_res["manifest"]["artifacts"]["val_sha256"]
+        assert (tmp_path / "edge_rs" / "train.jsonl").read_bytes() == (tmp_path / "edge_py" / "train.jsonl").read_bytes()
+        assert (tmp_path / "edge_rs" / "dropped.jsonl").read_bytes() == (tmp_path / "edge_py" / "dropped.jsonl").read_bytes()

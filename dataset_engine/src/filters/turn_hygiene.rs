@@ -5,7 +5,7 @@ use crate::ir::{normalize_arguments_object, IrMessage, IrSession};
 use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 
-fn message_char_len(msg: &IrMessage) -> usize {
+pub(crate) fn message_char_len(msg: &IrMessage) -> usize {
     let tc_len: usize = msg
         .tool_calls
         .iter()

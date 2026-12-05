@@ -54,6 +54,11 @@ flowchart LR
 | `model_allowlist` | `filter` | `allow_exact = ["llm.primary", "llm.secondary", "llm.thinking"]`, `allow_prefixes = []`, `deny_patterns = ["gpt-", "claude-", "codex", "openai", "anthropic", "gemini", "o1", "o3", "o4", "stealth/"]` | Drops mixed-model or proprietary sessions with `disallowed_source_model`; tags `model_allowlist:pass`. |
 | `thinking_loop` | `filter` | `mode = "drop_session"` (or `"drop_turn"`), `min_chars = 1500`, `max_truncated_thinking_chars = 4000`, `chunk_dup_threshold = 0.20`, `ngram_dup_threshold = 0.30`, `min_compression_ratio = 0.22` | Drops or trims repetitive/truncated reasoning traces (`chunk_repetition_loop`, `tail_ngram_loop`, `low_entropy_compression`, `length_exhausted_thinking`). |
 | `turn_hygiene` | `transform` | `max_total_chars = 65536` | Drops empty or orphaned `tool` turns, normalizes `tool_calls[].function.arguments`, windows long trajectories cleanly at `user` turn boundaries, or drops empty sessions (`empty_or_no_valid_turns`). |
+| `redact_secrets` | `transform` | *(none)* | Redacts API keys (`sk-`, `ghp_`, `github_pat_`, `hf_`, `AKIA`, `xox*-`), `Bearer` tokens, and PEM private keys across content, reasoning, and tool-call arguments; tags `redacted:secrets`. |
+| `quality_filter` | `filter` | `min_assistant_turns = 1`, `max_tool_error_ratio = 0.75`, `require_final_assistant_text = false`, `require_any_keywords = []`, `exclude_any_keywords = []` | Drops low-signal or off-topic sessions (`too_few_assistant_turns`, `high_tool_error_ratio`, `missing_final_assistant_text`, `missing_required_keyword`, `excluded_keyword`). |
+| `dedup_sessions` | `filter` | `include_system = false` | Deterministically deduplicates identical normalized `(role, content)` trajectories (`duplicate_session`). |
+| `turn_chunker` | `transform` | `max_chunk_chars = 16000`, `overlap_turns = 2`, `min_chunk_assistant_turns = 1` | Splits oversized conversations into `<id>#c0`, `<id>#c1`, ... preserving system prefix and atomic tool call/result groups; split hashing strips `#c<idx>` so all chunks land in the same train/val split. |
+| `harness_balance` | `filter` | `max_per_harness = {}` | Deterministically caps surviving sessions per harness by base session ID hash (`harness_cap_exceeded`). |
 
 ## External plugin protocol (`anvil.dataset.plugin/v1`)
 
@@ -85,7 +90,7 @@ Emitted `train.jsonl` and `val.jsonl` records target Qwen4's FLARE chat template
 - `reasoning_effort` is strictly `"high"` (when plaintext `reasoning_content` is present) or `"off"`.
 - `preserve_thinking` is `true` and `loss_mask_policy` is `"assistant_only"` (masking system, user, and tool-output tokens during SFT).
 - Every `tool_calls[].function.arguments` field is a JSON object, and every `tool` message links to a preceding `tool_call_id`.
-- Train/validation assignment is deterministic from `sha256(session_id)` (`--val-percent`, default `10`).
+- Train/validation assignment is deterministic from `sha256(base_session_id)` (stripping any `#c<idx>` chunk suffix so all chunks of one conversation land in the same split; `--val-percent`, default `10`).
 - `dropped.jsonl` records only metadata (`session_id`, `harness`, `source_model`, `plugin`, `reason`) so dropped private text is not copied into telemetry ledgers.
 
 ## Downstream LoRA & validation workflow
