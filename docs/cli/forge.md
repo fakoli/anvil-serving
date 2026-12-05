@@ -21,6 +21,8 @@ wrappers that preserve production serving state around exclusive GPU work.
 | `anvil-serving forge eval validate` | Validate an A/B evaluation TOML config, `anvil.forge.eval-tasks/v1` task pack, and optional adapter lineage offline. |
 | `anvil-serving forge eval run` | Execute 3-arm (`live_serve`, `base_bf16`, `adapter_bf16`) A/B evaluation inside optional maintenance windows with tamper checks and deterministic graders. |
 | `anvil-serving forge eval report` | Render a Markdown A/B comparison scorecard from `comparison-summary.json`. |
+| `anvil-serving forge package validate` | Validate a FLARE packaging TOML config, adapter digests, and promoted-recipe overwrite guards offline. |
+| `anvil-serving forge package run` | Merge LoRA weights offline, run optional `ignition export`, emit a digest-anchored `candidate-recipe.toml`, and optionally run `eval preflight` without auto-promoting. |
 
 ## Safety and lifecycle guarantees
 
@@ -178,4 +180,31 @@ Render a Markdown scorecard from a saved `comparison-summary.json`:
 
 ```bash
 anvil-serving forge eval report --summary ./ab-eval-out/comparison-summary.json
+```
+
+## FLARE & BF16 candidate packaging {#package}
+
+Merge trained LoRA adapters back into standalone BF16 weights (`PeftModel.merge_and_unload()`),
+optionally export an NVFP4/CSF `.safetensors` artifact via Ignition's positional `export` CLI
+(`ignition export <merged_dir> --output <file>.safetensors ...`), run bounded `eval preflight`
+checks, and emit a digest-anchored `candidate-recipe.toml` (`schema = "anvil-serving.serve-recipes/v1"`,
+`status = "candidate"`). Emitted candidate recipes validate directly with
+`anvil-serving models recipes show/load --registry <candidate-recipe.toml>`, and packaging
+never mutates promoted recipes or live routes (`promotion_applied = false`).
+
+### `anvil-serving forge package validate` {#package-validate}
+
+Validate `examples/forge/flare-package.example.toml`, adapter integrity, and target paths offline:
+
+```bash
+anvil-serving forge package validate --config ./examples/forge/flare-package.example.toml --json
+```
+
+### `anvil-serving forge package run` {#package-run}
+
+Preview the merge, export, and candidate-recipe plan with `--dry-run`, or execute with `--confirm`:
+
+```bash
+anvil-serving forge package run --config ./examples/forge/flare-package.example.toml --dry-run --json
+anvil-serving forge package run --config ./examples/forge/flare-package.example.toml --confirm --json
 ```
