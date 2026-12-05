@@ -69,10 +69,10 @@ and Anthropic SDK examples, and fixes for 401, 404, and 403 responses.
 
 ## Product families
 
-Beyond the gateway, Anvil Serving is one local-first product with nine
+Beyond the gateway, Anvil Serving is one local-first product with ten
 families that share one package, CLI, topology, safety contract, evidence
 policy, and release line while keeping explicit authority boundaries. Anvil
-Voice, Anvil Media, Anvil Scribe and Anvil Agent are first-class domains inside
+Forge, Anvil Voice, Anvil Media, Anvil Scribe and Anvil Agent are first-class domains inside
 the umbrella, not separate products. Together they give a reproducible path from model artifact to
 qualified capability: operate a declared serve, collect independent evidence,
 make a human-gated exposure decision, and present callers with one exact
@@ -83,6 +83,7 @@ endpoint.
 | **Model Serving** | Pin and operate reproducible model serves. | `init`, `models`, `serves` |
 | **Capability Gateway** | Expose exact authenticated capability aliases. | `router` |
 | **Evaluation & Evidence** | Prove compatibility and retain benchmark evidence. | `eval` |
+| **Anvil Forge** | Turn local trajectories into qualified LoRA adapters and candidate packages. | `datasets`, `forge` |
 | **Anvil Voice** | Operate qualified STT, TTS, and realtime voice paths. | `voice` |
 | **Anvil Media** | Run bounded named image/video workflows with durable artifacts. | `media` |
 | **Anvil Scribe** | Record dictation first, then rewrite it on demand with saved profiles. | `scribe` |

@@ -1,8 +1,8 @@
 # Architecture
 
-Anvil Serving is one umbrella product with six explicit authority domains:
-Model Serving, Capability Gateway, Evaluation & Evidence, Anvil Voice, Anvil
-Media, and Control Plane & Fleet. The gateway is an explicit capability
+Anvil Serving is one umbrella product with ten explicit authority domains:
+Model Serving, Capability Gateway, Evaluation & Evidence, Anvil Forge, Anvil Voice, Anvil
+Media, Anvil Scribe, Anvil Agent, Anvil Connect, and Control Plane & Fleet. The gateway is an explicit capability
 meta-router implemented as a thin request path; it is not the whole product
 and does not perform semantic model selection.
 
@@ -13,10 +13,12 @@ and does not perform semantic model selection.
 | Model Serving | Artifacts, recipes, manifests, lifecycle, and reservations | Presents a concrete endpoint for qualification. |
 | Capability Gateway | Auth, exact route selection, protocol translation, readiness, admission, and relay | Exposes only a configured, reviewed capability. |
 | Evaluation & Evidence | Functional gates, benchmarks, and durable evidence | Supports human review; never mutates serving state. |
+| Anvil Forge | Dataset extraction, managed GPU maintenance, LoRA training, adapter lineage, 3-arm A/B eval, and candidate packaging | Hands off isolated `status = "candidate"` recipes (`promotion_applied = false`). |
 | Anvil Voice | STT/TTS and realtime proxy lifecycle plus voice qualification | Uses declared owners and explicit audio routes. |
 | Anvil Media | Named workflows, durable jobs, cancellation, qualification, and artifacts | Uses one declared worker and typed controller operations. |
 | Anvil Scribe | Capture API, memo store, rewrite profiles, and target allowlist | Transcribes and rewrites only through the gateway with a route-bound key. |
 | Anvil Agent | Glasses turn API, glasses event queue, and the `memomind_glasses` MCP tool | Transcribes only through the gateway with a route-bound key; holds agent credentials server-side and stores no turns. |
+| Anvil Connect | Local OIDC provider and self-hosted authenticated edge for browser surfaces | Publishes declared loopback apps without origin rewrites or unauthenticated bypass. |
 | Control Plane & Fleet | Topology resolution, controller/MCP dispatch, host utilities, integrations, and fleet state | Preserves the selected resource owner's authority. |
 
 The code-owned catalog and ordered journeys are documented in

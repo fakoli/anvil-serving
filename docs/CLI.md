@@ -1,6 +1,6 @@
 # CLI Reference
 
-`anvil-serving` is the operator interface for all seven product families. This
+`anvil-serving` is the operator interface for all ten product families. This
 landing page maps user goals to focused references; the executable source of
 truth is `anvil-serving product`, and the exhaustive command surface comes
 from the validated manifest.
@@ -13,7 +13,7 @@ compact manifest contract are recorded in
 ## Command areas
 
 Product discovery is the CLI's cross-family entry point; the remaining rows
-map to the seven product families.
+map to the ten product families.
 
 | Area | Top-level verbs | Reference |
 | --- | --- | --- |
@@ -21,9 +21,13 @@ map to the seven product families.
 | Model Serving | `init`, `models`, `serves` | [Models & recipes](cli/models.md) · [Model serves](cli/serves.md) |
 | Capability Gateway | `router` | [Router](cli/router.md) |
 | Evaluation & Evidence | `eval` | [Evaluation & benchmarks](cli/eval.md) |
+| Anvil Forge | `datasets`, `forge` | [Datasets](cli/datasets.md) · [Forge](cli/forge.md) |
 | Anvil Voice | `voice` | [Voice](cli/voice.md) |
 | Anvil Media | `media` | [Media](cli/media.md) |
-| Control Plane & Fleet | `fleet`, `harness`, `mcp`, `controller`, `host`, `doctor`, `upgrade`, `topology`, `collectors`, `dashboard`, `edge`, `connect`, `workbench` | [Control Plane & Fleet](cli/control-plane.md) · [Fleet](cli/fleet.md) · [Host & setup](cli/host.md) · [Anvil Connect](cli/connect.md) |
+| Anvil Scribe | `scribe` | [Scribe](cli/scribe.md) |
+| Anvil Agent | `agent` | [Agent](cli/agent.md) |
+| Anvil Connect | `connect` | [Anvil Connect](cli/connect.md) |
+| Control Plane & Fleet | `fleet`, `harness`, `mcp`, `controller`, `host`, `doctor`, `upgrade`, `topology`, `collectors`, `dashboard`, `edge`, `workbench` | [Control Plane & Fleet](cli/control-plane.md) · [Fleet](cli/fleet.md) · [Host & setup](cli/host.md) |
 
 The canonical promises, boundaries, and cross-family handoffs are in
 [Product families and user journeys](PRODUCT-FAMILIES.md).
@@ -128,7 +132,7 @@ required operands, choices, and defaults.
 | Command path | Purpose | Class / output | Declared command options |
 |---|---|---|---|
 | `product` | Discover product families, boundaries, and ordered user journeys. | `read` / `bounded` | - |
-| `product families` | List the seven product families and their boundaries. | `read` / `bounded` | - |
+| `product families` | List the ten product families and their boundaries. | `read` / `bounded` | - |
 | `product journey` | Show the ordered journey for one product family. | `read` / `bounded` | - |
 | `init` | Scaffold the operational config home (or a single-model bring-up with --single-model). | `mutate` / `bounded` | - |
 | `models` | Manage model catalog, artifacts, and recipes. | `read` / `bounded` | - |

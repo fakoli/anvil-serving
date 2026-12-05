@@ -2,12 +2,13 @@
 
 | Term | Definition |
 | --- | --- |
-| Anvil Serving | Umbrella product, package, CLI, documentation site, and release line for seven explicit local-AI product families. |
+| Anvil Serving | Umbrella product, package, CLI, documentation site, and release line for ten explicit local-AI product families. |
 | Product family | One stable user outcome and authority boundary inside Anvil Serving. Every operational root command belongs to exactly one. |
 | Model Serving | Family that owns artifacts, recipes, serve lifecycle, reservations, switching, and guarded promotion. |
 | Capability meta-router | The Capability Gateway contract: a stable capability alias maps explicitly to one tier, while configured or inference-owned metadata describes the selected serve. It does not imply automatic model selection. |
 | Capability Gateway | Family that implements the capability meta-router request path. |
 | Evaluation & Evidence | Family that owns preflight, routed acceptance, benchmarks, and retained evidence without automatic promotion. |
+| Anvil Forge | Family that owns deterministic local trajectory curation, managed GPU maintenance windows, LoRA training, adapter lineage, 3-arm A/B evaluation, and candidate FLARE/BF16 packaging. |
 | Anvil Voice | Family for STT, TTS, realtime proxy lifecycle, profiles, and voice qualification. |
 | Anvil Media | Family for named image/video workflows, durable jobs, cancellation, qualification, and opaque artifacts. |
 | Anvil Scribe | Family for record-first dictation: raw transcripts, saved rewrite profiles, target allowlist, and a private, evaluation-excluded memo history. |
