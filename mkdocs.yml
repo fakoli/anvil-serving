@@ -186,6 +186,7 @@ nav:
           - Serve lifecycle: cli/serves.md
           - Models and recipes: cli/models.md
           - Datasets: cli/datasets.md
+          - Forge: cli/forge.md
           - Recipe trace artifacts: cli/recipe-traces.md
           - Recipe monitoring: cli/recipe-monitoring.md
           - Capability Gateway: cli/router.md

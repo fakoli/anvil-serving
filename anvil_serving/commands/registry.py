@@ -11,6 +11,7 @@ from .datasets import commands as datasets_commands
 from .eval import commands as eval_commands
 from .family import CommandFamily
 from .fleet import commands as fleet_commands
+from .forge import commands as forge_commands
 from .harness import commands as harness_commands
 from .host import commands as host_commands
 from .models import commands as model_commands
@@ -39,6 +40,7 @@ ROOT_ORDER = (
     "init",
     "models",
     "datasets",
+    "forge",
     "serves",
     "router",
     "eval",
@@ -107,6 +109,7 @@ FAMILIES = (
     serves_commands,
     model_commands,
     datasets_commands,
+    forge_commands,
     eval_commands,
     voice_commands,
     media_commands,
