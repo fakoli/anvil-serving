@@ -197,6 +197,7 @@ pub fn load_hermes_sessions(db_path: &str, limit: Option<usize>) -> Result<Inges
                 content,
                 reasoning_content: reasoning.filter(|r| !r.is_empty()),
                 tool_calls,
+                multimodal_parts: Vec::new(),
                 tool_call_id: tool_call_id.filter(|v| !v.is_empty()),
                 tool_name: tool_name.filter(|v| !v.is_empty()),
                 finish_reason: finish_reason.filter(|v| !v.is_empty()),
@@ -217,6 +218,7 @@ pub fn load_hermes_sessions(db_path: &str, limit: Option<usize>) -> Result<Inges
                     content: srow.system_prompt.clone(),
                     reasoning_content: None,
                     tool_calls: Vec::new(),
+                    multimodal_parts: Vec::new(),
                     tool_call_id: None,
                     tool_name: None,
                     finish_reason: None,
@@ -242,6 +244,7 @@ pub fn load_hermes_sessions(db_path: &str, limit: Option<usize>) -> Result<Inges
             metadata: IrMetadata {
                 source_file: Some(db_path.to_string()),
                 split_group: None,
+                rejected_response: None,
                 source_models: models.into_iter().collect(),
                 filter_tags: Vec::new(),
                 extra: Map::new(),

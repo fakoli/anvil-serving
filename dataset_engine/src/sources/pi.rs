@@ -4,7 +4,7 @@ use crate::ir::{
     normalize_arguments_object, IrMessage, IrMetadata, IrSession, ToolCall, ToolFunctionCall,
     IR_SCHEMA_VERSION,
 };
-use crate::sources::IngestResult;
+use crate::sources::{extract_multimodal_descriptor, extract_text_and_multimodal, IngestResult};
 use rayon::prelude::*;
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -187,12 +187,14 @@ fn parse_pi_file(rel: &str, path: &Path) -> Result<Option<IrSession>, String> {
         let role = msg.get("role").and_then(|v| v.as_str()).unwrap_or("");
         match role {
             "system" | "user" => {
-                let text = extract_text_blocks(msg.get("content"));
+                let (text, multimodal_parts) =
+                    extract_text_and_multimodal(msg.get("content"), &["", "text"]);
                 messages.push(IrMessage {
                     role: role.to_string(),
                     content: text,
                     reasoning_content: None,
                     tool_calls: Vec::new(),
+                    multimodal_parts,
                     tool_call_id: None,
                     tool_name: None,
                     finish_reason: None,
@@ -203,6 +205,7 @@ fn parse_pi_file(rel: &str, path: &Path) -> Result<Option<IrSession>, String> {
                 let mut text_parts: Vec<String> = Vec::new();
                 let mut think_parts: Vec<String> = Vec::new();
                 let mut tool_calls: Vec<ToolCall> = Vec::new();
+                let mut multimodal_parts: Vec<Value> = Vec::new();
 
                 match msg.get("content") {
                     Some(Value::String(s)) => {
@@ -212,6 +215,10 @@ fn parse_pi_file(rel: &str, path: &Path) -> Result<Option<IrSession>, String> {
                     }
                     Some(Value::Array(blocks)) => {
                         for block in blocks {
+                            if let Some(desc) = extract_multimodal_descriptor(block) {
+                                multimodal_parts.push(desc);
+                                continue;
+                            }
                             let Some(obj) = block.as_object() else {
                                 continue;
                             };
@@ -274,6 +281,7 @@ fn parse_pi_file(rel: &str, path: &Path) -> Result<Option<IrSession>, String> {
                     content: text_parts.join("\n"),
                     reasoning_content,
                     tool_calls,
+                    multimodal_parts,
                     tool_call_id: None,
                     tool_name: None,
                     finish_reason,
@@ -297,6 +305,7 @@ fn parse_pi_file(rel: &str, path: &Path) -> Result<Option<IrSession>, String> {
                     content: text,
                     reasoning_content: None,
                     tool_calls: Vec::new(),
+                    multimodal_parts: Vec::new(),
                     tool_call_id,
                     tool_name,
                     finish_reason: None,
@@ -330,6 +339,7 @@ fn parse_pi_file(rel: &str, path: &Path) -> Result<Option<IrSession>, String> {
         metadata: IrMetadata {
             source_file: Some(rel.to_string()),
             split_group: None,
+            rejected_response: None,
             source_models: seen_models.into_iter().collect(),
             filter_tags: Vec::new(),
             extra: Map::new(),

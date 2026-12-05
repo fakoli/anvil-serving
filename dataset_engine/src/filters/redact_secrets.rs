@@ -273,6 +273,14 @@ pub fn apply(_config: &Value, mut session: IrSession) -> FilterOutcome {
         }
     }
 
+    if let Some(rejected) = &mut session.metadata.rejected_response {
+        let (new_rej, changed_rej) = redact_text(rejected);
+        if changed_rej {
+            *rejected = new_rej;
+            any_redacted = true;
+        }
+    }
+
     if any_redacted && !session.metadata.filter_tags.iter().any(|t| t == "redacted:secrets") {
         session.metadata.filter_tags.push("redacted:secrets".to_string());
     }

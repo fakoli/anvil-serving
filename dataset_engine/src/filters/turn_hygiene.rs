@@ -16,6 +16,11 @@ pub(crate) fn message_char_len(msg: &IrMessage) -> usize {
             tc.function.name.chars().count() + args_chars
         })
         .sum();
+    let mm_len: usize = msg
+        .multimodal_parts
+        .iter()
+        .map(|p| serde_json::to_string(p).map(|s| s.chars().count()).unwrap_or(2))
+        .sum();
     msg.content.chars().count()
         + msg
             .reasoning_content
@@ -23,6 +28,7 @@ pub(crate) fn message_char_len(msg: &IrMessage) -> usize {
             .map(|r| r.chars().count())
             .unwrap_or(0)
         + tc_len
+        + mm_len
 }
 
 pub fn apply(config: &Value, mut session: IrSession) -> FilterOutcome {
@@ -39,7 +45,7 @@ pub fn apply(config: &Value, mut session: IrSession) -> FilterOutcome {
     for mut msg in session.messages {
         match msg.role.as_str() {
             "system" | "developer" | "user" => {
-                if !msg.content.trim().is_empty() {
+                if !msg.content.trim().is_empty() || !msg.multimodal_parts.is_empty() {
                     cleaned.push(msg);
                 } else {
                     turns_dropped += 1;
@@ -58,7 +64,8 @@ pub fn apply(config: &Value, mut session: IrSession) -> FilterOutcome {
                         .as_ref()
                         .map(|r| !r.trim().is_empty())
                         .unwrap_or(false)
-                    || !msg.tool_calls.is_empty();
+                    || !msg.tool_calls.is_empty()
+                    || !msg.multimodal_parts.is_empty();
                 if has_body {
                     cleaned.push(msg);
                 } else {

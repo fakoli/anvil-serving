@@ -5,40 +5,14 @@ use crate::ir::{
     IR_SCHEMA_VERSION,
 };
 use crate::sources::{
-    collect_files_by_extension, non_empty_str, sort_json_value, value_as_id_str, IngestResult,
+    collect_files_by_extension, extract_text_and_multimodal, non_empty_str, sort_json_value,
+    value_as_id_str, IngestResult,
 };
 use rayon::prelude::*;
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-
-fn extract_codex_message_text(content: Option<&Value>) -> String {
-    match content {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Array(items)) => {
-            let mut parts = Vec::new();
-            for item in items {
-                if let Some(s) = item.as_str() {
-                    if !s.is_empty() {
-                        parts.push(s.to_string());
-                    }
-                } else if let Some(obj) = item.as_object() {
-                    let t = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                    if matches!(t, "" | "text" | "input_text" | "output_text") {
-                        if let Some(txt) = obj.get("text").and_then(|v| v.as_str()) {
-                            if !txt.is_empty() {
-                                parts.push(txt.to_string());
-                            }
-                        }
-                    }
-                }
-            }
-            parts.join("\n")
-        }
-        _ => String::new(),
-    }
-}
 
 fn push_assistant_tool_call(messages: &mut Vec<IrMessage>, tc: ToolCall) {
     if let Some(last) = messages.last_mut() {
@@ -52,6 +26,7 @@ fn push_assistant_tool_call(messages: &mut Vec<IrMessage>, tc: ToolCall) {
         content: String::new(),
         reasoning_content: None,
         tool_calls: vec![tc],
+        multimodal_parts: Vec::new(),
         tool_call_id: None,
         tool_name: None,
         finish_reason: None,
@@ -152,13 +127,17 @@ fn parse_codex_file(rel: &str, path: &Path) -> Result<Option<IrSession>, String>
                             "assistant" => "assistant",
                             _ => continue,
                         };
-                        let text = extract_codex_message_text(pl.get("content"));
-                        if !text.is_empty() {
+                        let (text, multimodal_parts) = extract_text_and_multimodal(
+                            pl.get("content"),
+                            &["", "text", "input_text", "output_text"],
+                        );
+                        if !text.is_empty() || !multimodal_parts.is_empty() {
                             messages.push(IrMessage {
                                 role: role.to_string(),
                                 content: text,
                                 reasoning_content: None,
                                 tool_calls: Vec::new(),
+                                multimodal_parts,
                                 tool_call_id: None,
                                 tool_name: None,
                                 finish_reason: None,
@@ -207,6 +186,7 @@ fn parse_codex_file(rel: &str, path: &Path) -> Result<Option<IrSession>, String>
                             content: output,
                             reasoning_content: None,
                             tool_calls: Vec::new(),
+                            multimodal_parts: Vec::new(),
                             tool_call_id: call_id,
                             tool_name: None,
                             finish_reason: None,
@@ -234,6 +214,7 @@ fn parse_codex_file(rel: &str, path: &Path) -> Result<Option<IrSession>, String>
                 content: base_instructions,
                 reasoning_content: None,
                 tool_calls: Vec::new(),
+                multimodal_parts: Vec::new(),
                 tool_call_id: None,
                 tool_name: None,
                 finish_reason: None,
@@ -262,6 +243,7 @@ fn parse_codex_file(rel: &str, path: &Path) -> Result<Option<IrSession>, String>
         metadata: IrMetadata {
             source_file: Some(rel.to_string()),
             split_group: None,
+            rejected_response: None,
             source_models: seen_models.into_iter().collect(),
             filter_tags: Vec::new(),
             extra: Map::new(),

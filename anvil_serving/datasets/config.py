@@ -132,6 +132,13 @@ def _validate_plugin_config(pid: str, cfg: dict[str, Any]) -> None:
             "min_chunk_assistant_turns",
         },
         "harness_balance": {"max_per_harness"},
+        "tool_schemas": {
+            "use_builtin_presets",
+            "attach_by_harness",
+            "overwrite_existing",
+            "only_if_tool_calls_present",
+        },
+        "multimodal_policy": {"policy"},
     }
     if pid in allowed_keys_by_plugin:
         unknown = sorted(set(cfg) - allowed_keys_by_plugin[pid])
@@ -219,6 +226,37 @@ def _validate_plugin_config(pid: str, cfg: dict[str, Any]) -> None:
                     cap_val,
                     name=f"plugin {pid!r} config.max_per_harness[{h_key!r}]",
                     min_val=1,
+                )
+    elif pid == "tool_schemas":
+        for bk in ("use_builtin_presets", "overwrite_existing", "only_if_tool_calls_present"):
+            _validate_bool_opt(cfg, bk, pid)
+        if "attach_by_harness" in cfg:
+            abh = cfg["attach_by_harness"]
+            if not isinstance(abh, dict):
+                raise DatasetConfigError(
+                    f"plugin {pid!r} config.attach_by_harness must be a table of harness -> list[dict]"
+                )
+            for h_key, tools_val in abh.items():
+                if not isinstance(h_key, str) or not h_key.strip():
+                    raise DatasetConfigError(
+                        f"plugin {pid!r} config.attach_by_harness keys must be non-empty strings"
+                    )
+                if not isinstance(tools_val, list) or not all(
+                    isinstance(t, dict) and t for t in tools_val
+                ):
+                    raise DatasetConfigError(
+                        f"plugin {pid!r} config.attach_by_harness[{h_key!r}] must be a list of tool objects"
+                    )
+    elif pid == "multimodal_policy":
+        if "policy" in cfg:
+            pol = cfg["policy"]
+            if not isinstance(pol, str) or pol not in {
+                "strip_with_placeholder",
+                "drop_session",
+                "preserve_metadata",
+            }:
+                raise DatasetConfigError(
+                    f"plugin {pid!r} config.policy must be 'strip_with_placeholder', 'drop_session', or 'preserve_metadata'"
                 )
 
 

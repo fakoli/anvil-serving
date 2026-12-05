@@ -7,15 +7,16 @@
 //! - `tool_calls[].function.arguments` strictly a JSON Object
 //! - `loss_mask_policy`: `"assistant_only"`
 
+use crate::exporters::{
+    deterministic_split, write_dropped_ledger, ExportSummary, HashingWriter,
+};
 use crate::ir::{
-    normalize_arguments_object, sha256_hex, DropRecord, IrSession, ManifestArtifacts,
-    ManifestTarget, TargetSpec,
+    normalize_arguments_object, DropRecord, IrSession, ManifestArtifacts, ManifestTarget,
+    TargetSpec,
 };
 use serde::Serialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
-use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::fs;
 use std::path::Path;
 
 #[derive(Serialize)]
@@ -40,6 +41,8 @@ struct FlareMessage<'a> {
     reasoning_content: Option<&'a str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tool_calls: Vec<FlareToolCall<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    multimodal_parts: &'a Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_call_id: Option<&'a str>,
 }
@@ -64,74 +67,6 @@ struct FlareSftRecord<'a> {
     tools: &'a Vec<Value>,
     messages: Vec<FlareMessage<'a>>,
     flare_target: FlareTargetMeta<'a>,
-}
-
-pub struct ExportSummary {
-    pub train_records: usize,
-    pub val_records: usize,
-    pub artifacts: ManifestArtifacts,
-    pub target_meta: ManifestTarget,
-}
-
-struct HashingWriter {
-    writer: BufWriter<File>,
-    hasher: Sha256,
-}
-
-impl HashingWriter {
-    fn create(path: &Path) -> Result<Self, String> {
-        let f = File::create(path)
-            .map_err(|e| format!("failed creating {}: {e}", path.display()))?;
-        Ok(Self {
-            writer: BufWriter::new(f),
-            hasher: Sha256::new(),
-        })
-    }
-
-    fn write_line(&mut self, line: &str) -> Result<(), String> {
-        self.hasher.update(line.as_bytes());
-        self.hasher.update(b"\n");
-        self.writer
-            .write_all(line.as_bytes())
-            .and_then(|_| self.writer.write_all(b"\n"))
-            .map_err(|e| format!("failed writing jsonl line: {e}"))
-    }
-
-    fn finish(mut self) -> Result<String, String> {
-        self.writer
-            .flush()
-            .map_err(|e| format!("failed flushing output file: {e}"))?;
-        let digest = self.hasher.finalize();
-        let mut s = String::with_capacity(64);
-        for b in digest {
-            use std::fmt::Write;
-            let _ = write!(&mut s, "{:02x}", b);
-        }
-        Ok(s)
-    }
-}
-
-fn deterministic_split(session: &IrSession, val_percent: u8) -> &'static str {
-    if val_percent == 0 {
-        return "train";
-    }
-    if val_percent >= 100 {
-        return "val";
-    }
-    let custom_group = session
-        .metadata
-        .split_group
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let base_id = custom_group.unwrap_or_else(|| crate::filters::turn_chunker::base_session_id(&session.session_id));
-    let hex = sha256_hex(base_id.as_bytes());
-    let bucket = u8::from_str_radix(&hex[..2], 16).unwrap_or(0) % 100;
-    if bucket < val_percent {
-        "val"
-    } else {
-        "train"
-    }
 }
 
 pub fn export_flare_qwen4_sft(
@@ -194,6 +129,7 @@ pub fn export_flare_qwen4_sft(
                 content: &m.content,
                 reasoning_content: m.reasoning_content.as_deref().filter(|r| !r.is_empty()),
                 tool_calls: tcs,
+                multimodal_parts: &m.multimodal_parts,
                 tool_call_id: m.tool_call_id.as_deref().filter(|id| !id.is_empty()),
             });
         }
@@ -231,25 +167,7 @@ pub fn export_flare_qwen4_sft(
         .map_err(|e| format!("failed renaming {}: {e}", train_path.display()))?;
     fs::rename(&val_tmp, &val_path)
         .map_err(|e| format!("failed renaming {}: {e}", val_path.display()))?;
-
-    {
-        let drop_file = File::create(&dropped_tmp)
-            .map_err(|e| format!("failed creating {}: {e}", dropped_tmp.display()))?;
-        let mut writer = BufWriter::new(drop_file);
-        for d in drops {
-            let line = serde_json::to_string(d)
-                .map_err(|e| format!("failed serializing drop record: {e}"))?;
-            writer
-                .write_all(line.as_bytes())
-                .and_then(|_| writer.write_all(b"\n"))
-                .map_err(|e| format!("failed writing drop ledger: {e}"))?;
-        }
-        writer
-            .flush()
-            .map_err(|e| format!("failed flushing drop ledger: {e}"))?;
-    }
-    fs::rename(&dropped_tmp, &dropped_path)
-        .map_err(|e| format!("failed renaming {}: {e}", dropped_path.display()))?;
+    write_dropped_ledger(&dropped_tmp, &dropped_path, drops)?;
 
     Ok(ExportSummary {
         train_records: train_count,

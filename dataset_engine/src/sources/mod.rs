@@ -73,6 +73,95 @@ pub fn sort_json_value(val: &Value) -> Value {
     }
 }
 
+/// Extract safe, metadata-only multimodal descriptor without copying raw base64/URL bytes.
+pub fn extract_multimodal_descriptor(block: &Value) -> Option<Value> {
+    let obj = block.as_object()?;
+    let btype = obj
+        .get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let kind = match btype.as_str() {
+        "image" | "image_url" | "input_image" => "image",
+        "audio" | "input_audio" => "audio",
+        "document" | "file" => "document",
+        "video" => "video",
+        _ => return None,
+    };
+    let source_obj = obj.get("source").and_then(|v| v.as_object());
+    let media_type = non_empty_str(obj.get("media_type"))
+        .or_else(|| non_empty_str(obj.get("mime_type")))
+        .or_else(|| non_empty_str(source_obj.and_then(|s| s.get("media_type"))))
+        .map(str::to_string)
+        .or_else(|| {
+            if btype == "input_audio" {
+                non_empty_str(
+                    obj.get("input_audio")
+                        .and_then(|v| v.as_object())
+                        .and_then(|m| m.get("format")),
+                )
+                .map(|fmt| format!("audio/{fmt}"))
+            } else {
+                None
+            }
+        });
+    let source_type = non_empty_str(source_obj.and_then(|s| s.get("type")))
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if btype == "image_url" || obj.get("image_url").is_some() {
+                "url".to_string()
+            } else {
+                btype.clone()
+            }
+        });
+
+    let mut out = Map::new();
+    out.insert("kind".to_string(), Value::String(kind.to_string()));
+    if let Some(mt) = media_type {
+        out.insert("media_type".to_string(), Value::String(mt));
+    }
+    out.insert("source_type".to_string(), Value::String(source_type));
+    Some(Value::Object(out))
+}
+
+pub fn extract_text_and_multimodal(
+    content: Option<&Value>,
+    allowed_text_types: &[&str],
+) -> (String, Vec<Value>) {
+    match content {
+        Some(Value::String(s)) => (s.clone(), Vec::new()),
+        Some(Value::Array(items)) => {
+            let mut texts = Vec::new();
+            let mut mm = Vec::new();
+            for item in items {
+                if let Some(s) = item.as_str() {
+                    if !s.is_empty() {
+                        texts.push(s.to_string());
+                    }
+                    continue;
+                }
+                if let Some(desc) = extract_multimodal_descriptor(item) {
+                    mm.push(desc);
+                    continue;
+                }
+                if let Some(obj) = item.as_object() {
+                    let t = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                    if allowed_text_types.contains(&t) {
+                        if let Some(txt) = obj.get("text").and_then(|v| v.as_str()) {
+                            if !txt.is_empty() {
+                                texts.push(txt.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            (texts.join("\n"), mm)
+        }
+        _ => (String::new(), Vec::new()),
+    }
+}
+
 fn collect_recursive_by_ext(
     root: &Path,
     dir: &Path,

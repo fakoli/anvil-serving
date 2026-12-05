@@ -5,8 +5,8 @@ use crate::ir::{
     IR_SCHEMA_VERSION,
 };
 use crate::sources::{
-    collect_files_by_extension, is_local_model_alias, sort_json_value, value_as_id_str,
-    IngestResult,
+    collect_files_by_extension, extract_multimodal_descriptor, is_local_model_alias,
+    sort_json_value, value_as_id_str, IngestResult,
 };
 use rayon::prelude::*;
 use serde_json::{Map, Value};
@@ -216,6 +216,7 @@ fn parse_claude_file(
                             content: s.clone(),
                             reasoning_content: None,
                             tool_calls: Vec::new(),
+                            multimodal_parts: Vec::new(),
                             tool_call_id: None,
                             tool_name: None,
                             finish_reason: None,
@@ -225,11 +226,16 @@ fn parse_claude_file(
                 }
                 Some(Value::Array(items)) => {
                     let mut text_parts = Vec::new();
+                    let mut mm_parts = Vec::new();
                     for item in items {
                         if let Some(s) = item.as_str() {
                             if !s.is_empty() {
                                 text_parts.push(s.to_string());
                             }
+                            continue;
+                        }
+                        if let Some(desc) = extract_multimodal_descriptor(item) {
+                            mm_parts.push(desc);
                             continue;
                         }
                         let Some(obj) = item.as_object() else {
@@ -247,6 +253,7 @@ fn parse_claude_file(
                                 content: extract_text_value(obj.get("content")),
                                 reasoning_content: None,
                                 tool_calls: Vec::new(),
+                                multimodal_parts: Vec::new(),
                                 tool_call_id: call_id,
                                 tool_name: None,
                                 finish_reason: None,
@@ -260,12 +267,13 @@ fn parse_claude_file(
                             }
                         }
                     }
-                    if !text_parts.is_empty() {
+                    if !text_parts.is_empty() || !mm_parts.is_empty() {
                         messages.push(IrMessage {
                             role: "user".to_string(),
                             content: text_parts.join("\n"),
                             reasoning_content: None,
                             tool_calls: Vec::new(),
+                            multimodal_parts: mm_parts,
                             tool_call_id: None,
                             tool_name: None,
                             finish_reason: None,
@@ -287,6 +295,7 @@ fn parse_claude_file(
             let mut text_parts: Vec<String> = Vec::new();
             let mut think_parts: Vec<String> = Vec::new();
             let mut tool_calls: Vec<ToolCall> = Vec::new();
+            let mut mm_parts: Vec<Value> = Vec::new();
 
             match msg.get("content") {
                 Some(Value::String(s)) => {
@@ -296,6 +305,10 @@ fn parse_claude_file(
                 }
                 Some(Value::Array(blocks)) => {
                     for block in blocks {
+                        if let Some(desc) = extract_multimodal_descriptor(block) {
+                            mm_parts.push(desc);
+                            continue;
+                        }
                         let Some(obj) = block.as_object() else {
                             continue;
                         };
@@ -339,7 +352,11 @@ fn parse_claude_file(
                 _ => {}
             }
 
-            if text_parts.is_empty() && think_parts.is_empty() && tool_calls.is_empty() {
+            if text_parts.is_empty()
+                && think_parts.is_empty()
+                && tool_calls.is_empty()
+                && mm_parts.is_empty()
+            {
                 continue;
             }
             let finish_reason = msg
@@ -357,6 +374,7 @@ fn parse_claude_file(
                 content: text_parts.join("\n"),
                 reasoning_content,
                 tool_calls,
+                multimodal_parts: mm_parts,
                 tool_call_id: None,
                 tool_name: None,
                 finish_reason,
@@ -389,6 +407,7 @@ fn parse_claude_file(
         metadata: IrMetadata {
             source_file: Some(rel.to_string()),
             split_group: None,
+            rejected_response: None,
             source_models: seen_models.into_iter().collect(),
             filter_tags: Vec::new(),
             extra: Map::new(),

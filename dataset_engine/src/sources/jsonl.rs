@@ -5,8 +5,8 @@ use crate::ir::{
     IR_SCHEMA_VERSION,
 };
 use crate::sources::{
-    collect_files_by_extension, non_empty_str, non_empty_val_string, value_as_id_str,
-    IngestResult,
+    collect_files_by_extension, extract_text_and_multimodal, non_empty_str, non_empty_val_string,
+    value_as_id_str, IngestResult,
 };
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -29,11 +29,10 @@ fn parse_openai_messages(items: &[Value]) -> Vec<IrMessage> {
             "system" | "user" | "assistant" | "tool" => role,
             _ => continue,
         };
-        let content = obj
-            .get("content")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
+        let (content, multimodal_parts) = extract_text_and_multimodal(
+            obj.get("content"),
+            &["", "text", "input_text", "output_text"],
+        );
         let reasoning_content = obj
             .get("reasoning_content")
             .and_then(|v| v.as_str())
@@ -91,6 +90,7 @@ fn parse_openai_messages(items: &[Value]) -> Vec<IrMessage> {
             content,
             reasoning_content,
             tool_calls,
+            multimodal_parts,
             tool_call_id,
             tool_name,
             finish_reason,
@@ -128,6 +128,7 @@ fn parse_sharegpt_conversations(items: &[Value]) -> Vec<IrMessage> {
             content,
             reasoning_content: None,
             tool_calls: Vec::new(),
+            multimodal_parts: Vec::new(),
             tool_call_id: None,
             tool_name: None,
             finish_reason: None,
@@ -135,6 +136,18 @@ fn parse_sharegpt_conversations(items: &[Value]) -> Vec<IrMessage> {
         });
     }
     out
+}
+
+fn extract_choice_text(val: Option<&Value>) -> Option<String> {
+    match val {
+        Some(Value::String(s)) if !s.trim().is_empty() => Some(s.clone()),
+        Some(Value::Object(m)) => m
+            .get("content")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.to_string()),
+        _ => None,
+    }
 }
 
 pub fn load_jsonl_sessions(
@@ -176,10 +189,44 @@ pub fn load_jsonl_sessions(
                 continue;
             };
 
+            let rejected_response = extract_choice_text(obj.get("rejected_response"))
+                .or_else(|| extract_choice_text(obj.get("rejected")));
+
             let messages = if let Some(arr) = obj.get("messages").and_then(|v| v.as_array()) {
                 parse_openai_messages(arr)
             } else if let Some(arr) = obj.get("conversations").and_then(|v| v.as_array()) {
                 parse_sharegpt_conversations(arr)
+            } else if let Some(chosen_text) = extract_choice_text(obj.get("chosen")) {
+                let mut dpo_msgs = match obj.get("prompt") {
+                    Some(Value::Array(arr)) => parse_openai_messages(arr),
+                    Some(Value::String(s)) if !s.trim().is_empty() => vec![IrMessage {
+                        role: "user".to_string(),
+                        content: s.clone(),
+                        reasoning_content: None,
+                        tool_calls: Vec::new(),
+                        multimodal_parts: Vec::new(),
+                        tool_call_id: None,
+                        tool_name: None,
+                        finish_reason: None,
+                        extra: Map::new(),
+                    }],
+                    _ => Vec::new(),
+                };
+                if dpo_msgs.is_empty() {
+                    continue;
+                }
+                dpo_msgs.push(IrMessage {
+                    role: "assistant".to_string(),
+                    content: chosen_text,
+                    reasoning_content: None,
+                    tool_calls: Vec::new(),
+                    multimodal_parts: Vec::new(),
+                    tool_call_id: None,
+                    tool_name: None,
+                    finish_reason: Some("stop".to_string()),
+                    extra: Map::new(),
+                });
+                dpo_msgs
             } else {
                 continue;
             };
@@ -227,6 +274,7 @@ pub fn load_jsonl_sessions(
                 metadata: IrMetadata {
                     source_file: Some(rel.clone()),
                     split_group: None,
+                    rejected_response,
                     source_models: seen_models.into_iter().collect(),
                     filter_tags: Vec::new(),
                     extra: Map::new(),

@@ -99,22 +99,8 @@ def _non_empty_val_str(val: Any) -> str | None:
 
 
 def _extract_pi_text_blocks(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts: list[str] = []
-        for item in content:
-            if isinstance(item, str):
-                if item:
-                    parts.append(item)
-            elif isinstance(item, dict):
-                t = item.get("type") or ""
-                if t in {"", "text"}:
-                    txt = item.get("text")
-                    if isinstance(txt, str) and txt:
-                        parts.append(txt)
-        return "\n".join(parts)
-    return ""
+    txt, _ = _extract_text_and_multimodal(content, frozenset({"", "text"}))
+    return txt
 
 
 def _parse_pi_file(rel: str, path: Path) -> dict[str, Any] | None:
@@ -188,27 +174,34 @@ def _parse_pi_file(rel: str, path: Path) -> dict[str, Any] | None:
 
         role = msg.get("role") or ""
         if role in {"system", "user"}:
-            messages.append(
-                {
-                    "role": role,
-                    "content": _extract_pi_text_blocks(msg.get("content")),
-                    "reasoning_content": None,
-                    "tool_calls": [],
-                    "tool_call_id": None,
-                    "tool_name": None,
-                    "finish_reason": None,
-                }
-            )
+            txt, mm = _extract_text_and_multimodal(msg.get("content"), frozenset({"", "text"}))
+            m_obj: dict[str, Any] = {
+                "role": role,
+                "content": txt,
+                "reasoning_content": None,
+                "tool_calls": [],
+                "tool_call_id": None,
+                "tool_name": None,
+                "finish_reason": None,
+            }
+            if mm:
+                m_obj["multimodal_parts"] = mm
+            messages.append(m_obj)
         elif role == "assistant":
             text_parts: list[str] = []
             think_parts: list[str] = []
             tool_calls: list[dict[str, Any]] = []
+            mm_parts: list[dict[str, Any]] = []
             content = msg.get("content")
             if isinstance(content, str):
                 if content:
                     text_parts.append(content)
             elif isinstance(content, list):
                 for block in content:
+                    mm_desc = _extract_multimodal_descriptor(block)
+                    if mm_desc is not None:
+                        mm_parts.append(mm_desc)
+                        continue
                     if not isinstance(block, dict):
                         continue
                     btype = block.get("type") or ""
@@ -236,17 +229,18 @@ def _parse_pi_file(rel: str, path: Path) -> dict[str, Any] | None:
                                 }
                             )
             sr = msg.get("stopReason")
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": "\n".join(text_parts),
-                    "reasoning_content": "\n".join(think_parts) if think_parts else None,
-                    "tool_calls": tool_calls,
-                    "tool_call_id": None,
-                    "tool_name": None,
-                    "finish_reason": sr if isinstance(sr, str) and sr else None,
-                }
-            )
+            a_obj: dict[str, Any] = {
+                "role": "assistant",
+                "content": "\n".join(text_parts),
+                "reasoning_content": "\n".join(think_parts) if think_parts else None,
+                "tool_calls": tool_calls,
+                "tool_call_id": None,
+                "tool_name": None,
+                "finish_reason": sr if isinstance(sr, str) and sr else None,
+            }
+            if mm_parts:
+                a_obj["multimodal_parts"] = mm_parts
+            messages.append(a_obj)
         elif role == "toolResult":
             tcid = msg.get("toolCallId")
             tname = msg.get("toolName")
@@ -519,6 +513,73 @@ def _make_tool_call_dict(cid: str, name: str, raw_args: Any) -> dict[str, Any]:
     }
 
 
+def _extract_multimodal_descriptor(block: Any) -> dict[str, str] | None:
+    if not isinstance(block, dict):
+        return None
+    btype = str(block.get("type") or "").strip().lower()
+    kind_map = {
+        "image": "image",
+        "image_url": "image",
+        "input_image": "image",
+        "audio": "audio",
+        "input_audio": "audio",
+        "document": "document",
+        "file": "document",
+        "video": "video",
+    }
+    kind = kind_map.get(btype)
+    if not kind:
+        return None
+    src = block.get("source") if isinstance(block.get("source"), dict) else {}
+    media_type: str | None = None
+    for cand in (block.get("media_type"), block.get("mime_type"), src.get("media_type")):
+        if isinstance(cand, str) and cand.strip():
+            media_type = cand.strip()
+            break
+    if media_type is None and btype == "input_audio":
+        ia = block.get("input_audio")
+        if isinstance(ia, dict) and isinstance(ia.get("format"), str) and ia["format"].strip():
+            media_type = f"audio/{ia['format'].strip()}"
+    if isinstance(src.get("type"), str) and src["type"].strip():
+        source_type = src["type"].strip()
+    elif btype == "image_url" or "image_url" in block:
+        source_type = "url"
+    else:
+        source_type = btype
+    out: dict[str, str] = {"kind": kind}
+    if media_type is not None:
+        out["media_type"] = media_type
+    out["source_type"] = source_type
+    return out
+
+
+def _extract_text_and_multimodal(
+    content: Any, allowed_types: frozenset[str]
+) -> tuple[str, list[dict[str, str]]]:
+    if isinstance(content, str):
+        return content, []
+    if isinstance(content, list):
+        texts: list[str] = []
+        mm: list[dict[str, str]] = []
+        for item in content:
+            if isinstance(item, str):
+                if item:
+                    texts.append(item)
+                continue
+            desc = _extract_multimodal_descriptor(item)
+            if desc is not None:
+                mm.append(desc)
+                continue
+            if isinstance(item, dict):
+                t = item.get("type") or ""
+                if t in allowed_types:
+                    txt = item.get("text")
+                    if isinstance(txt, str) and txt:
+                        texts.append(txt)
+        return "\n".join(texts), mm
+    return "", []
+
+
 def _extract_part_texts(
     val: Any, allowed_types: frozenset[str], *, serialize_other: bool = False
 ) -> str:
@@ -663,10 +724,15 @@ def _parse_claude_file(
                     )
             elif isinstance(content, list):
                 text_parts: list[str] = []
+                mm_parts: list[dict[str, str]] = []
                 for item in content:
                     if isinstance(item, str):
                         if item:
                             text_parts.append(item)
+                        continue
+                    mm_desc = _extract_multimodal_descriptor(item)
+                    if mm_desc is not None:
+                        mm_parts.append(mm_desc)
                         continue
                     if not isinstance(item, dict):
                         continue
@@ -688,18 +754,19 @@ def _parse_claude_file(
                         txt = item.get("text")
                         if isinstance(txt, str) and txt:
                             text_parts.append(txt)
-                if text_parts:
-                    messages.append(
-                        {
-                            "role": "user",
-                            "content": "\n".join(text_parts),
-                            "reasoning_content": None,
-                            "tool_calls": [],
-                            "tool_call_id": None,
-                            "tool_name": None,
-                            "finish_reason": None,
-                        }
-                    )
+                if text_parts or mm_parts:
+                    u_obj: dict[str, Any] = {
+                        "role": "user",
+                        "content": "\n".join(text_parts),
+                        "reasoning_content": None,
+                        "tool_calls": [],
+                        "tool_call_id": None,
+                        "tool_name": None,
+                        "finish_reason": None,
+                    }
+                    if mm_parts:
+                        u_obj["multimodal_parts"] = mm_parts
+                    messages.append(u_obj)
         elif role == "assistant":
             turn_model = current_model
             if isinstance(raw_m, str):
@@ -713,12 +780,17 @@ def _parse_claude_file(
             text_parts = []
             think_parts: list[str] = []
             tool_calls: list[dict[str, Any]] = []
+            mm_parts = []
             content = msg.get("content")
             if isinstance(content, str):
                 if content:
                     text_parts.append(content)
             elif isinstance(content, list):
                 for block in content:
+                    mm_desc = _extract_multimodal_descriptor(block)
+                    if mm_desc is not None:
+                        mm_parts.append(mm_desc)
+                        continue
                     if not isinstance(block, dict):
                         continue
                     btype = block.get("type") or ""
@@ -746,20 +818,21 @@ def _parse_claude_file(
                                     },
                                 }
                             )
-            if not text_parts and not think_parts and not tool_calls:
+            if not text_parts and not think_parts and not tool_calls and not mm_parts:
                 continue
             sr = msg.get("stop_reason")
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": "\n".join(text_parts),
-                    "reasoning_content": "\n".join(think_parts) if think_parts else None,
-                    "tool_calls": tool_calls,
-                    "tool_call_id": None,
-                    "tool_name": None,
-                    "finish_reason": sr if isinstance(sr, str) and sr else None,
-                }
-            )
+            a_msg: dict[str, Any] = {
+                "role": "assistant",
+                "content": "\n".join(text_parts),
+                "reasoning_content": "\n".join(think_parts) if think_parts else None,
+                "tool_calls": tool_calls,
+                "tool_call_id": None,
+                "tool_name": None,
+                "finish_reason": sr if isinstance(sr, str) and sr else None,
+            }
+            if mm_parts:
+                a_msg["multimodal_parts"] = mm_parts
+            messages.append(a_msg)
 
     if not messages:
         return None
@@ -875,19 +948,22 @@ def _parse_codex_file(rel: str, path: Path) -> dict[str, Any] | None:
                     role = raw_role
                 else:
                     continue
-                text = _extract_codex_message_text(pl.get("content"))
-                if text:
-                    messages.append(
-                        {
-                            "role": role,
-                            "content": text,
-                            "reasoning_content": None,
-                            "tool_calls": [],
-                            "tool_call_id": None,
-                            "tool_name": None,
-                            "finish_reason": None,
-                        }
-                    )
+                text, mm_parts = _extract_text_and_multimodal(
+                    pl.get("content"), frozenset({"", "text", "input_text", "output_text"})
+                )
+                if text or mm_parts:
+                    cx_msg: dict[str, Any] = {
+                        "role": role,
+                        "content": text,
+                        "reasoning_content": None,
+                        "tool_calls": [],
+                        "tool_call_id": None,
+                        "tool_name": None,
+                        "finish_reason": None,
+                    }
+                    if mm_parts:
+                        cx_msg["multimodal_parts"] = mm_parts
+                    messages.append(cx_msg)
             elif ptype in {"function_call", "custom_tool_call"}:
                 name = pl.get("name") or ""
                 if not isinstance(name, str) or not name:
@@ -1002,7 +1078,9 @@ def _parse_jsonl_openai_messages(items: list[Any]) -> list[dict[str, Any]]:
             role = raw_role
         else:
             continue
-        content = item.get("content") if isinstance(item.get("content"), str) else ""
+        content, mm_parts = _extract_text_and_multimodal(
+            item.get("content"), frozenset({"", "text", "input_text", "output_text"})
+        )
         rc = item.get("reasoning_content")
         tcid = item.get("tool_call_id")
         tname = item.get("tool_name")
@@ -1023,17 +1101,18 @@ def _parse_jsonl_openai_messages(items: list[Any]) -> list[dict[str, Any]]:
                     continue
                 raw_args = fn.get("arguments") if "arguments" in fn else tc.get("arguments")
                 tcs.append(_make_tool_call_dict(_value_as_id_str(tc.get("id")), name, raw_args))
-        out.append(
-            {
-                "role": role,
-                "content": content,
-                "reasoning_content": rc if isinstance(rc, str) and rc else None,
-                "tool_calls": tcs,
-                "tool_call_id": tcid if isinstance(tcid, str) and tcid else None,
-                "tool_name": tname if isinstance(tname, str) and tname else None,
-                "finish_reason": fr if isinstance(fr, str) and fr else None,
-            }
-        )
+        msg_obj: dict[str, Any] = {
+            "role": role,
+            "content": content,
+            "reasoning_content": rc if isinstance(rc, str) and rc else None,
+            "tool_calls": tcs,
+            "tool_call_id": tcid if isinstance(tcid, str) and tcid else None,
+            "tool_name": tname if isinstance(tname, str) and tname else None,
+            "finish_reason": fr if isinstance(fr, str) and fr else None,
+        }
+        if mm_parts:
+            msg_obj["multimodal_parts"] = mm_parts
+        out.append(msg_obj)
     return out
 
 
@@ -1069,6 +1148,16 @@ def _parse_jsonl_sharegpt(items: list[Any]) -> list[dict[str, Any]]:
     return out
 
 
+def _extract_choice_text(val: Any) -> str | None:
+    if isinstance(val, str) and val.strip():
+        return val
+    if isinstance(val, dict):
+        c = val.get("content")
+        if isinstance(c, str) and c.strip():
+            return c
+    return None
+
+
 def _load_jsonl_sessions(
     raw_path: str, limit: int | None, config: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], int, int]:
@@ -1094,12 +1183,48 @@ def _load_jsonl_sessions(
             if not isinstance(val, dict):
                 parse_errors += 1
                 continue
+            rejected_response = _extract_choice_text(
+                val.get("rejected_response")
+            ) or _extract_choice_text(val.get("rejected"))
             if isinstance(val.get("messages"), list):
                 messages = _parse_jsonl_openai_messages(val["messages"])
             elif isinstance(val.get("conversations"), list):
                 messages = _parse_jsonl_sharegpt(val["conversations"])
             else:
-                continue
+                chosen_text = _extract_choice_text(val.get("chosen"))
+                if not chosen_text:
+                    continue
+                raw_prompt = val.get("prompt")
+                if isinstance(raw_prompt, list):
+                    dpo_msgs = _parse_jsonl_openai_messages(raw_prompt)
+                elif isinstance(raw_prompt, str) and raw_prompt.strip():
+                    dpo_msgs = [
+                        {
+                            "role": "user",
+                            "content": raw_prompt,
+                            "reasoning_content": None,
+                            "tool_calls": [],
+                            "tool_call_id": None,
+                            "tool_name": None,
+                            "finish_reason": None,
+                        }
+                    ]
+                else:
+                    dpo_msgs = []
+                if not dpo_msgs:
+                    continue
+                dpo_msgs.append(
+                    {
+                        "role": "assistant",
+                        "content": chosen_text,
+                        "reasoning_content": None,
+                        "tool_calls": [],
+                        "tool_call_id": None,
+                        "tool_name": None,
+                        "finish_reason": "stop",
+                    }
+                )
+                messages = dpo_msgs
             if not messages:
                 continue
             raw_id = (
@@ -1116,6 +1241,13 @@ def _load_jsonl_sessions(
             )
             sprov = _non_empty_val_str_trimmed(val.get("source_provider")) or "jsonl"
             ts = val.get("timestamp") if isinstance(val.get("timestamp"), str) else ""
+            meta: dict[str, Any] = {
+                "source_file": rel,
+                "source_models": [smodel],
+                "filter_tags": [],
+            }
+            if rejected_response is not None:
+                meta["rejected_response"] = rejected_response
             sessions.append(
                 {
                     "schema_version": IR_SCHEMA_VERSION,
@@ -1126,11 +1258,7 @@ def _load_jsonl_sessions(
                     "timestamp": ts,
                     "tools": [],
                     "messages": messages,
-                    "metadata": {
-                        "source_file": rel,
-                        "source_models": [smodel],
-                        "filter_tags": [],
-                    },
+                    "metadata": meta,
                 }
             )
             if limit is not None and len(sessions) >= limit:
@@ -1811,7 +1939,11 @@ def _message_char_len(msg: dict[str, Any]) -> int:
             ensure_ascii=False,
         )
         tc_len += len(fn.get("name") or "") + len(args_s)
-    return len(msg.get("content") or "") + len(msg.get("reasoning_content") or "") + tc_len
+    mm_len = sum(
+        len(json.dumps(p, sort_keys=True, separators=(",", ":"), ensure_ascii=False))
+        for p in (msg.get("multimodal_parts") or ())
+    )
+    return len(msg.get("content") or "") + len(msg.get("reasoning_content") or "") + tc_len + mm_len
 
 
 def _apply_turn_hygiene(cfg: dict[str, Any], sess: dict[str, Any]) -> tuple[str, Any, int]:
@@ -1823,7 +1955,7 @@ def _apply_turn_hygiene(cfg: dict[str, Any], sess: dict[str, Any]) -> tuple[str,
     for msg in sess["messages"]:
         role = msg["role"]
         if role in {"system", "developer", "user"}:
-            if (msg.get("content") or "").strip():
+            if (msg.get("content") or "").strip() or msg.get("multimodal_parts"):
                 cleaned.append(msg)
             else:
                 turns_dropped += 1
@@ -1837,6 +1969,7 @@ def _apply_turn_hygiene(cfg: dict[str, Any], sess: dict[str, Any]) -> tuple[str,
                 bool((msg.get("content") or "").strip())
                 or bool((msg.get("reasoning_content") or "").strip())
                 or bool(msg.get("tool_calls"))
+                or bool(msg.get("multimodal_parts"))
             )
             if has_body:
                 cleaned.append(msg)
@@ -2117,6 +2250,13 @@ def _apply_redact_secrets(cfg: dict[str, Any], sess: dict[str, Any]) -> tuple[st
             if ch_a:
                 fn["arguments"] = new_args
                 any_redacted = True
+    meta = sess.setdefault("metadata", {})
+    rej = meta.get("rejected_response")
+    if isinstance(rej, str):
+        new_rej, ch_rej = _redact_text(rej)
+        if ch_rej:
+            meta["rejected_response"] = new_rej
+            any_redacted = True
     if any_redacted:
         tags = sess.setdefault("metadata", {}).setdefault("filter_tags", [])
         if "redacted:secrets" not in tags:
@@ -2457,18 +2597,271 @@ def _run_exec_plugin(
     return kept, dropped
 
 
-def _deterministic_split(sess: dict[str, Any], val_percent: int) -> str:
+def _fn_tool(
+    name: str, description: str, properties: dict[str, Any], required: list[str]
+) -> dict[str, Any]:
+    return _sort_json_value(
+        {
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": description,
+                "parameters": {
+                    "type": "object",
+                    "properties": properties,
+                    "required": required,
+                },
+            },
+        }
+    )
+
+
+_TOOL_SCHEMA_PRESETS: dict[str, list[dict[str, Any]]] = {
+    "pi": [
+        _fn_tool("bash", "Execute a shell command.", {"command": {"type": "string"}}, ["command"]),
+        _fn_tool(
+            "edit",
+            "Replace an exact string in a file.",
+            {"path": {"type": "string"}, "oldText": {"type": "string"}, "newText": {"type": "string"}},
+            ["path", "oldText", "newText"],
+        ),
+        _fn_tool(
+            "read",
+            "Read lines from a file.",
+            {"path": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}},
+            ["path"],
+        ),
+        _fn_tool(
+            "write",
+            "Write contents to a file.",
+            {"path": {"type": "string"}, "content": {"type": "string"}},
+            ["path", "content"],
+        ),
+    ],
+    "hermes": [
+        _fn_tool("read_file", "Read contents of a file.", {"path": {"type": "string"}}, ["path"]),
+        _fn_tool(
+            "search_files",
+            "Search files for a pattern.",
+            {"pattern": {"type": "string"}, "path": {"type": "string"}},
+            ["pattern"],
+        ),
+        _fn_tool("terminal", "Run a command in a terminal.", {"command": {"type": "string"}}, ["command"]),
+        _fn_tool(
+            "write_file",
+            "Write contents to a file.",
+            {"path": {"type": "string"}, "content": {"type": "string"}},
+            ["path", "content"],
+        ),
+    ],
+    "claude": [
+        _fn_tool("Bash", "Run a shell command.", {"command": {"type": "string"}}, ["command"]),
+        _fn_tool(
+            "Edit",
+            "Edit an existing file.",
+            {
+                "file_path": {"type": "string"},
+                "old_string": {"type": "string"},
+                "new_string": {"type": "string"},
+            },
+            ["file_path", "old_string", "new_string"],
+        ),
+        _fn_tool("Read", "Read a file from disk.", {"file_path": {"type": "string"}}, ["file_path"]),
+        _fn_tool(
+            "Write",
+            "Write a file to disk.",
+            {"file_path": {"type": "string"}, "content": {"type": "string"}},
+            ["file_path", "content"],
+        ),
+    ],
+    "codex": [
+        _fn_tool("apply_patch", "Apply a unified file patch.", {"patch": {"type": "string"}}, ["patch"]),
+        _fn_tool("exec_command", "Execute a shell command.", {"cmd": {"type": "string"}}, ["cmd"]),
+        _fn_tool("read_file", "Read a file from disk.", {"path": {"type": "string"}}, ["path"]),
+    ],
+}
+
+
+def _apply_tool_schemas(cfg: dict[str, Any], sess: dict[str, Any]) -> tuple[str, Any, int]:
+    use_builtin_presets = bool(cfg.get("use_builtin_presets", True))
+    overwrite_existing = bool(cfg.get("overwrite_existing", False))
+    only_if_tool_calls_present = bool(cfg.get("only_if_tool_calls_present", False))
+
+    if only_if_tool_calls_present and not any(
+        bool(m.get("tool_calls")) for m in sess["messages"]
+    ):
+        return ("keep", sess, 0)
+    if not overwrite_existing and sess.get("tools"):
+        return ("keep", sess, 0)
+
+    attach_map = cfg.get("attach_by_harness")
+    selected: list[dict[str, Any]] | None = None
+    if isinstance(attach_map, dict) and isinstance(attach_map.get(sess["harness"]), list):
+        selected = [_sort_json_value(t) for t in attach_map[sess["harness"]]]
+    elif use_builtin_presets and sess["harness"] in _TOOL_SCHEMA_PRESETS:
+        selected = copy.deepcopy(_TOOL_SCHEMA_PRESETS[sess["harness"]])
+
+    if selected:
+        sess["tools"] = selected
+        sess["metadata"].setdefault("filter_tags", []).append("tool_schemas:attached")
+    return ("keep", sess, 0)
+
+
+def _format_multimodal_placeholder(part: dict[str, Any]) -> str:
+    kind = str(part.get("kind") or "").strip() or "binary"
+    mt = str(part.get("media_type") or "").strip()
+    return f"[multimodal:{kind}:{mt}]" if mt else f"[multimodal:{kind}]"
+
+
+def _apply_multimodal_policy(cfg: dict[str, Any], sess: dict[str, Any]) -> tuple[str, Any, int]:
+    policy = str(cfg.get("policy") or "strip_with_placeholder")
+    has_mm = any(bool(m.get("multimodal_parts")) for m in sess["messages"])
+    if not has_mm:
+        return ("keep", sess, 0)
+    if policy == "drop_session":
+        return ("drop", "multimodal_content_dropped", 0)
+    if policy == "preserve_metadata":
+        sess["metadata"].setdefault("filter_tags", []).append("multimodal:preserved")
+        return ("keep", sess, 0)
+    for m in sess["messages"]:
+        parts = m.get("multimodal_parts") or []
+        if not parts:
+            continue
+        suffix = "\n".join(_format_multimodal_placeholder(p) for p in parts)
+        m["content"] = f"{m['content']}\n{suffix}" if m.get("content") else suffix
+        m.pop("multimodal_parts", None)
+    sess["metadata"].setdefault("filter_tags", []).append("multimodal:placeholder")
+    return ("keep", sess, 0)
+
+
+def _deterministic_split_key(session_id: str, split_group: str | None, val_percent: int) -> str:
     if val_percent <= 0:
         return "train"
     if val_percent >= 100:
         return "val"
-    custom = (sess.get("metadata") or {}).get("split_group")
-    if isinstance(custom, str) and custom.strip():
-        base_id = custom.strip()
-    else:
-        base_id = _base_session_id(sess["session_id"])
+    base_id = (
+        split_group.strip()
+        if isinstance(split_group, str) and split_group.strip()
+        else _base_session_id(session_id)
+    )
     bucket = int(_sha256_hex(base_id.encode("utf-8"))[:2], 16) % 100
     return "val" if bucket < val_percent else "train"
+
+
+def _deterministic_split(sess: dict[str, Any], val_percent: int) -> str:
+    return _deterministic_split_key(
+        sess["session_id"],
+        (sess.get("metadata") or {}).get("split_group"),
+        val_percent,
+    )
+
+
+def _parse_anvil_state_task_key(session_id: str) -> tuple[str, str, bool] | None:
+    if not session_id.startswith("anvil_state:"):
+        return None
+    rest = session_id[len("anvil_state:") :]
+    if ":" not in rest:
+        return None
+    ws, after_ws = rest.split(":", 1)
+    if after_ws.endswith(":task_to_evidence"):
+        task_id = after_ws[: -len(":task_to_evidence")]
+        if ws and task_id:
+            return (ws, task_id, True)
+    elif ":review:" in after_ws:
+        task_id, _ = after_ws.rsplit(":review:", 1)
+        if ws and task_id:
+            return (ws, task_id, False)
+    return None
+
+
+def _build_preference_pairs(
+    sessions: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[tuple[dict[str, Any], str]]]:
+    ordered = sorted(sessions, key=lambda s: s["session_id"])
+    pairs: list[dict[str, Any]] = []
+    explicit_ids: set[str] = set()
+    contrast_groups: dict[tuple[str, str], dict[str, Any]] = {}
+
+    for sess in ordered:
+        meta = sess.get("metadata") or {}
+        rej = meta.get("rejected_response")
+        msgs = sess.get("messages") or []
+        if (
+            isinstance(rej, str)
+            and rej.strip()
+            and len(msgs) >= 2
+            and msgs[-1]["role"] == "assistant"
+            and (msgs[-1].get("content") or "").strip()
+        ):
+            pairs.append(
+                {
+                    "id": sess["session_id"],
+                    "split_group": meta.get("split_group"),
+                    "harness": sess["harness"],
+                    "source_model": sess["source_model"],
+                    "pair_source": "explicit",
+                    "prompt": [(m["role"], m["content"]) for m in msgs[:-1]],
+                    "chosen": msgs[-1]["content"],
+                    "rejected": rej.strip(),
+                }
+            )
+            explicit_ids.add(sess["session_id"])
+            continue
+
+        if sess["harness"] == "anvil_state":
+            parsed = _parse_anvil_state_task_key(sess["session_id"])
+            if parsed is not None:
+                ws, task_id, is_evidence = parsed
+                grp = contrast_groups.setdefault(
+                    (ws, task_id), {"evidence": None, "rejected": None}
+                )
+                if is_evidence:
+                    if (
+                        grp["evidence"] is None
+                        and len(msgs) >= 2
+                        and msgs[-1]["role"] == "assistant"
+                        and (msgs[-1].get("content") or "").strip()
+                    ):
+                        grp["evidence"] = sess
+                elif grp["rejected"] is None:
+                    if (
+                        msgs
+                        and msgs[-1]["role"] == "assistant"
+                        and (msgs[-1].get("content") or "").startswith("Decision: rejected")
+                    ):
+                        grp["rejected"] = msgs[-1]["content"]
+
+    paired_keys: set[tuple[str, str]] = set()
+    for (ws, task_id), grp in sorted(contrast_groups.items()):
+        ev_sess = grp["evidence"]
+        rej_txt = grp["rejected"]
+        if ev_sess is not None and rej_txt is not None:
+            msgs = ev_sess["messages"]
+            pairs.append(
+                {
+                    "id": f"anvil_state:{ws}:{task_id}:preference",
+                    "split_group": (ev_sess.get("metadata") or {}).get("split_group"),
+                    "harness": ev_sess["harness"],
+                    "source_model": ev_sess["source_model"],
+                    "pair_source": "anvil_state_review_contrast",
+                    "prompt": [(m["role"], m["content"]) for m in msgs[:-1]],
+                    "chosen": msgs[-1]["content"],
+                    "rejected": rej_txt,
+                }
+            )
+            paired_keys.add((ws, task_id))
+
+    pairs.sort(key=lambda p: p["id"])
+    unpaired: list[tuple[dict[str, Any], str]] = []
+    for sess in ordered:
+        if sess["session_id"] in explicit_ids:
+            continue
+        if sess["harness"] == "anvil_state":
+            parsed = _parse_anvil_state_task_key(sess["session_id"])
+            if parsed is not None and (parsed[0], parsed[1]) in paired_keys:
+                continue
+        unpaired.append((sess, "no_preference_pair"))
+    return pairs, unpaired
 
 
 def run_python_engine(spec: dict[str, Any]) -> dict[str, Any]:
@@ -2561,6 +2954,10 @@ def run_python_engine(spec: dict[str, Any]) -> dict[str, Any]:
                         act, val, td = _apply_redact_secrets(cfg, sess)
                     elif pid == "quality_filter":
                         act, val, td = _apply_quality_filter(cfg, sess)
+                    elif pid == "tool_schemas":
+                        act, val, td = _apply_tool_schemas(cfg, sess)
+                    elif pid == "multimodal_policy":
+                        act, val, td = _apply_multimodal_policy(cfg, sess)
                     else:
                         raise RuntimeError(f"unknown builtin plugin: {pid}")
                     if act == "keep":
@@ -2578,14 +2975,31 @@ def run_python_engine(spec: dict[str, Any]) -> dict[str, Any]:
             raise RuntimeError(f"unsupported plugin kind: {kind}")
 
     target = spec["target"]
-    if target["exporter"] != "flare_qwen4_sft":
-        raise RuntimeError(f"unsupported exporter: {target['exporter']}")
+    exporter_id = target["exporter"]
+    if exporter_id not in {"flare_qwen4_sft", "openai_sft", "preference_jsonl"}:
+        raise RuntimeError(f"unsupported exporter: {exporter_id}")
 
     dry_run = bool(spec.get("dry_run", False))
     val_percent = int(target.get("val_percent", 10))
     target_engine = str(target.get("engine", "flare"))
     target_family = str(target.get("model_family", "qwen4"))
-    sessions_kept = len(active)
+
+    pref_pairs: list[dict[str, Any]] = []
+    if exporter_id == "preference_jsonl":
+        pref_pairs, unpaired = _build_preference_pairs(active)
+        for sess, reason in unpaired:
+            _rec_drop(sess, "preference_jsonl", reason)
+        sessions_kept = len(pref_pairs)
+        chat_contract = "preference-dpo-v1"
+        loss_mask_policy = "preference_pair"
+    elif exporter_id == "openai_sft":
+        sessions_kept = len(active)
+        chat_contract = "openai-chat-v1"
+        loss_mask_policy = "assistant_only"
+    else:
+        sessions_kept = len(active)
+        chat_contract = "qwen4-flare-v1"
+        loss_mask_policy = "assistant_only"
     sessions_dropped = len(drops)
 
     if dry_run:
@@ -2618,63 +3032,145 @@ def run_python_engine(spec: dict[str, Any]) -> dict[str, Any]:
             train_tmp.open("wb") as ft,
             val_tmp.open("wb") as fv,
         ):
-            for sess in sorted(active, key=lambda s: s["session_id"]):
-                has_thinking = any(
-                    m["role"] == "assistant" and bool(m.get("reasoning_content"))
-                    for m in sess["messages"]
-                )
-                split = _deterministic_split(sess, val_percent)
-                msgs_out: list[dict[str, Any]] = []
-                for m in sess["messages"]:
-                    mo: dict[str, Any] = {"role": m["role"], "content": m["content"]}
-                    if m.get("reasoning_content"):
-                        mo["reasoning_content"] = m["reasoning_content"]
-                    if m.get("tool_calls"):
-                        mo["tool_calls"] = [
-                            {
-                                "id": tc["id"],
-                                "type": tc.get("type", "function"),
-                                "function": {
-                                    "name": tc["function"]["name"],
-                                    "arguments": _normalize_arguments_object(
-                                        tc["function"].get("arguments")
-                                    ),
-                                },
-                            }
-                            for tc in m["tool_calls"]
-                        ]
-                    if m.get("tool_call_id"):
-                        mo["tool_call_id"] = m["tool_call_id"]
-                    msgs_out.append(mo)
+            if exporter_id == "preference_jsonl":
+                for pair in pref_pairs:
+                    split = _deterministic_split_key(
+                        pair["id"], pair.get("split_group"), val_percent
+                    )
+                    rec = {
+                        "id": pair["id"],
+                        "split": split,
+                        "prompt": [{"role": r, "content": c} for r, c in pair["prompt"]],
+                        "chosen": {"role": "assistant", "content": pair["chosen"]},
+                        "rejected": {"role": "assistant", "content": pair["rejected"]},
+                        "metadata": {
+                            "harness": pair["harness"],
+                            "source_model": pair["source_model"],
+                            "pair_source": pair["pair_source"],
+                        },
+                    }
+                    encoded_bytes = (
+                        json.dumps(rec, separators=(",", ":"), ensure_ascii=False) + "\n"
+                    ).encode("utf-8")
+                    if split == "val":
+                        val_hash.update(encoded_bytes)
+                        fv.write(encoded_bytes)
+                        val_records += 1
+                    else:
+                        train_hash.update(encoded_bytes)
+                        ft.write(encoded_bytes)
+                        train_records += 1
+            elif exporter_id == "openai_sft":
+                for sess in sorted(active, key=lambda s: s["session_id"]):
+                    split = _deterministic_split(sess, val_percent)
+                    msgs_out: list[dict[str, Any]] = []
+                    for m in sess["messages"]:
+                        mo: dict[str, Any] = {"role": m["role"], "content": m["content"]}
+                        if m.get("tool_calls"):
+                            mo["tool_calls"] = [
+                                {
+                                    "id": tc["id"],
+                                    "type": tc.get("type", "function"),
+                                    "function": {
+                                        "name": tc["function"]["name"],
+                                        "arguments": json.dumps(
+                                            _normalize_arguments_object(
+                                                tc["function"].get("arguments")
+                                            ),
+                                            separators=(",", ":"),
+                                            ensure_ascii=False,
+                                        ),
+                                    },
+                                }
+                                for tc in m["tool_calls"]
+                            ]
+                        if m.get("multimodal_parts"):
+                            mo["multimodal_parts"] = _sort_json_value(m["multimodal_parts"])
+                        if m.get("tool_call_id"):
+                            mo["tool_call_id"] = m["tool_call_id"]
+                        msgs_out.append(mo)
+                    rec = {
+                        "id": sess["session_id"],
+                        "messages": msgs_out,
+                    }
+                    if sess.get("tools"):
+                        rec["tools"] = _sort_json_value(sess["tools"])
+                    rec["metadata"] = {
+                        "harness": sess["harness"],
+                        "source_model": sess["source_model"],
+                        "split": split,
+                    }
+                    encoded_bytes = (
+                        json.dumps(rec, separators=(",", ":"), ensure_ascii=False) + "\n"
+                    ).encode("utf-8")
+                    if split == "val":
+                        val_hash.update(encoded_bytes)
+                        fv.write(encoded_bytes)
+                        val_records += 1
+                    else:
+                        train_hash.update(encoded_bytes)
+                        ft.write(encoded_bytes)
+                        train_records += 1
+            else:
+                for sess in sorted(active, key=lambda s: s["session_id"]):
+                    has_thinking = any(
+                        m["role"] == "assistant" and bool(m.get("reasoning_content"))
+                        for m in sess["messages"]
+                    )
+                    split = _deterministic_split(sess, val_percent)
+                    msgs_out = []
+                    for m in sess["messages"]:
+                        mo = {"role": m["role"], "content": m["content"]}
+                        if m.get("reasoning_content"):
+                            mo["reasoning_content"] = m["reasoning_content"]
+                        if m.get("tool_calls"):
+                            mo["tool_calls"] = [
+                                {
+                                    "id": tc["id"],
+                                    "type": tc.get("type", "function"),
+                                    "function": {
+                                        "name": tc["function"]["name"],
+                                        "arguments": _normalize_arguments_object(
+                                            tc["function"].get("arguments")
+                                        ),
+                                    },
+                                }
+                                for tc in m["tool_calls"]
+                            ]
+                        if m.get("multimodal_parts"):
+                            mo["multimodal_parts"] = _sort_json_value(m["multimodal_parts"])
+                        if m.get("tool_call_id"):
+                            mo["tool_call_id"] = m["tool_call_id"]
+                        msgs_out.append(mo)
 
-                rec: dict[str, Any] = {
-                    "id": sess["session_id"],
-                    "harness": sess["harness"],
-                    "source_model": sess["source_model"],
-                    "split": split,
-                    "reasoning_effort": "high" if has_thinking else "off",
-                    "preserve_thinking": True,
-                    "loss_mask_policy": "assistant_only",
-                }
-                if sess.get("tools"):
-                    rec["tools"] = _sort_json_value(sess["tools"])
-                rec["messages"] = msgs_out
-                rec["flare_target"] = {
-                    "engine": target_engine,
-                    "model_family": target_family,
-                    "chat_template_contract": "qwen4-flare-v1",
-                }
-                encoded_bytes = (
-                    json.dumps(rec, separators=(",", ":"), ensure_ascii=False) + "\n"
-                ).encode("utf-8")
-                if split == "val":
-                    val_hash.update(encoded_bytes)
-                    fv.write(encoded_bytes)
-                    val_records += 1
-                else:
-                    train_hash.update(encoded_bytes)
-                    ft.write(encoded_bytes)
-                    train_records += 1
+                    rec = {
+                        "id": sess["session_id"],
+                        "harness": sess["harness"],
+                        "source_model": sess["source_model"],
+                        "split": split,
+                        "reasoning_effort": "high" if has_thinking else "off",
+                        "preserve_thinking": True,
+                        "loss_mask_policy": "assistant_only",
+                    }
+                    if sess.get("tools"):
+                        rec["tools"] = _sort_json_value(sess["tools"])
+                    rec["messages"] = msgs_out
+                    rec["flare_target"] = {
+                        "engine": target_engine,
+                        "model_family": target_family,
+                        "chat_template_contract": "qwen4-flare-v1",
+                    }
+                    encoded_bytes = (
+                        json.dumps(rec, separators=(",", ":"), ensure_ascii=False) + "\n"
+                    ).encode("utf-8")
+                    if split == "val":
+                        val_hash.update(encoded_bytes)
+                        fv.write(encoded_bytes)
+                        val_records += 1
+                    else:
+                        train_hash.update(encoded_bytes)
+                        ft.write(encoded_bytes)
+                        train_records += 1
 
         train_tmp.replace(train_path)
         val_tmp.replace(val_path)
@@ -2703,10 +3199,10 @@ def run_python_engine(spec: dict[str, Any]) -> dict[str, Any]:
         "target": {
             "engine": target_engine,
             "model_family": target_family,
-            "exporter": target["exporter"],
+            "exporter": exporter_id,
             "val_percent": val_percent,
-            "chat_template_contract": "qwen4-flare-v1",
-            "loss_mask_policy": "assistant_only",
+            "chat_template_contract": chat_contract,
+            "loss_mask_policy": loss_mask_policy,
         },
         "config_sha256": spec.get("config_sha256", ""),
         "plugins_applied": applied_plugins,

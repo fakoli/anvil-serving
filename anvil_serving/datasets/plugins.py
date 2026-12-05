@@ -63,6 +63,20 @@ BUILTIN_PLUGINS: dict[str, dict[str, Any]] = {
         "version": "1.0.0",
         "summary": "Deterministically cap surviving sessions per harness.",
     },
+    "tool_schemas": {
+        "id": "tool_schemas",
+        "stage": "transform",
+        "kind": "builtin",
+        "version": "1.0.0",
+        "summary": "Attach canonical OpenAI-style tool schema definitions per harness.",
+    },
+    "multimodal_policy": {
+        "id": "multimodal_policy",
+        "stage": "transform",
+        "kind": "builtin",
+        "version": "1.0.0",
+        "summary": "Enforce explicit handling of multimodal content parts (strip_with_placeholder, drop_session, preserve_metadata).",
+    },
 }
 
 BUILTIN_EXPORTERS: dict[str, dict[str, Any]] = {
@@ -70,6 +84,16 @@ BUILTIN_EXPORTERS: dict[str, dict[str, Any]] = {
         "id": "flare_qwen4_sft",
         "version": "1.0.0",
         "summary": "Emit Qwen4 FLARE SFT JSONL aligned to frontend.chat-template with assistant-only loss mask metadata.",
+    },
+    "openai_sft": {
+        "id": "openai_sft",
+        "version": "1.0.0",
+        "summary": "Emit standard OpenAI chat-completions SFT JSONL with stringified tool_calls arguments.",
+    },
+    "preference_jsonl": {
+        "id": "preference_jsonl",
+        "version": "1.0.0",
+        "summary": "Emit DPO/ORPO preference pairs from explicit rejected turns or paired anvil_state rejection verdicts.",
     },
 }
 
