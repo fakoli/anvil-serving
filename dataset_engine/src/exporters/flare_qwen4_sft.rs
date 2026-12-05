@@ -111,14 +111,20 @@ impl HashingWriter {
     }
 }
 
-fn deterministic_split(session_id: &str, val_percent: u8) -> &'static str {
+fn deterministic_split(session: &IrSession, val_percent: u8) -> &'static str {
     if val_percent == 0 {
         return "train";
     }
     if val_percent >= 100 {
         return "val";
     }
-    let base_id = crate::filters::turn_chunker::base_session_id(session_id);
+    let custom_group = session
+        .metadata
+        .split_group
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let base_id = custom_group.unwrap_or_else(|| crate::filters::turn_chunker::base_session_id(&session.session_id));
     let hex = sha256_hex(base_id.as_bytes());
     let bucket = u8::from_str_radix(&hex[..2], 16).unwrap_or(0) % 100;
     if bucket < val_percent {
@@ -160,7 +166,7 @@ pub fn export_flare_qwen4_sft(
             .iter()
             .any(|m| m.role == "assistant" && m.reasoning_content.as_ref().is_some_and(|r| !r.is_empty()));
         let effort = if has_thinking { "high" } else { "off" };
-        let split = deterministic_split(&sess.session_id, target.val_percent);
+        let split = deterministic_split(sess, target.val_percent);
 
         let mut owned_args: Vec<Value> = Vec::new();
         for m in &sess.messages {

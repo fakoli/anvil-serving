@@ -329,6 +329,7 @@ fn parse_pi_file(rel: &str, path: &Path) -> Result<Option<IrSession>, String> {
         messages,
         metadata: IrMetadata {
             source_file: Some(rel.to_string()),
+            split_group: None,
             source_models: seen_models.into_iter().collect(),
             filter_tags: Vec::new(),
             extra: Map::new(),

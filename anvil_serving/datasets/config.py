@@ -18,9 +18,21 @@ from .plugins import (
 )
 
 DEFAULT_SOURCES = ("pi", "hermes")
+SUPPORTED_SOURCES = ("pi", "hermes", "claude", "codex", "jsonl", "anvil_docs", "anvil_state")
 DEFAULT_OUT_DIR = Path.home() / ".anvil-serving" / "datasets" / "default"
 DEFAULT_PI_DIR = Path.home() / ".pi" / "agent" / "sessions"
 DEFAULT_HERMES_DB = Path.home() / ".hermes" / "state.db"
+DEFAULT_CLAUDE_DIR = Path.home() / ".claude" / "projects"
+DEFAULT_CODEX_DIR = Path.home() / ".codex" / "sessions"
+DEFAULT_ANVIL_STATE_PATH = Path.home() / ".anvil" / "workspaces"
+_DEFAULT_SOURCE_PATHS: dict[str, Path] = {
+    "pi": DEFAULT_PI_DIR,
+    "hermes": DEFAULT_HERMES_DB,
+    "claude": DEFAULT_CLAUDE_DIR,
+    "codex": DEFAULT_CODEX_DIR,
+    "anvil_state": DEFAULT_ANVIL_STATE_PATH,
+}
+_ANVIL_STATE_VALID_KINDS = {"prd_to_tasks", "task_to_evidence", "review_verdict"}
 
 
 class DatasetConfigError(ValueError):
@@ -44,23 +56,36 @@ def _strict_int(
 
 
 def _validate_str_list(
-    cfg: dict[str, Any], key: str, plugin_id: str, *, allow_empty_str: bool = True
+    cfg: dict[str, Any],
+    key: str,
+    owner_name: str,
+    *,
+    allow_empty_str: bool = True,
+    owner_kind: str = "plugin",
 ) -> None:
     if key not in cfg:
         return
     val = cfg[key]
     if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
-        raise DatasetConfigError(f"plugin {plugin_id!r} config.{key} must be a list of strings")
+        raise DatasetConfigError(
+            f"{owner_kind} {owner_name!r} config.{key} must be a list of strings"
+        )
     if not allow_empty_str and any(not x.strip() for x in val):
         raise DatasetConfigError(
-            f"plugin {plugin_id!r} config.{key} items must be non-empty strings"
+            f"{owner_kind} {owner_name!r} config.{key} items must be non-empty strings"
         )
 
 
-def _validate_bool_opt(cfg: dict[str, Any], key: str, plugin_id: str) -> None:
+def _validate_bool_opt(
+    cfg: dict[str, Any],
+    key: str,
+    owner_name: str,
+    *,
+    owner_kind: str = "plugin",
+) -> None:
     if key in cfg and not isinstance(cfg[key], bool):
         raise DatasetConfigError(
-            f"plugin {plugin_id!r} config.{key} must be a boolean, got {type(cfg[key]).__name__}"
+            f"{owner_kind} {owner_name!r} config.{key} must be a boolean, got {type(cfg[key]).__name__}"
         )
 
 
@@ -222,16 +247,81 @@ def _resolve_command_arg(part: str, *, is_exe: bool, base_dir: Path | None) -> s
     return part
 
 
+def _validate_source_config(kind: str, cfg: dict[str, Any]) -> None:
+    allowed_keys_by_source: dict[str, set[str]] = {
+        "pi": set(),
+        "hermes": set(),
+        "claude": {"strip_cloud_thinking", "include_sidechains"},
+        "codex": set(),
+        "jsonl": {"default_model"},
+        "anvil_docs": {"min_section_chars"},
+        "anvil_state": {
+            "kinds",
+            "exclude_workspace_prefixes",
+            "include_workspaces",
+            "exclude_prds",
+            "max_excerpt_chars",
+        },
+    }
+    allowed = allowed_keys_by_source.get(kind, set())
+    unknown = sorted(set(cfg) - allowed)
+    if unknown:
+        raise DatasetConfigError(
+            f"source {kind!r} has unknown config key(s): {', '.join(unknown)}"
+        )
+
+    if kind == "claude":
+        for bk in ("strip_cloud_thinking", "include_sidechains"):
+            _validate_bool_opt(cfg, bk, kind, owner_kind="source")
+    elif kind == "jsonl":
+        if "default_model" in cfg:
+            dm = cfg["default_model"]
+            if not isinstance(dm, str) or not dm.strip():
+                raise DatasetConfigError(
+                    "source 'jsonl' config.default_model must be a non-empty string"
+                )
+    elif kind == "anvil_docs":
+        if "min_section_chars" in cfg:
+            _strict_int(
+                cfg["min_section_chars"],
+                name="source 'anvil_docs' config.min_section_chars",
+                min_val=1,
+            )
+    elif kind == "anvil_state":
+        if "kinds" in cfg:
+            _validate_str_list(cfg, "kinds", kind, allow_empty_str=False, owner_kind="source")
+            if not cfg["kinds"]:
+                raise DatasetConfigError(
+                    "source 'anvil_state' config.kinds must be a non-empty list"
+                )
+            bad = sorted(set(cfg["kinds"]) - _ANVIL_STATE_VALID_KINDS)
+            if bad:
+                raise DatasetConfigError(
+                    f"source 'anvil_state' config.kinds has unsupported value(s): {', '.join(bad)}"
+                )
+        for sk in ("exclude_workspace_prefixes", "include_workspaces", "exclude_prds"):
+            _validate_str_list(cfg, sk, kind, allow_empty_str=False, owner_kind="source")
+        if "max_excerpt_chars" in cfg:
+            _strict_int(
+                cfg["max_excerpt_chars"],
+                name="source 'anvil_state' config.max_excerpt_chars",
+                min_val=100,
+            )
+
+
 @dataclass(frozen=True)
 class SourceConfig:
     kind: str
     path: str
     limit: int | None = None
+    config: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"kind": self.kind, "path": self.path}
         if self.limit is not None:
             data["limit"] = self.limit
+        if self.config:
+            data["config"] = dict(self.config)
         return data
 
 
@@ -419,6 +509,11 @@ def load_config(
     sources: list[str] | tuple[str, ...] | None = None,
     pi_dir: str | None = None,
     hermes_db: str | None = None,
+    claude_dir: str | None = None,
+    codex_dir: str | None = None,
+    jsonl_path: str | None = None,
+    anvil_docs_dir: str | None = None,
+    anvil_state_path: str | None = None,
     out_dir: str | None = None,
     limit: int | None = None,
     val_percent: int | None = None,
@@ -476,8 +571,37 @@ def load_config(
     raw_sources = raw.get("sources")
     source_list: list[SourceConfig] = []
     seen_sources: set[str] = set()
+    overrides: dict[str, str | None] = {
+        "pi": pi_dir,
+        "hermes": hermes_db,
+        "claude": claude_dir,
+        "codex": codex_dir,
+        "jsonl": jsonl_path,
+        "anvil_docs": anvil_docs_dir,
+        "anvil_state": anvil_state_path,
+    }
 
-    def _add_source(kind: str, raw_path: str, lim_val: Any, path_base: Path | None) -> None:
+    def _resolve_source_path_for(
+        kind: str, entry: dict[str, Any], path_override: str | None
+    ) -> tuple[str, Path | None]:
+        if path_override is not None:
+            return path_override, None
+        if entry.get("path") is not None:
+            return str(entry["path"]), base_dir
+        default_path = _DEFAULT_SOURCE_PATHS.get(kind)
+        if default_path is not None:
+            return str(default_path), None
+        raise DatasetConfigError(
+            f"source {kind!r} requires an explicit path in [[sources]] or CLI override"
+        )
+
+    def _add_source(
+        kind: str,
+        raw_path: str,
+        lim_val: Any,
+        path_base: Path | None,
+        raw_cfg: Any,
+    ) -> None:
         if not isinstance(raw_path, str) or not raw_path.strip():
             raise DatasetConfigError(f"sources[{kind}].path must be a non-empty string")
         if kind in seen_sources:
@@ -488,11 +612,16 @@ def load_config(
             if lim_val is not None
             else None
         )
+        src_cfg = {} if raw_cfg is None else raw_cfg
+        if not isinstance(src_cfg, dict):
+            raise DatasetConfigError(f"sources[{kind}].config must be a table")
+        _validate_source_config(kind, src_cfg)
         source_list.append(
             SourceConfig(
                 kind=kind,
                 path=_resolve_path(raw_path, path_base),
                 limit=parsed_lim,
+                config=dict(src_cfg),
             )
         )
 
@@ -506,52 +635,35 @@ def load_config(
                 if isinstance(entry, dict) and entry.get("kind"):
                     toml_by_kind[str(entry["kind"]).strip().lower()] = entry
         for kind in selected:
-            if kind not in {"pi", "hermes"}:
-                raise DatasetConfigError(f"unsupported source kind {kind!r}; expected 'pi' or 'hermes'")
+            if kind not in SUPPORTED_SOURCES:
+                raise DatasetConfigError(
+                    f"unsupported source kind {kind!r}; expected one of {', '.join(SUPPORTED_SOURCES)}"
+                )
             base_entry = toml_by_kind.get(kind, {})
-            override = pi_dir if kind == "pi" else hermes_db
-            if override is not None:
-                src_path = override
-                pbase = None
-            elif base_entry.get("path") is not None:
-                src_path = str(base_entry["path"])
-                pbase = base_dir
-            else:
-                src_path = str(DEFAULT_PI_DIR if kind == "pi" else DEFAULT_HERMES_DB)
-                pbase = None
+            src_path, pbase = _resolve_source_path_for(kind, base_entry, overrides.get(kind))
             src_lim = limit if limit is not None else base_entry.get("limit")
-            _add_source(kind, src_path, src_lim, pbase)
+            _add_source(kind, src_path, src_lim, pbase, base_entry.get("config"))
     elif raw_sources is not None:
         if not isinstance(raw_sources, list):
             raise DatasetConfigError("[[sources]] must be an array of tables")
         for idx, entry in enumerate(raw_sources):
             if not isinstance(entry, dict):
                 raise DatasetConfigError(f"sources[{idx}] must be a table")
-            if entry.get("enabled", True) is False:
+            enabled = entry.get("enabled", True)
+            if not isinstance(enabled, bool):
+                raise DatasetConfigError(f"sources[{idx}].enabled must be a boolean")
+            if not enabled:
                 continue
             kind = str(entry.get("kind", "")).strip().lower()
-            if kind not in {"pi", "hermes"}:
+            if kind not in SUPPORTED_SOURCES:
                 raise DatasetConfigError(f"sources[{idx}] unsupported kind {kind!r}")
-            override = pi_dir if kind == "pi" else hermes_db
-            if override is not None:
-                src_path = override
-                pbase = None
-            elif entry.get("path") is not None:
-                src_path = str(entry["path"])
-                pbase = base_dir
-            else:
-                src_path = str(DEFAULT_PI_DIR if kind == "pi" else DEFAULT_HERMES_DB)
-                pbase = None
+            src_path, pbase = _resolve_source_path_for(kind, entry, overrides.get(kind))
             src_lim = limit if limit is not None else entry.get("limit")
-            _add_source(kind, src_path, src_lim, pbase)
+            _add_source(kind, src_path, src_lim, pbase, entry.get("config"))
     else:
         for kind in DEFAULT_SOURCES:
-            src_path = (
-                (pi_dir or str(DEFAULT_PI_DIR))
-                if kind == "pi"
-                else (hermes_db or str(DEFAULT_HERMES_DB))
-            )
-            _add_source(kind, src_path, limit, None)
+            src_path, _ = _resolve_source_path_for(kind, {}, overrides.get(kind))
+            _add_source(kind, src_path, limit, None, {})
 
     if not source_list:
         raise DatasetConfigError("no enabled dataset sources configured")

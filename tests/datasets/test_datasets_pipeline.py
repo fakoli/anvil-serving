@@ -1297,3 +1297,533 @@ hermes = 10
         assert rs_res["manifest"]["artifacts"]["val_sha256"] == py_res["manifest"]["artifacts"]["val_sha256"]
         assert (tmp_path / "edge_rs" / "train.jsonl").read_bytes() == (tmp_path / "edge_py" / "train.jsonl").read_bytes()
         assert (tmp_path / "edge_rs" / "dropped.jsonl").read_bytes() == (tmp_path / "edge_py" / "dropped.jsonl").read_bytes()
+
+
+def _create_anvil_state_db(db_path: Path) -> None:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(db_path)
+    con.executescript(
+        """
+        CREATE TABLE prds (id TEXT PRIMARY KEY, title TEXT, summary TEXT, goals TEXT, non_goals TEXT);
+        CREATE TABLE requirements (id TEXT PRIMARY KEY, prd_id TEXT, prd_section TEXT, text TEXT);
+        CREATE TABLE features (id TEXT PRIMARY KEY, prd_id TEXT, title TEXT, description TEXT);
+        CREATE TABLE tasks (
+            id TEXT PRIMARY KEY, feature_id TEXT, prd_id TEXT, title TEXT, description TEXT,
+            status TEXT, priority TEXT, dependencies TEXT, acceptance_criteria TEXT, verification TEXT
+        );
+        CREATE TABLE evidence (
+            id TEXT PRIMARY KEY, task_id TEXT, claim_id TEXT, commands_run TEXT,
+            files_changed TEXT, output_excerpt TEXT, known_limitations TEXT, submitted_at TEXT
+        );
+        CREATE TABLE reviews (
+            id TEXT PRIMARY KEY, target_kind TEXT, target_id TEXT, decision TEXT,
+            rejection_category TEXT, notes TEXT, claim_id TEXT
+        );
+        """
+    )
+    con.execute(
+        "INSERT INTO prds VALUES (?, ?, ?, ?, ?)",
+        (
+            "demo-prd",
+            "Demo Plan",
+            "Build a modular source extractor with Rust and Python parity.",
+            json.dumps(["Parity across engines"]),
+            json.dumps(["Cloud fallbacks"]),
+        ),
+    )
+    con.execute(
+        "INSERT INTO requirements VALUES (?, ?, ?, ?)",
+        ("demo-prd:R001", "demo-prd", "core", "Support read-only Anvil State SQLite queries."),
+    )
+    con.execute(
+        "INSERT INTO features VALUES (?, ?, ?, ?)",
+        ("demo-prd:F001", "demo-prd", "SQLite extractor", "Extract planning, evidence, and reviews."),
+    )
+    con.execute(
+        "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            "demo-prd:T001",
+            "demo-prd:F001",
+            "demo-prd",
+            "Add anvil_state source",
+            "Implement read-only extractor.",
+            "done",
+            "high",
+            json.dumps([]),
+            json.dumps(["Reads SQLite with mode=ro"]),
+            json.dumps({"commands": ["pytest -q tests/datasets/"]}),
+        ),
+    )
+    con.execute(
+        "INSERT INTO evidence VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            "EV1",
+            "demo-prd:T001",
+            "CL1",
+            json.dumps(["pytest -q tests/datasets/"]),
+            json.dumps(["anvil_serving/datasets/python_engine.py"]),
+            "9 passed in 0.42s",
+            "",
+            "2026-12-01T00:00:00Z",
+        ),
+    )
+    con.execute(
+        "INSERT INTO reviews VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            "REV1",
+            "task",
+            "demo-prd:T001",
+            "rejected",
+            "quality",
+            "Rejected because split_group grouping was missing across PRD records.",
+            "CL1",
+        ),
+    )
+    con.commit()
+    con.close()
+
+
+def test_t002_multi_sources_parity_split_group_and_validation(tmp_path: Path) -> None:
+    claude_dir = tmp_path / "claude"
+    claude_dir.mkdir()
+    (claude_dir / "sess1.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps({"type": "queue-operation", "uuid": "q0", "sessionId": "cl-1"}),
+                json.dumps(
+                    {
+                        "type": "user",
+                        "uuid": "u1",
+                        "parentUuid": "q0",
+                        "sessionId": "cl-1",
+                        "timestamp": "2026-12-01T01:00:00Z",
+                        "message": {"role": "user", "content": "Inspect anvil status"},
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "attachment",
+                        "uuid": "att1",
+                        "parentUuid": "u1",
+                        "sessionId": "cl-1",
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "assistant",
+                        "uuid": "a-side",
+                        "parentUuid": "u1",
+                        "isSidechain": True,
+                        "sessionId": "cl-1",
+                        "message": {"role": "assistant", "model": "llm.primary", "content": [{"type": "text", "text": "sidechain"}]},
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "assistant",
+                        "uuid": "a1",
+                        "parentUuid": "att1",
+                        "sessionId": "cl-1",
+                        "message": {
+                            "role": "assistant",
+                            "model": "claude-sonnet-4-5",
+                            "stop_reason": "tool_use",
+                            "content": [
+                                {"type": "thinking", "thinking": "Proprietary cloud trace should be stripped"},
+                                {"type": "text", "text": "Checking status."},
+                                {"type": "tool_use", "id": "tu1", "name": "run", "input": {"cmd": "anvil status"}},
+                            ],
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "user",
+                        "uuid": "u2",
+                        "parentUuid": "a1",
+                        "sessionId": "cl-1",
+                        "message": {
+                            "role": "user",
+                            "content": [{"type": "tool_result", "tool_use_id": "tu1", "content": "ok"}],
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "assistant",
+                        "uuid": "a2",
+                        "parentUuid": "u2",
+                        "sessionId": "cl-1",
+                        "message": {"role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": "Done checking."}]},
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    # Local Claude-hosted trace where local thinking is kept because strip_cloud_thinking=false
+    (claude_dir / "sess2_local.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "type": "user",
+                        "uuid": "u1",
+                        "sessionId": "cl-local",
+                        "message": {"role": "user", "content": "Check datasets plugins"},
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "assistant",
+                        "uuid": "a1",
+                        "parentUuid": "u1",
+                        "sessionId": "cl-local",
+                        "message": {
+                            "role": "assistant",
+                            "model": "llm.primary",
+                            "stop_reason": "stop",
+                            "content": [{"type": "text", "text": "Use anvil-serving datasets plugins."}],
+                        },
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    codex_dir = tmp_path / "codex"
+    codex_dir.mkdir()
+    (codex_dir / "cx1.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "type": "session_meta",
+                        "payload": {
+                            "session_id": "cx-1",
+                            "model_provider": "anvil",
+                            "timestamp": "2026-12-01T02:00:00Z",
+                            "base_instructions": {"text": "Follow AGENTS.md."},
+                        },
+                    }
+                ),
+                json.dumps({"type": "turn_context", "payload": {"model": "llm.primary"}}),
+                json.dumps(
+                    {
+                        "type": "response_item",
+                        "payload": {
+                            "type": "message",
+                            "role": "user",
+                            "content": [{"type": "input_text", "text": "List tasks"}],
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "response_item",
+                        "payload": {"type": "reasoning", "encrypted_content": "ENCRYPTED_CIPHERTEXT"},
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "response_item",
+                        "payload": {
+                            "type": "custom_tool_call",
+                            "call_id": "call_1",
+                            "name": "exec_command",
+                            "input": "{\"cmd\":\"anvil list\"}",
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "response_item",
+                        "payload": {
+                            "type": "custom_tool_call_output",
+                            "call_id": "call_1",
+                            "output": "T001 ready",
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "response_item",
+                        "payload": {
+                            "type": "message",
+                            "role": "assistant",
+                            "content": [{"type": "output_text", "text": "T001 is ready."}],
+                        },
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    jsonl_file = tmp_path / "mixed.jsonl"
+    jsonl_file.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "id": "sg1",
+                        "conversations": [
+                            {"from": "human", "value": "How do I check Anvil status?"},
+                            {"from": "gpt", "value": "Run anvil status --json."},
+                        ],
+                    }
+                ),
+                json.dumps(
+                    {
+                        "id": "oa1",
+                        "model": "llm.secondary",
+                        "messages": [
+                            {"role": "user", "content": "Where does state live?"},
+                            {"role": "assistant", "content": "SQLite inside ~/.anvil/workspaces/."},
+                        ],
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    (docs_dir / "guide.md").write_text(
+        "---\ntitle: Guide\n---\n# Anvil Guide\n\n## Workflow\n\n```sh\n# Heading inside code\nanvil init\n```\nUse `anvil prd parse` followed by `anvil plan` and `anvil score`.\n\n## Short\n\nToo tiny\n",
+        encoding="utf-8",
+    )
+
+    ws_root = tmp_path / "workspaces"
+    _create_anvil_state_db(ws_root / "anvil-demo" / ".anvil" / "state.db")
+    _create_anvil_state_db(ws_root / "fixture-ignored" / ".anvil" / "state.db")
+
+    cfg_toml = tmp_path / "multi.toml"
+    cfg_toml.write_text(
+        f"""
+[target]
+exporter = "flare_qwen4_sft"
+val_percent = 50
+
+[[sources]]
+kind = "claude"
+path = "{claude_dir}"
+
+[[sources]]
+kind = "codex"
+path = "{codex_dir}"
+
+[[sources]]
+kind = "jsonl"
+path = "{jsonl_file}"
+[sources.config]
+default_model = "anvil.first_party"
+
+[[sources]]
+kind = "anvil_docs"
+path = "{docs_dir}"
+[sources.config]
+min_section_chars = 30
+
+[[sources]]
+kind = "anvil_state"
+path = "{ws_root}"
+
+[[plugins]]
+id = "model_allowlist"
+stage = "filter"
+kind = "builtin"
+
+[[plugins]]
+id = "turn_hygiene"
+stage = "transform"
+kind = "builtin"
+""",
+        encoding="utf-8",
+    )
+
+    py_res = run_pipeline(load_config(cfg_toml, out_dir=str(tmp_path / "out_py")), engine="python")
+    c = py_res["manifest"]["counts"]
+    # cl-1 (claude-sonnet-4-5) dropped by model_allowlist; cl-local, cx-1, sg1, oa1, 1 docs section, 3 anvil_state kept (8 kept, 1 dropped)
+    assert c["sessions_ingested"] == 9
+    assert c["sessions_kept"] == 8
+    assert c["sessions_dropped"] == 1
+    assert c["dropped_by_plugin"]["model_allowlist"]["disallowed_source_model"] == 1
+
+    all_records = []
+    for fn in ("train.jsonl", "val.jsonl"):
+        for line in (tmp_path / "out_py" / fn).read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                all_records.append((fn, json.loads(line)))
+
+    joined_text = json.dumps(all_records)
+    assert "ENCRYPTED_CIPHERTEXT" not in joined_text
+    assert "sidechain" not in joined_text
+    assert "Heading inside code" in joined_text
+
+    # Every anvil_state record for demo-prd must share one split file
+    anvil_state_splits = {fn for fn, r in all_records if r["harness"] == "anvil_state"}
+    assert len(anvil_state_splits) == 1
+
+    if find_rust_engine_binary() is not None:
+        rs_res = run_pipeline(load_config(cfg_toml, out_dir=str(tmp_path / "out_rs")), engine="rust")
+        assert rs_res["manifest"]["counts"] == c
+        assert rs_res["manifest"]["artifacts"]["train_sha256"] == py_res["manifest"]["artifacts"]["train_sha256"]
+        assert rs_res["manifest"]["artifacts"]["val_sha256"] == py_res["manifest"]["artifacts"]["val_sha256"]
+        assert (tmp_path / "out_rs" / "train.jsonl").read_bytes() == (tmp_path / "out_py" / "train.jsonl").read_bytes()
+        assert (tmp_path / "out_rs" / "val.jsonl").read_bytes() == (tmp_path / "out_py" / "val.jsonl").read_bytes()
+        assert (tmp_path / "out_rs" / "dropped.jsonl").read_bytes() == (tmp_path / "out_py" / "dropped.jsonl").read_bytes()
+
+    # Negative config & CLI validation
+    bad_toml = tmp_path / "bad_src.toml"
+    bad_toml.write_text('[[sources]]\nkind = "anvil_docs"\n', encoding="utf-8")
+    with pytest.raises(DatasetConfigError, match="requires an explicit path"):
+        load_config(bad_toml)
+
+    bad_kind = tmp_path / "bad_state_kind.toml"
+    bad_kind.write_text(
+        f'[[sources]]\nkind = "anvil_state"\npath = "{ws_root}"\n[sources.config]\nkinds = ["unknown_kind"]\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(DatasetConfigError, match="unsupported value"):
+        load_config(bad_kind)
+
+    rc = datasets_cli.main(
+        [
+            "validate",
+            "--sources",
+            "anvil_state,anvil_docs",
+            "--anvil-state-path",
+            str(ws_root),
+            "--anvil-docs-dir",
+            str(docs_dir),
+            "--json",
+        ]
+    )
+    assert rc == 0
+
+    # Regression test: nullable keys in JSONL/Codex and codex config rejection and partial SQLite errors
+    null_jsonl = tmp_path / "null_keys.jsonl"
+    null_jsonl.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "source_model": None,
+                        "model": "gpt-5",
+                        "messages": [
+                            {"role": "user", "content": "Hi"},
+                            {"role": "assistant", "content": "Hello"},
+                        ],
+                    }
+                ),
+                json.dumps(
+                    {
+                        "session_id": None,
+                        "id": 42,
+                        "source_model": "",
+                        "model": "llm.primary",
+                        "messages": [
+                            {"role": "user", "content": "Ping"},
+                            {"role": "assistant", "content": "Pong"},
+                        ],
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    null_codex = tmp_path / "codex_null"
+    null_codex.mkdir()
+    (null_codex / "n.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "type": "session_meta",
+                        "timestamp": "2026-12-01T09:00:00Z",
+                        "payload": {"session_id": None, "id": "cx-fallback", "timestamp": None},
+                    }
+                ),
+                json.dumps({"type": "turn_context", "payload": {"model": "llm.primary"}}),
+                json.dumps(
+                    {
+                        "type": "response_item",
+                        "payload": {"type": "message", "role": "user", "content": "Check"},
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "response_item",
+                        "payload": {"type": "message", "role": "assistant", "content": "Checked."},
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    reg_toml = tmp_path / "reg.toml"
+    reg_toml.write_text(
+        f"""
+[target]
+exporter = "flare_qwen4_sft"
+val_percent = 10
+
+[[sources]]
+kind = "jsonl"
+path = "{null_jsonl}"
+
+[[sources]]
+kind = "codex"
+path = "{null_codex}"
+""",
+        encoding="utf-8",
+    )
+    reg_py = run_pipeline(load_config(reg_toml, out_dir=str(tmp_path / "reg_py")), engine="python")
+    assert reg_py["manifest"]["counts"]["sessions_dropped"] == 1
+    assert reg_py["manifest"]["counts"]["sessions_kept"] == 2
+    reg_train = (tmp_path / "reg_py" / "train.jsonl").read_text(encoding="utf-8") + (
+        tmp_path / "reg_py" / "val.jsonl"
+    ).read_text(encoding="utf-8")
+    assert "jsonl:42" in reg_train
+    assert "codex:cx-fallback" in reg_train
+    if find_rust_engine_binary() is not None:
+        reg_rs = run_pipeline(load_config(reg_toml, out_dir=str(tmp_path / "reg_rs")), engine="rust")
+        assert reg_rs["manifest"]["artifacts"]["train_sha256"] == reg_py["manifest"]["artifacts"]["train_sha256"]
+        assert reg_rs["manifest"]["artifacts"]["val_sha256"] == reg_py["manifest"]["artifacts"]["val_sha256"]
+
+    bad_codex_cfg = tmp_path / "bad_codex.toml"
+    bad_codex_cfg.write_text(
+        f'[[sources]]\nkind = "codex"\npath = "{null_codex}"\n[sources.config]\nstrip_cloud_thinking = false\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(DatasetConfigError, match="unknown config key"):
+        load_config(bad_codex_cfg)
+
+    broken_ws = tmp_path / "broken_ws"
+    broken_db = broken_ws / "b1" / ".anvil" / "state.db"
+    broken_db.parent.mkdir(parents=True)
+    bcon = sqlite3.connect(broken_db)
+    bcon.executescript(
+        "CREATE TABLE prds (id TEXT, title TEXT, summary TEXT, goals TEXT, non_goals TEXT);"
+        "CREATE TABLE features (id TEXT, prd_id TEXT, title TEXT, description TEXT);"
+        "CREATE TABLE tasks (id TEXT, prd_id TEXT);"
+        "INSERT INTO prds VALUES ('p1','P1','sum','[]','[]');"
+    )
+    bcon.commit()
+    bcon.close()
+    broken_toml = tmp_path / "broken.toml"
+    broken_toml.write_text(f'[[sources]]\nkind = "anvil_state"\npath = "{broken_ws}"\n', encoding="utf-8")
+    broken_py = run_pipeline(load_config(broken_toml), engine="python", dry_run=True)
+    assert broken_py["manifest"]["counts"]["parse_errors"] == 1
+    if find_rust_engine_binary() is not None:
+        broken_rs = run_pipeline(load_config(broken_toml), engine="rust", dry_run=True)
+        assert broken_rs["manifest"]["counts"]["parse_errors"] == 1
