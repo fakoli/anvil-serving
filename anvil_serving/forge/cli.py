@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 from typing import Any
 
 from .. import guard
@@ -13,6 +14,7 @@ from ..operator_output import (
     SafetyError,
     UsageError,
 )
+from .config import TrainerConfigError, load_training_config
 from .maintenance import (
     ManagedRecipeTarget,
     MaintenanceConfigError,
@@ -21,6 +23,29 @@ from .maintenance import (
     load_maintenance_config,
     run_maintenance_window,
 )
+from .trainer import TrainerError, run_training, verify_dataset_manifest
+
+
+def _add_train_common_args(subp: argparse.ArgumentParser) -> None:
+    subp.add_argument("--config", required=True, metavar="PATH", help="Declarative LoRA training TOML config.")
+    subp.add_argument("--dataset-manifest", metavar="PATH", help="Override dataset manifest.json path.")
+    subp.add_argument(
+        "--expected-manifest-sha256",
+        metavar="HEX",
+        help="Pin exact SHA-256 digest of dataset manifest.json.",
+    )
+    subp.add_argument("--base-model", metavar="PATH", help="Override base model directory path.")
+    subp.add_argument("--output-dir", metavar="PATH", help="Override adapter/evidence output directory.")
+    subp.add_argument("--trainer-python", metavar="PATH", help="Override external trainer Python executable.")
+    subp.add_argument("--maintenance-config", metavar="PATH", help="Override maintenance window TOML config.")
+    subp.add_argument("--max-seq-len", type=int, metavar="TOKENS", help="Override max sequence length (256-32768).")
+    subp.add_argument("--epochs", type=int, metavar="N", help="Override training epochs (1-50).")
+    subp.add_argument(
+        "--dry-run-tokenize",
+        action="store_true",
+        default=None,
+        help="Validate worker tokenization only without loading model weights.",
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -28,7 +53,7 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="anvil-serving forge",
         description="Manage GPU maintenance windows and LoRA fine-tuning workflows.",
     )
-    sub_domain = parser.add_subparsers(dest="domain", required=True, metavar="{maintenance}")
+    sub_domain = parser.add_subparsers(dest="domain", required=True, metavar="{maintenance,train}")
     p_maint = sub_domain.add_parser(
         "maintenance",
         help="Capture host snapshots, unload promoted serves cleanly, run bounded work, and guarantee restoration.",
@@ -117,6 +142,25 @@ def _build_parser() -> argparse.ArgumentParser:
             subp.add_argument("--confirm", action="store_true", help=argparse.SUPPRESS)
         subp.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
 
+    p_train = sub_domain.add_parser(
+        "train",
+        help="Validate declarative LoRA configs, verify dataset digests, and run isolated training.",
+    )
+    sub_train = p_train.add_subparsers(dest="action", required=True, metavar="{validate,run}")
+    p_tval = sub_train.add_parser("validate", help="Validate LoRA training config and dataset manifest digests.")
+    _add_train_common_args(p_tval)
+    p_tval.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
+    p_trun = sub_train.add_parser("run", help="Run declarative LoRA training in an isolated trainer environment.")
+    _add_train_common_args(p_trun)
+    p_trun.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Verify config, dataset digests, and trainer plan without GPU mutations or writes.",
+    )
+    p_trun.add_argument("--confirm", action="store_true", help=argparse.SUPPRESS)
+    p_trun.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
     return parser
 
 
@@ -181,10 +225,98 @@ def _load_spec_from_args(args: argparse.Namespace) -> Any:
     )
 
 
+def _load_train_from_args(args: argparse.Namespace) -> Any:
+    return load_training_config(
+        args.config,
+        dataset_manifest_override=args.dataset_manifest,
+        expected_manifest_sha256_override=args.expected_manifest_sha256,
+        base_model_override=args.base_model,
+        output_dir_override=args.output_dir,
+        trainer_python_override=args.trainer_python,
+        maintenance_config_override=args.maintenance_config,
+        max_seq_len_override=args.max_seq_len,
+        epochs_override=args.epochs,
+        dry_run_tokenize_override=args.dry_run_tokenize,
+    )
+
+
+def _handle_train(args: argparse.Namespace) -> CommandResult:
+    if args.action == "validate":
+        try:
+            cfg = _load_train_from_args(args)
+            if not Path(cfg.base_model_path).is_dir():
+                raise TrainerConfigError(f"base_model_path directory not found: {cfg.base_model_path}")
+            if cfg.maintenance_config_path:
+                load_maintenance_config(cfg.maintenance_config_path)
+            ver = verify_dataset_manifest(
+                cfg.dataset_manifest_path,
+                expected_manifest_sha256=cfg.expected_manifest_sha256,
+            )
+        except (TrainerConfigError, MaintenanceConfigError) as exc:
+            err = UsageError(f"forge train validate: {exc}", code="invalid_training_config")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        payload = {
+            "ok": True,
+            "config": cfg.as_dict(),
+            "manifest_verification": ver,
+        }
+        summary = (
+            f"forge train validate: ok (preset={cfg.family_preset}, max_seq_len={cfg.max_seq_len}, "
+            f"train={ver['train_records']}, val={ver['val_records']}, "
+            f"manifest_sha256={ver['manifest_sha256'][:12]})\n"
+        )
+        return CommandResult(data=payload, human_stdout=summary)
+
+    if args.action == "run":
+        if not args.dry_run and not args.confirm and not guard.confirmation_authorized():
+            err = SafetyError(
+                "confirmation required for forge train run (pass --confirm or --dry-run)",
+                code="confirmation_required",
+            )
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        try:
+            cfg = _load_train_from_args(args)
+            receipt = run_training(cfg, dry_run=args.dry_run)
+        except (TrainerConfigError, MaintenanceConfigError) as exc:
+            err = UsageError(f"forge train run: {exc}", code="invalid_training_config")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+        except (TrainerError, MaintenanceError, OSError, ValueError) as exc:
+            err = OperatorError(f"forge train run: {exc}", code="training_failed")
+            return CommandResult(error=err, human_stderr=f"{err.message}\n")
+
+        ver = receipt["manifest_verification"]
+        summary = (
+            f"forge train run ({receipt['status']}): preset={cfg.family_preset} "
+            f"max_seq_len={cfg.max_seq_len} train={ver['train_records']} val={ver['val_records']} "
+            f"elapsed_ms={receipt.get('elapsed_ms', 0)}\n"
+        )
+        if receipt["ok"]:
+            return CommandResult(data=receipt, human_stdout=summary)
+        maint = receipt.get("maintenance_result") or {}
+        if maint and not maint.get("restoration_ok", True):
+            err = PartialResultError(
+                "forge train run failed and could not restore all promoted serves",
+                code="maintenance_restoration_failed",
+                details={"status": receipt["status"], "receipt_path": receipt.get("receipt_path")},
+            )
+            return CommandResult(data=receipt, error=err, human_stderr=f"{err.message}\n")
+        err = OperatorError(
+            f"forge train run failed (status={receipt['status']})",
+            code="training_failed",
+            details={"status": receipt["status"], "receipt_path": receipt.get("receipt_path")},
+        )
+        return CommandResult(data=receipt, error=err, human_stderr=f"{err.message}\n")
+
+    err = UsageError(f"unsupported forge train action: {args.action}", code="invalid_action")
+    return CommandResult(error=err, human_stderr=f"{err.message}\n")
+
+
 def run_cli(argv: list[str] | None = None) -> CommandResult:
     """Execute one ``forge`` subcommand and return a structured ``CommandResult``."""
     args = _build_parser().parse_args(argv)
 
+    if args.domain == "train":
+        return _handle_train(args)
     if args.domain != "maintenance":
         err = UsageError(f"unsupported forge domain: {args.domain}", code="invalid_forge_domain")
         return CommandResult(error=err, human_stderr=f"{err.message}\n")

@@ -1093,7 +1093,8 @@ def run_maintenance_window(
                 if workload_fn is not None:
                     fn_out = workload_fn()
                     if isinstance(fn_out, dict):
-                        fn_rc = int(fn_out.get("returncode", 0))
+                        raw_rc = fn_out.get("returncode", 0)
+                        fn_rc = None if raw_rc is None else int(raw_rc)
                         workload_ok = bool(fn_out.get("ok", fn_rc == 0))
                         workload_result = {
                             "executed": True,
