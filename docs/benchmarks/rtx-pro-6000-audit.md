@@ -7,6 +7,14 @@ coverage control; benchmark results remain in the [run catalog](runs.md).
 
 ## `measured-on`
 
+`docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2.md`;
+`docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/README.md`;
+`docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/summary.json`;
+`docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/publication-summary.md`;
+`docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/configuration-reconstruction.json`;
+`docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/raw/ab-comparison-summary.json`
+(dual RTX PRO 6000 Blackwell Max-Q Workstation Edition on `Primary Node`: `Anvil Forge` v2 end-to-end dataset curation (`4,203` ToS-clean records), managed BF16 `r=16` LoRA training at `max_seq_len=4096` (`930` steps, val perplexity `-26.27%`), 3-arm closed-book A/B tie (`1/8` across `live_serve`, `base_bf16`, `adapter_bf16`), and verified `1P1D` FLARE restoration (`1.073s` / `1.032s`); `challenger`, `no-promotion`).
+
 `docs/findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark.md`;
 `docs/findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/README.md`;
 `docs/findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/summary.json`;

@@ -1,0 +1,65 @@
+{
+  "schema": "anvil-serving.benchmark-decision-summary/v1",
+  "campaign_id": "2026-12-05-anvil-forge-qwen4-lora-v2",
+  "complete": true,
+  "identity": {
+    "model": "Qwen4-35B-A3B (BF16 LoRA v2 vs live 1P1D FLARE)",
+    "engine": "PyTorch / PEFT BF16 LoRA + Patched Flare 1P1D",
+    "quantization": "BF16 + r=16 LoRA adapter (candidate) vs NVFP4/MXFP8 live FLARE",
+    "hardware": "two NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition GPUs",
+    "measured_hardware": [
+      "two NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition GPUs"
+    ]
+  },
+  "workload": {
+    "context_tokens": [4096],
+    "concurrency": [1],
+    "quality_and_agent": "3,720 train / 483 val SFT corpus (anvil_docs, anvil_state, hermes, pi) at max_seq_len=4096 plus 8-task closed-book A/B pack (examples/forge/tasks-anvil-core.json)"
+  },
+  "evidence_labels": [
+    "functional",
+    "quality",
+    "restoration"
+  ],
+  "decision": {
+    "evidence_labels": [
+      "functional",
+      "quality",
+      "restoration"
+    ],
+    "decision_labels": [
+      "challenger",
+      "no-promotion"
+    ],
+    "promotion_authorized": false,
+    "next_gate": "Keep adapter as candidate only; add targeted QA/tool-lookup supervision before any follow-up A/B qualification.",
+    "summary": "Anvil Forge end-to-end v2 campaign ran datasets, forge maintenance, forge train (930 steps at max_seq_len=4096, val perplexity -26.27% from 6.9847 to 5.1500), forge adapters register/inspect, and 3-arm forge eval on tasks-anvil-core.json (1/8 = 12.5% across live_serve, base_bf16, and adapter_bf16; 0 leakage; 0 A/B loops). Live 1P1D FLARE serves restored and preflight-verified; no promotion."
+  },
+  "headline_results": [
+    {
+      "metric": "Held-out SFT validation perplexity",
+      "value": "5.1500 vs 6.9847 (-26.27%; mean loss 1.638991 vs 1.943722)",
+      "condition": "483 val examples / 198,853 trainable tokens across anvil_docs, anvil_state, hermes, and pi at max_seq_len=4096"
+    },
+    {
+      "metric": "3-arm closed-book A/B eval (examples/forge/tasks-anvil-core.json)",
+      "value": "1/8 (12.5%) across live_serve, base_bf16, and adapter_bf16",
+      "condition": "reasoning_effort=low, max_output_cap=1536; 0 tool leakage, 0 A/B rep loops; adapter_bf16 elapsed 213.82s (2,507 tok) vs base_bf16 245.19s (3,454 tok)"
+    },
+    {
+      "metric": "Live 1P1D FLARE restoration preflight",
+      "value": "P0 (:39361) PASS 1.073s; D1 (:39362) PASS 1.032s",
+      "condition": "eval preflight --checks smoke --reasoning-headroom-tokens 1024; both containers state=running, promotion_applied=false"
+    }
+  ],
+  "failures": [
+    "All 3 arms tied at 1/8 (passing only in-context T6_protected_config_diagnosis) and failed closed-book repo recall tasks T1-T5 and T7-T8.",
+    "post-lora-eval diagnostic prompt evidence_first emitted a <tool_call><function=Grep> sequence with 6 '</parameter>' closing tags triggering repetition.loop_detected=true via max_line_repeat=6.",
+    "Default maintenance preflight (reasoning_headroom=0) clipped cold thinking responses on reload; verify_preflight was set false inside maintenance and replaced by explicit preflight with --reasoning-headroom-tokens 1024."
+  ],
+  "limitations": [
+    "Single epoch at r=16 across 4 heterogeneous sources with 777/3,720 training sequences truncated at max_seq_len=4096.",
+    "Claude Code and Codex logs were excluded from datasets-v2.toml by model_allowlist ToS hygiene.",
+    "No ignition NVFP4/CSF export or capacity sweep ran after the neutral 1/8 A/B result."
+  ]
+}

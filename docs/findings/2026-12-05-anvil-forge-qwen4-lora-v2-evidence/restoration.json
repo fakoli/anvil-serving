@@ -1,0 +1,47 @@
+{
+  "schema": "anvil-serving.benchmark-restoration/v1",
+  "campaign_id": "2026-12-05-anvil-forge-qwen4-lora-v2",
+  "timestamp_utc": "2026-12-05T14:17:41Z",
+  "promotion_authorized": false,
+  "promotion_applied": false,
+  "restoration_ok": true,
+  "restored_topology": {
+    "role": "llm.primary (plus llm.auxiliary, vision.general, vision.ocr)",
+    "model": "local-inference-lab/Qwen4-35B-A3B-FLARE",
+    "revision": "0580d86d36ef07f1feb54a348e064fa1ba627677",
+    "topology": "1P1D (GPU0 Prefill + GPU1 Decode)",
+    "restore_order": [
+      {
+        "rank": "prefill_p0",
+        "base_url": "http://127.0.0.1:39361/v1",
+        "state": "running"
+      },
+      {
+        "rank": "decode_d1",
+        "base_url": "http://127.0.0.1:39362/v1",
+        "state": "running"
+      }
+    ]
+  },
+  "post_restoration_preflight": {
+    "command": "anvil-serving eval preflight --base-url <rank_url> --model qwen4-35b-a3b-flare --checks smoke --reasoning-headroom-tokens 1024 --confirm",
+    "p0": {
+      "receipt": "raw/preflight-p0.json",
+      "passed": true,
+      "seconds": 1.073,
+      "finish_reason": "stop",
+      "reasoning_tokens": 115,
+      "completion_tokens": 303,
+      "cached_tokens": 38
+    },
+    "d1": {
+      "receipt": "raw/preflight-d1.json",
+      "passed": true,
+      "seconds": 1.032,
+      "finish_reason": "stop",
+      "reasoning_tokens": 145,
+      "completion_tokens": 300,
+      "cached_tokens": 38
+    }
+  }
+}

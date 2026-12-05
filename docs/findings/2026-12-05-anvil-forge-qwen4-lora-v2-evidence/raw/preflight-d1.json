@@ -1,0 +1,75 @@
+{
+  "base_url": "http://127.0.0.1:39362/v1",
+  "budget": {
+    "max_completion_tokens": 1280,
+    "reasoning_headroom_tokens": 1024,
+    "visible_answer_tokens": 256
+  },
+  "checks": [
+    "smoke"
+  ],
+  "evidence_policy": {
+    "allowed_finish_reasons": [
+      "stop",
+      "tool_calls"
+    ],
+    "errors": [],
+    "reasoning": "any"
+  },
+  "image_expect": [],
+  "model": "qwen4-35b-a3b-flare",
+  "multimodal_input": null,
+  "observations": [
+    {
+      "content": "```python\nsum(xs)\n```\n\nThat's the whole thing \u2014 `sum` is a builtin that takes any iterable of numbers and returns their total (starting from `0`).\n\nA few variants depending on what you need:\n\n```python\nsum(xs)                          # basic total\nsum(xs, 10)                      # with a starting value (10 + all elements)\nmath.fsum(xs)                    # better float precision (avoids rounding drift)\nlambda xs: sum(xs)               # if you need it as a callable\n```\n\nIf `xs` might contain non-numeric items (e.g. strings that look like numbers), filter first:\n\n```python\nsum(float(x) for x in xs)\n```",
+      "content_chars": 610,
+      "content_excerpt": "```python\nsum(xs)\n```\n\nThat's the whole thing \u2014 `sum` is a builtin that takes any iterable of numbers and returns their total (starting from `0`).\n\nA few variants depending on what you need:\n\n```pytho",
+      "finish_reason": "stop",
+      "passed": true,
+      "reasoning_chars": 606,
+      "reasoning_excerpt": "The user wants a Python one-liner that returns the sum of a list `xs`. Simple answer: `sum(xs)`. Maybe they want a lambda or something. Let me give the straightforward answer plus a couple of variants",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": 145,
+      "seconds": 1.032,
+      "test": "smoke",
+      "usage": {
+        "completion_tokens": 300,
+        "completion_tokens_details": {
+          "reasoning_tokens": 145
+        },
+        "prompt_tokens": 38,
+        "prompt_tokens_details": {
+          "cached_tokens": 38
+        },
+        "total_tokens": 338
+      },
+      "validation_detail": "contains sum("
+    }
+  ],
+  "ocr_expect": [],
+  "passed": true,
+  "results": [
+    {
+      "detail": "1.0s got=\"```python\\nsum(xs)\\n```\\n\\nThat's the whole thing \u2014 `s\" finish='stop' visible=610 reasoning_chars=606 reasoning_tokens=145",
+      "name": "smoke (short coding)",
+      "passed": true
+    }
+  ],
+  "sampling": {
+    "temperature": 0.0
+  },
+  "schema_version": "preflight/v2",
+  "thinking": {
+    "chat_template_kwargs": null,
+    "mode": "default",
+    "reasoning_effort": null
+  },
+  "tool_choice": {
+    "mode": "auto",
+    "oracle_revision": "tool-call/v2-exact-weather",
+    "raw_sse_capture": "unsupported",
+    "transport_capture": "disabled"
+  },
+  "video_expect": [],
+  "video_input": null
+}

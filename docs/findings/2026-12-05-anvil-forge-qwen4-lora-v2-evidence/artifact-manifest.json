@@ -1,0 +1,188 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set/v1",
+  "campaign": {
+    "id": "2026-12-05-anvil-forge-qwen4-lora-v2",
+    "capability": "anvil-forge",
+    "repository_revision": "1bcc2263e16c133ea439e3f718b0884f7b373fe8",
+    "dirty_state": "clean_base_with_untracked_forge_v2_run_artifacts",
+    "started_at": "2026-12-05T12:40:20Z",
+    "completed_at": "2026-12-05T14:17:41Z",
+    "evidence_labels": [
+      "functional",
+      "quality",
+      "restoration"
+    ],
+    "decision_labels": [
+      "challenger",
+      "no-promotion"
+    ],
+    "promotion_authorized": false
+  },
+  "native_evidence_schemas": [
+    "anvil.dataset.manifest/v1",
+    "anvil.forge.training-receipt/v1",
+    "anvil.forge.adapter-registry/v1",
+    "anvil.forge.ab-eval/v1",
+    "anvil-serving.benchmark-decision-summary/v1",
+    "anvil-serving.benchmark-restoration/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "b346b281831dc692e934dbf21fb5e63835c858ffa3eaa17ab7986d2706521644",
+          "bytes": 1795
+        }
+      ],
+      "reason": "Maps all ten artifact-set roles, sanitized raw JSON receipts, and companion finding."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        {
+          "path": "source-registry.json",
+          "sha256": "cb000885dc702606f5b02f5ad9d38acd4fda670418f3ad5a80c078829bba70be",
+          "bytes": 1105
+        }
+      ],
+      "reason": "Records pinned base checkpoint, FLARE 1P1D revision, dataset manifest SHA-256, adapter SHA-256, and A/B pack SHA-256."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "Offline LoRA training and 8-task closed-book A/B evaluation campaign; no throughput capacity sweep chart emitted."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        {
+          "path": "coverage-and-gaps.md",
+          "sha256": "4b4a0ac7f65d6b7d15234340c379a93303b685f4ecd17be3b6b45ff36398b485",
+          "bytes": 2322
+        }
+      ],
+      "reason": "Documents executed pipeline stages, source omissions (claude/codex ToS exclusion), and explicit scope boundaries."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        {
+          "path": "configuration-reconstruction.json",
+          "sha256": "6da90a831b14c65ed3a63c1df91c52bd55c75a7a968d0d7849a64fa26dbd4a73",
+          "bytes": 1848
+        }
+      ],
+      "reason": "Reconstructs dataset, training, maintenance, and A/B evaluation parameters with private paths sanitized."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        {
+          "path": "raw/dataset-manifest.json",
+          "sha256": "fe4365bad57d2c34d739e6d6a43958a54f88da02283090fac1752a25180f67b8",
+          "bytes": 3330
+        },
+        {
+          "path": "raw/tokenization-summary.json",
+          "sha256": "fd23a12e0a519b293ced9ed94be04ab6741ff251519d63c7b652a17c75e2cb1a",
+          "bytes": 708
+        },
+        {
+          "path": "raw/training-metrics.json",
+          "sha256": "9112a34d3460b2dc88a78502fd7f86c679fc458bc072ce7802f909359a4fb751",
+          "bytes": 8858
+        },
+        {
+          "path": "raw/post-lora-eval.json",
+          "sha256": "0b95932479b768a87bf30161eb195e1b5da700d677ee3716b8a6e3cd13c69c99",
+          "bytes": 2617
+        },
+        {
+          "path": "raw/adapter-registry.json",
+          "sha256": "d34c8e4f5e019d922f20971843c51a000e30df460640025d186ccd57067b27f0",
+          "bytes": 4658
+        },
+        {
+          "path": "raw/ab-comparison-summary.json",
+          "sha256": "64f0945a07d64496c7172ac7f775826404daaadd872f9954b562bfa78a7b2b33",
+          "bytes": 42560
+        },
+        {
+          "path": "raw/ab-comparison-report.md",
+          "sha256": "4487bf89c1258977f4a3a07e292cc76f49c26f8ae1c2751de1a63770a872cd94",
+          "bytes": 2419
+        },
+        {
+          "path": "raw/preflight-p0.json",
+          "sha256": "a924fedb9a03e9f1bcf1593aa32fcfa8ec8e175b343e25a5008ad9681665f16c",
+          "bytes": 2859
+        },
+        {
+          "path": "raw/preflight-d1.json",
+          "sha256": "3e17238752bbe0f3b02192fc2ee46ebdd3fdc6ebbaee761c23b1471425e34b79",
+          "bytes": 2843
+        }
+      ],
+      "reason": "Retains sanitized native dataset, tokenization, training, post-LoRA diagnostic, adapter registry, 3-arm A/B, and post-restoration preflight receipts."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        {
+          "path": "friction-log.md",
+          "sha256": "da359183306d8496ea2923c4907762e2587c751c58a2efc92537eb43bbe26c7e",
+          "bytes": 3393
+        }
+      ],
+      "reason": "Captures un-capped CUDA OOM recovery notes, maintenance preflight headroom behavior, post-LoRA Grep repetition trigger, and closed-book A/B misses."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        {
+          "path": "restoration.json",
+          "sha256": "3762c5834ee500a1a4663507bfa2715d2ecec0071fcbf9012f9667ebc17558ad",
+          "bytes": 1441
+        }
+      ],
+      "reason": "Verifies reverse-order 1P1D FLARE restoration (p0 then d1) and passing post-restoration preflight checks."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        {
+          "path": "summary.json",
+          "sha256": "c3592443e63a9cbaba3702608218e207680902068a73edbfc24c88a3bf0e89d7",
+          "bytes": 3527
+        }
+      ],
+      "reason": "Machine-readable benchmark decision summary keeping candidate adapter unpromoted (promotion_authorized=false)."
+    },
+    {
+      "role": "publication-summary",
+      "status": "retained",
+      "files": [
+        {
+          "path": "publication-summary.md",
+          "sha256": "7e1fce689912c80e4670f107b457875c82d7bfa1eab60277489261eac44b2f98",
+          "bytes": 2656
+        }
+      ],
+      "reason": "Derivative public summary with claim-to-evidence ledger."
+    }
+  ],
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 1 MiB",
+  "generated_from": "artifact-manifest-source.json"
+}

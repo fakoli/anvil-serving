@@ -41,6 +41,11 @@
 - **Max-context `C1` ladder (`32K–960K`):** Initial `16G+6G` Selene sweep hit `100%` pool transfer through `310K` (`16,682–18,522 tok/s` prefill) but fell back to `D1` prefill at `>=524K` (`NoWindows = 8`). After rebalancing to `--memory 6G --staging 16G` + `--embedding-table-workers 4`, live `:8000` single-stream probes verified `100%` `P0->D1` transfer (`NoWindows = 0`), reducing `524K` TTFT from `66.03s` to **`32.412s` (`2.04x`)** and `960K` TTFT from `140.15s` to **`69.236s` (`2.02x`)**.
 - **Software suites:** `context` `4/4` (`262K`), `context-524k` `4/4` (`524K`), `aider` Py `1/1`, `aider` Go `alphametics` `0/1` (`low/0.6` and `high/1.0`), `SWE-bench_Verified` 5-task `scout` (`high`, 60-step cap) `2/4` graded (`50%`, `2/5` overall, resolving `sympy__sympy-12096` and `pydata__xarray-4356`).
 
+### 2026-12-05 Anvil Forge v2 BF16 LoRA & 3-arm A/B evaluation (unpromoted candidate)
+
+- **SFT corpus & training (`forge train run`, `Primary Node`):** Curated `4,203` ToS-clean records (`anvil_docs` `1,800`, `anvil_state` `1,262`, `hermes` `899`, `pi` `242`; `claude`/`codex` excluded via `model_allowlist`) and trained `qwen4-35b-a3b-forge-v2` (`r=16`, `alpha=32`, `1` epoch, `max_seq_len=4096`, `max_memory_gib=68`, `930` steps, `4,028.6s`), cutting held-out validation perplexity **`-26.27%`** (`6.9847 -> 5.1500`; mean loss `1.943722 -> 1.638991`).
+- **3-arm A/B (`forge eval run`, `tasks-anvil-core.json`, `8` tasks, `low`, `promotion_applied=false`):** All three arms (`live_serve`, `base_bf16`, `adapter_bf16`) tied at `1/8` (`12.5%`, passing `T6` only) with `0` tool leakage and `0` A/B repetition loops (`adapter_bf16` completed in `213.817s` / `2,507` tok vs `245.191s` / `3,454` tok on `base_bf16`). Live `1P1D` FLARE was restored in reverse order (`P0` `1.073s`, `D1` `1.032s`, `PASS`); candidate remains unpromoted (`challenger`, `no-promotion`).
+
 ## Decision and promotion state
 
 !!! warning "Promotion remains human-gated"
@@ -59,4 +64,5 @@ After user authorization (`2026-12-04`), `local-inference-lab/Qwen4-35B-A3B-FLAR
 
 ## Dated run history
 
+- **2026-12-05:** [Anvil Forge End-to-End v2 Qwen4-35B-A3B LoRA and 3-Arm A/B Evaluation Campaign](../../findings/2026-12-05-anvil-forge-qwen4-lora-v2.md) (`Primary Node`, `2x RTX PRO 6000`, `max_seq_len=4096`, `r=16` BF16 LoRA, `challenger`, `no-promotion`; [artifact index](../../findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/README.md)).
 - **2026-12-04:** [Qwen4-35B-A3B FLARE 1P1D Qualification, 1M Staging Optimization, and Primary Promotion](../../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark.md) (`Primary Node`, `2x RTX PRO 6000`, `1,048,576` context, `C16`, `current`, `promoted`; [artifact index](../../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/README.md)).
