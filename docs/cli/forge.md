@@ -12,6 +12,8 @@ wrappers that preserve production serving state around exclusive GPU work.
 | `anvil-serving forge maintenance snapshot` | Capture local GPU VRAM (`nvidia-smi`), host RAM (`/proc/meminfo`), and running managed recipe containers (`models recipes running --json`). |
 | `anvil-serving forge maintenance validate` | Validate a `maintenance.toml` spec offline, checking target definitions, timeouts, `127.0.0.1` preflight URLs, and managed-recipe invariants. |
 | `anvil-serving forge maintenance run` | Unload declared promoted recipes via `models recipes unload`, run one bounded workload inside `try / finally`, and guarantee reverse-order restoration (`models recipes load` + `models recipes status` + `eval preflight`). |
+| `anvil-serving forge train validate` | Validate a declarative LoRA `train.toml` spec and verify `manifest.json` + JSONL SHA-256 checksums offline. |
+| `anvil-serving forge train run` | Run isolated LoRA fine-tuning (optionally inside a managed maintenance window), emitting `training-metrics.json` and `training-receipt.json`. |
 
 ## Safety and lifecycle guarantees
 
@@ -65,4 +67,28 @@ then run with `--confirm`:
 ```bash
 anvil-serving forge maintenance run --config ./maintenance.toml --dry-run --json
 anvil-serving forge maintenance run --config ./maintenance.toml --confirm --json
+```
+
+## Declarative LoRA training {#train}
+
+### `anvil-serving forge train validate` {#train-validate}
+
+Validate a declarative LoRA `train.toml` (such as `examples/forge/qwen4-lora.example.toml`)
+and verify both `manifest.json` (optional `--expected-manifest-sha256` against
+`sha256sum manifest.json`) and the underlying `train.jsonl`/`val.jsonl` SHA-256 digests:
+
+```bash
+anvil-serving forge train validate --config ./examples/forge/qwen4-lora.example.toml --json
+```
+
+### `anvil-serving forge train run` {#train-run}
+
+Execute isolated LoRA fine-tuning in the configured external `trainer_python`
+virtual environment (`torch`, `transformers`, and `peft` never enter `anvil_serving/`).
+When `maintenance_config_path` is set, training automatically runs inside
+`anvil-serving forge maintenance`:
+
+```bash
+anvil-serving forge train run --config ./examples/forge/qwen4-lora.example.toml --dry-run --json
+anvil-serving forge train run --config ./examples/forge/qwen4-lora.example.toml --confirm --json
 ```

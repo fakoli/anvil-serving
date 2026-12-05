@@ -22,6 +22,20 @@ _MAINTENANCE_OPTIONS = (
 )
 
 
+_TRAIN_OPTIONS = (
+    _option("--config", value_name="PATH", summary="Declarative LoRA training TOML config."),
+    _option("--dataset-manifest", value_name="PATH", summary="Override dataset manifest.json path."),
+    _option("--expected-manifest-sha256", value_name="HEX", summary="Pin expected SHA-256 digest of dataset manifest.json."),
+    _option("--base-model", value_name="PATH", summary="Override base model directory path."),
+    _option("--output-dir", value_name="PATH", summary="Override adapter and evidence output directory."),
+    _option("--trainer-python", value_name="PATH", summary="Override external trainer Python executable."),
+    _option("--maintenance-config", value_name="PATH", summary="Optional maintenance-window TOML config."),
+    _option("--max-seq-len", value_name="TOKENS", summary="Override max sequence length (256-32768)."),
+    _option("--epochs", value_name="N", summary="Override training epochs (1-50)."),
+    _option("--dry-run-tokenize", summary="Validate worker tokenization only without loading model weights."),
+)
+
+
 @command_family(category="Forge")
 def commands() -> CommandNode:
     return _node(
@@ -67,6 +81,36 @@ def commands() -> CommandNode:
                     ),
                 ),
                 docs_anchor="docs/cli/forge.md#maintenance",
+            ),
+            _node(
+                "train",
+                "Validate declarative LoRA configs, verify dataset digests, and run isolated training.",
+                children=(
+                    _node(
+                        "validate",
+                        "Validate a LoRA training config and verify pinned dataset manifest digests.",
+                        options=_TRAIN_OPTIONS,
+                        handler=_handler(
+                            "anvil_serving.forge.cli",
+                            attribute="run_cli",
+                            argv_prefix=("train", "validate"),
+                        ),
+                        docs_anchor="docs/cli/forge.md#train-validate",
+                    ),
+                    _node(
+                        "run",
+                        "Run declarative LoRA training in an isolated trainer Python environment.",
+                        options=CONFIRM_OPTIONS + _TRAIN_OPTIONS,
+                        handler=_handler(
+                            "anvil_serving.forge.cli",
+                            attribute="run_cli",
+                            argv_prefix=("train", "run"),
+                        ),
+                        mutation_class="mutate",
+                        docs_anchor="docs/cli/forge.md#train-run",
+                    ),
+                ),
+                docs_anchor="docs/cli/forge.md#train",
             ),
         ),
         docs_anchor="docs/cli/forge.md",

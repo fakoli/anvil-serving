@@ -1,0 +1,20 @@
+# Example declarative LoRA training configuration for Qwen4-35B-A3B on FLARE datasets.
+base_model_path = "./models/qwen4-35b-a3b-bf16-base"
+dataset_manifest_path = "./datasets/qwen4-forge-v2/manifest.json"
+output_dir = "./lora/qwen4-35b-a3b-v2"
+
+family_preset = "qwen4_moe"
+max_seq_len = 4096
+lora_r = 16
+lora_alpha = 32
+lora_dropout = 0.05
+epochs = 1
+grad_accum = 4
+learning_rate = 0.0001
+weight_decay = 0.01
+seed = 42
+
+# Optional: point to an isolated external venv with torch/transformers/peft installed.
+# trainer_python = "/opt/anvil-lora-trainer/.venv/bin/python"
+# Optional: compose automatically inside a managed GPU maintenance window.
+# maintenance_config_path = "./maintenance.toml"
