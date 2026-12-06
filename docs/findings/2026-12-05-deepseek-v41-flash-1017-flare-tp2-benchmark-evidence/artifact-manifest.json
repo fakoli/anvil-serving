@@ -41,8 +41,8 @@
       "files": [
         {
           "path": "source-registry.json",
-          "sha256": "a8e6978e91048815be85d40ed7d43ec74cf83568b92d7963de9b145598dd3662",
-          "bytes": 2346
+          "sha256": "8051d86e5e699c082eb7eee6bebf45a74994758a96ddcb54941a617cca25d1eb",
+          "bytes": 2362
         }
       ],
       "reason": "Records pinned FLARE image digest, checkpoint commit/LFS hash, publisher signing key, and Anvil Serving 3.4.0."
