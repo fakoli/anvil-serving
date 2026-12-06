@@ -1,0 +1,173 @@
+{
+  "base_url": "http://127.0.0.1:39390/v1",
+  "budget": {
+    "max_completion_tokens": 2304,
+    "reasoning_headroom_tokens": 2048,
+    "visible_answer_tokens": 256
+  },
+  "checks": [
+    "long-tools",
+    "image",
+    "ocr"
+  ],
+  "evidence_policy": {
+    "allowed_finish_reasons": [
+      "stop",
+      "tool_calls"
+    ],
+    "errors": [],
+    "reasoning": "any"
+  },
+  "image_expect": [
+    "anvil"
+  ],
+  "model": "DeepSeek-V4.1-Flash",
+  "multimodal_input": {
+    "bytes": 463335,
+    "mime": "image/png",
+    "sha256": "4929f4c329d7b54bacd65262e0f94464e9dd90e96a619561cb437841c8b07f98"
+  },
+  "observations": [
+    {
+      "content": "",
+      "content_chars": 0,
+      "content_excerpt": "",
+      "finish_reason": "tool_calls",
+      "measured_prompt_tokens": 96302,
+      "minimum_prompt_tokens": 100000,
+      "passed": false,
+      "reasoning_chars": 157,
+      "reasoning_excerpt": "The user has flooded the message with repeated text, then asked a genuine question at the end: what's the weather in Oakland? I should call the weather tool.",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": 33,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "requested_context_tokens": 102400,
+      "seconds": 4.898,
+      "test": "long-tools",
+      "usage": {
+        "completion_tokens": 74,
+        "completion_tokens_details": {
+          "reasoning_tokens": 33
+        },
+        "prompt_tokens": 96302,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "total_tokens": 96376
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Based on the image provided, here is a detailed description and breakdown of the most important labels, values, and status.\n\n### **Description of the Image**\nThe image is a modern, tech-focused promotional graphic or banner. It features a dark navy-blue background with vibrant cyan/teal accents. \n\n*   **Visual Graphic (Left):** There is a prominent 3D icon consisting of three stacked, diamond-shaped layers. The top layer is a solid, glossy teal. The two layers beneath it are dark purple/blue but feature bright, glowing cyan lines in between them and along their edges, suggesting data layers or a server stack. Faint, circuit-board-like lines radiate outward from behind this icon.\n*   **Background (Right):** On the right side, there is a large, soft, radial glow in a teal color, composed of concentric circles, which draws the eye to the text.\n*   **Typography (Center/Right):** The text is clean and modern. The main title is in a bold, bright cyan color, while the descriptive subtitle is in a lighter, muted grey/white.\n\n### **Most Important Labels and Text**\n*   **Main Title Label:** **anvil-serving** (Written in all lowercase, bold cyan font).\n*   **Subtitle/Description:** \"The quality-gated local-model router for coding harnesses.\" (Written in a smaller, lighter font).\n\n### **Values and Status**\n*   **Values:** There are no numerical values or specific metrics displayed in this image.\n*   **Status:** The image serves as an introduction or branding banner for a software project or tool named **anvil-serving**. It indicates the project is active and positions itself as a specialized infrastructure tool (a router) for managing local AI models specifically for coding assistance.",
+      "content_chars": 1702,
+      "content_excerpt": "Based on the image provided, here is a detailed description and breakdown of the most important labels, values, and status.\n\n### **Description of the Image**\nThe image is a modern, tech-focused promot",
+      "expected": [
+        "anvil"
+      ],
+      "finish_reason": "stop",
+      "image": {
+        "bytes": 463335,
+        "mime": "image/png",
+        "sha256": "4929f4c329d7b54bacd65262e0f94464e9dd90e96a619561cb437841c8b07f98"
+      },
+      "passed": true,
+      "reasoning_chars": 3484,
+      "reasoning_excerpt": "1.  **Analyze the Request:** The user wants a description of the provided image, including the most important labels, values, and status.\n\n2.  **Initial Image Scan (Overall impression):**\n    *   Styl",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": 826,
+      "seconds": 4.971,
+      "test": "image",
+      "usage": {
+        "completion_tokens": 1195,
+        "completion_tokens_details": {
+          "reasoning_tokens": 826
+        },
+        "prompt_tokens": 598,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "multimodal_tokens": {
+            "image": 527
+          }
+        },
+        "total_tokens": 1793
+      },
+      "validation_detail": "all expected text present"
+    },
+    {
+      "content": "anvil-serving\nThe quality-gated local-model\nrouter for coding harnesses.",
+      "content_chars": 72,
+      "content_excerpt": "anvil-serving\nThe quality-gated local-model\nrouter for coding harnesses.",
+      "expected": [
+        "anvil"
+      ],
+      "finish_reason": "stop",
+      "image": {
+        "bytes": 463335,
+        "mime": "image/png",
+        "sha256": "4929f4c329d7b54bacd65262e0f94464e9dd90e96a619561cb437841c8b07f98"
+      },
+      "passed": true,
+      "reasoning_chars": 1149,
+      "reasoning_excerpt": "1.  **Analyze the image**: The image contains a logo on the left and text on the right against a dark background with teal/cyan accents.\n2.  **Identify the text**:\n    *   The main title/logo text is ",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": 290,
+      "seconds": 1.303,
+      "test": "ocr",
+      "usage": {
+        "completion_tokens": 309,
+        "completion_tokens_details": {
+          "reasoning_tokens": 290
+        },
+        "prompt_tokens": 599,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "multimodal_tokens": {
+            "image": 527
+          }
+        },
+        "total_tokens": 908
+      },
+      "validation_detail": "all expected text present"
+    }
+  ],
+  "ocr_expect": [
+    "anvil"
+  ],
+  "passed": false,
+  "results": [
+    {
+      "detail": "4.9s measured_prompt=96302 valid tool_call get_weather(city='Oakland') finish='tool_calls' visible=0 reasoning_chars=157 reasoning_tokens=33",
+      "name": "tool call after >=100K prompt (target 102400)",
+      "passed": false
+    },
+    {
+      "detail": "5.0s all expected text present finish='stop' visible=1702 reasoning_chars=3484 reasoning_tokens=826",
+      "name": "general image understanding",
+      "passed": true
+    },
+    {
+      "detail": "1.3s all expected text present finish='stop' visible=72 reasoning_chars=1149 reasoning_tokens=290",
+      "name": "verbatim image OCR",
+      "passed": true
+    }
+  ],
+  "sampling": {
+    "temperature": 0.6
+  },
+  "schema_version": "preflight/v2",
+  "thinking": {
+    "chat_template_kwargs": null,
+    "mode": "default",
+    "reasoning_effort": null
+  },
+  "tool_choice": {
+    "mode": "auto",
+    "oracle_revision": "tool-call/v2-exact-weather",
+    "raw_sse_capture": "unsupported",
+    "transport_capture": "disabled"
+  },
+  "video_expect": [],
+  "video_input": null
+}

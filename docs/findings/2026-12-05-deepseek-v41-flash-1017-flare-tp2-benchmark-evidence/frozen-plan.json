@@ -1,0 +1,35 @@
+{
+  "schema": "anvil-serving.frozen-plan/v1",
+  "campaign": "2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark",
+  "date": "2026-12-05",
+  "stages": [
+    {
+      "stage": "1-128gb-feasibility-validation-and-soak",
+      "checks": [
+        "Unload Qwen4 1P1D + Selene and measure 60s post-unload MemAvailable baseline minus 12 GiB reserve",
+        "Start TP2 C=1 with NVMe disk+io_uring Engram (1 GiB row cache, 5.72 GiB resident scales, 1 worker, prefix_cache_memory=0, 64 GiB cgroup cap, 0 swap)",
+        "Run deterministic sanity, 8K/17.6K/32K/70.2K retrieval ladder, mock tool call, synthetic 64x64 vision, thinking-on comparator, and 12-minute alternating soak (139 requests total)",
+        "Restore Qwen4 1P1D + Selene and verify routed 1P1D provenance proof"
+      ]
+    },
+    {
+      "stage": "2-prepromotion-qualification-c16-32g",
+      "checks": [
+        "Start TP2 C=16 with 32 GiB Engram row cache, 4 disk workers, 56 GiB cgroup cap (0 swap), 12 GiB host reserve",
+        "Run 10-check anvil-serving eval preflight (core 7 + long-tools >=100K + image + ocr) and client contract matrix (reasoning_effort, temperatures, Hindsight json_object/json_schema, vision)",
+        "Run unique-prefix cold needle ladder from 64K to 1.04M actual tokens (8 rungs) and simultaneous 4x208K concurrent stress test",
+        "Run anvil-serving eval benchmark capacity across 4K C1..C16 and Mixed C4/C8/C16 (max_tokens=4096, response_words=80, temp=0.6, shared cache mode) plus C=1 non-thinking prose decode probes",
+        "Restore Qwen4 1P1D + Selene pending human promotion decision"
+      ]
+    },
+    {
+      "stage": "3-human-authorized-primary-promotion",
+      "actions": [
+        "Quiesce and drain primary-local, unload Qwen4 P0/D1, stop Selene (retained for rollback), release Selene /dev/shm regions",
+        "Start promoted dsv41-flash-1017-tp2-primary on 127.0.0.1:39362 (--restart unless-stopped), sync recipe-monitoring active-recipe.json",
+        "Hot-apply anvil-router live route cutover (RestartCount=0, route_revision=4), readmit primary-local, and run routed :8000 text/>8KB/vision/tools/404 and Hindsight health smokes",
+        "Converge Primary Node and Companion Node Pi, Hermes, and OpenClaw client contracts and verify live one-shot smokes plus voice-only host isolation"
+      ]
+    }
+  ]
+}

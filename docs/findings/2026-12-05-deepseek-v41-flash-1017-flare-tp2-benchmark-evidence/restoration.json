@@ -1,0 +1,45 @@
+{
+  "schema": "anvil-serving.restoration/v1",
+  "campaign": "2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark",
+  "stages": [
+    {
+      "stage": "phase1_128gb_validation_rollback",
+      "timestamp_utc": "2026-12-06T01:04:37Z",
+      "status": "verified_restored",
+      "restored_stack": "Qwen4-35B-A3B-FLARE 1P1D + Selene 6G+16G",
+      "proof": "Routed >8 KiB llm.primary request returned HTTP 200 (5,251/5,251 cached_tokens, Selene Copied 0->1, D1 prefill_tokens +0)"
+    },
+    {
+      "stage": "phase2_prepromo_qualification_rollback",
+      "timestamp_utc": "2026-12-06T04:07:38Z",
+      "status": "verified_restored",
+      "restored_stack": "Qwen4-35B-A3B-FLARE 1P1D + Selene 6G+16G",
+      "proof": "P0 and D1 direct smoke preflight passed (0.7s/0.9s), primary-local readmitted identity_passed, routed >8 KiB request passed"
+    },
+    {
+      "stage": "user_authorized_primary_promotion_dsv41_tp2",
+      "timestamp_utc": "2026-12-06T06:36:20Z",
+      "promotion_authorized": true,
+      "promoted_role": "llm.primary (plus llm.auxiliary, vision.general, vision.ocr)",
+      "promoted_model": "local-inference-lab/DeepSeek-V4.1-Flash-1017-TrellisMX-2.35bpw-FLARE",
+      "topology": "Single-instance TP2 FLARE across 2x RTX PRO 6000 Max-Q with NVMe disk+io_uring Engram (32 GiB row cache, 4 workers; Selene not required)",
+      "router_revision": 4,
+      "router_restart_count": 0,
+      "monitoring_state": "active (metrics_contract=flare)",
+      "previous_primary_rollback": "local-inference-lab/Qwen4-35B-A3B-FLARE 1P1D (weights, P0/D1 recipes, stopped selene-1p1d-qwen4, and router-qwen4-live-cutover.toml preserved)",
+      "live_routed_smokes": {
+        "primary_short_none": {"http_status": 200, "latency_s": 0.23, "content": "READY"},
+        "primary_over8kb_low": {"http_status": 200, "latency_s": 0.44, "content": "READY"},
+        "vision_general_64x64": {"http_status": 200, "latency_s": 0.69, "content": "Red"},
+        "primary_tool_call_medium": {"http_status": 200, "latency_s": 0.48, "finish_reason": "tool_calls"},
+        "unknown_alias": {"http_status": 404},
+        "hindsight_health": {"status": "healthy", "database": "connected"}
+      },
+      "client_convergence": {
+        "primary_node": {"pi_smoke": "PASS (READY)", "hermes_oneshot_smoke": "PASS (READY, 3s)", "repeat_sync_changed": []},
+        "companion_node": {"pi_smoke": "PASS (READY)", "hermes_oneshot_smoke": "PASS (READY, 2s)", "openclaw_config_validate": "PASS", "openclaw_gateway_health": "ok"},
+        "voice_node": {"status": "verified_online_voice_only"}
+      }
+    }
+  ]
+}

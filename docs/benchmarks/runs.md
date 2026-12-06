@@ -1,5 +1,15 @@
 # Benchmark run catalog
 
+## 2026-12-05 DeepSeek V4.1 Flash 1017 FLARE TP2 128 GB validation, 1M qualification, and primary promotion
+
+- **Report and evidence:** [2026-12-05 DeepSeek V4.1 Flash 1017 FLARE TP2 benchmark](../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark.md), [artifact index](../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/README.md), [summary JSON](../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/summary.json), [artifact manifest](../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/artifact-manifest.json)
+- **Hardware:** `Primary Node` (`2x RTX PRO 6000 Blackwell Max-Q Workstation`, `97,887 MiB` each; `128 GB` / `122.70 GiB` OS-usable RAM; PCIe Gen5 NVMe)
+- **Decisions:** User-authorized primary promotion (`current`, `promoted`) to [`DeepSeek V4.1 Flash 1017`](models/deepseek-v41-flash.md) `TP=2` (`1,048,576` context, `65,536` max out, `C16`, `32 GiB` NVMe Engram row cache + `4` disk workers, `6.63M` GPU KV tokens, `["text", "image"]`, `temp=0.6`, `top_p=0.95`, `supportedReasoningEfforts=["minimal","low","medium","high","xhigh","max"]`, zero-restart `route_revision=4`); [`Qwen4-35B-A3B-FLARE`](models/qwen4-35b-a3b.md) `1P1D` retained as rollback.
+
+| Stack | Scope & Workloads | Key Measured Outcomes | Notes & Limitations |
+|---|---|---|---|
+| **[`DeepSeek V4.1 Flash 1017`](models/deepseek-v41-flash.md) `TrellisMX-2.35bpw-FLARE` (`TP2`, `C1`/`1G` + `C16`/`32G`)** | Phase 1 128 GB soak (`139/139`), `10`-check `eval preflight`, unique `64K–1.04M` needle ladder (`8/8`), `4×208K` concurrent (`4/4`), `4K C1..C16` & `Mixed C4/C8/C16` sweeps, contract/vision/Hindsight probes | `keep 128 GB` (`9.51 GiB` / `42.56 GiB` cgroup, `78.12` / `47.36 GiB` min avail, `0` swap-outs); `1,035,640` tok `8/8` (`73.85s` TTFT, `14,024 tok/s` cold prefill); `4×208K` `4/4` (`48.33s`, `17,232 tok/s`); `10/10` preflight; `328.3 tok/s` `C1` dec (`192.0` prose); `991.6 tok/s` `4K C16` & `607.0 tok/s` `Mixed C16` agg | Capacity sweeps in `shared` cache mode (`n=8..32`); `4K C1` truncated `1/6` (`low`) & `2/6` (`default`) at `4096` cap (`performance_eligible=false`); no `aider`/`SWE` run in window; `--bypass-performance-check` on unmodified PCIe |
+
 ## 2026-12-05 Anvil Forge Qwen4-35B-A3B v2 LoRA and 3-arm A/B evaluation
 
 - **Report and evidence:** [2026-12-05 Anvil Forge Qwen4-35B-A3B v2 campaign](../findings/2026-12-05-anvil-forge-qwen4-lora-v2.md), [artifact index](../findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/README.md), [summary JSON](../findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/summary.json), [artifact manifest](../findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/artifact-manifest.json)

@@ -1,0 +1,81 @@
+{
+  "base_url": "http://127.0.0.1:39390/v1",
+  "budget": {
+    "max_completion_tokens": 2304,
+    "reasoning_headroom_tokens": 2048,
+    "visible_answer_tokens": 256
+  },
+  "checks": [
+    "long-tools"
+  ],
+  "evidence_policy": {
+    "allowed_finish_reasons": [
+      "stop",
+      "tool_calls"
+    ],
+    "errors": [],
+    "reasoning": "any"
+  },
+  "image_expect": [],
+  "model": "DeepSeek-V4.1-Flash",
+  "multimodal_input": null,
+  "observations": [
+    {
+      "content": "",
+      "content_chars": 0,
+      "content_excerpt": "",
+      "finish_reason": "tool_calls",
+      "measured_prompt_tokens": 108112,
+      "minimum_prompt_tokens": 100000,
+      "passed": true,
+      "reasoning_chars": 112,
+      "reasoning_excerpt": "The user has flooded the context with repeated statements, then asks for weather in Oakland. Just call the tool.",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": 22,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "requested_context_tokens": 115000,
+      "seconds": 5.507,
+      "test": "long-tools",
+      "usage": {
+        "completion_tokens": 63,
+        "completion_tokens_details": {
+          "reasoning_tokens": 22
+        },
+        "prompt_tokens": 108112,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "total_tokens": 108175
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    }
+  ],
+  "ocr_expect": [],
+  "passed": true,
+  "results": [
+    {
+      "detail": "5.5s measured_prompt=108112 valid tool_call get_weather(city='Oakland') finish='tool_calls' visible=0 reasoning_chars=112 reasoning_tokens=22",
+      "name": "tool call after >=100K prompt (target 115000)",
+      "passed": true
+    }
+  ],
+  "sampling": {
+    "temperature": 0.6
+  },
+  "schema_version": "preflight/v2",
+  "thinking": {
+    "chat_template_kwargs": null,
+    "mode": "default",
+    "reasoning_effort": null
+  },
+  "tool_choice": {
+    "mode": "auto",
+    "oracle_revision": "tool-call/v2-exact-weather",
+    "raw_sse_capture": "unsupported",
+    "transport_capture": "disabled"
+  },
+  "video_expect": [],
+  "video_input": null
+}

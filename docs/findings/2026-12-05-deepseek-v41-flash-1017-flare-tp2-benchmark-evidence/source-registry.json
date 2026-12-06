@@ -1,0 +1,47 @@
+{
+  "schema": "anvil-serving.source-registry/v1",
+  "campaign": "2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark",
+  "date": "2026-12-05",
+  "sources": [
+    {
+      "id": "anvil-serving",
+      "kind": "control-plane-and-eval-harness",
+      "revision": "9d186e420",
+      "version": "3.4.0",
+      "notes": "Includes allowlisted recipe.serve.security_opt (seccomp=unconfined, no-new-privileges:true), hot router routes preview/apply, eval preflight, eval benchmark capacity, and harness sync clients."
+    },
+    {
+      "id": "flare-upstream",
+      "kind": "serving-engine",
+      "revision": "6de4d16",
+      "release": "release-6de4d16-main-20261205",
+      "image_digest": "sha256:562819fe86fbd1db4c3c753b754a6e94ff257ed6f81904b3bed542f3a3aeb6d5",
+      "oci_index_digest": "sha256:57fb9b4991f22a527a9a24d8ea5c62669fd0ae0d9f1e94f1f7dd055a79e5fdfd",
+      "notes": "Official Local Inference Lab FLARE image supporting TrellisMX 2.35 bpw, DSpark MTP-7 adaptive verification, and NVMe O_DIRECT+io_uring disk Engram."
+    },
+    {
+      "id": "publisher-signing-key",
+      "kind": "artifact-trust",
+      "publisher": "local-inference-lab",
+      "signing_fingerprint_sha256": "937c0143f6856d3ee8ad164f62e3d804bd825d7a8750d0accb9a5849f703a8c1",
+      "notes": "Verified production signing key (4 core signatures verified via huggingface.co/local-inference-lab)."
+    }
+  ],
+  "evaluated_models": [
+    {
+      "target": "Primary DeepSeek V4.1 Flash TP2",
+      "model": "local-inference-lab/DeepSeek-V4.1-Flash-1017-TrellisMX-2.35bpw-FLARE",
+      "checkpoint_revision": "441d66d52659eba55714d981988161af0327adb8",
+      "model_lfs_sha256": "6fbca703944263dc4f1f15ca005f6e085b596268aba92d78af54a1663b3e4afe",
+      "engine": "FLARE release-6de4d16-main-20261205 (TP2, NVMe disk+io_uring Engram)",
+      "hardware": "Primary Node (2x NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 96 GiB each; 128 GB / 122.7 GiB system RAM)"
+    },
+    {
+      "target": "Previous Incumbent / Rollback (Qwen4-35B-A3B 1P1D)",
+      "model": "local-inference-lab/Qwen4-35B-A3B-FLARE",
+      "checkpoint_revision": "0580d86d36ef07f1feb54a348e064fa1ba627677",
+      "engine": "Patched Flare 1P1D (6871ea1) + Selene 6G+16G + Anvil Serving prefill_offload",
+      "hardware": "Primary Node (2x NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)"
+    }
+  ]
+}

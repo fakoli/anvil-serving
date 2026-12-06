@@ -7,6 +7,16 @@ coverage control; benchmark results remain in the [run catalog](runs.md).
 
 ## `measured-on`
 
+`docs/findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark.md`;
+`docs/findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/README.md`;
+`docs/findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/summary.json`;
+`docs/findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/publication-summary.md`;
+`docs/findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/configuration-reconstruction.json`;
+`docs/findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/coverage-and-gaps.md`;
+`docs/findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/friction-log.md`;
+`docs/benchmarks/models/deepseek-v41-flash.md`
+(dual RTX PRO 6000 Blackwell Max-Q Workstation Edition on `Primary Node`, `128 GB` RAM: `DeepSeek-V4.1-Flash-1017-TrellisMX-2.35bpw-FLARE` `TP=2` NVMe disk+`io_uring` Engram across Phase 1 `139/139` 128 GB validation soak, Phase 2 `C=16` `32 GiB` cache `10/10` preflight, `8/8` unique `64K–1.04M` needle ladder, `4×208K` concurrent, `4K C1..C16` & `Mixed C4/C8/C16` shared-cache sweeps, and user-authorized primary promotion to `llm.primary`).
+
 `docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2.md`;
 `docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/README.md`;
 `docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/summary.json`;

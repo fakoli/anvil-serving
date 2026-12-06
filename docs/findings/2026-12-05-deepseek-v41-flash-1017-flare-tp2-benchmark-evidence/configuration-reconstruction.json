@@ -1,0 +1,53 @@
+{
+  "schema": "anvil-serving.configuration-reconstruction/v1",
+  "campaign": "2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark",
+  "targets": {
+    "DeepSeek_V41_Flash_TP2_Phase1_Validation": {
+      "label": "DeepSeek V4.1 Flash 1017 FLARE TP2 (Phase 1 128 GB Validation — C1 / 1G Cache)",
+      "node": "Primary Node",
+      "gpus": "2x NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (96 GiB each, SM120)",
+      "model": "local-inference-lab/DeepSeek-V4.1-Flash-1017-TrellisMX-2.35bpw-FLARE",
+      "revision": "441d66d52659eba55714d981988161af0327adb8",
+      "image": "ghcr.io/local-inference-lab/flare@sha256:562819fe86fbd1db4c3c753b754a6e94ff257ed6f81904b3bed542f3a3aeb6d5",
+      "endpoint": "http://127.0.0.1:39390/v1",
+      "flags": "--bypass-performance-check --gpus 0,1 --max-concurrency 1 --mtp-draft-tokens 7 --mtp-adaptive-verification --mtp-max-verification-token-budget 64 --mtp-adaptive-verification-alpha 1.0 --scheduler-policy balanced --embedding-table-storage disk --embedding-table-cache-size 1G --embedding-table-resident-scales --embedding-table-workers 1 --prefix-cache-memory 0 --kv-cache-limit memory",
+      "container_memory_limit_mib": 65536,
+      "container_swap_limit_mib": 0,
+      "host_memory_reserve_mib": 12288,
+      "kv_cache_allocated_tokens": 6932224,
+      "security_opt": ["no-new-privileges:true", "seccomp=unconfined"]
+    },
+    "DeepSeek_V41_Flash_TP2_Promoted": {
+      "label": "DeepSeek V4.1 Flash 1017 FLARE TP2 (Phase 2 Qualified & Promoted — C16 / 32G Cache)",
+      "node": "Primary Node",
+      "gpus": "2x NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (96 GiB each, SM120)",
+      "model": "local-inference-lab/DeepSeek-V4.1-Flash-1017-TrellisMX-2.35bpw-FLARE",
+      "revision": "441d66d52659eba55714d981988161af0327adb8",
+      "quantization": "TrellisMX 2.35 bpw (E2M1/E4M3 + inline CSF), MXFP8 dense, FP8 KV, DSpark MTP-7, NVMe disk+io_uring Engram",
+      "image": "ghcr.io/local-inference-lab/flare@sha256:562819fe86fbd1db4c3c753b754a6e94ff257ed6f81904b3bed542f3a3aeb6d5",
+      "endpoint": "http://127.0.0.1:39362/v1",
+      "flags": "--bypass-performance-check --gpus 0,1 --max-concurrency 16 --mtp-draft-tokens 7 --mtp-adaptive-verification --mtp-max-verification-token-budget 64 --mtp-adaptive-verification-alpha 1.0 --scheduler-policy balanced --embedding-table-storage disk --embedding-table-cache-size 32G --embedding-table-resident-scales --embedding-table-workers 4 --prefix-cache-memory 0 --kv-cache-limit memory --served-model-name DeepSeek-V4.1-Flash",
+      "container_memory_limit_mib": 57344,
+      "container_swap_limit_mib": 0,
+      "host_memory_reserve_mib": 12288,
+      "kv_cache_allocated_gib": 11.1,
+      "kv_cache_allocated_tokens": 6626304,
+      "engram_storage": "NVMe XFS O_DIRECT+io_uring weights + 5.72 GiB RAM resident scales + 32 GiB row cache (4 workers)",
+      "security_opt": ["no-new-privileges:true", "seccomp=unconfined"],
+      "ulimits": ["memlock=-1:-1"],
+      "restart_policy": "unless-stopped",
+      "router_contract_promoted": {
+        "roles": ["llm.primary", "llm.auxiliary", "vision.general", "vision.ocr"],
+        "served_model_name": "DeepSeek-V4.1-Flash",
+        "context_limit": 1048576,
+        "max_output_tokens": 65536,
+        "modalities": ["text", "image"],
+        "images_per_request": 8,
+        "router_max_concurrency": 16,
+        "supported_reasoning_efforts": ["minimal", "low", "medium", "high", "xhigh", "max"],
+        "direct_api_additional_effort": "none",
+        "extra_body_defaults": {"temperature": 0.6, "top_p": 0.95}
+      }
+    }
+  }
+}

@@ -1,0 +1,83 @@
+[
+  {
+    "ts_utc": "2026-12-06T04:06:50Z",
+    "http_status": 200,
+    "error": null,
+    "response_model": "DeepSeek-V4.1-Flash",
+    "finish_reason": "stop",
+    "ttft_stream_s": 0.0486,
+    "ttft_content_s": 0.0486,
+    "decode_span_s": 1.5979,
+    "total_s": 1.6531,
+    "decode_tok_s": 185.24,
+    "usage": {
+      "prompt_tokens": 39,
+      "completion_tokens": 297,
+      "total_tokens": 336,
+      "prompt_tokens_details": {
+        "cached_tokens": 1
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      }
+    },
+    "reasoning_tokens": 0,
+    "content": "Linux io_uring reduces syscall overhead for direct NVMe reads by batching submission and completion of I/O operations through shared ring buffers between user space and the kernel. Two memory-mapped queues\u2014the submission queue (SQ) and completion queue (CQ)\u2014are allocated once during io_uring_setup, after which each I/O operation requires no system call. A thread writes submissions directly into the SQ and increments a tail index using atomic stores. The kernel polls or is notified via a single io_uring_enter call that can submit many operations and wait for completions in one syscall, amortizing entry/exit cost across an arbitrary batch. For NVMe, submissions can be marked with IOSQE_ASYNC or directed to kernel-side polling with IORING_SETUP_SQPOLL, allowing the kernel to issue block-layer requests to the NVMe driver without the user thread ever entering the kernel. Because the block layer and NVMe driver already queue requests to hardware submission queues, the cost of issuing a direct read is dominated by memory access to the shared rings rather than syscalls and context switches. Completions are posted by the kernel to the CQ, and users can read them via registered buffers or eventfd notifications, eliminating per-I/O scheduling overhead. The net effect is that per-operation syscall, mode-switch, and copy overhead collapses into amortized batch costs, enabling high-IOPS NVMe reads from a single thread.",
+    "reasoning_chars": 0,
+    "tool_calls": []
+  },
+  {
+    "ts_utc": "2026-12-06T04:06:52Z",
+    "http_status": 200,
+    "error": null,
+    "response_model": "DeepSeek-V4.1-Flash",
+    "finish_reason": "stop",
+    "ttft_stream_s": 0.0453,
+    "ttft_content_s": 0.0453,
+    "decode_span_s": 1.3487,
+    "total_s": 1.4145,
+    "decode_tok_s": 192.04,
+    "usage": {
+      "prompt_tokens": 39,
+      "completion_tokens": 260,
+      "total_tokens": 299,
+      "prompt_tokens_details": {
+        "cached_tokens": 1
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      }
+    },
+    "reasoning_tokens": 0,
+    "content": "Linux io_uring reduces syscall overhead for direct NVMe reads by batching submission and completion through shared ring buffers mapped between user space and the kernel. Instead of issuing one syscall per I/O operation, an application writes submission queue entries (SQEs) into a memory-mapped submission queue and notifies the kernel once, either implicitly (IOPOLL) or explicitly via a single io_uring_enter call. This amortizes syscall cost across many operations.\n\nFor NVMe, io_uring submits read requests directly to the block layer using pre-registered file descriptors and registered buffers, avoiding per-I/O descriptor lookup and pinned-memory overhead. With IOPOLL enabled, the kernel polls the NVMe completion queues without interrupts; completions are written to a memory-mapped completion queue (CQE) that user space reads directly, eliminating completion-path syscalls and interrupt latency. Where the device and kernel support it, passthrough commands can bypass intermediate layers entirely.\n\nThe aggregate effect: one or few syscalls per batch rather than per read, no interrupt-driven wakeups under polling, and zero-copy data placement via registered buffers. This cuts per-I/O CPU cost and tail latency, enabling millions of IOPS per core on fast NVMe drives.",
+    "reasoning_chars": 0,
+    "tool_calls": []
+  },
+  {
+    "ts_utc": "2026-12-06T04:06:53Z",
+    "http_status": 200,
+    "error": null,
+    "response_model": "DeepSeek-V4.1-Flash",
+    "finish_reason": "stop",
+    "ttft_stream_s": 0.0465,
+    "ttft_content_s": 0.0465,
+    "decode_span_s": 1.3319,
+    "total_s": 1.385,
+    "decode_tok_s": 200.46,
+    "usage": {
+      "prompt_tokens": 39,
+      "completion_tokens": 268,
+      "total_tokens": 307,
+      "prompt_tokens_details": {
+        "cached_tokens": 1
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      }
+    },
+    "reasoning_tokens": 0,
+    "content": "Linux io_uring reduces syscall overhead for direct NVMe reads by batching submission and completion of I/O in shared memory rings, minimizing user-kernel transitions. The application allocates two ring buffers via mmap: a submission queue (SQ) and a completion queue (CQ). Instead of invoking read() or pread() per request, the application writes submission queue entries (SQEs) describing the operation\u2014file descriptor, buffer address, offset, and length\u2014directly into the SQ. A single io_uring_enter() syscall submits many SQEs at once, or the kernel can poll the SQ in SQPOLL mode with no syscall at all. The kernel processes each SQE, issues the corresponding NVMe command through the block layer, and posts a completion queue entry (CQE) with result status into the CQ when the device finishes. The application reads CQEs from memory without a syscall, then may issue a single io_uring_enter() to reap completions if needed. Because SQEs and CQEs live in shared memory and support linked operations and asynchronous execution, per-I/O context switches, syscall entry/exit costs, and copying of arguments are largely eliminated. This amortizes overhead across many NVMe reads, improving throughput and latency at high queue depths.",
+    "reasoning_chars": 0,
+    "tool_calls": []
+  }
+]
