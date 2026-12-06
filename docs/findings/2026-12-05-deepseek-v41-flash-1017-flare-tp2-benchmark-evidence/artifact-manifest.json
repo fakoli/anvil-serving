@@ -1,0 +1,290 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set/v1",
+  "campaign": {
+    "id": "2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark",
+    "date": "2026-12-05",
+    "evidence_labels": [
+      "functional",
+      "capacity",
+      "quality",
+      "routed-client-acceptance"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "anvil-serving.benchmark/v1",
+    "anvil-serving.benchmark-results/v1",
+    "anvil-serving.benchmark-decision-summary/v1",
+    "anvil-serving.benchmark-graph-manifest/v1",
+    "anvil-serving.context-ladder/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "1f509f011b5df41a8c63705b59bae423bb61f59922972728a56147d101c2cb20",
+          "bytes": 2710
+        }
+      ],
+      "reason": "Maps every retained role, chart, and companion finding."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        {
+          "path": "source-registry.json",
+          "sha256": "a8e6978e91048815be85d40ed7d43ec74cf83568b92d7963de9b145598dd3662",
+          "bytes": 2346
+        }
+      ],
+      "reason": "Records pinned FLARE image digest, checkpoint commit/LFS hash, publisher signing key, and Anvil Serving 3.4.0."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        {
+          "path": "graph-manifest.json",
+          "sha256": "7ced5bfaa75dfa45500d7e57d4cc7154b46b0cdda865e7b4a4a76ead69bab7e8",
+          "bytes": 3706
+        },
+        {
+          "path": "graphs/dsv41-tp2-capacity-matrix.svg",
+          "sha256": "becbdbe1aa26fd76c728ba6de5201425068bfbc146de6917a25df0945edaa2e9",
+          "bytes": 10402
+        },
+        {
+          "path": "graphs/dsv41-tp2-capacity-matrix-data.json",
+          "sha256": "079cca4433e1b2a167b148e5bc94ac0b01577c1fb39e9fc5276e3525adcb9cff",
+          "bytes": 6922
+        }
+      ],
+      "reason": "Declarative chart manifest plus deterministic SVG and JSON outputs derived from raw capacity JSONs."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        {
+          "path": "frozen-plan.json",
+          "sha256": "0a18c4f68f7fb9674c0fd87b3c020b2de74c29f6957ad36656b54f01a88d3244",
+          "bytes": 2331
+        },
+        {
+          "path": "coverage-and-gaps.md",
+          "sha256": "883a5200f64416081fdfb314aa5081592ecfffea6cb42e577573f1934d1e8465",
+          "bytes": 3525
+        }
+      ],
+      "reason": "Defines Phase 1 128 GB validation, Phase 2 pre-promotion qualification, Phase 3 promotion, and explicit gaps."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        {
+          "path": "configuration-reconstruction.json",
+          "sha256": "3016f28752da6416c717b5eb168ae880a995fb81949932cc08f2b23684434522",
+          "bytes": 3616
+        }
+      ],
+      "reason": "Reconstructs sanitized TP2 serving recipes (C=1/1G and C=16/32G), cgroup bounds, and promoted router contract."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        {
+          "path": "raw/benchmark-results.json",
+          "sha256": "deb46b5643d0ebeaa6b3827524cbc84183b4b382312c2ed07fc28feee7dcf675",
+          "bytes": 9141
+        },
+        {
+          "path": "raw/cap4096-rw80-c1-4k.json",
+          "sha256": "5aa75b11b12d4cffcd768759a0f19666381a3df8ade4d05401117077d6cf0d84",
+          "bytes": 18928
+        },
+        {
+          "path": "raw/cap4096-rw80-c1-4k.json.journal.jsonl",
+          "sha256": "44b5efa6106f62a571ec8975cb657f53f01fc7dbda1918fc23d3113328f1928b",
+          "bytes": 7855
+        },
+        {
+          "path": "raw/cap4096-low-rw80-c1-4k.json",
+          "sha256": "89947a3b2923199a3f2307ab9ce9afffb31569828379c5616a3bb6179f71842e",
+          "bytes": 19244
+        },
+        {
+          "path": "raw/cap4096-low-rw80-c1-4k.json.journal.jsonl",
+          "sha256": "e27d1bf243e4a6aab29ff6a4790e2969dffb7f036e04b377c16b687e8cb1c95c",
+          "bytes": 8234
+        },
+        {
+          "path": "raw/cap4096-low-rw80-c2-4k.json",
+          "sha256": "7d5f842e9bd5b3122ce963c775e5062a6875baa468c9e019824476a058063c76",
+          "bytes": 21921
+        },
+        {
+          "path": "raw/cap4096-low-rw80-c2-4k.json.journal.jsonl",
+          "sha256": "9ba0d7285142fcb9626f4c1cd83465754e1528ba1b60dc64eadd1cd450f747c9",
+          "bytes": 10821
+        },
+        {
+          "path": "raw/cap4096-low-rw80-c4-4k.json",
+          "sha256": "389581b6dcabbfd1b5e0b3d28eee408c5d28037e3dbe8d5d2ae9eb0ab70efdfc",
+          "bytes": 26761
+        },
+        {
+          "path": "raw/cap4096-low-rw80-c4-4k.json.journal.jsonl",
+          "sha256": "b01870ef34921233e1847661245697cb1be7d8250941881a7101ee9ec1830d86",
+          "bytes": 15331
+        },
+        {
+          "path": "raw/cap4096-low-rw80-c8-4k.json",
+          "sha256": "0ac0e4f7842cf42c9cc11e1e844344bec56a5ca8f7c8c96c982e88788b0c0dbd",
+          "bytes": 31581
+        },
+        {
+          "path": "raw/cap4096-low-rw80-c8-4k.json.journal.jsonl",
+          "sha256": "7c5eee14b48a9d6438677d32d22cfb73867569097e09c6b9aa1fb0fd16c00348",
+          "bytes": 19860
+        },
+        {
+          "path": "raw/cap4096-low-rw80-c16-4k.json",
+          "sha256": "0a5be8f7a26726861cdf33ab20a8d7f8e079bb0ffb9506b03af6cf3e8282be4f",
+          "bytes": 50956
+        },
+        {
+          "path": "raw/cap4096-low-rw80-c16-4k.json.journal.jsonl",
+          "sha256": "6c8ea42bcdd1ca4164e9c48753eae525ca67426ff6da32b8b54adf10752f7a5e",
+          "bytes": 38030
+        },
+        {
+          "path": "raw/cap4096-low-rw80-mixed-c4.json",
+          "sha256": "8f09ea0061b0a4a313cd54d18cff7d3fe105eec0a3d585eaa4bd1197e5fc78fe",
+          "bytes": 26874
+        },
+        {
+          "path": "raw/cap4096-low-rw80-mixed-c4.json.journal.jsonl",
+          "sha256": "ff276b430c7fe51718660daaabeec224f4bcb48abf92ac502b0797a7b2000887",
+          "bytes": 15380
+        },
+        {
+          "path": "raw/cap4096-low-rw80-mixed-c8.json",
+          "sha256": "74b292466d0503f94f20c4c8c08b9f40544deb30e9e9e7f6ce3e467b6741f2ea",
+          "bytes": 31696
+        },
+        {
+          "path": "raw/cap4096-low-rw80-mixed-c8.json.journal.jsonl",
+          "sha256": "8505e67e54401431db93f13a18a95c904bc3505aaea8ad1ee8a5712777dbde97",
+          "bytes": 19912
+        },
+        {
+          "path": "raw/cap4096-low-rw80-mixed-c16.json",
+          "sha256": "29e1b898725e8de0d4758754b6842ba846a6c97a15c4ff5f754903523985fd43",
+          "bytes": 51073
+        },
+        {
+          "path": "raw/cap4096-low-rw80-mixed-c16.json.journal.jsonl",
+          "sha256": "005e29e941d0671df88ac6cbd1bd1174c82daaacdd07c14ff4b501a0631d5af8",
+          "bytes": 38112
+        },
+        {
+          "path": "raw/preflight-core.json",
+          "sha256": "8999600ad03f13b489e50470d13d11e5a9d16251dc04f7a8b46c620d0847f5a9",
+          "bytes": 25226
+        },
+        {
+          "path": "raw/preflight-longtools-115k.json",
+          "sha256": "fab1a3e1fea630d0614e4d05fd0ed84614b2ce3db0f23869a0405a0e92dc8d99",
+          "bytes": 2166
+        },
+        {
+          "path": "raw/preflight-longtools-vision.json",
+          "sha256": "25953e4d3b45b32929f4f73ac4c24e6c755c013bfb90d81de0fcff51552d1818",
+          "bytes": 7138
+        },
+        {
+          "path": "raw/context-ladder-64k-to-1m.json",
+          "sha256": "edd3ae243b0f52807229e362e408640b129ad3a5265c4008d5be21ce6d62ed8c",
+          "bytes": 9407
+        },
+        {
+          "path": "raw/concurrent-4x208k.json",
+          "sha256": "677c0dce6bbe1970ac3b3da705f9e10d51900306f0ea6ce4e500d45f9085a6c6",
+          "bytes": 1510
+        },
+        {
+          "path": "raw/c1-32g-decode.json",
+          "sha256": "d3e8f66f1d2351c2278ded555c904207b9ca3c5a437002d7ef20c0abd0c46b6c",
+          "bytes": 5913
+        },
+        {
+          "path": "raw/contract-probes.json",
+          "sha256": "ddc51ae5466f5647ae5da0216b64ed1abcadcd8cfec57f9f3c773c682e1abf15",
+          "bytes": 3876
+        }
+      ],
+      "reason": "Sanitized 9-file native capacity dataset with request journals, 10-check preflight receipts, 64K-1.04M needle ladder, 4x208K concurrent run, C=1 prose decode, contract probes, and Phase 1/2 summary JSON."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        {
+          "path": "friction-log.md",
+          "sha256": "7005a24ce9aa326457ea9e2255559182148db411334fde1686bad5c19b7ea7ca",
+          "bytes": 4330
+        }
+      ],
+      "reason": "Documents PCIe check bypass, Selene shm cleanup, long-tools tokenizer sizing, 4K C1 4096-cap truncation, reasoning_effort compat, monitoring contract, and dormant prefill_offload."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        {
+          "path": "restoration.json",
+          "sha256": "5b23a013bf74864214a1acfe379a66d745e5a2af4161dbff7a0cd831580d3c92",
+          "bytes": 2595
+        }
+      ],
+      "reason": "Records Phase 1/2 rollback proofs, user-authorized promotion (route_revision=4, RestartCount=0), client convergence, and Qwen4 rollback retention."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        {
+          "path": "summary.json",
+          "sha256": "79fa84c6dc4c6fbeb29c384fd48e50eacbbc5a5248afe53e6060710af0737056",
+          "bytes": 5399
+        }
+      ],
+      "reason": "Structured decision summary feeding site index generation and cross-reference checks."
+    },
+    {
+      "role": "publication-summary",
+      "status": "retained",
+      "files": [
+        {
+          "path": "publication-summary.md",
+          "sha256": "7567cc2acfba62af8497abf4a3c57158a4dbfdc39b626a10d95f5bf32c364a43",
+          "bytes": 7710
+        }
+      ],
+      "reason": "Compact publication copy and traceable claim ledger."
+    }
+  ],
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 10 MiB",
+  "generated_from": "artifact-manifest-source.json"
+}

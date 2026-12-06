@@ -4,16 +4,16 @@
 
 ## Current status and review date
 
-!!! info "Decision snapshot (2026-12-04 Primary Node promotion & 1M staging optimization)"
+!!! info "Decision snapshot (2026-12-05 rollback baseline; promoted 2026-12-04)"
 
-    - **Product role:** User-authorized `current`, `promoted` primary deployment (`llm.primary`, `llm.auxiliary`, `vision.general`, `vision.ocr`).
+    - **Product role:** Retained `rollback` primary baseline (`llm.primary`, `llm.auxiliary`, `vision.general`, `vision.ocr`) after the `2026-12-05` promotion of [`DeepSeek V4.1 Flash 1017`](deepseek-v41-flash.md) `TP=2`.
     - **Selected configuration:** `local-inference-lab/Qwen4-35B-A3B-FLARE` (`revision 0580d86d36ef07f1feb54a348e064fa1ba627677`) in disaggregated `1P1D` mode (`GPU0` Prefill + `GPU1` Decode via `Selene` `--memory 6G --staging 16G` + `Anvil Serving` `prefill_offload` `min_body_bytes=8192`), `--max-concurrency 4` per rank (`C16` router tier), `--mtp-draft-tokens 5`, `--embedding-table-workers 4`, `1,048,576` context, `65,536` max output, native `qwen` vision (`images_per_request=8`), `temperature=1.0`, `top_p=0.95`, `supportedReasoningEfforts=["off", "low", "high", "xhigh"]`.
     - **Measured hardware:** `Primary Node` (`2x NVIDIA RTX PRO 6000 Blackwell Workstation Edition`, `96 GiB` each).
     - **Evidence and bounded result:** `functional`, `capacity`, `quality`, `routed-client-acceptance`; `119/119` across `4K C1..C16`, `Mixed C4/C8`, and `32K–960K C1` (`15,056 tok/s` `C1` prefill, `303.0 tok/s` `Mixed C8` decode p50 at `3.79 ms` ITL p95), `context` `4/4` (`262K`/`524K`), native vision + `102/102` `P0->D1` multimodal KV transfer, `SWE-bench_Verified` 5-task `scout` `2/4` graded (`2/5` overall), `aider` Py `1/1`, and post-promotion `6G+16G` optimization cutting `524K`/`960K` TTFT `2.02x–2.04x` (`32.412s` and `69.236s`, `100%` cached, `NoWindows=0`).
-    - **Decision:** `current`, `promoted` on `Primary Node`; [`JMNI-Labs/Inkling-2-Mini-FLARE`](inkling-2-mini.md) `1P1D` retained as rollback.
+    - **Decision:** `rollback` on `Primary Node` as of `2026-12-05` (superseded by [`DeepSeek V4.1 Flash 1017`](deepseek-v41-flash.md) `TP=2`; `current`, `promoted` as of `2026-12-04`).
     - **Important limitation:** Small sweep samples (`n=2..32`); upstream returns HTTP `400` on `reasoning_effort="medium"` or `"none"`; `aider` Go (`alphametics`) scored `0/1` (`16,384`-token reasoning budget exhaustion); `--lossless-kv-compression gpu` is unsupported without embedded core cubins; post-optimization `524K/960K` checks are `n=1` routed probes.
-    - **Evidence cutoff:** 2026-12-04.
-    - **Review date:** 2026-12-04.
+    - **Evidence cutoff:** 2026-12-05.
+    - **Review date:** 2026-12-05.
 
 ## Immutable identity
 
@@ -52,7 +52,7 @@
 
     Benchmark reports, dossier entries, and artifacts never authorize live promotion or routing changes on their own.
 
-After user authorization (`2026-12-04`), `local-inference-lab/Qwen4-35B-A3B-FLARE` `1P1D` is **`current`, `promoted`** on `Primary Node` (`llm.primary`, `llm.auxiliary`, `vision.general`, `vision.ocr`) via `route_revision = 2` (`RestartCount = 0`), with [`JMNI-Labs/Inkling-2-Mini-FLARE`](inkling-2-mini.md) `1P1D` retained for rollback.
+After user authorization (`2026-12-04`), `local-inference-lab/Qwen4-35B-A3B-FLARE` `1P1D` served as `current`, `promoted` primary on `Primary Node` (`route_revision = 2`). Following the `2026-12-05` promotion of [`DeepSeek V4.1 Flash 1017`](deepseek-v41-flash.md) `TP=2` (`route_revision = 4`; see [2026-12-05 finding](../../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark.md)), `Qwen4-35B-A3B-FLARE` `1P1D` (weights, P0/D1 recipes, stopped `selene-1p1d-qwen4`, and cutover config) is retained as **`rollback`**.
 
 ## Failures and gotchas
 

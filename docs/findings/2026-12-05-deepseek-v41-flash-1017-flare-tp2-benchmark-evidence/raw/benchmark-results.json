@@ -1,0 +1,141 @@
+{
+  "schema": "anvil-serving.benchmark-results/v1",
+  "campaign": "2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark",
+  "date": "2026-12-05",
+  "hardware": {
+    "node": "Primary Node",
+    "gpus": "2x NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (96 GiB / 97,887 MiB each, 300 W TDP)",
+    "system_ram_gib": 122.7,
+    "nvme": "PCIe Gen5 NVMe (XFS, O_DIRECT + io_uring Engram backing)"
+  },
+  "phase1_128gb_validation": {
+    "config": "TP2, C=1, 1 GiB Engram row cache, 5.72 GiB resident RAM scales, 1 disk worker, prefix_cache_memory=0, 64 GiB cgroup cap (0 swap), 12 GiB host reserve",
+    "verdict": "keep 128 GB",
+    "requests_passed": 139,
+    "requests_total": 139,
+    "prefill_tokens_total": 1500312,
+    "generated_tokens_total": 11554,
+    "soak_duration_minutes": 12,
+    "soak_passed": "120/120",
+    "post_unload_mem_available_min_gib": 88.39,
+    "active_mem_available_min_gib": 78.12,
+    "margin_above_12gib_reserve_gib": 66.12,
+    "peak_cgroup_gib": 9.51,
+    "swap_outs": 0,
+    "memory_psi_full_max_pct": 0.0,
+    "oom_events": 0,
+    "soak_8k_ttft_p50_s": 0.539,
+    "soak_32k_ttft_p50_s": 1.833,
+    "soak_tool_ttft_p50_s": 0.231,
+    "soak_decode_tok_s_p50": 186.7,
+    "ladder_70k_ttft_s": 3.83,
+    "engram_row_cache_hit_pct": 89.9,
+    "engram_disk_reads_total": 6488438,
+    "engram_disk_read_gib": 24.76,
+    "engram_avg_gpu_wait_ms": 0.49,
+    "rollback_verified": true
+  },
+  "phase2_prepromo_qualification": {
+    "config": "TP2, C=16, 32 GiB Engram row cache, 5.72 GiB resident RAM scales, 4 disk workers, prefix_cache_memory=0, kv_cache_limit=memory (11.1 GiB / 6,626,304 KV tokens), 56 GiB cgroup cap (0 swap), 12 GiB host reserve",
+    "verdict": "GO",
+    "total_server_requests_completed": 200,
+    "total_server_failures": 0,
+    "peak_cgroup_gib": 42.56,
+    "active_mem_available_min_gib": 47.36,
+    "margin_above_12gib_reserve_gib": 35.36,
+    "swap_outs": 0,
+    "memory_psi_full_max_pct": 0.0,
+    "oom_events": 0,
+    "gpu_peak_temp_c": 87,
+    "engram_totals": {
+      "row_cache_hits": 78350000,
+      "row_cache_misses": 1680000,
+      "hit_rate_pct": 97.9,
+      "row_cache_fill_pct": 33.6,
+      "nvme_peak_iops": 383700,
+      "nvme_median_r_await_ms": 0.29,
+      "avg_gpu_wait_ms": 0.29,
+      "prefetch_errors": 0
+    },
+    "eval_preflight": {
+      "passed": 10,
+      "total": 10,
+      "checks": [
+        {"name": "smoke", "passed": true, "latency_s": 0.7, "note": "finish=stop, 127 reasoning tokens"},
+        {"name": "json", "passed": true, "note": "keys=['language', 'ok'], finish=stop"},
+        {"name": "needle", "passed": true, "latency_s": 5.9, "note": "ctx~131,072, exact ZEBRA-42917-QUARTZ"},
+        {"name": "tools", "passed": true, "latency_s": 5.1, "note": "20/20 clean get_weather(city='Oakland')"},
+        {"name": "streaming-tools", "passed": true, "latency_s": 0.3, "note": "13 SSE events, done=True"},
+        {"name": "tool-result", "passed": true, "latency_s": 0.4, "note": "tool result retained, finish=stop"},
+        {"name": "responses", "passed": true, "latency_s": 0.1, "note": "status='completed', output='READY'"},
+        {"name": "long-tools", "passed": true, "latency_s": 5.5, "note": "re-run at --long-tool-ctx 115000 (measured_prompt=108,112); initial 102.4K run produced valid tool call in 4.9s at 96,302 tokens"},
+        {"name": "image", "passed": true, "latency_s": 5.0, "note": "banner.png text present, finish=stop"},
+        {"name": "ocr", "passed": true, "latency_s": 1.3, "note": "banner.png verbatim text present, finish=stop"}
+      ]
+    },
+    "contract_probes": {
+      "reasoning_effort_accepted": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+      "reasoning_effort_rejected": ["off"],
+      "temperatures_tested_ok": [0.0, 0.6, 1.0],
+      "hindsight_json_object_ok": true,
+      "hindsight_json_schema_ok": true,
+      "vision_synthetic_pngs_ok": "2/2 (64x64 Blue, 256x256 Green)"
+    },
+    "context_ladder_unique_cold": {
+      "passed": "8/8",
+      "max_actual_prompt_tokens": 1035640,
+      "hard_context_ceiling": 1048576,
+      "rungs": [
+        {"target": 65536, "actual_tokens": 54616, "cached_tokens": 1, "ttft_s": 3.06, "prefill_tok_s": 17820.4, "decode_tok_s": 228.0, "engram_hit_pct": 90.8, "passed": true},
+        {"target": 131072, "actual_tokens": 109170, "cached_tokens": 1, "ttft_s": 6.03, "prefill_tok_s": 18109.0, "decode_tok_s": 232.0, "engram_hit_pct": 98.0, "passed": true},
+        {"target": 262144, "actual_tokens": 218250, "cached_tokens": 1, "ttft_s": 12.53, "prefill_tok_s": 17425.0, "decode_tok_s": 289.2, "engram_hit_pct": 99.1, "passed": true},
+        {"target": 524288, "actual_tokens": 436375, "cached_tokens": 1, "ttft_s": 26.86, "prefill_tok_s": 16244.8, "decode_tok_s": 275.9, "engram_hit_pct": 99.6, "passed": true},
+        {"target": 786432, "actual_tokens": 654247, "cached_tokens": 1, "ttft_s": 42.97, "prefill_tok_s": 15226.5, "decode_tok_s": 329.5, "engram_hit_pct": 99.8, "passed": true},
+        {"target": 960000, "actual_tokens": 798570, "cached_tokens": 1, "ttft_s": 54.61, "prefill_tok_s": 14622.4, "decode_tok_s": 210.7, "engram_hit_pct": 99.8, "passed": true},
+        {"target": 1035000, "actual_tokens": 861448, "cached_tokens": 1, "ttft_s": 59.77, "prefill_tok_s": 14412.8, "decode_tok_s": 214.4, "engram_hit_pct": 99.9, "passed": true},
+        {"target": 1245000, "actual_tokens": 1035640, "cached_tokens": 1, "ttft_s": 73.85, "prefill_tok_s": 14023.9, "decode_tok_s": 293.1, "engram_hit_pct": 99.9, "passed": true}
+      ]
+    },
+    "concurrent_long_context_4x208k": {
+      "passed": "4/4",
+      "total_prompt_tokens": 832840,
+      "wall_s": 48.33,
+      "aggregate_prefill_tok_s": 17232.4,
+      "decode_tok_s_range": [153.73, 353.0]
+    },
+    "c1_non_thinking_prose_32g": {
+      "samples": 3,
+      "ttft_ms_range": [45.3, 48.6],
+      "decode_tok_s": [185.24, 192.04, 200.46],
+      "decode_tok_s_median": 192.04
+    },
+    "capacity_sweeps_shared_cache": {
+      "prompt_cache_mode": "shared",
+      "flags": "max_tokens=4096, response_words=80, temperature=0.6, top_p=0.95, seed=511",
+      "cells": [
+        {"name": "4K C1 (default)", "artifact": "raw/cap4096-rw80-c1-4k.json", "completed": "4/6", "performance_eligible": false, "wall_s": 61.45, "ttfo_p50_ms": 225.9, "ttft_p50_s": 7.29, "decode_p50_tok_s": 291.6, "itl_p95_ms": 3.43, "agg_tok_s": null, "note": "2/6 exhausted max_tokens=4096 inside reasoning"},
+        {"name": "4K C1 (low)", "artifact": "raw/cap4096-low-rw80-c1-4k.json", "completed": "5/6", "performance_eligible": false, "wall_s": 36.12, "ttfo_p50_ms": 225.2, "ttft_p50_s": 4.13, "decode_p50_tok_s": 328.3, "itl_p95_ms": 3.40, "agg_tok_s": null, "note": "1/6 exhausted max_tokens=4096 inside reasoning"},
+        {"name": "4K C2 (low)", "artifact": "raw/cap4096-low-rw80-c2-4k.json", "completed": "8/8", "performance_eligible": true, "wall_s": 29.71, "ttfo_p50_ms": 32.1, "ttft_p50_s": 5.35, "decode_p50_tok_s": 209.7, "itl_p95_ms": 5.45, "agg_tok_s": 377.5},
+        {"name": "4K C4 (low)", "artifact": "raw/cap4096-low-rw80-c4-4k.json", "completed": "12/12", "performance_eligible": true, "wall_s": 31.45, "ttfo_p50_ms": 44.2, "ttft_p50_s": 8.54, "decode_p50_tok_s": 137.7, "itl_p95_ms": 7.91, "agg_tok_s": 527.3},
+        {"name": "4K C8 (low)", "artifact": "raw/cap4096-low-rw80-c8-4k.json", "completed": "16/16", "performance_eligible": true, "wall_s": 29.73, "ttfo_p50_ms": 19.5, "ttft_p50_s": 11.45, "decode_p50_tok_s": 109.0, "itl_p95_ms": 10.44, "agg_tok_s": 789.7},
+        {"name": "4K C16 (low)", "artifact": "raw/cap4096-low-rw80-c16-4k.json", "completed": "32/32", "performance_eligible": true, "wall_s": 59.39, "ttfo_p50_ms": 25.1, "ttft_p50_s": 21.35, "decode_p50_tok_s": 77.0, "itl_p95_ms": 16.18, "agg_tok_s": 991.6},
+        {"name": "Mixed C4 (low)", "artifact": "raw/cap4096-low-rw80-mixed-c4.json", "completed": "12/12", "performance_eligible": true, "wall_s": 71.65, "ttfo_p50_ms": 4137.5, "ttft_p50_s": 19.10, "decode_p50_tok_s": 135.3, "itl_p95_ms": 9.21, "agg_tok_s": 379.4},
+        {"name": "Mixed C8 (low)", "artifact": "raw/cap4096-low-rw80-mixed-c8.json", "completed": "16/16", "performance_eligible": true, "wall_s": 39.49, "ttfo_p50_ms": 68.5, "ttft_p50_s": 15.02, "decode_p50_tok_s": 105.7, "itl_p95_ms": 12.09, "agg_tok_s": 599.3},
+        {"name": "Mixed C16 (low)", "artifact": "raw/cap4096-low-rw80-mixed-c16.json", "completed": "32/32", "performance_eligible": true, "wall_s": 81.65, "ttfo_p50_ms": 68.6, "ttft_p50_s": 30.63, "decode_p50_tok_s": 61.4, "itl_p95_ms": 22.75, "agg_tok_s": 607.0}
+      ]
+    }
+  },
+  "live_promotion_acceptance": {
+    "route_revision": 4,
+    "router_restart_count": 0,
+    "short_primary_smoke_s": 0.23,
+    "over8kb_primary_smoke_s": 0.44,
+    "vision_general_smoke_s": 0.69,
+    "tool_call_medium_smoke_s": 0.48,
+    "unknown_alias_http_status": 404,
+    "hindsight_status": "healthy",
+    "post_promotion_mem_available_mib": 50114,
+    "post_promotion_cgroup_gib": 41.51,
+    "clients_verified": ["Primary Node Pi", "Primary Node Hermes", "Companion Node Pi", "Companion Node Hermes", "Companion Node OpenClaw"]
+  }
+}
