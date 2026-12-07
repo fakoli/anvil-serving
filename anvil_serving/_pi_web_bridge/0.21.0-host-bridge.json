@@ -1,0 +1,9 @@
+{
+  "schema": "anvil-serving.pi-web-bridge/v1",
+  "package": "@agegr/pi-web",
+  "version": "0.21.0",
+  "source_commit": "058eb583326d5823b062ac3174fc98527e646ca6",
+  "package_json_sha256": "f167838a7541e166a813d083db5e07e56ac5bf22a7926778eb17575bb8f9dfc4",
+  "app_shell_sha256": "443fbd1d9ef6184bc0fd18fe2866263881096e0ce805d5432244cdec4ce82c80",
+  "patch_sha256": "9baa78a090383a4d220c70ad9bb5ef310c078bbeff1ad17589e30a1c57225fbc"
+}
