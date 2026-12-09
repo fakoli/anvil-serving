@@ -94,7 +94,7 @@ Latency is the full response. Answers are short: median 3–5 completion tokens.
 
 - **Integration stops.** The reviewed launcher refused the Fluid Speech Pro MLX build and Kokoro-82M MLX because neither config declares its real `model_type`. Fluid Speech Pro was tested from its GGUF instead.
 - **Nemotron 3.5 Transcribe 30B-A4B:** about 19 GB at 4-bit, too large to share this laptop with the other stages.
-- **NVIDIA Magpie TTS:** NeMo/PyTorch only, with no Mac runtime.
+- **NVIDIA MagpieTTS Multilingual 357M (v2607):** not yet benchmarked. NVIDIA's NeMo-Speech.cpp v0.3.1 ships a Metal build for Apple silicon with an OpenAI-compatible speech route, so it is runnable here. The run is pending. (NVIDIA's text-to-speech model; Cohere has released no text-to-speech model, and Kokoro has no release newer than v1.0.)
 - **Moondream Parakeet Ultra:** needs parakeet.cpp 0.6 or later. Its fine-tune, Fluid Speech Pro, was tested instead.
 - **KittenTTS 2 mini:** MLX and streaming support are unverified.
 - **LiquidAI LFM3-1.7B:** runs only on mlx-vlm, and the vendor says turning reasoning off is unreliable.
