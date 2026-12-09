@@ -1,0 +1,7 @@
+{
+  "schema": "anvil-serving.functional-summary/v1",
+  "measurement_path": "direct online endpoint",
+  "preflight": {"passed": ["smoke", "json", "tools", "streaming-tools", "tool-result", "needle", "image"], "status": "passed"},
+  "multimodal": {"cases": 4, "passed": 4, "workload": "two synthetic eight-image orderings, two repetitions each"},
+  "limitations": ["Direct endpoint evidence only; no routed-client acceptance claim."]
+}

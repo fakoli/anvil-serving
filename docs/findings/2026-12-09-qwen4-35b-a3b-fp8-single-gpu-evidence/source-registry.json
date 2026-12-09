@@ -1,0 +1,9 @@
+{
+  "schema": "anvil-serving.benchmark-source-registry/v1",
+  "campaign_id": "2026-12-09-qwen4-35b-a3b-fp8-single-gpu",
+  "observed_at": "2026-12-09T00:00:00Z",
+  "sources": [
+    {"id": "qwen-fp8-model-card", "url": "https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8", "published_or_observed": "2026-12-09", "observed_at": "2026-12-09T00:00:00Z", "age_class": "current", "evidence_type": "official", "hardware_runtime_relevance": "identity and upstream artifact", "decision_impact": "pins model revision"},
+    {"id": "vllm-qwen4-recipe", "url": "https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B?hardware=rtx_pro_6000", "published_or_observed": "2026-12-09", "observed_at": "2026-12-09T00:00:00Z", "age_class": "current", "evidence_type": "official", "hardware_runtime_relevance": "runtime configuration prior", "decision_impact": "context for local compatibility; not local performance evidence"}
+  ]
+}

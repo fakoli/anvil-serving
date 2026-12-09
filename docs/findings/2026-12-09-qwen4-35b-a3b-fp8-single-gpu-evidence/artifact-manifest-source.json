@@ -1,0 +1,21 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set-source/v1",
+  "output": "artifact-manifest.json",
+  "closed_inventory": true,
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 10 MiB",
+  "campaign": {"id": "2026-12-09-qwen4-35b-a3b-fp8-single-gpu", "date": "2026-12-09", "evidence_labels": ["functional", "capacity", "quality"], "decision_labels": ["no-promotion"], "promotion_authorized": false},
+  "native_evidence_schemas": [],
+  "artifact_roles": [
+    {"role":"evidence-index","status":"retained","files":["README.md"],"reason":"Human-readable sanitized bundle index."},
+    {"role":"source-registry","status":"retained","files":["source-registry.json"],"reason":"Official model and runtime sources."},
+    {"role":"workload-manifest","status":"retained","files":["coverage-and-gaps.md"],"reason":"Bounded workload descriptions and gaps."},
+    {"role":"run-plan","status":"retained","files":["coverage-and-gaps.md"],"reason":"Limited benchmark scope and missing cells."},
+    {"role":"configuration-and-identity","status":"retained","files":["configuration-reconstruction.json"],"reason":"Sanitized model, runtime, and one-GPU identity."},
+    {"role":"raw-run-evidence","status":"retained","files":["raw/capacity-summary.json","raw/capacity-c1-shared-summary.json","raw/historical-shape-c1-8192-summary.json","raw/context-boundary.json","raw/functional-summary.json","raw/fp8-mcq-summary.json"],"reason":"Sanitized derived summaries of retained private native evidence, including two verified C1 cells."},
+    {"role":"failures-and-friction","status":"retained","files":["friction-log.md"],"reason":"Measurement and privacy boundaries."},
+    {"role":"restoration","status":"missing","files":[],"reason":"A sanitized campaign-level restoration receipt was not retained; this gap blocks a qualification or completion claim."},
+    {"role":"decision-summary","status":"retained","files":["summary.json"],"reason":"Bounded decision and limitations."},
+    {"role":"publication-summary","status":"not-applicable","files":[],"reason":"No external short-form publication was requested."}
+  ]
+}
