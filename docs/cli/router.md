@@ -1096,6 +1096,23 @@ changed boot bytes against an existing route authority. Restart-only configurati
 evolution requires a separately initialized authority for the new boot config;
 initialization never overwrites an existing revision history.
 
+### Enable or disable prefill on a direct tier
+
+Keep the prefill endpoint in `[router.tiers.prefill_offload]` and set
+`enabled = false` for single-worker decode or `enabled = true` for split
+prefill/decode. Preview the candidate TOML with `router routes preview`.
+For a single switch change the preview reports `prefill_toggle` and shows
+the old and new flags. Confirm the preview using `router routes apply`.
+Requests bound before publication finish on their original route. New
+requests use the selected setting, sharing the tier’s existing concurrency
+limit. `router routes status` reports each declared tier’s effective flag in
+`runtime.prefill_offload_enabled`. The saved flag survives router restart.
+
+The endpoint, authentication reference, and forwarding policy must match the
+existing declaration. Changing the endpoint requires a managed config reload.
+A switch combined with another supported tier change uses the normal scoped
+replacement and drain. An optional prefill configuration never starts a worker.
+
 ### Scoped direct-tier request settings
 
 The existing `router routes preview` and `router routes apply` flow may update a
@@ -1125,13 +1142,15 @@ route contracts are not broadened by this setting scope.
 Restoring a legacy authority preserves its pinned boot TOML bytes, revision,
 and effective-route hash unchanged. Restore loads the legacy runtime state but
 does not rewrite its authority. The first confirmed new route mutation writes
-the v2 authority envelope and emits a v2 projection; a legacy resume or cancel
+the v2 authority envelope. A configuration with a declared prefill endpoint
+emits a v3 projection that records which tiers have prefill disabled. Other
+configurations emit a v2 projection. A legacy resume or cancel
 retains the legacy projection and hash exactly. A legacy pending transaction is
 never silently converted or rewritten: a legacy readmitted or alias-pending
 state requires an explicit fresh resume before a new mutation.
 
-After that first v2 write, an older router binary cannot recover the authority.
-Fix forward with a router image that understands v2; do not replace the state
+After that first versioned write, an older router binary cannot recover the authority.
+Use a router image that understands the stored projection version; do not replace the state
 with a legacy projection. The one-time router software upgrade that introduces
 v2 requires a managed router restart with unchanged boot TOML. Once that
 upgrade is complete, the allowlisted direct-tier request-setting updates above
