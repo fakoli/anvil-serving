@@ -1122,3 +1122,47 @@ def test_audio_route_rebase_refuses_mixed_unrelated_or_pending(tmp_path):
             expected_new_config_sha256=sha256(new),
             expected_state_sha256=sha256(path.read_bytes()), apply=False,
         )
+
+
+def test_stopped_rebase_removes_one_prefill_endpoint_and_preserves_hot_projection(tmp_path):
+    offload = '[router.tiers.prefill_offload]\nbase_url = "http://127.0.0.1:30003/v1"\nheader = "X-Prefill"'
+    old = configuration(extra=offload)
+    new = configuration()
+    path = tmp_path / "routes.json"
+    updates.initialize_route_state(old, path)
+    manager = updates.RouteUpdateManager(Runtime(old), old, path)
+    try:
+        manager.restore()
+        apply(manager, configuration(model="promoted", extra=offload))
+    finally:
+        manager.close()
+    before = json.loads(path.read_bytes())
+
+    def migrate(source, candidate, *, apply_change=False):
+        return updates.migrate_route_state_base_config(
+            source, candidate, path,
+            expected_old_config_sha256=sha256(source),
+            expected_new_config_sha256=sha256(candidate),
+            expected_state_sha256=sha256(path.read_bytes()), apply=apply_change,
+        )
+
+    for candidate in (new.replace(b"MODEL_TOKEN", b"OTHER_TOKEN", 1),
+                      old.replace(b":30003", b":30004", 1),
+                      new.replace(b'auth_env = "ROUTER_TOKEN"', b'auth_env = "ANOTHER_TOKEN"')):
+        with pytest.raises(updates.RouteUpdateError):
+            migrate(old, candidate, apply_change=True)
+        assert json.loads(path.read_bytes()) == before
+    assert migrate(old, new)["direction"] == "remove_prefill_offload"
+    assert json.loads(path.read_bytes()) == before
+    assert migrate(old, new, apply_change=True)["tier_id"] == "a"
+    assert json.loads(path.read_bytes()) == {**before, "base_config_sha256": sha256(new)}
+    with pytest.raises(updates.RouteUpdateError):
+        migrate(new, old, apply_change=True)
+    runtime = Runtime(new)
+    manager = updates.RouteUpdateManager(runtime, new, path)
+    try:
+        manager.restore()
+        tier = next(t for t in runtime.snapshot.config.tiers if t.id == "a")
+        assert tier.model == "promoted" and tier.prefill_offload is None
+    finally:
+        manager.close()

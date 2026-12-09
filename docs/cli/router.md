@@ -1186,7 +1186,11 @@ configured image, writable storage owner, and the original predecessor
 configuration digest are rechecked before the helper runs. It accepts only a
 strict add or remove of `router.memory_routes`, a change limited to
 `router.realtime_routes` and `realtime_max_concurrency`, or a change limited to
-`router.audio_routes` and `audio_max_*` limits; every other parsed TOML setting
+`router.audio_routes` and `audio_max_*` limits, or removal of `prefill_offload`
+from exactly one direct tier. For prefill removal, derive the successor from the
+mounted boot TOML. The helper carries the settled routing projection forward,
+including any model selected since boot. Adding or retargeting an offload is refused.
+For each migration every other parsed TOML setting
 must remain semantically equal. It never starts or readmits the router.
 
 ## Failed startup recovery
