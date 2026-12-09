@@ -5,6 +5,8 @@
   timings and ASR-fidelity edits, and LLM per-case pass counts with failing
   answer excerpts. Paired bootstrap intervals in the finding are reproducible
   from the STT `cases` arrays (utterance clusters, 20,000 draws, seed 20261006).
+  The TTS fidelity interval for MagpieTTS against Kokoro uses each model's
+  `asr_fidelity.cases` the same way, with each prompt as one cluster.
 - [`summary.json`](summary.json): decision summary (`no-promotion`).
 
 Omitted from public evidence: endpoint URLs and ports, local paths, host names

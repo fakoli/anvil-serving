@@ -8,6 +8,7 @@
   - Cohere Transcribe 2.0 (2B) is the most accurate: 2.361% vs 3.433% word error rate (WER), and the paired interval excludes zero. It costs about twice the latency and almost three times the memory.
   - Nemotron Unified ASR 0.6B reaches 2.629% at the same latency and memory as Parakeet. Its interval ends at zero.
 - **TTS:** Gradium Phonon-31m returned complete clips about 5× faster than Kokoro (p50 211 ms vs 1140 ms). It used a small fraction of the memory, with equivalent ASR-proxy fidelity (8.210% vs 8.118% WER). Nobody has listened to it yet, and listening decides this.
+  - NVIDIA MagpieTTS 357M was slower to first audio than Kokoro (p50 1337 ms vs 1139 ms) and less faithful (10.793% vs 8.118%; the paired interval excludes zero). It is not a candidate.
 - **LLM:** Qwen3-4B remains the best balance.
   - Gemma 4 12B scored higher (135/144 vs 132/144) at twice the latency.
   - Nemotron-3.5-Bolt-E4B was faster but made more arithmetic errors.
@@ -18,7 +19,7 @@
 !!! info "Bounded result"
 
     - **STT:** 24 canonical human utterances (C1 ×3, C4 ×1) plus the 120-utterance holdout. Normalized micro-WER, no number-word equivalence. Paired utterance-cluster bootstrap, 20,000 draws, seed 20261006.
-    - **TTS:** 60 prompts, C1, streaming PCM. Fidelity is a Parakeet transcription of each clip, not human listening.
+    - **TTS:** 60 prompts, C1, PCM over HTTP (streamed where the server streams). Fidelity is a Parakeet transcription of each clip, not human listening. Paired case-cluster bootstrap for fidelity, 20,000 draws, seed 20261006.
     - **LLM:** 48-case semantic suite ×3, temperature 0.2, thinking off, no cross-request prompt cache.
     - **Scope:** direct same-host component endpoints. Not an end-to-end voice turn, microphone, playback or stability result.
 
@@ -33,8 +34,9 @@ All runs used one Apple M4 Max (40-core GPU, 48 GiB unified memory) on the same 
   - TTS: Kokoro 82M on Kokoro-FastAPI 0.8.2 (MPS), streaming 24 kHz PCM.
   - LLM: Qwen3-4B-Instruct-2507 4-bit on mlx-lm with no prompt cache. Without the cache its p50 latency is 223 ms, against 128 ms in October.
 - **MLX Audio candidates:** MLX Audio 0.6.10 (`602f00a469c025b8f48d6d95565f593aa49e12b6`) on MLX 0.32.5, through the pinned loopback [audio runtime launcher](../MLX-AUDIO-RUNTIME.md). TTS candidates used [`voice.tts.streaming_interval`](../cli/voice.md#tts-corpus) = 0.32 s so that first-audio latency is not hidden by the 2 s default chunk.
+- **MagpieTTS:** NVIDIA NeMo-Speech.cpp 0.3.1, the macOS arm64 Metal release (checksum verified), serving the v2607 f16 GGUF with the NanoCodec 22 kHz f16 decoder on loopback. Fixed seed 20261006, default speaker 0. Its OpenAI-compatible speech route returns the whole clip in one response, so first audio and complete clip are the same.
 - **LLM candidates:** mlx-lm 0.32.2 (`93e6d4a`), with C1 decode and prompt cache size 0.
-- **Weights:** every candidate came through `anvil-serving models pull` at the exact revision listed below, with hash verification.
+- **Weights:** every candidate came through `anvil-serving models pull` at the exact revision listed below, with hash verification. MagpieTTS came through `nemo-speech pull`, which checks the size and SHA-256 of each file at the revision pinned in that release.
 
 | Role | Model | Revision | Runtime |
 |---|---|---|---|
@@ -44,6 +46,7 @@ All runs used one Apple M4 Max (40-core GPU, 48 GiB unified memory) on the same 
 | STT | `FluidVoice-Labs/fluid-speech-pro-gguf` (f32) | `fee970d9` | parakeet.cpp v0.5.0 |
 | TTS | `gradium/phonon-31m-en` | `0a160415` | MLX Audio 0.6.10 |
 | TTS | `mlx-community/ZONOS3-Mini` | `c3b13200` | MLX Audio 0.6.10 |
+| TTS | `nvidia/magpie_tts_multilingual_357m` (v2607 f16 GGUF) | `19806879` | NeMo-Speech.cpp 0.3.1 Metal |
 | LLM | `mlx-community/gemma-4-12B-it-4bit` | `73bcf090` | mlx-lm 0.32.2 |
 | LLM | `nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16`, converted locally to 4-bit (group size 64) | `45cdd367` | mlx-lm 0.32.2 |
 | LLM | `ibm-granite/granite-4.2-3b-q4-mlx` | `0c6f39b1` | mlx-lm 0.32.2 |
@@ -69,8 +72,16 @@ Synthetic WER covers six agent-style utterances. Most of the candidate "errors" 
 | Kokoro 82M (control) | 60/60 | 1139 / 1814 | 1140 / 3440 | 0.220 | 8.118% | 10 GB (live process) |
 | Phonon-31m-en | 60/60 | **24 / 25** | **211 / 652** | **0.040** | 8.210% | **283 MB** |
 | ZONOS3-Mini | 59/60 | 94 / 100 | 922 / 2963 | 0.138 | 7.642% (48 of 59 clips) | 1.6 GB |
+| MagpieTTS Multilingual 357M v2607 | 60/60 | 1337 / 5797 | 1337 / 5798 | 0.275 | 10.793% | 813 MB |
 
 First PCM is the first complete PCM frame over HTTP, not acoustic playback. Phonon's first response carries 0.32 s of audio. Phonon's repeated-block screening flags were near-silence, not repeated speech.
+
+MagpieTTS is not a candidate:
+
+- It returns each clip whole, so a listener waits for the full sentence. The median wait was 1337 ms, against 1139 ms for Kokoro's first audio, and long answers waited up to 6.4 s.
+- Fidelity was 2.68 points worse than Kokoro, with a paired interval of [+0.31, +5.25].
+- The gap comes from the six long-form prompts: 31 word errors against Kokoro's 1, while the other nine categories were level (86 errors against 87). In those prompts Magpie dropped a clause ("Close the window,"), and inserted filler at sentence joins ("A. A.", "Though.").
+- These numbers come from one seed and the default speaker.
 
 ZONOS3-Mini is rejected:
 
@@ -94,7 +105,8 @@ Latency is the full response. Answers are short: median 3–5 completion tokens.
 
 - **Integration stops.** The reviewed launcher refused the Fluid Speech Pro MLX build and Kokoro-82M MLX because neither config declares its real `model_type`. Fluid Speech Pro was tested from its GGUF instead.
 - **Nemotron 3.5 Transcribe 30B-A4B:** about 19 GB at 4-bit, too large to share this laptop with the other stages.
-- **NVIDIA MagpieTTS Multilingual 357M (v2607):** not yet benchmarked. NVIDIA's NeMo-Speech.cpp v0.3.1 ships a Metal build for Apple silicon with an OpenAI-compatible speech route, so it is runnable here. The run is pending. (NVIDIA's text-to-speech model; Cohere has released no text-to-speech model, and Kokoro has no release newer than v1.0.)
+- **Other TTS releases:** Cohere has released no text-to-speech model, and Kokoro has no release newer than v1.0.
+- **MagpieTTS streaming and Q8_0:** NeMo-Speech.cpp's OpenAI-compatible route only returns whole clips; no streaming path was tested. The smaller Q8_0 GGUF was not tested either.
 - **Moondream Parakeet Ultra:** needs parakeet.cpp 0.6 or later. Its fine-tune, Fluid Speech Pro, was tested instead.
 - **KittenTTS 2 mini:** MLX and streaming support are unverified.
 - **LiquidAI LFM3-1.7B:** runs only on mlx-vlm, and the vendor says turning reasoning off is unreliable.

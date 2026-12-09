@@ -14,7 +14,7 @@ October corpora. **No model was promoted.**
 | Component | Models compared | Result |
 |---|---|---|
 | Speech recognition | Cohere Transcribe 2.0 and 2.0 Nano, Nemotron Unified ASR 0.6B, Fluid Speech Pro | Cohere 2B had the lowest holdout WER (2.361% vs 3.433%) at about twice the latency. Nemotron Unified reached 2.629% at Parakeet's latency. Fluid was no better. |
-| Speech generation | Phonon-31m, ZONOS3-Mini | Phonon returned complete clips about 5× faster than Kokoro, with equivalent ASR-proxy fidelity; human listening is still required. ZONOS was rejected: one request ran away and 11 of 59 clips were unintelligible to the ASR. |
+| Speech generation | Phonon-31m, ZONOS3-Mini, MagpieTTS 357M | Phonon returned complete clips about 5× faster than Kokoro, with equivalent ASR-proxy fidelity; human listening is still required. ZONOS was rejected: one request ran away and 11 of 59 clips were unintelligible to the ASR. MagpieTTS was slower to first audio than Kokoro and less faithful (10.793% vs 8.118%). |
 | Answer model | Gemma 4 12B, Nemotron-3.5-Bolt-E4B, Granite 4.2 3B | Gemma scored 135/144 against Qwen3-4B's 132/144 at twice the latency. Bolt was faster but made more errors. Retain Qwen3-4B. |
 
 ## Earlier comparison: English on Apple M4 Max
