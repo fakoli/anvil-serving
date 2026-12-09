@@ -30,6 +30,12 @@ MLX_AUDIO_VERSION = "0.5.8"
 MLX_AUDIO_COMMIT = "70f4add32911bab6f869b824864ad9f1e24dcb97"
 LAUNCHER_POLICY_VERSION = "mlx-audio-launcher/v2"
 MLX_MEMORY_VERSION = "0.32.3"
+# Each reviewed MLX Audio (version, Git commit) pair maps to the MLX release its
+# memory controls were reviewed against. The first pair stays the default.
+REVIEWED_PINS = {
+    (MLX_AUDIO_VERSION, MLX_AUDIO_COMMIT): MLX_MEMORY_VERSION,
+    ("0.6.10", "602f00a469c025b8f48d6d95565f593aa49e12b6"): "0.32.5",
+}
 _MAX_CACHE_LIMIT_MIB = 1024 * 1024
 _SOURCE_URL = "https://github.com/Blaizzy/mlx-audio"
 _REVISION = re.compile(r"[0-9a-f]{40}\Z")
@@ -46,7 +52,7 @@ class AudioRuntimeError(ValueError):
 def verify_runtime_pin(version=MLX_AUDIO_VERSION, commit=MLX_AUDIO_COMMIT,
                        *, _distribution=None):
     """Accept only the reviewed distribution version and recorded Git source."""
-    if (version, commit) != (MLX_AUDIO_VERSION, MLX_AUDIO_COMMIT):
+    if (version, commit) not in REVIEWED_PINS:
         raise AudioRuntimeError("MLX Audio runtime pin is not a reviewed version/source pair")
     try:
         distribution = (_distribution or importlib.metadata.distribution)("mlx-audio")
@@ -219,13 +225,13 @@ def _validate_cache_limit(value):
     return value
 
 
-def _verify_memory_runtime():
+def _verify_memory_runtime(expected=MLX_MEMORY_VERSION):
     try:
         version = importlib.metadata.version("mlx")
     except importlib.metadata.PackageNotFoundError:
-        raise AudioRuntimeError("MLX memory controls require reviewed MLX 0.32.3") from None
-    if version != MLX_MEMORY_VERSION:
-        raise AudioRuntimeError("MLX memory controls require reviewed MLX 0.32.3")
+        version = None
+    if version != expected:
+        raise AudioRuntimeError("MLX memory controls require reviewed MLX %s" % expected)
 
 
 def _memory_snapshot(memory_api):
@@ -316,7 +322,8 @@ def _traced_generate(generate, memory_api, *, worker_thread=None):
 
 
 def prepare_app(upstream, model, *, startup_timeout=600, stop_requested=lambda: False,
-                mlx_cache_limit_mib=None, mlx_memory_trace=False):
+                mlx_cache_limit_mib=None, mlx_memory_trace=False,
+                mlx_version=MLX_MEMORY_VERSION):
     """Configure one provider dependency and compose the upstream ASGI lifespan."""
     model = validate_snapshot(model)
     _validate_cache_limit(mlx_cache_limit_mib)
@@ -343,7 +350,7 @@ def prepare_app(upstream, model, *, startup_timeout=600, stop_requested=lambda: 
                     previous = memory_api.set_cache_limit(mlx_cache_limit_mib * 1024**2)
                 _memory_record("mlx_memory_policy", cache_limit_mib=mlx_cache_limit_mib,
                                previous_cache_limit_bytes=previous, trace=mlx_memory_trace,
-                               mlx_version=MLX_MEMORY_VERSION if memory_api else "upstream-default",
+                               mlx_version=mlx_version if memory_api else "upstream-default",
                                applied_on="inference-worker", memory_limit="upstream-default-guideline")
                 self.policy_applied = True
                 self.traced_models = []
@@ -409,8 +416,9 @@ def run(model, *, host="127.0.0.1", port=8000, log_dir=None, startup_timeout=600
         raise AudioRuntimeError("MLX memory trace must be a boolean")
     model = validate_snapshot(model)
     verify_runtime_pin(mlx_audio_version, mlx_audio_commit)
+    mlx_version = REVIEWED_PINS[(mlx_audio_version, mlx_audio_commit)]
     if mlx_cache_limit_mib is not None or mlx_memory_trace:
-        _verify_memory_runtime()
+        _verify_memory_runtime(mlx_version)
     log_config = _logging_config(log_dir)
     # This process is a launcher in the external audio environment, never the
     # core operator. Artifacts and ancillary assets must already be installed.
@@ -423,7 +431,8 @@ def run(model, *, host="127.0.0.1", port=8000, log_dir=None, startup_timeout=600
     server = None
     app = prepare_app(upstream, model, startup_timeout=startup_timeout,
                       stop_requested=lambda: server is not None and server.should_exit,
-                      mlx_cache_limit_mib=mlx_cache_limit_mib, mlx_memory_trace=mlx_memory_trace)
+                      mlx_cache_limit_mib=mlx_cache_limit_mib, mlx_memory_trace=mlx_memory_trace,
+                      mlx_version=mlx_version)
     configuration = uvicorn.Config(app, host=host, port=port, workers=1, reload=False,
                                    loop="asyncio", lifespan="on", log_config=log_config,
                                    timeout_graceful_shutdown=30)
@@ -441,10 +450,12 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--log-dir", help="optional absolute directory for append-only runtime logs")
     parser.add_argument("--startup-timeout", type=float, default=600, help="model preload deadline in seconds, at most 3600")
-    parser.add_argument("--mlx-audio-version", default=MLX_AUDIO_VERSION, choices=(MLX_AUDIO_VERSION,))
-    parser.add_argument("--mlx-audio-commit", default=MLX_AUDIO_COMMIT, choices=(MLX_AUDIO_COMMIT,))
+    parser.add_argument("--mlx-audio-version", default=MLX_AUDIO_VERSION,
+                        choices=tuple(version for version, _commit in REVIEWED_PINS))
+    parser.add_argument("--mlx-audio-commit", default=MLX_AUDIO_COMMIT,
+                        choices=tuple(commit for _version, commit in REVIEWED_PINS))
     parser.add_argument("--mlx-cache-limit-mib", type=int,
-                        help="optional MLX 0.32.3 free-buffer cache limit, 0..1048576 MiB; 0 disables cache")
+                        help="optional free-buffer cache limit on the pin's reviewed MLX, 0..1048576 MiB; 0 disables cache")
     parser.add_argument("--mlx-memory-trace", action="store_true",
                         help="record serial generation active/cache/peak bytes on the inference worker")
     args = parser.parse_args(argv)

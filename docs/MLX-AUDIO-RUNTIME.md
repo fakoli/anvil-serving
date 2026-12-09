@@ -13,6 +13,15 @@ its installed `direct_url.json`. A version-only wheel or another source commit
 fails closed. `--mlx-audio-version` and `--mlx-audio-commit` expose this reviewed
 pair explicitly; other pins require a reviewed adapter update.
 
+A second reviewed pair, MLX Audio **0.6.10** at Git commit
+`602f00a469c025b8f48d6d95565f593aa49e12b6`, is accepted only when both flags
+name it. It adds model families that 0.5.8 lacks, such as Cohere Transcribe 2.0,
+Nemotron Unified ASR and Phonon. Its memory options require MLX **0.32.5**
+instead of 0.32.3. A crossed version and commit fails closed. The 0.6.10 pair
+was used for the
+[2026-12-09 voice model bakeoff](findings/2026-12-09-m4-max-voice-model-bakeoff.md);
+it is not a qualification of any production service.
+
 Acquire the exact artifact through
 [`models pull --cache-dir`](cli/models.md#artifact-pull), retaining its per-file
 hash verification and immutable `snapshot_path`. Bind that absolute path as the

@@ -348,6 +348,16 @@ changing the cap defines a new tested configuration and does not modify
 historical comparison evidence. The server determines what one generation
 token represents for its model.
 
+`voice.tts.streaming_interval` optionally sends the seconds of audio a
+streaming server generates before it returns each chunk. MLX Audio's speech
+endpoint accepts it and defaults to 2.0 seconds, which delays first audio by
+that much generated speech. It accepts numbers above 0 through 60; Boolean,
+non-numeric, zero, negative, NaN, and larger values are rejected. When absent,
+the request omits the field. Like `max_tokens`, a declared value applies
+identically to the live pipeline and corpus benchmark, is retained in the
+resolved configuration, and defines a new tested configuration. Servers that
+do not implement the field may reject or ignore it.
+
 The evidence schema is `tts-benchmark-evidence/v1`. It retains the exact
 request endpoint and configuration, source manifest/overlay hashes, resolved
 TTS configuration hash, corpus hash and file order, a separate first-observed

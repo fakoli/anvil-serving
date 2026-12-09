@@ -1,0 +1,82 @@
+{
+ "schema": "anvil-serving.benchmark-decision-summary/v1",
+ "campaign_id": "2026-12-09-m4-max-voice-model-bakeoff",
+ "complete": true,
+ "artifact_completion_is_qualification": false,
+ "identity": {
+  "hardware": "Apple M4 Max 40-core GPU / 48 GiB unified memory",
+  "engine": "mlx-audio 0.6.10, mlx-lm 0.32.2, parakeet.cpp v0.5.0, NeMo-Speech.cpp 0.3.1 (candidates); production controls",
+  "source_base_revision": "a5d80404",
+  "dirty_worktree": true
+ },
+ "workload": {
+  "concurrency": [
+   1,
+   4
+  ]
+ },
+ "decision": {
+  "decision_labels": [
+   "no-promotion"
+  ],
+  "evidence_labels": [
+   "quality",
+   "functional"
+  ],
+  "promotion_authorized": false,
+  "qualified_replacement": null,
+  "next_gate": "Human listening for Phonon-31m; microphone/accent coverage and an end-to-end soak for any STT candidate; reviewed runtime cutover before any service change."
+ },
+ "headline_results": [
+  {
+   "metric": "Cohere Transcribe 2.0 holdout human WER",
+   "value": 2.361,
+   "unit": "%",
+   "condition": "120 human utterances; Parakeet control 3.433%"
+  },
+  {
+   "metric": "Nemotron Unified ASR 0.6B holdout human WER",
+   "value": 2.629,
+   "unit": "%",
+   "condition": "120 human utterances; C1 p50 46 ms vs control 47 ms"
+  },
+  {
+   "metric": "Phonon-31m complete-clip p50",
+   "value": 211,
+   "unit": "ms",
+   "condition": "60 prompts C1; Kokoro control 1140 ms"
+  },
+  {
+   "metric": "Phonon-31m ASR-proxy fidelity WER",
+   "value": 8.21,
+   "unit": "%",
+   "condition": "Kokoro control 8.118%; not human listening"
+  },
+  {
+   "metric": "MagpieTTS 357M v2607 ASR-proxy fidelity WER",
+   "value": 10.793,
+   "unit": "%",
+   "condition": "Kokoro control 8.118%; paired delta +2.68 pp [+0.31, +5.25]; whole-clip response p50 1337 ms"
+  },
+  {
+   "metric": "Gemma 4 12B semantic pass",
+   "value": "135/144",
+   "condition": "p50 439 ms; Qwen3-4B control 132/144 at 223 ms"
+  }
+ ],
+ "failures": [
+  "ZONOS3-Mini: 1 runaway request (59/60) and 11 of 59 clips transcribed empty",
+  "MagpieTTS 357M v2607: whole-clip responses slower than Kokoro first audio, and fidelity worse than Kokoro (interval excludes zero)",
+  "Fluid Speech Pro MLX and Kokoro-82M MLX: refused by the reviewed launcher (model_type)"
+ ],
+ "limitations": [
+  "ASR fidelity is a proxy, not human listening",
+  "24 canonical human utterances; most canonical intervals include zero",
+  "Component endpoints only; no end-to-end voice turn, microphone, playback or soak",
+  "LLM strict-format and 8K capacity gates from October were not rerun",
+  "Single host, single day; controls are the live production services"
+ ],
+ "evidence": [
+  "results.json"
+ ]
+}
