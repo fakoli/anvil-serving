@@ -1,0 +1,12 @@
+{
+  "schema": "anvil-serving.quality-control-summary/v1",
+  "workload": "128-item CommonsenseQA development-split subset; short multiple-choice selection",
+  "fp8_correct": 107,
+  "bf16_control_correct": 107,
+  "total": 128,
+  "fp8_accuracy": 0.8359375,
+  "bf16_control_accuracy": 0.8359375,
+  "changed_vs_bf16": {"fp8_corrected": 3, "fp8_lost": 3},
+  "control_identity_status": "not recorded in retained public evidence",
+  "limitations": ["Small local control, not a full benchmark or general quality ranking.", "Exact prompts and item-level traces remain private.", "The BF16 arm's repository, revision, runtime, hardware, and subset seed were not retained publicly; the equal score is not an auditable FP8-versus-BF16 comparison."]
+}
