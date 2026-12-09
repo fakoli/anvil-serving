@@ -545,8 +545,9 @@ Set `enabled = false` in a single-worker profile to keep the declared prefill
 endpoint available for later use. Requests of every size go straight to decode.
 For a split prefill/decode deployment, set `enabled = true`. Existing tables
 that omit `enabled` default to true. Use the managed route preview and apply
-commands to change the switch on a running tier. The router does not start or
-stop either model worker.
+commands to switch a ready, admitting direct tier with configured metadata,
+exact model identity, a health path, and static or unset concurrency. Worker
+lifecycle stays with the serving controller.
 
 This contract is serving-engine agnostic and direct-tier only (invalid with
 `replicas`, and `prefill_offload.base_url` must differ in `(scheme, host, port)`

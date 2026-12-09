@@ -1104,7 +1104,7 @@ class RoutingBackend:
             candidate_backend = candidate_backends.get(tier.id)
             if candidate_backend is not None and not tier.replicas and tier.max_concurrency not in (None, MAX_CONCURRENCY_AUTO):
                 # Old and new request snapshots can overlap during a prefill toggle.
-                # Both spend slots from the same logical tier's configured limit.
+                # Preserve that logical tier's budget whenever its cap is unchanged.
                 previous = active.backends.get(tier.id)
                 semaphore = (previous._sem if isinstance(previous, _ConcurrencyLimitedBackend)
                              and old_tiers[tier.id].max_concurrency == tier.max_concurrency else None)

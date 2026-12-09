@@ -103,10 +103,10 @@ def route_projection(config):
         "tiers": {tier.id: {key: _plain(getattr(tier, key)) for key in sorted(_HOT_FIELDS)}
                   for tier in ordered_tiers},
     }
-    configured = [tier for tier in ordered_tiers if tier.prefill_offload is not None]
-    if configured:
+    disabled = [tier.id for tier in ordered_tiers if tier.prefill_offload and not tier.prefill_offload.enabled]
+    if disabled:
         projection["schema"] = "router-route-projection/v3"
-        projection["disabled_prefill_tiers"] = [tier.id for tier in configured if not tier.prefill_offload.enabled]
+        projection["disabled_prefill_tiers"] = disabled
     return projection
 
 
@@ -188,17 +188,16 @@ def _config_from_projection(base, projection):
     configured_prefill_tiers = {tier.id for tier in base.tiers if tier.prefill_offload is not None}
     _require(not v3 or type(disabled) is list
              and all(type(tier_id) is str for tier_id in disabled)
-             and disabled == sorted(disabled) and len(disabled) == len(set(disabled))
-             and set(disabled) <= configured_prefill_tiers)
+             and disabled == sorted(disabled) and len(disabled) == len(set(disabled)))
+    _require(set(disabled) <= configured_prefill_tiers, "route_prefill_declaration_required")
     tiers = []
     for tier in base.tiers:
         values = projection["tiers"][tier.id]
-        # Legacy projections inherit these request settings from the exact,
-        # hash-bound boot configuration, including prefill enabled state.
-        # Never fill a partially new projection.
+        # Legacy request settings inherit from the hash-bound boot configuration.
+        # Before v3, every declared prefill endpoint was active.
         _require(type(values) is dict and set(values) == (_LEGACY_HOT_FIELDS if legacy else _HOT_FIELDS))
         changed = replace(tier, **values)
-        if v3 and changed.prefill_offload is not None:
+        if changed.prefill_offload is not None:
             changed = replace(changed, prefill_offload=replace(
                 changed.prefill_offload, enabled=changed.id not in disabled,
             ))
@@ -235,15 +234,13 @@ def validate_change(current, candidate, requested_mode=None):
             and old_prefill.enabled != new_prefill.enabled
             and replace(old_prefill, enabled=True) == replace(new_prefill, enabled=True)
         )
-        other_change = any(
-            field.name != "prefill_offload" and getattr(tier, field.name) != getattr(new, field.name)
-            for field in fields(tier)
-        )
+        other_change = False
         for field in fields(tier):
             if field.name == "prefill_offload" and prefill_toggle:
                 continue
-            if field.name not in _HOT_FIELDS:
-                _require(getattr(tier, field.name) == getattr(new, field.name), "route_field_restart_required")
+            if getattr(tier, field.name) != getattr(new, field.name):
+                _require(field.name in _HOT_FIELDS, "route_field_restart_required")
+                other_change = True
         _validate_metadata(new)
         for field in ("extra_body", "extra_body_defaults"):
             old_body, new_body = getattr(tier, field) or {}, getattr(new, field) or {}
@@ -291,9 +288,9 @@ def validate_change(current, candidate, requested_mode=None):
     else:
         mode = "alias_only" if moved_aliases else "noop"
     _require(requested_mode is None or requested_mode == mode, "route_mode_mismatch")
-    if mode == "tier_replacement":
-        _validate_release_scope(current, affected_tiers)
-        _validate_release_scope(candidate, affected_tiers)
+    if changed_tiers:
+        _validate_release_scope(current, changed_tiers)
+        _validate_release_scope(candidate, changed_tiers)
     aliases = sorted(set(moved_aliases) | {
         alias for alias, tier_id in current.model_routes.items() if tier_id in affected_tiers
     } | {alias for alias, tier_id in candidate.model_routes.items() if tier_id in affected_tiers})
@@ -896,8 +893,7 @@ class RouteUpdateManager:
                      "route_prepared_recovery_required")
             current = _config_from_projection(self.base, self._state["projection"])
             return self._preview(candidate, validate_change(current, candidate),
-                                 resume_id=operation["transaction_id"] if pending else None, rollback=True,
-                                 retained_projection=previous["projection"])
+                                 resume_id=operation["transaction_id"] if pending else None, rollback=True)
 
     def resume(self, transaction_id, *, owner_evidence=None):
         _require(type(transaction_id) is str and _ID.fullmatch(transaction_id), "route_transaction_invalid", status=400)

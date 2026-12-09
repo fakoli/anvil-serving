@@ -334,7 +334,9 @@ def test_prefill_toggle_projection_persists_only_disabled_tier_ids(tmp_path):
     enabled = configuration(extra=PREFILL_DECLARATION)
     disabled = configuration(extra=PREFILL_DECLARATION + "\nenabled = false")
     enabled_config, disabled_config = load_bytes(enabled), load_bytes(disabled)
-    assert updates.route_projection(enabled_config)["disabled_prefill_tiers"] == []
+    assert updates.route_projection(enabled_config)["schema"] == "router-route-projection/v2"
+    assert updates.route_digest(enabled_config) == updates.route_digest(load_bytes(configuration()))
+    assert updates._config_from_projection(disabled_config, updates.route_projection(enabled_config)) == enabled_config
     assert updates.route_projection(disabled_config)["disabled_prefill_tiers"] == ["a"]
     assert updates.route_digest(enabled_config) != updates.route_digest(disabled_config)
     malformed = updates.route_projection(enabled_config)
@@ -367,6 +369,29 @@ def test_prefill_toggle_projection_persists_only_disabled_tier_ids(tmp_path):
         rollback = restored.rollback(0)
         result = restored.apply(rollback["preview_id"], confirm=True)
         assert result["effective_route_sha256"] == old_state["effective_route_sha256"]
+    finally:
+        restored.close()
+
+
+def test_disabled_prefill_with_shared_listener_allows_unrelated_tier_replacement(tmp_path):
+    shared = b'\n[[router.purpose_models]]\nid = "embed"\nkind = "embedding"\nmodel = "embed"\nbase_url = "http://127.0.0.1:30003/v1"'
+    raw = configuration(extra=PREFILL_DECLARATION) + shared
+    disabled = configuration(extra=PREFILL_DECLARATION + "\nenabled = false") + shared
+    path = tmp_path / "routes.json"
+    updates.initialize_route_state(raw, path)
+    manager = updates.RouteUpdateManager(Runtime(raw), raw, path)
+    try:
+        manager.restore()
+        apply(manager, disabled)
+        result = apply(manager, disabled.replace(b'model = "model-b"', b'model = "new-b"'))
+        assert result["route_revision"] == 2
+    finally:
+        manager.close()
+    restored = updates.RouteUpdateManager(Runtime(raw), raw, path)
+    try:
+        restored.restore()
+        assert restored.routing.snapshot.config.tier("a").prefill_offload.enabled is False
+        assert restored.routing.snapshot.config.tier("b").model == "new-b"
     finally:
         restored.close()
 
@@ -1286,3 +1311,16 @@ def test_stopped_rebase_removes_one_prefill_endpoint_and_preserves_hot_projectio
         assert tier.model == "promoted" and tier.prefill_offload is None
     finally:
         manager.close()
+
+
+def test_stopped_removal_preserves_state_when_disabled_declaration_is_retained(tmp_path):
+    old = configuration(extra=PREFILL_DECLARATION + "\nenabled = false")
+    new = configuration()
+    path = tmp_path / "routes.json"
+    updates.initialize_route_state(old, path)
+    before = path.read_bytes()
+    with pytest.raises(updates.RouteUpdateError, match="route_prefill_declaration_required"):
+        updates.migrate_route_state_base_config(
+            old, new, path, expected_old_config_sha256=sha256(old), expected_new_config_sha256=sha256(new),
+            expected_state_sha256=sha256(before), apply=True)
+    assert path.read_bytes() == before

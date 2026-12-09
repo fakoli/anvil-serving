@@ -1104,14 +1104,15 @@ prefill/decode. Preview the candidate TOML with `router routes preview`.
 For a single switch change the preview reports `prefill_toggle` and shows
 the old and new flags. Confirm the preview using `router routes apply`.
 Requests bound before publication finish on their original route. New
-requests use the selected setting, sharing the tier’s existing concurrency
-limit. `router routes status` reports each declared tier’s effective flag in
+requests use the selected setting and share the tier's existing concurrency
+limit. The tier must be ready and admitting with configured metadata, exact
+model identity, a health path, and static or unset concurrency. `router routes status` reports each declared tier’s effective flag in
 `runtime.prefill_offload_enabled`. The saved flag survives router restart.
 
 The endpoint, authentication reference, and forwarding policy must match the
 existing declaration. Changing the endpoint requires a managed config reload.
-A switch combined with another supported tier change uses the normal scoped
-replacement and drain. An optional prefill configuration never starts a worker.
+Switching multiple tiers together or combining a switch with another supported
+tier change uses the normal scoped replacement and drain. An optional prefill configuration never starts a worker.
 
 ### Scoped direct-tier request settings
 
@@ -1142,9 +1143,9 @@ route contracts are not broadened by this setting scope.
 Restoring a legacy authority preserves its pinned boot TOML bytes, revision,
 and effective-route hash unchanged. Restore loads the legacy runtime state but
 does not rewrite its authority. The first confirmed new route mutation writes
-the v2 authority envelope. A configuration with a declared prefill endpoint
-emits a v3 projection that records which tiers have prefill disabled. Other
-configurations emit a v2 projection. A legacy resume or cancel
+the v2 authority envelope. A configuration with disabled prefill emits a v3
+projection listing the disabled tiers. With all declared endpoints enabled,
+the original v2 projection and digest are preserved. A legacy resume or cancel
 retains the legacy projection and hash exactly. A legacy pending transaction is
 never silently converted or rewritten: a legacy readmitted or alias-pending
 state requires an explicit fresh resume before a new mutation.
@@ -1208,7 +1209,10 @@ strict add or remove of `router.memory_routes`, a change limited to
 `router.audio_routes` and `audio_max_*` limits, or removal of `prefill_offload`
 from exactly one direct tier. For prefill removal, derive the successor from the
 mounted boot TOML. The helper carries the settled routing projection forward,
-including any model selected since boot. Adding or retargeting an offload is refused.
+including any model selected since boot. If a retained projection still needs
+the disabled declaration, the helper reports `route_prefill_declaration_required`
+and preserves the authority. Keep the declaration to retain that history.
+Adding or retargeting an offload is refused.
 For each migration every other parsed TOML setting
 must remain semantically equal. It never starts or readmits the router.
 
