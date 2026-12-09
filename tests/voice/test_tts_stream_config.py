@@ -60,3 +60,29 @@ def test_generation_cap_rejects_invalid_manifest_overlay_and_direct_config(value
     with pytest.raises(config.ConfigError, match="max_tokens"): config.resolve_manifest_data(data)
     with pytest.raises(config.ConfigError, match="max_tokens"): config.resolve_manifest_data(_manifest(False), candidate_overlay={"tts": {"max_tokens": value}})
     with pytest.raises(ValueError, match="max_tokens"): TTSStageConfig(max_tokens=value)
+
+
+@pytest.mark.parametrize("interval", [None, 0.25], ids=["None", "0.25"])
+def test_streaming_interval_has_live_benchmark_and_evidence_parity(tmp_path, interval):
+    from anvil_serving.voice.cli import _stage_config
+    overlay = {"tts": {"streaming_interval": interval}} if interval is not None else None
+    resolved = config.resolve_manifest_data(_manifest(True), candidate_overlay=overlay)
+    pipeline = real_pipeline_factory_from_manifest(resolved.data)()
+    try: live_body = build_speech_request_body("Hello.", pipeline.tts.config)
+    finally: pipeline.stop()
+    assert live_body.get("streaming_interval") == interval and ("streaming_interval" in live_body) is (interval is not None)
+    corpus = tmp_path / "corpus.jsonl"; corpus.write_text(json.dumps({"schema_version": "tts-corpus/v1", "id": "hello", "text": "Hello.", "category": "short", "language": "en"}) + "\n")
+    payload = []
+    class Response(io.BytesIO): status = 200; headers = {"Content-Type": "audio/pcm"}
+    def transport(url, *, data, headers, timeout): payload.append(json.loads(data)); return Response(b"\x01\0" * 120)
+    evidence = tts_benchmark.run_tts_benchmark(corpus, config=_stage_config(resolved.data["voice"]["tts"], TTSStageConfig), audio_out=tmp_path / "audio", repetitions=1, transport=transport)
+    assert evidence["complete"] is True and payload == [live_body, live_body]
+    assert evidence["configuration"]["resolved_tts"]["streaming_interval"] == interval
+
+
+@pytest.mark.parametrize("value", [True, 0, -1, 60.5, float("nan"), "0.5"], ids=["True", "0", "-1", "60.5", "nan", "str"])
+def test_streaming_interval_rejects_invalid_manifest_overlay_and_direct_config(value):
+    data = _manifest(True); data["voice"]["tts"]["streaming_interval"] = value
+    with pytest.raises(config.ConfigError, match="streaming_interval"): config.resolve_manifest_data(data)
+    with pytest.raises(config.ConfigError, match="streaming_interval"): config.resolve_manifest_data(_manifest(True), candidate_overlay={"tts": {"streaming_interval": value}})
+    with pytest.raises(ValueError, match="streaming_interval"): TTSStageConfig(streaming_interval=value)
