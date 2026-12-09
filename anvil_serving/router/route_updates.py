@@ -452,11 +452,21 @@ def _audio_route_migration_scope(old_config, new_config, old_document, new_docum
 
 
 def _route_migration_scope(old_config, new_config, old_document, new_document):
-    """One change family per rebase: memory, realtime, or audio routes, never mixed."""
+    """Allow one migration family while keeping the persisted hot projection intact."""
     if any(getattr(old_config, name) != getattr(new_config, name) for name in _REALTIME_FIELDS):
         return _realtime_route_migration_scope(old_config, new_config, old_document, new_document)
     if any(getattr(old_config, name) != getattr(new_config, name) for name in _AUDIO_FIELDS):
         return _audio_route_migration_scope(old_config, new_config, old_document, new_document)
+    for index, (before, after) in enumerate(zip(old_config.tiers, new_config.tiers)):
+        if before.prefill_offload is not None and after.prefill_offload is None and before.id == after.id:
+            # Compare the complete documents with exactly one permitted deletion.
+            expected = _plain(old_document)
+            del expected["router"]["tiers"][index]["prefill_offload"]
+            tiers = list(old_config.tiers)
+            tiers[index] = replace(before, prefill_offload=None)
+            _require(expected == new_document and replace(old_config, tiers=tuple(tiers)) == new_config,
+                     "route_prefill_removal_scope_invalid")
+            return {"direction": "remove_prefill_offload", "tier_id": before.id}
     return _memory_route_migration_scope(old_config, new_config, old_document, new_document)
 
 
@@ -490,12 +500,13 @@ def migrate_route_state_base_config(
     old_config_bytes, new_config_bytes, state_path, *, expected_old_config_sha256,
     expected_new_config_sha256, expected_state_sha256, apply=False,
 ):
-    """Atomically rebind settled route authority across a memory-, realtime-, or audio-route-only config change.
+    """Atomically rebind settled route authority across a scoped boot configuration change.
 
     Memory changes are limited to one to three complete memory-route additions
     or removals. A realtime change may add, remove or edit realtime routes and
     the realtime session cap; an audio change may add, remove or edit audio
-    routes and audio gateway limits, which never enter route projections. Every
+    routes and audio gateway limits. A direct tier may drop its prefill offload.
+    None of these settings enter route projections. Every
     other setting must have identical parsed semantics; route state,
     projections, revisions, and operation history are preserved unchanged
     except for the boot-config hash.
