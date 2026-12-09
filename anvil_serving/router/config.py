@@ -215,6 +215,7 @@ _REPLICA_IDENTITY_KEYS = frozenset(
 )
 _PREFILL_OFFLOAD_KEYS = frozenset({
     "base_url",
+    "enabled",
     "header",
     "header_value",
     "confirm_header",
@@ -254,6 +255,10 @@ class PrefillOffloadConfig:
     timeout: Optional[float] = None
     on_error: str = PREFILL_ON_ERROR_DECODE_LOCAL
     auth_env: Optional[str] = None
+    # Keep the declared endpoint intact while allowing a live route revision to
+    # bypass all prefill-only work. Omitting this field preserves legacy
+    # configurations' enabled behavior. Kept last for positional compatibility.
+    enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -1033,6 +1038,12 @@ def _parse_prefill_offload(
             f"{label}.base_url must target a distinct endpoint from tier base_url"
         )
 
+    raw_enabled = raw.get("enabled", True)
+    if type(raw_enabled) is not bool:
+        raise ConfigError(
+            f"{label}.enabled must be a boolean or absent, got {raw_enabled!r}"
+        )
+
     header = raw.get("header")
     if (
         not isinstance(header, str)
@@ -1129,6 +1140,7 @@ def _parse_prefill_offload(
     return PrefillOffloadConfig(
         base_url=base_url,
         header=header,
+        enabled=raw_enabled,
         header_value=header_value,
         confirm_header=confirm_header,
         min_body_bytes=min_body_bytes,

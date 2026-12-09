@@ -96,10 +96,18 @@ def _digest(value):
 
 
 def route_projection(config):
-    return {"schema": "router-route-projection/v2", "model_routes": dict(config.model_routes), "tiers": {
-        tier.id: {key: _plain(getattr(tier, key)) for key in sorted(_HOT_FIELDS)}
-        for tier in sorted(config.tiers, key=lambda tier: tier.id)
-    }}
+    ordered_tiers = sorted(config.tiers, key=lambda tier: tier.id)
+    projection = {
+        "schema": "router-route-projection/v2",
+        "model_routes": dict(config.model_routes),
+        "tiers": {tier.id: {key: _plain(getattr(tier, key)) for key in sorted(_HOT_FIELDS)}
+                  for tier in ordered_tiers},
+    }
+    disabled = [tier.id for tier in ordered_tiers if tier.prefill_offload and not tier.prefill_offload.enabled]
+    if disabled:
+        projection["schema"] = "router-route-projection/v3"
+        projection["disabled_prefill_tiers"] = disabled
+    return projection
 
 
 def route_digest(config):
@@ -166,20 +174,33 @@ def _validate_metadata(tier):
 def _config_from_projection(base, projection):
     _require(type(projection) is dict)
     legacy = set(projection) == {"tiers", "model_routes"}
-    _require(legacy or set(projection) == {"schema", "tiers", "model_routes"}
-             and projection["schema"] == "router-route-projection/v2")
+    v2 = (set(projection) == {"schema", "tiers", "model_routes"}
+          and projection.get("schema") == "router-route-projection/v2")
+    v3 = (set(projection) == {"schema", "tiers", "model_routes", "disabled_prefill_tiers"}
+          and projection.get("schema") == "router-route-projection/v3")
+    _require(legacy or v2 or v3)
     _require(type(projection["tiers"]) is dict and set(projection["tiers"]) == {tier.id for tier in base.tiers})
     routes = projection["model_routes"]
     _require(type(routes) is dict and set(routes) == set(base.model_routes)
              and all(type(value) is str and value in projection["tiers"] for value in routes.values()))
     _require(set(routes.values()) == set(projection["tiers"]))
+    disabled = projection.get("disabled_prefill_tiers", [])
+    configured_prefill_tiers = {tier.id for tier in base.tiers if tier.prefill_offload is not None}
+    _require(not v3 or type(disabled) is list
+             and all(type(tier_id) is str for tier_id in disabled)
+             and disabled == sorted(disabled) and len(disabled) == len(set(disabled)))
+    _require(set(disabled) <= configured_prefill_tiers, "route_prefill_declaration_required")
     tiers = []
     for tier in base.tiers:
         values = projection["tiers"][tier.id]
-        # Legacy projections inherit these request settings from the exact,
-        # hash-bound boot configuration. Never fill a partially new projection.
+        # Legacy request settings inherit from the hash-bound boot configuration.
+        # Before v3, every declared prefill endpoint was active.
         _require(type(values) is dict and set(values) == (_LEGACY_HOT_FIELDS if legacy else _HOT_FIELDS))
         changed = replace(tier, **values)
+        if changed.prefill_offload is not None:
+            changed = replace(changed, prefill_offload=replace(
+                changed.prefill_offload, enabled=changed.id not in disabled,
+            ))
         if changed != tier:
             changed = _parse_tier(_tier_document(changed))
         tiers.append(changed)
@@ -197,6 +218,7 @@ def validate_change(current, candidate, requested_mode=None):
         if field.name not in {"tiers", "model_routes"}:
             _require(getattr(current, field.name) == getattr(candidate, field.name), "route_field_restart_required")
     changed_tiers = []
+    prefill_toggles = []
     for tier in current.tiers:
         new = candidate.tier(tier.id)
         if tier == new:
@@ -205,9 +227,20 @@ def validate_change(current, candidate, requested_mode=None):
                  and tier.metadata_source == new.metadata_source == "configured"
                  and tier.max_concurrency != "auto" and new.max_concurrency != "auto",
                  "route_target_restart_required")
+        old_prefill, new_prefill = tier.prefill_offload, new.prefill_offload
+        prefill_toggle = (
+            old_prefill is not None
+            and new_prefill is not None
+            and old_prefill.enabled != new_prefill.enabled
+            and replace(old_prefill, enabled=True) == replace(new_prefill, enabled=True)
+        )
+        other_change = False
         for field in fields(tier):
-            if field.name not in _HOT_FIELDS:
-                _require(getattr(tier, field.name) == getattr(new, field.name), "route_field_restart_required")
+            if field.name == "prefill_offload" and prefill_toggle:
+                continue
+            if getattr(tier, field.name) != getattr(new, field.name):
+                _require(field.name in _HOT_FIELDS, "route_field_restart_required")
+                other_change = True
         _validate_metadata(new)
         for field in ("extra_body", "extra_body_defaults"):
             old_body, new_body = getattr(tier, field) or {}, getattr(new, field) or {}
@@ -235,7 +268,10 @@ def validate_change(current, candidate, requested_mode=None):
                  "route_metadata_restart_required")
         _require(new.model_identity and bool(new.model) and bool(new.health_path),
                  "route_exact_identity_required")
-        changed_tiers.append(tier.id)
+        if prefill_toggle and not other_change:
+            prefill_toggles.append(tier.id)
+        else:
+            changed_tiers.append(tier.id)
     moved_aliases = sorted(alias for alias in current.model_routes
                            if current.model_routes[alias] != candidate.model_routes[alias])
     for alias in moved_aliases:
@@ -244,16 +280,22 @@ def validate_change(current, candidate, requested_mode=None):
             _require(not tier.replicas and tier.metadata_source == "configured"
                      and tier.max_concurrency != "auto" and tier.model_identity,
                      "route_target_restart_required")
-    mode = "tier_replacement" if changed_tiers else "alias_only" if moved_aliases else "noop"
+    affected_tiers = set(changed_tiers) | set(prefill_toggles)
+    if len(prefill_toggles) == 1 and not changed_tiers and not moved_aliases:
+        mode = "prefill_toggle"
+    elif affected_tiers:
+        mode = "tier_replacement"
+    else:
+        mode = "alias_only" if moved_aliases else "noop"
     _require(requested_mode is None or requested_mode == mode, "route_mode_mismatch")
     if changed_tiers:
         _validate_release_scope(current, changed_tiers)
         _validate_release_scope(candidate, changed_tiers)
     aliases = sorted(set(moved_aliases) | {
-        alias for alias, tier_id in current.model_routes.items() if tier_id in changed_tiers
-    } | {alias for alias, tier_id in candidate.model_routes.items() if tier_id in changed_tiers})
-    return {"mode": mode, "tier_ids": sorted(changed_tiers), "aliases": aliases,
-            "target_tier_ids": sorted(set(changed_tiers) | {candidate.model_routes[alias] for alias in moved_aliases})}
+        alias for alias, tier_id in current.model_routes.items() if tier_id in affected_tiers
+    } | {alias for alias, tier_id in candidate.model_routes.items() if tier_id in affected_tiers})
+    return {"mode": mode, "tier_ids": sorted(affected_tiers), "aliases": aliases,
+            "target_tier_ids": sorted(affected_tiers | {candidate.model_routes[alias] for alias in moved_aliases})}
 
 
 def _validate_release_scope(config, tier_ids):
@@ -506,8 +548,8 @@ def migrate_route_state_base_config(
     or removals. A realtime change may add, remove or edit realtime routes and
     the realtime session cap; an audio change may add, remove or edit audio
     routes and audio gateway limits. A direct tier may drop its prefill offload.
-    None of these settings enter route projections. Every
-    other setting must have identical parsed semantics; route state,
+    The new base must reconstruct every retained route projection and operation.
+    Every other setting must have identical parsed semantics; route state,
     projections, revisions, and operation history are preserved unchanged
     except for the boot-config hash.
     """
@@ -601,7 +643,7 @@ class RouteUpdateManager:
                 "owner_evidence_required", "owner_evidence"})
             _require(type(operation["transaction_id"]) is str and _ID.fullmatch(operation["transaction_id"])
                      and type(operation["preview_id"]) is str and _ID.fullmatch(operation["preview_id"]))
-            _require(operation["mode"] in {"alias_only", "tier_replacement"}
+            _require(operation["mode"] in {"alias_only", "tier_replacement", "prefill_toggle"}
                      and operation["phase"] in {"prepared", "committed", "readmitted", "complete", "cancelled"}
                      and type(operation["publish_pending"]) is bool)
             _require(operation["publish_pending"] == (operation["phase"] == "committed"))
@@ -617,7 +659,8 @@ class RouteUpdateManager:
             _require(operation["actor"] == "operator")
             _require(type(operation["owner_evidence_required"]) is bool)
             if operation["owner_evidence_required"]:
-                _require(len(operation["tier_ids"]) == 1, "route_owner_scope_unsupported")
+                _require(operation["mode"] == "tier_replacement" and len(operation["tier_ids"]) == 1,
+                         "route_owner_scope_unsupported")
             _owner_evidence(operation["owner_evidence"])
             if operation["owner_evidence_required"] and operation["phase"] not in {"prepared", "cancelled"}:
                 _require(operation["owner_evidence"] is not None, "route_owner_evidence_required")
@@ -681,7 +724,7 @@ class RouteUpdateManager:
         try:
             targets = operation["target_tier_ids"] if operation else scope["target_tier_ids"]
             self.routing.probe_route_update_targets(runtime, targets,
-                                                    require_admitting=bool(operation and operation["mode"] == "alias_only"))
+                                                    require_admitting=bool(operation and operation["mode"] != "tier_replacement"))
             if operation and operation["phase"] == "committed":
                 updated = _plain(self._state)
                 updated["operation"].update(phase="readmitted", publish_pending=False)
@@ -799,6 +842,15 @@ class RouteUpdateManager:
         preparation_probe["operation"] = size_probe["operation"]
         _require(scope["mode"] == "noop" or len(_encoded(preparation_probe)) <= MAX_STATE_BYTES, "route_state_too_large", status=413)
         self._previews[identifier] = entry
+        changes = []
+        for tier_id in scope["tier_ids"]:
+            old, new = snapshot.config.tier(tier_id), candidate.tier(tier_id)
+            change = {"tier_id": tier_id, "old_model": old.model, "new_model": new.model,
+                      "old_context": old.context_limit, "new_context": new.context_limit}
+            if old.prefill_offload and new.prefill_offload and old.prefill_offload.enabled != new.prefill_offload.enabled:
+                change.update(old_prefill_enabled=old.prefill_offload.enabled,
+                              new_prefill_enabled=new.prefill_offload.enabled)
+            changes.append(change)
         return {"preview_id": identifier, "expires_in_seconds": PREVIEW_TTL_SECONDS, **scope,
                 "route_revision": snapshot.route_revision, "effective_route_sha256": snapshot.effective_route_sha256,
                 "candidate_sha256": candidate_digest, "drain_timeout": drain_timeout,
@@ -807,11 +859,7 @@ class RouteUpdateManager:
                 "authority_route_revision": self._state["route_revision"],
                 "action": "cancel_prepared_update" if cancel else "rollback" if rollback else "apply",
                 "owner_evidence_sha256": _digest(owner_evidence) if owner_evidence else None,
-                "changes": [{"tier_id": tier_id, "old_model": snapshot.config.tier(tier_id).model,
-                             "new_model": candidate.tier(tier_id).model,
-                             "old_context": snapshot.config.tier(tier_id).context_limit,
-                             "new_context": candidate.tier(tier_id).context_limit}
-                            for tier_id in scope["tier_ids"]]}
+                "changes": changes}
 
     def preview(self, config_bytes, *, mode=None, drain_timeout=30):
         with self._mutation():
@@ -909,7 +957,7 @@ class RouteUpdateManager:
                                                              digest=self._state["effective_route_sha256"])
                 targets = sorted(set(scope["target_tier_ids"]) | set(getattr(hold, "tier_ids", ())))
                 self.routing.probe_route_update_targets(runtime, targets,
-                                                        require_admitting=scope["mode"] == "alias_only")
+                                                        require_admitting=scope["mode"] != "tier_replacement")
                 if entry["cancel"]:
                     value = _plain(self._state)
                     value["operation"].update(phase="cancelled", publish_pending=False, preview_id=preview_id)
@@ -956,7 +1004,7 @@ class RouteUpdateManager:
                 revision = self._state["route_revision"] + 1 if committing else self._state["route_revision"]
                 runtime = self.routing.prepare_route_runtime(candidate, revision=revision,
                                                              digest=operation["candidate_sha256"])
-                if scope["mode"] == "alias_only":
+                if scope["mode"] != "tier_replacement":
                     self.routing.probe_route_update_targets(runtime, scope["target_tier_ids"], require_admitting=True)
                 if committing:
                     value = _plain(self._state)
@@ -971,7 +1019,7 @@ class RouteUpdateManager:
                                                        alias_only=scope["mode"] == "alias_only")
                 targets = sorted(set(scope["target_tier_ids"]) | set(getattr(hold, "tier_ids", ())))
                 self.routing.probe_route_update_targets(runtime, targets,
-                                                        require_admitting=scope["mode"] == "alias_only")
+                                                        require_admitting=scope["mode"] != "tier_replacement")
                 value = _plain(self._state)
                 value["operation"].update(phase="readmitted", publish_pending=False, preview_id=preview_id,
                                           owner_evidence=operation["owner_evidence"])

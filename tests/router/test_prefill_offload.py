@@ -60,6 +60,7 @@ def _make_offload_tier(
     confirm_header: str | None = "X-Flare-Prefill-Complete",
     on_error: str = "decode_local",
     auth_env: str | None = None,
+    enabled: bool = True,
 ):
     base = make_tier("openai")
     return base.__class__(
@@ -69,6 +70,7 @@ def _make_offload_tier(
             "prefill_offload": PrefillOffloadConfig(
                 base_url="http://127.0.0.1:39210/v1",
                 header="X-Flare-Prefill-Only",
+                enabled=enabled,
                 header_value="true",
                 confirm_header=confirm_header,
                 min_body_bytes=min_body_bytes,
@@ -122,12 +124,27 @@ header = "X-Prefill-Only"
     assert tier.prefill_offload is not None
     assert tier.prefill_offload.base_url == "http://127.0.0.1:39210/v1"
     assert tier.prefill_offload.header == "X-Prefill-Only"
+    assert tier.prefill_offload.enabled is True
     assert tier.prefill_offload.header_value == "true"
     assert tier.prefill_offload.confirm_header is None
     assert tier.prefill_offload.min_body_bytes == 8192
     assert tier.prefill_offload.timeout is None
     assert tier.prefill_offload.on_error == "decode_local"
     assert tier.prefill_offload.auth_env is None
+
+
+def test_config_parses_prefill_offload_disabled():
+    cfg = load_bytes(
+        _toml(
+            offload_block="""
+[router.tiers.prefill_offload]
+base_url = "http://127.0.0.1:39210/v1"
+header = "X-Prefill-Only"
+enabled = false
+"""
+        )
+    )
+    assert cfg.tier("decode").prefill_offload.enabled is False
 
 
 @pytest.mark.parametrize(
@@ -138,6 +155,18 @@ header = "X-Prefill-Only"
 base_url = "http://127.0.0.1:39210/v1"
 header = "X-Prefill-Only"
 unknown_key = true
+""",
+        """
+[router.tiers.prefill_offload]
+base_url = "http://127.0.0.1:39210/v1"
+header = "X-Prefill-Only"
+enabled = "false"
+""",
+        """
+[router.tiers.prefill_offload]
+base_url = "http://127.0.0.1:39210/v1"
+header = "X-Prefill-Only"
+enabled = 0
 """,
         """
 [router.tiers.prefill_offload]
@@ -373,6 +402,57 @@ def test_relay_offloads_identical_bytes_buffered_and_streaming_with_separate_aut
     assert json.loads(prefill_calls[1]["data"])["stream"] is True
     assert backend.get_last_prefill_offload()["status"] == "offloaded"
     assert backend.get_last_structured().usage["cache_read_input_tokens"] == 112
+
+
+def test_relay_disabled_prefill_bypasses_transport_for_buffered_and_streaming_then_reenables():
+    prefill_calls: list[dict] = []
+    decode_calls: list[dict] = []
+    stream_calls: list[dict] = []
+
+    def prefill_transport(url, *, data, headers, timeout):
+        prefill_calls.append({"url": url, "headers": dict(headers)})
+        return 200, {"X-Flare-Prefill-Complete": "true"}, b"{}"
+
+    def decode_transport(url, *, data, headers, timeout):
+        decode_calls.append({"url": url, "headers": dict(headers)})
+        return json.dumps({"choices": [{"message": {"content": "buffered"}}]}).encode()
+
+    def stream_transport(url, *, data, headers, timeout):
+        stream_calls.append({"url": url, "headers": dict(headers)})
+        return _FakeStreamResponse([{"choices": [{"delta": {"content": "stream"}}]}])
+
+    disabled_tier = _make_offload_tier(
+        min_body_bytes=0, auth_env="PREFILL_KEY", enabled=False
+    )
+    disabled_backend = RelayBackend(
+        disabled_tier,
+        env={"EXAMPLE_KEY": "decode-token", "PREFILL_KEY": "prefill-token"},
+        transport=decode_transport,
+        stream_transport=stream_transport,
+        prefill_transport=prefill_transport,
+    )
+    assert "".join(_delta_text(delta) for delta in disabled_backend.generate(_request("long", stream=False))) == "buffered"
+    assert "".join(_delta_text(delta) for delta in disabled_backend.generate(_request("long", stream=True))) == "stream"
+    assert prefill_calls == []
+    assert disabled_backend.get_last_prefill_offload() is None
+    assert decode_calls[0]["headers"]["Authorization"] == "Bearer decode-token"
+    assert stream_calls[0]["headers"]["Authorization"] == "Bearer decode-token"
+    assert "X-Flare-Prefill-Only" not in decode_calls[0]["headers"]
+    assert "X-Flare-Prefill-Only" not in stream_calls[0]["headers"]
+
+    enabled_tier = _make_offload_tier(
+        min_body_bytes=0, auth_env="PREFILL_KEY", enabled=True
+    )
+    assert enabled_tier.prefill_offload.base_url == disabled_tier.prefill_offload.base_url
+    enabled_backend = RelayBackend(
+        enabled_tier,
+        env={"EXAMPLE_KEY": "decode-token", "PREFILL_KEY": "prefill-token"},
+        transport=decode_transport,
+        prefill_transport=prefill_transport,
+    )
+    assert "".join(_delta_text(delta) for delta in enabled_backend.generate(_request("long"))) == "buffered"
+    assert len(prefill_calls) == 1
+    assert prefill_calls[0]["headers"]["Authorization"] == "Bearer prefill-token"
 
 
 def test_relay_propagates_4xx_without_falling_back_to_decode():

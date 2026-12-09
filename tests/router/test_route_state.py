@@ -15,6 +15,9 @@ from anvil_serving.router.serve import RoutingBackend
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="route authority requires POSIX durability")
 
 
+PREFILL_DECLARATION = '[router.tiers.prefill_offload]\nbase_url = "http://127.0.0.1:30003/v1"\nheader = "X-Prefill"'
+
+
 def configuration(*, selected="a", model="model-a", concurrency=1, extra=""):
     return f'''[server]
 auth_env = "ROUTER_TOKEN"
@@ -276,6 +279,149 @@ def test_alias_switch_commits_without_hold_or_drain_and_retry_is_idempotent(mana
     state = json.loads(manager.path.read_text())
     assert state["operation"]["phase"] == "complete" and not state["operation"]["publish_pending"]
     assert state["previous"]["projection"]["model_routes"]["llm.primary"] == "a"
+
+
+def test_prefill_toggle_keeps_inflight_request_and_one_concurrency_budget(tmp_path):
+    from anvil_serving.router.availability import AvailabilityResult
+    from anvil_serving.router.internal import InternalRequest, Message
+    from tests.router.helpers import StaticBackend
+
+    class Ready:
+        def check(self, tier):
+            return AvailabilityResult(True, "ready", "identity_passed", tier.model, tier.model)
+
+    def backends(config):
+        mode = "split" if config.tier("a").prefill_offload.enabled else "single"
+        return {"a": StaticBackend([mode, mode]), "b": StaticBackend(["other"])}
+
+    raw = configuration(extra=PREFILL_DECLARATION)
+    config = load_bytes(raw)
+    path = tmp_path / "routes.json"
+    updates.initialize_route_state(raw, path)
+    routing = RoutingBackend(config, backends(config), availability=Ready())
+    routing.set_route_backend_factory(backends)
+    manager = updates.RouteUpdateManager(routing, raw, path)
+    old_stream = None
+    try:
+        manager.restore()
+        request = InternalRequest("llm.primary", (Message("user", "old revision"),))
+        old_stream = routing.generate(request)
+        assert next(old_stream) == "split"
+        preview = manager.preview(configuration(extra=PREFILL_DECLARATION + "\nenabled = false"))
+        assert preview["mode"] == "prefill_toggle"
+        assert preview["changes"][0]["old_prefill_enabled"] is True
+        assert preview["changes"][0]["new_prefill_enabled"] is False
+        result = manager.apply(preview["preview_id"], confirm=True)
+        assert result["route_revision"] == 1 and routing.route_update_status()["holds"] == []
+        assert result["runtime"]["prefill_offload_enabled"] == {"a": False}
+        # The one allowed slot is still held by the request using the old relay.
+        new_backend = routing.active_route_snapshot().backends["a"]
+        assert not new_backend._sem.acquire(blocking=False)
+        assert list(old_stream) == ["split"]
+        assert list(routing.generate(InternalRequest("llm.primary", (Message("user", "new revision"),)))) == [
+            "single", "single"]
+        undo = manager.rollback(0)
+        assert manager.apply(undo["preview_id"], confirm=True)["route_revision"] == 2
+        assert routing.active_route_snapshot().config.tier("a").prefill_offload.enabled
+    finally:
+        if old_stream is not None:
+            old_stream.close()
+        manager.close()
+        routing.close()
+
+
+def test_prefill_toggle_projection_persists_only_disabled_tier_ids(tmp_path):
+    enabled = configuration(extra=PREFILL_DECLARATION)
+    disabled = configuration(extra=PREFILL_DECLARATION + "\nenabled = false")
+    enabled_config, disabled_config = load_bytes(enabled), load_bytes(disabled)
+    assert updates.route_projection(enabled_config)["schema"] == "router-route-projection/v2"
+    assert updates.route_digest(enabled_config) == updates.route_digest(load_bytes(configuration()))
+    assert updates._config_from_projection(disabled_config, updates.route_projection(enabled_config)) == enabled_config
+    assert updates.route_projection(disabled_config)["disabled_prefill_tiers"] == ["a"]
+    assert updates.route_digest(enabled_config) != updates.route_digest(disabled_config)
+    malformed = updates.route_projection(enabled_config)
+    malformed["disabled_prefill_tiers"] = [1]
+    with pytest.raises(updates.RouteUpdateError, match="route_state_invalid"):
+        updates._config_from_projection(enabled_config, malformed)
+
+    path = tmp_path / "routes.json"
+    updates.initialize_route_state(enabled, path)
+    # Older routers stored only the hot tier fields. The original digest stays
+    # authoritative on upgrade, including as the previous revision after apply.
+    old_state = json.loads(path.read_bytes())
+    legacy = load_bytes(configuration())
+    old_state.update(projection=updates.route_projection(legacy), effective_route_sha256=updates.route_digest(legacy))
+    path.write_text(json.dumps(old_state))
+    archived_bytes = path.read_bytes()
+    manager = updates.RouteUpdateManager(Runtime(enabled), enabled, path)
+    try:
+        assert manager.restore()["effective_route_sha256"] == old_state["effective_route_sha256"]
+        assert path.read_bytes() == archived_bytes
+        apply(manager, disabled)
+        assert json.loads(path.read_bytes())["previous"]["projection"] == old_state["projection"]
+    finally:
+        manager.close()
+
+    restored = updates.RouteUpdateManager(Runtime(enabled), enabled, path)
+    try:
+        restored.restore()
+        assert restored.routing.snapshot.config.tier("a").prefill_offload.enabled is False
+        rollback = restored.rollback(0)
+        result = restored.apply(rollback["preview_id"], confirm=True)
+        assert result["effective_route_sha256"] == old_state["effective_route_sha256"]
+    finally:
+        restored.close()
+
+
+def test_disabled_prefill_with_shared_listener_allows_unrelated_tier_replacement(tmp_path):
+    shared = b'\n[[router.purpose_models]]\nid = "embed"\nkind = "embedding"\nmodel = "embed"\nbase_url = "http://127.0.0.1:30003/v1"'
+    raw = configuration(extra=PREFILL_DECLARATION) + shared
+    disabled = configuration(extra=PREFILL_DECLARATION + "\nenabled = false") + shared
+    path = tmp_path / "routes.json"
+    updates.initialize_route_state(raw, path)
+    manager = updates.RouteUpdateManager(Runtime(raw), raw, path)
+    try:
+        manager.restore()
+        apply(manager, disabled)
+        result = apply(manager, disabled.replace(b'model = "model-b"', b'model = "new-b"'))
+        assert result["route_revision"] == 2
+    finally:
+        manager.close()
+    restored = updates.RouteUpdateManager(Runtime(raw), raw, path)
+    try:
+        restored.restore()
+        assert restored.routing.snapshot.config.tier("a").prefill_offload.enabled is False
+        assert restored.routing.snapshot.config.tier("b").model == "new-b"
+    finally:
+        restored.close()
+
+
+def test_prefill_toggle_refuses_endpoint_retarget_and_removal(tmp_path):
+    raw = configuration(extra=PREFILL_DECLARATION)
+    path = tmp_path / "routes.json"
+    updates.initialize_route_state(raw, path)
+    manager = updates.RouteUpdateManager(Runtime(raw), raw, path)
+    try:
+        manager.restore()
+        with pytest.raises(updates.RouteUpdateError, match="restart_required"):
+            manager.preview(configuration())
+        with pytest.raises(updates.RouteUpdateError, match="restart_required"):
+            manager.preview(configuration(extra=PREFILL_DECLARATION.replace(":30003", ":30004") + "\nenabled = false"))
+    finally:
+        manager.close()
+
+
+def test_combined_prefill_toggle_uses_existing_replacement_transaction(tmp_path):
+    raw = configuration(extra=PREFILL_DECLARATION)
+    path = tmp_path / "routes.json"
+    updates.initialize_route_state(raw, path)
+    manager = updates.RouteUpdateManager(Runtime(raw), raw, path)
+    try:
+        manager.restore()
+        preview = manager.preview(configuration(model="replacement", extra=PREFILL_DECLARATION + "\nenabled = false"))
+        assert preview["mode"] == "tier_replacement" and preview["tier_ids"] == ["a"]
+    finally:
+        manager.close()
 
 
 def test_replacement_requires_complete_drain_and_recovers_same_prepared_operation(manager):
@@ -1125,15 +1271,14 @@ def test_audio_route_rebase_refuses_mixed_unrelated_or_pending(tmp_path):
 
 
 def test_stopped_rebase_removes_one_prefill_endpoint_and_preserves_hot_projection(tmp_path):
-    offload = '[router.tiers.prefill_offload]\nbase_url = "http://127.0.0.1:30003/v1"\nheader = "X-Prefill"'
-    old = configuration(extra=offload)
+    old = configuration(extra=PREFILL_DECLARATION)
     new = configuration()
     path = tmp_path / "routes.json"
     updates.initialize_route_state(old, path)
     manager = updates.RouteUpdateManager(Runtime(old), old, path)
     try:
         manager.restore()
-        apply(manager, configuration(model="promoted", extra=offload))
+        apply(manager, configuration(model="promoted", extra=PREFILL_DECLARATION))
     finally:
         manager.close()
     before = json.loads(path.read_bytes())
@@ -1166,3 +1311,16 @@ def test_stopped_rebase_removes_one_prefill_endpoint_and_preserves_hot_projectio
         assert tier.model == "promoted" and tier.prefill_offload is None
     finally:
         manager.close()
+
+
+def test_stopped_removal_preserves_state_when_disabled_declaration_is_retained(tmp_path):
+    old = configuration(extra=PREFILL_DECLARATION + "\nenabled = false")
+    new = configuration()
+    path = tmp_path / "routes.json"
+    updates.initialize_route_state(old, path)
+    before = path.read_bytes()
+    with pytest.raises(updates.RouteUpdateError, match="route_prefill_declaration_required"):
+        updates.migrate_route_state_base_config(
+            old, new, path, expected_old_config_sha256=sha256(old), expected_new_config_sha256=sha256(new),
+            expected_state_sha256=sha256(before), apply=True)
+    assert path.read_bytes() == before

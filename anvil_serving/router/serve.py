@@ -441,9 +441,9 @@ def _auto_concurrency_log(message: str) -> None:
 class _ConcurrencyLimitedBackend:
     """Apply an optional configured in-flight cap to one configured tier."""
 
-    def __init__(self, inner: Backend, max_concurrency: int) -> None:
+    def __init__(self, inner: Backend, max_concurrency: int, *, semaphore=None) -> None:
         self._inner = inner
-        self._sem = threading.BoundedSemaphore(max_concurrency)
+        self._sem = semaphore if semaphore is not None else threading.BoundedSemaphore(max_concurrency)
         self._usage_local = threading.local()
 
     @property
@@ -1059,9 +1059,14 @@ class RoutingBackend:
 
     def route_update_status(self) -> dict:
         with self._route_lock:
-            return {"route_revision": self._active_route_runtime.route_revision,
-                    "effective_route_sha256": self._active_route_runtime.effective_route_sha256,
-                    "holds": [{"update_id": h.update_id, "tier_ids": list(h.tier_ids), "aliases": list(h.aliases)} for h in self._route_holds.values()]}
+            runtime = self._active_route_runtime
+            status = {"route_revision": runtime.route_revision, "effective_route_sha256": runtime.effective_route_sha256,
+                      "holds": [{"update_id": h.update_id, "tier_ids": list(h.tier_ids), "aliases": list(h.aliases)}
+                                for h in self._route_holds.values()]}
+            switches = {t.id: t.prefill_offload.enabled for t in runtime.config.tiers if t.prefill_offload is not None}
+            if switches:
+                status["prefill_offload_enabled"] = switches
+            return status
 
     def route_admission_fingerprint(self) -> str:
         import hashlib
@@ -1098,7 +1103,13 @@ class RoutingBackend:
         for tier in candidate_config.tiers:
             candidate_backend = candidate_backends.get(tier.id)
             if candidate_backend is not None and not tier.replicas and tier.max_concurrency not in (None, MAX_CONCURRENCY_AUTO):
-                candidate_backend = _ConcurrencyLimitedBackend(candidate_backend, tier.max_concurrency)
+                # Old and new request snapshots can overlap during a prefill toggle.
+                # Preserve that logical tier's budget whenever its cap is unchanged.
+                previous = active.backends.get(tier.id)
+                semaphore = (previous._sem if isinstance(previous, _ConcurrencyLimitedBackend)
+                             and old_tiers[tier.id].max_concurrency == tier.max_concurrency else None)
+                candidate_backend = _ConcurrencyLimitedBackend(
+                    candidate_backend, tier.max_concurrency, semaphore=semaphore)
             if candidate_backend is not None:
                 try:
                     candidate_backend._router_admission = self._router_admission
