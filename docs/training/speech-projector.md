@@ -27,6 +27,21 @@ Each cell scores generated answer text. A complete story requires both balances 
 
 The two sets used synthetic narration and only 12 stories each. The second used two distinct pairs of starting holdings. Forty-eight related answers are weaker evidence than 48 independent stories. Conversational accuracy on human-recorded transfers and time to the first *audible* reply remain open questions. The published counts describe these runs. Recreating the test design with a different starting adapter can produce different counts.
 
+## What readers can verify
+
+These are observations from a private training run. The speech adapter used one RTX PRO 6000 Blackwell Max-Q with BF16 Qwen4. The pipeline used FP8 Qwen4, so a difference between those systems can reflect both the input path and the language-model configuration. The written BF16 control helps narrow that question. No model was promoted from this experiment.
+
+The counts below come from the final per-answer judgments grouped by synthetic story. Read each sequence from **zero through four correct answers**. For instance, the first row of the first set has two stories with two correct, two with three, and eight with four. That gives 42 correct answers and eight complete stories. This lets readers check why a one-answer change can cost a whole story.
+
+| System | First set · stories at 0 / 1 / 2 / 3 / 4 correct | Second set · stories at 0 / 1 / 2 / 3 / 4 correct |
+| --- | --- | --- |
+| Before balance training | 0 / 0 / 2 / 2 / 8 | 0 / 0 / 1 / 5 / 6 |
+| After training on groups of misses | 0 / 0 / 1 / 1 / 10 | 0 / 0 / 0 / 3 / 9 |
+| After also training on the persistent miss | — | 0 / 0 / 0 / 4 / 8 |
+| Speech-to-text pipeline | 0 / 0 / 1 / 3 / 8 | 0 / 1 / 0 / 3 / 8 |
+
+**Public evidence is incomplete.** The released evidence consists of aggregate scores and the protocol. The underlying recordings, model outputs, checkpoint identities and runtime snapshots remain private. The totals can be checked arithmetically. Independently regrading an answer or exactly reproducing a run with those weights would require the withheld material. The exercise below lets a reader test the hypothesis with different data and weights.
+
 ## Repeat the intervention
 
 - Reserve whole stories for training or evaluation before listening to model outputs. Keep both directions, voices and every question derived from a story on the same side. Vary the amounts and mention order so the larger number or first-mentioned person does not predict who gives.

@@ -1,6 +1,6 @@
 # Findings index
 
-**2026-12-10 · Speech adapter training.** A four-answer listening test traces how changing the training targets affected a model’s ability to keep track of each person’s balance. [Experiment and results](../training/speech-projector.md) · [Training archive](../training/index.md).
+**2026-12-10 · Speech adapter training (observational study, no promotion).** A four-answer listening test traces how changing the training targets affected a model’s ability to keep track of each person’s balance. [Experiment and results](../training/speech-projector.md) · [Training archive](../training/index.md).
 
 **2026-12-09 Qwen4-35B-A3B-FP8 single-GPU direct benchmark record:** one RTX PRO 6000 Blackwell Max-Q direct-endpoint record passed seven functional preflight gates, four synthetic eight-image cases, and a `1,048,448`-input-plus-`128`-reserve context marker check; a `1,048,577`-input request was rejected at the configured `1,048,576` maximum. Warm shared-cache C4 (`n=4`) measured `417.54` aggregate output tok/s; serial C1 was `229.39` decode tok/s p50 (4K shared) and `221.54` tok/s / `694.28 ms` first visible text (8K unique, `n=4`). A 128-item control recorded `107/128` for FP8 and an unattested BF16 arm; its public identity and subset seed are missing, so it is not an auditable comparison. `no-promotion`; sustained-load, restoration, fleet convergence, and qualification are explicitly unclaimed. [Finding](2026-12-09-qwen4-35b-a3b-fp8-single-gpu.md) · [evidence](2026-12-09-qwen4-35b-a3b-fp8-single-gpu-evidence/README.md).
 
