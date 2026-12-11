@@ -69,9 +69,8 @@ hooks:
   - scripts/mkdocs_recipe_catalog.py
   - scripts/mkdocs_product_journeys.py
 
-# Six tabs: start, the product journeys in product_families.py order (Anvil
-# Scribe and Anvil Agent grouped under MemoMind glasses),
-# benchmarks, recipes, and reference. Each journey opens on its overview page.
+# Product journeys follow product_families.py order. Training collects studies
+# and exercises across product families. Each section opens on its overview.
 # Dated findings and internal planning records stay published and linked from
 # their index pages, but are not navigation entries. Every page a CLI command
 # documents itself on must stay in navigation (the CLI reference audit checks).
@@ -152,6 +151,10 @@ nav:
           - Telemetry collectors: TENSORFOLD-TELEMETRY.md
           - OpenClaw integration: OPENCLAW-INTEGRATION-SPEC.md
           - Optional Jev assistance: JEV-ASSISTANCE.md
+  - Training:
+      - Training experiments: training/index.md
+      - Teaching a speech adapter to track a transfer: training/speech-projector.md
+      - Try the four-answer listening test: training/transfer-exercise.md
   - Benchmarks:
       - Overview: benchmarks/index.md
       - Explore results: benchmarks/results.md
