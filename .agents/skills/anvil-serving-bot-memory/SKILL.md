@@ -56,7 +56,8 @@ Use the actual approved name in place of `notes`. Start with
   access. Stop if the requested isolation excludes administrators. After approval
   run `anvil-serving router enroll-bot --bank notes --confirm` once. The owner
   creates and verifies the bank before the router activates the key.
-- On `active`, verify the binding and repeat preview for unchanged readback.
+- On `grant_present`, verify the binding and repeat preview for unchanged readback.
+  This checks grant metadata only. Verify the actual credential from the bot.
   Never reissue the key just because client verification is pending.
 - On `hold`, record the phase and next action privately. For uncertain writes
   reconcile the journal and native inventory. For uncertain activation

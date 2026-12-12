@@ -84,7 +84,10 @@ def _owner_reply(program, binding, action):
     request = json.dumps(binding).encode()
     _require(len(request) <= 4096)
     deadline = time.monotonic() + 120
-    with subprocess.Popen([sys.executable, "-IB", str(program), action], stdin=subprocess.PIPE,
+    args = [sys.executable, "-IB", str(program), action]
+    if action == "provision":
+        args.append("--confirm")
+    with subprocess.Popen(args, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
         try:
             # One Linux PIPE_BUF-sized request fits even before the child reads.
@@ -147,7 +150,7 @@ def _process(bank, program, key_file, verifier, receipt, confirm):
     initial = _inspect(bank, verifier)
     binding, container, path, _, admin_access, active = initial
     fingerprint = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
-    receipt.update(binding=binding, binding_sha256=fingerprint, phase="bank", key_active=active,
+    receipt.update(binding=binding, binding_sha256=fingerprint, phase="bank", grant_present=active,
                    connect_admin_access=admin_access,
                    next="Check the approved capture release, bank ownership, journal and protection.")
     ready = _owner(program, binding, "preview")
@@ -162,7 +165,7 @@ def _process(bank, program, key_file, verifier, receipt, confirm):
     receipt.update(phase="recheck", bank_verified=True, next="Repeat preview and reconcile changed inputs.")
     _require(_prepared_verifier(str(key_file)) == verifier and _inspect(bank, verifier) == initial)
     if not active:
-        receipt.update(phase="activation", key_active=None,
+        receipt.update(phase="activation", grant_present=None,
                        next="Activation uncertain. Repeat preview before retrying or revoking.")
         issued = _invoke(container, {
             "action": "create-tailscale", "store_path": path,
@@ -183,8 +186,8 @@ def _process(bank, program, key_file, verifier, receipt, confirm):
                 receipt.update(next="Verify revocation of the newly issued key before proceeding.")
                 retired = _invoke(container, {"action": "revoke", "store_path": path, "key_id": key_id})
                 _require(retired["data"] == {"key_id": key_id, "revoked": True})
-                receipt.update(key_active=False, next="New key revoked. Reconcile drift before re-enrollment.")
-    return {"status": "active", "binding": binding, "binding_sha256": fingerprint, "key_active": True,
+                receipt.update(grant_present=False, next="New key revoked. Reconcile drift before re-enrollment.")
+    return {"status": "grant_present", "credential_verified": False, "binding": binding, "binding_sha256": fingerprint, "grant_present": True,
             "bank_verified": True, "connect_admin_access": admin_access, "changed": not active}
 
 

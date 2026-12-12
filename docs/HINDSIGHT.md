@@ -316,7 +316,7 @@ overrides that path. This runs local code even during preview. Use a reviewed
 absolute path with operator or root ownership and no group or other write
 access along the entire path. The owner handles backend credentials privately.
 
-The provisioner receives one argument, `preview` or `provision`, and one
+The provisioner receives `preview` or `provision --confirm` and one
 JSON binding on stdin. The binding contains `bank`, `alias`, `category`,
 `key_id`, `login_sha256` (SHA-256 of the exact ASCII login), `capability`
 and `origin`. Require independent approval of the complete binding. The
@@ -337,7 +337,10 @@ Keep receipts private. They contain no key material.
   60 requests per minute. Confirmations lock the prepared key. If a
   newly acknowledged key fails the final readback, the command attempts
   to revoke that key and reports whether revocation was confirmed.
-  A matching active key is a no-op. A hold leaves
+  A matching grant is a no-op. The `grant_present` status verifies public
+  grant metadata only. The router never returns the stored verifier, so
+  `credential_verified` remains false. Confirm authentication separately
+  from the intended node, especially after a restore. A hold leaves
   existing banks intact. If activation was attempted and the result is
   uncertain, check the key inventory and repeat preview before any retry.
 

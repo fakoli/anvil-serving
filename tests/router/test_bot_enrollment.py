@@ -70,10 +70,11 @@ def test_preview_apply_repeat_and_revocation(device):
     assert preview["status"] == "preview" and not preview["bank_verified"]
     assert device.calls == ["preview"] and not device.store.list_keys()
     applied = device.run()
-    assert applied["status"] == "active" and applied["changed"]
+    assert applied["status"] == "grant_present" and applied["changed"]
     assert device.calls == ["preview", "preview", "provision", "preview", "activate"]
     assert applied["binding"]["key_id"] == device.kid
     assert LOGIN not in str(applied) and device.key.read_text().strip() not in str(applied)
+    assert applied["credential_verified"] is False
     assert device.run() == {**applied, "changed": False}
     assert device.store.revoke(device.kid)
     assert device.run()["status"] == "hold"
@@ -108,7 +109,7 @@ def test_failures_are_resumable(device, monkeypatch, stage):
     assert bool(device.store.list_keys()) == (stage == "uncertain")
     if stage in ("lost", "uncertain"):
         previous = device.calls.count("provision")
-        assert device.run()["status"] == "active"
+        assert device.run()["status"] == "grant_present"
         assert device.calls.count("activate") == 1 and device.calls.count("provision") == previous
 
 
@@ -171,10 +172,17 @@ def test_changed_route_after_activation_retires_only_new_key(device, monkeypatch
 
     monkeypatch.setattr(bot, "_invoke", change)
     result = device.run()
-    assert result["status"] == "hold" and result["key_active"] is False
+    assert result["status"] == "hold" and result["grant_present"] is False
     rows = {r["key_id"]: r for r in device.store.list_keys()}
     assert rows[device.kid]["revoked_at"] is not None
     assert rows[original["key_id"]] == original
+
+
+def test_only_provision_passes_confirmation(tmp_path):
+    program = tmp_path / "owner.py"
+    program.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+    assert bot._owner_reply(program, {}, "preview") == ["preview"]
+    assert bot._owner_reply(program, {}, "provision") == ["provision", "--confirm"]
 
 
 def test_owner_pipe_has_bounded_input_and_output(tmp_path):
