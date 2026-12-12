@@ -81,7 +81,8 @@ original transcript and every rewrite made from it.
 
 In a client with live formatting, select **Task list** before recording.
 The profile asks for one checkbox per request, with the deadline after a
-vertical bar. Without a deadline, the line ends after the action. For
+vertical bar. A date that identifies the item stays in the action, as in
+`- [ ] Send the April report | Friday`. Without a deadline, the line ends after the action. For
 example, “Buy milk” becomes `- [ ] Buy milk`. Say a correction to replace an
 earlier item while keeping other lines and their checkbox states intact.
 Review the draft before relying on its names and dates.
