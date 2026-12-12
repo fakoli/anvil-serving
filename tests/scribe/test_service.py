@@ -765,7 +765,10 @@ def test_builtin_profiles_are_listed_and_read_only(service):
     assert all(p["prompt"] and p["label"] and p["target"] is None for p in builtin)
     task_prompt = next(profile["prompt"] for profile in builtin if profile["id"] == "tasks")
     assert "- [ ] Action | Deadline" in task_prompt
+    assert "Preserve facts, names, numbers and essential qualifiers exactly" in task_prompt
+    assert "Do not invent details" in task_prompt
     assert "Copy every other line exactly and in order" in task_prompt
+    assert "Keep existing checkboxes as they are, even if already checked" in task_prompt
     assert request(base, "PUT", "/v1/memos/profiles/email", {"label": "Mine"}, AUTH)[0] == 403
     assert request(base, "DELETE", "/v1/memos/profiles/email", headers=AUTH)[0] == 403
 
