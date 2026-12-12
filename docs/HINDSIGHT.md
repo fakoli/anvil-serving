@@ -303,7 +303,8 @@ The command reads the mounted configuration and rejects conflicting fixed
 routes, explicit Connect grants and incompatible or revoked device keys.
 A dedicated bank limits the bot to its own memories. Existing Connect
 administrators retain their all-bank retain, recall and reflect permissions.
-The receipt reports this as `connect_admin_access`. If the bot needs isolation
+The receipt reports this as `connect_admin_access` for policies on the same
+Hindsight origin. Verify any alternate origins independently. If the bot needs isolation
 from administrators, stop here. This workflow preserves Connect's policy.
 
 The command leaves route deployment, node grants, backups and the client's secret
@@ -329,10 +330,14 @@ Keep receipts private. They contain no key material.
   effective sensitive-data blocking. On either operation, a verified result
   contains the exact `binding`, `state` set to `verified`, and boolean
   `journaled` and `defense_verified` both true. Emit only that JSON on stdout.
-  Exit nonzero on ambiguity, a blocked write or any mismatch.
+  The request and reply are each limited to 4,096 bytes. Exit nonzero on
+  ambiguity, a blocked write or any mismatch.
 - After creation the CLI requests independent readback and rechecks the
   router before enabling the REST and MCP grants and scoped catalog at
-  60 requests per minute. A matching active key is a no-op. A hold leaves
+  60 requests per minute. Confirmations lock the prepared key. If a
+  newly acknowledged key fails the final readback, the command attempts
+  to revoke that key and reports whether revocation was confirmed.
+  A matching active key is a no-op. A hold leaves
   existing banks intact. If activation was attempted and the result is
   uncertain, check the key inventory and repeat preview before any retry.
 

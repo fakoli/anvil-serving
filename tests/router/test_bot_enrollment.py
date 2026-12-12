@@ -147,8 +147,7 @@ def test_connect_policy_conflict_and_unchanged_readback(tmp_path, admin):
 def test_owner_receipt_is_bound_and_requires_both_proofs(monkeypatch):
     binding = {"bank": "notes"}
     result = {"state": "verified", "binding": binding, "defense_verified": True, "journaled": True}
-    monkeypatch.setattr(bot.subprocess, "run", lambda *a, **kw: SimpleNamespace(
-        returncode=0, stdout=json.dumps(result).encode()))
+    monkeypatch.setattr(bot, "_owner_reply", lambda *args: result)
     program = Path("/usr/bin/true").resolve()
     assert bot._owner(program, binding, "preview")
     for key, value in [("journaled", 1), ("defense_verified", False), ("binding", {"bank": "other"})]:
@@ -156,3 +155,61 @@ def test_owner_receipt_is_bound_and_requires_both_proofs(monkeypatch):
             patch.setitem(result, key, value)
             with pytest.raises(ValueError):
                 bot._owner(program, binding, "preview")
+
+
+def test_changed_route_after_activation_retires_only_new_key(device, monkeypatch):
+    original, _ = device.store.create("other", ["llm.primary"], ["/v1/chat/completions"])
+
+    def change(container, payload):
+        if payload["action"] == "revoke":
+            assert payload["key_id"] == device.kid
+            return {"data": {"revoked": device.store.revoke(device.kid), "key_id": device.kid}}
+        result = device.invoke(container, payload)
+        if payload["action"] == "create-tailscale":
+            device.config.write_text(device.config.read_text().replace(LOGIN, "other@example.test"))
+        return result
+
+    monkeypatch.setattr(bot, "_invoke", change)
+    result = device.run()
+    assert result["status"] == "hold" and result["key_active"] is False
+    rows = {r["key_id"]: r for r in device.store.list_keys()}
+    assert rows[device.kid]["revoked_at"] is not None
+    assert rows[original["key_id"]] == original
+
+
+def test_owner_pipe_has_bounded_input_and_output(tmp_path):
+    program = tmp_path / "adapter.py"
+    program.write_text("import sys\nprint(sys.stdin.read())\n")
+    assert bot._owner_reply(program, {"bank": "notes"}, "preview") == {"bank": "notes"}
+    with pytest.raises(ValueError):
+        bot._owner_reply(program, {"extra": "x" * 4097}, "preview")
+    program.write_text("print('{}' + ' ' * 4096)\n")
+    with pytest.raises(ValueError):
+        bot._owner_reply(program, {}, "preview")
+
+
+@pytest.mark.parametrize(("origin", "backend", "checked"), [
+    ("http://127.0.0.1:4318/", "hindsight", True),
+    ("http://127.0.0.1:4319", "hindsight", False),
+    ("http://127.0.0.1:4318", "hermes", False),
+])
+def test_connect_admin_report_is_scoped_to_backend(device, monkeypatch, origin, backend, checked):
+    with device.config.open("a") as config:
+        config.write(f'''
+[[router.memory_routes]]
+alias = "memory.user"
+access_file = "/run/access/access.json"
+backend = "{backend}"
+base_url = "{origin}"
+auth_env = "HINDSIGHT_TOKEN"
+''')
+    monkeypatch.setattr(bot, "_check_access", lambda *_: True)
+    assert device.run(False)["connect_admin_access"] is checked
+
+
+def test_busy_prepared_key_holds_before_provisioning(device):
+    import fcntl
+    with device.key.open("rb") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert device.run()["status"] == "hold"
+        assert not device.calls

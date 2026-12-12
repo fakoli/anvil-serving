@@ -2,14 +2,18 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import selectors
 import stat
 import subprocess
 import sys
+import time
+from urllib.parse import urlsplit
 
 from .. import memory_access, router_manage
 from ..connect.key_transport import _container_id, _invoke
@@ -38,6 +42,11 @@ def _check_access(custody, path, bank):
     return any(grant["admin"] for grant in policy["users"].values())
 
 
+def _origin(url):
+    parsed = urlsplit(url)
+    return parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
+
+
 def _inspect(bank, verifier):
     key_id = _tailscale_key_id(verifier)
     alias = "memory." + bank
@@ -56,7 +65,7 @@ def _inspect(bank, verifier):
              and route.backend == "hindsight" and not route.access_file)
     admin_access = False
     for other in router.memory_routes:
-        if other.access_file:
+        if other.access_file and other.backend == route.backend and _origin(other.base_url) == _origin(route.base_url):
             admin_access |= _check_access(custody, other.access_file, bank)
     binding = {"bank": bank, "alias": alias, "key_id": key_id, "category": rule.category,
                "login_sha256": hashlib.sha256(rule.login.encode()).hexdigest(),
@@ -71,6 +80,34 @@ def _inspect(bank, verifier):
     return binding, container, path, hashlib.sha256(raw).digest(), admin_access, bool(matches)
 
 
+def _owner_reply(program, binding, action):
+    request = json.dumps(binding).encode()
+    _require(len(request) <= 4096)
+    deadline = time.monotonic() + 120
+    with subprocess.Popen([sys.executable, "-IB", str(program), action], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
+        try:
+            # One Linux PIPE_BUF-sized request fits even before the child reads.
+            child.stdin.write(request)
+            child.stdin.close()
+            data = bytearray()
+            with selectors.DefaultSelector() as selector:
+                selector.register(child.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    _require(remaining > 0 and selector.select(remaining))
+                    block = os.read(child.stdout.fileno(), 4097 - len(data))
+                    if not block:
+                        break
+                    data.extend(block)
+                    _require(len(data) <= 4096)
+            _require(child.wait(timeout=max(0, deadline - time.monotonic())) == 0)
+            return strict_json(bytes(data))
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
 def _owner(program, binding, action):
     # An explicit local executable is operator authority. Never resolve it from router data.
     _require(program.is_absolute() and program.resolve(strict=True) == program)
@@ -78,10 +115,7 @@ def _owner(program, binding, action):
         info = item.stat()
         _require(info.st_uid in (0, os.geteuid()) and not info.st_mode & 0o022)
     _require(stat.S_ISREG(program.stat().st_mode))
-    result = subprocess.run([sys.executable, "-IB", str(program), action],
-                            input=json.dumps(binding).encode(), capture_output=True, timeout=120)
-    _require(not result.returncode and len(result.stdout) <= 4096)
-    receipt = strict_json(result.stdout)
+    receipt = _owner_reply(program, binding, action)
     _require(receipt["binding"] == binding)
     if receipt == {"binding": binding, "state": "absent"}:
         return False
@@ -98,34 +132,60 @@ def enroll(bank, program, key_file, *, confirm=False):
         _require(sys.platform == "linux" and re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", bank))
         key_file = key_file or Path.home() / ".config/anvil-serving/device-secrets" / (bank + ".key")
         verifier = _prepared_verifier(str(key_file))
-        initial = _inspect(bank, verifier)
-        binding, container, path, _, admin_access, active = initial
-        fingerprint = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
-        receipt.update(binding=binding, binding_sha256=fingerprint, phase="bank", key_active=active,
-                       connect_admin_access=admin_access,
-                       next="Check the approved capture release, bank ownership, journal and protection.")
-        ready = _owner(program, binding, "preview")
-        _require(not active or ready)
-        if not confirm and not active:
-            return {**receipt, "status": "preview", "bank_verified": ready,
-                    "next": "Enroll key." if ready else "Create protected bank, verify, then enroll key."}
-        if not ready:
-            receipt.update(next="Reconcile the bank journal with the owner, then repeat preview.")
-            _require(_owner(program, binding, "provision"))
-            _require(_owner(program, binding, "preview"))
-        receipt.update(phase="recheck", bank_verified=True, next="Repeat preview and reconcile changed inputs.")
-        _require(_prepared_verifier(str(key_file)) == verifier and _inspect(bank, verifier) == initial)
-        if not active:
-            receipt.update(phase="activation", key_active=None,
-                           next="Activation uncertain. Repeat preview before retrying or revoking.")
-            _invoke(container, {"action": "create-tailscale", "store_path": path,
-                                "name": bank, "model": [binding["alias"]], "path": PATHS,
-                                "rpm": 60, "expires_days": None, "verifier": verifier.hex()})
-            _require(_inspect(bank, verifier) == (*initial[:-1], True))
-        return {"status": "active", "binding": binding, "binding_sha256": fingerprint, "key_active": True,
-                "bank_verified": True, "connect_admin_access": admin_access, "changed": not active}
+        with ExitStack() as locks:
+            if confirm:
+                import fcntl
+                held = locks.enter_context(Path(key_file).expanduser().open("rb"))
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _require(_prepared_verifier(str(key_file)) == verifier)
+            return _process(bank, program, key_file, verifier, receipt, confirm)
     except (ValueError, TypeError, OSError, KeyError, RuntimeError, subprocess.SubprocessError):
         return receipt
+
+
+def _process(bank, program, key_file, verifier, receipt, confirm):
+    initial = _inspect(bank, verifier)
+    binding, container, path, _, admin_access, active = initial
+    fingerprint = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
+    receipt.update(binding=binding, binding_sha256=fingerprint, phase="bank", key_active=active,
+                   connect_admin_access=admin_access,
+                   next="Check the approved capture release, bank ownership, journal and protection.")
+    ready = _owner(program, binding, "preview")
+    _require(not active or ready)
+    if not confirm and not active:
+        return {**receipt, "status": "preview", "bank_verified": ready,
+                "next": "Enroll key." if ready else "Create protected bank, verify, then enroll key."}
+    if not ready:
+        receipt.update(next="Reconcile the bank journal with the owner, then repeat preview.")
+        _require(_owner(program, binding, "provision"))
+        _require(_owner(program, binding, "preview"))
+    receipt.update(phase="recheck", bank_verified=True, next="Repeat preview and reconcile changed inputs.")
+    _require(_prepared_verifier(str(key_file)) == verifier and _inspect(bank, verifier) == initial)
+    if not active:
+        receipt.update(phase="activation", key_active=None,
+                       next="Activation uncertain. Repeat preview before retrying or revoking.")
+        issued = _invoke(container, {
+            "action": "create-tailscale", "store_path": path,
+            "name": bank, "model": [binding["alias"]], "path": PATHS,
+            "rpm": 60, "expires_days": None, "verifier": verifier.hex(),
+        })
+        key_id = binding["key_id"]
+        _require(issued["data"]["key_id"] == key_id)
+        # Only compensate an acknowledged creation by this invocation. An
+        # uncertain response or a pre-existing key requires reconciliation.
+        verified = False
+        try:
+            _require(_prepared_verifier(str(key_file)) == verifier)
+            _require(_inspect(bank, verifier) == (*initial[:-1], True))
+            verified = True
+        finally:
+            if not verified:
+                receipt.update(next="Verify revocation of the newly issued key before proceeding.")
+                retired = _invoke(container, {"action": "revoke", "store_path": path, "key_id": key_id})
+                _require(retired["data"] == {"key_id": key_id, "revoked": True})
+                receipt.update(key_active=False, next="New key revoked. Reconcile drift before re-enrollment.")
+    return {"status": "active", "binding": binding, "binding_sha256": fingerprint, "key_active": True,
+            "bank_verified": True, "connect_admin_access": admin_access, "changed": not active}
 
 
 def dispatch(argv=None):
