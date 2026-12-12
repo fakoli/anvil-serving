@@ -208,6 +208,104 @@ def test_unmarked_document_retries_after_timeout_then_completed_rerun_skips(tmp_
     assert post_document_ids == [chunk.document_id, chunk.document_id]
 
 
+def test_lost_retain_acknowledgment_retries_unmarked_same_identity(tmp_path, source_root, monkeypatch):
+    (source_root / "MEMORY.md").write_text("reviewed memory", encoding="utf-8")
+    config = _config(tmp_path, source_root)
+    chunk = memory_import.plan_import(memory_import.load_config(config))[0]
+    documents, calls = {}, []
+    backend = _defense_transport(documents, calls)
+
+    def transport(method, url, token, payload=None):
+        result = backend(method, url, token, payload)
+        if method == "POST":
+            raise memory_import.MemoryImportError("retain acknowledgment lost")
+        return result
+
+    monkeypatch.setattr(memory_import, "read_private_auth_file", lambda *_args, **_kwargs: b"secret")
+    uncertain = memory_import.import_memories(config, confirm=True, transport=transport)
+    assert uncertain["failed_chunks"] == [chunk.document_id]
+    assert uncertain["failed_chunk_metadata"] == [{"document_id": chunk.document_id, "http_status": None}]
+    assert memory_import.COMPLETION_TAG not in documents[chunk.document_id]["tags"]
+    assert not any(method == "PATCH" for method, _, _ in calls)
+
+    retried = memory_import.import_memories(config, confirm=True, transport=backend)
+    assert retried["imported"] == 1 and retried["failed_chunks"] == []
+    assert memory_import.COMPLETION_TAG in documents[chunk.document_id]["tags"]
+    posted_ids = [payload["items"][0]["document_id"] for method, _, payload in calls if method == "POST"]
+    assert posted_ids == [chunk.document_id, chunk.document_id]
+
+
+def test_mixed_import_preview_partial_rejection_and_retry(tmp_path, source_root, monkeypatch):
+    filenames = ["complete.md", "new.md", "rejected.md", "later.md"]
+    for filename in filenames:
+        (source_root / filename).write_text(filename, encoding="utf-8")
+    config = _config(tmp_path, source_root, filenames)
+    chunks = memory_import.plan_import(memory_import.load_config(config))
+    documents = {chunks[0].document_id: {
+        "document_metadata": memory_import._metadata(chunks[0]),
+        "content_hash": chunks[0].content_sha256,
+        "tags": memory_import._tags(chunks[0], complete=True),
+    }}
+    original_complete = json.loads(json.dumps(documents[chunks[0].document_id]))
+    calls = []
+    backend = _defense_transport(documents, calls)
+    reject = True
+
+    def transport(method, url, token, payload=None):
+        if method == "POST" and payload["items"][0]["document_id"] == chunks[2].document_id and reject:
+            calls.append((method, url, payload))
+            raise memory_import.MemoryImportError("Hindsight request was rejected", http_status=422)
+        return backend(method, url, token, payload)
+
+    monkeypatch.setattr(memory_import, "read_private_auth_file", lambda *_args, **_kwargs: b"secret")
+    preview = memory_import.import_memories(config, transport=transport)
+    assert preview["apply"] is False and preview["changed"] is False
+    assert preview["chunks"] == 4 and calls == []
+    assert documents == {chunks[0].document_id: original_complete}
+
+    partial = memory_import.import_memories(config, confirm=True, transport=transport)
+    assert (partial["imported"], partial["skipped"]) == (1, 1)
+    assert partial["failed_chunks"] == [chunks[2].document_id]
+    assert partial["failed_chunk_metadata"] == [{"document_id": chunks[2].document_id, "http_status": 422}]
+    assert chunks[3].document_id not in documents
+    assert documents[chunks[0].document_id] == original_complete
+    assert memory_import.COMPLETION_TAG in documents[chunks[1].document_id]["tags"]
+
+    reject = False
+    resumed = memory_import.import_memories(config, confirm=True, transport=transport)
+    assert (resumed["imported"], resumed["skipped"]) == (2, 2)
+    assert resumed["failed_chunks"] == []
+    assert documents[chunks[0].document_id] == original_complete
+    posted_ids = [payload["items"][0]["document_id"] for method, _, payload in calls if method == "POST"]
+    assert posted_ids == [chunks[1].document_id, chunks[2].document_id, chunks[2].document_id, chunks[3].document_id]
+
+
+def test_lost_completion_acknowledgment_is_reported_then_verified_without_retain(tmp_path, source_root, monkeypatch):
+    (source_root / "MEMORY.md").write_text("reviewed memory", encoding="utf-8")
+    config = _config(tmp_path, source_root)
+    chunk = memory_import.plan_import(memory_import.load_config(config))[0]
+    documents, calls = {}, []
+    backend = _defense_transport(documents, calls)
+
+    def transport(method, url, token, payload=None):
+        result = backend(method, url, token, payload)
+        if method == "PATCH":
+            raise memory_import.MemoryImportError("completion acknowledgment lost")
+        return result
+
+    monkeypatch.setattr(memory_import, "read_private_auth_file", lambda *_args, **_kwargs: b"secret")
+    uncertain = memory_import.import_memories(config, confirm=True, transport=transport)
+    assert uncertain["changed"] is True and uncertain["imported"] == 0
+    assert uncertain["failed_chunks"] == [chunk.document_id]
+    assert uncertain["failed_chunk_metadata"] == [{"document_id": chunk.document_id, "http_status": None}]
+    assert memory_import.COMPLETION_TAG in documents[chunk.document_id]["tags"]
+
+    verified = memory_import.import_memories(config, confirm=True, transport=backend)
+    assert verified["skipped"] == 1 and verified["imported"] == 0
+    assert verified["changed"] is False and verified["failed_chunks"] == []
+    assert [payload["items"][0]["document_id"] for method, _, payload in calls if method == "POST"] == [chunk.document_id]
+
+
 def test_canonical_cli_dispatches_preview_and_partial_failure(tmp_path, source_root, monkeypatch, capsys):
     source = source_root
     (source / "MEMORY.md").write_text("safe", encoding="utf-8")
