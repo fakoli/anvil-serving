@@ -129,6 +129,17 @@ _FREEFORM_PROMPT = (
     "Rewrite the transcript according to the additional user steering instructions below. "
     + _RULES
 )
+_TASK_LIST_PROMPT = (
+    "Maintain a checklist of requests. Ignore explanations, background, completion status and comments. "
+    "Return only checklist lines, starting immediately with \"- [ ] \". No heading or remarks. Use this format:\n"
+    "- [ ] Action | Deadline\n"
+    "Write concise actions in sentence case. Keep names and essential qualifiers. Put the entire date and time "
+    "after the bar. Never repeat a deadline in the action. Example: \"Book a room for Monday morning\" becomes "
+    "\"- [ ] Book a room | Monday morning\". Correct only the requested items. Copy every other line exactly and "
+    "in order. If nothing changed, copy the list verbatim. Use only explicitly requested actions and deadlines. "
+    "When replacing a deadline, discard its old time unless the new request includes one. Use neutral wording "
+    "instead of first person. Capitalize the first word in each field."
+)
 BUILTIN_PROFILES = (
     ("email", "Email", "A polished email in your voice.",
      # ponytail: an exact layout and one derived sign-off; a 4B instruct model otherwise adds
@@ -152,9 +163,7 @@ BUILTIN_PROFILES = (
     ("minutes", "Meeting minutes", "Summary, decisions and action items.",
      "Turn the transcript into meeting minutes in Markdown with sections: Summary, Decisions, Action items "
      "(each as '- [ ] owner: task' when an owner is mentioned). " + _RULES),
-    ("tasks", "Task list", "Checkbox tasks, one per line.",
-     "Extract every actionable task from the transcript as a Markdown checklist. Start every line with "
-     "exactly '- [ ] ' followed by the task, imperative and concise. " + _RULES),
+    ("tasks", "Task list", "Checkbox tasks, one per line.", _TASK_LIST_PROMPT),
     ("clarify", "Say it better", "A clearer, tighter version of what you meant.",
      "Rewrite the transcript to say the same thing more clearly and concisely, in the first person, keeping "
      "the tone. " + _RULES),

@@ -478,6 +478,7 @@ def test_live_preview_revises_a_disjoint_wav_segment_and_saves_explicit_client_d
     prompt, _, supplied = rewriter.calls[-1]
     assert "Current draft" not in prompt and "heard 76 bytes" not in prompt
     assert "- [ ] Buy milk" not in prompt
+    assert prompt.startswith(memo._TASK_LIST_PROMPT)
     assert "Additional user steering" in prompt and "Keep dates." in prompt
     assert supplied == "Current document:\n- [ ] Buy milk\n\nNew dictation:\nheard 76 bytes"
     assert set(store.iterdir()) == before
@@ -513,6 +514,7 @@ def test_first_live_preview_uses_the_normal_profile_rewrite(service):
     assert status == 200 and preview["draft"].startswith("[llm.voice]")
     prompt, _, rewrite_input = rewriter.calls[-1]
     assert "Current draft" not in prompt and rewrite_input == "heard 48 bytes"
+    assert prompt.startswith(memo._TASK_LIST_PROMPT)
     assert "Additional user steering" in prompt and "Keep dates." in prompt
 
 
@@ -761,6 +763,9 @@ def test_builtin_profiles_are_listed_and_read_only(service):
     assert {"email", "technical-doc", "note", "message", "minutes", "tasks", "clarify", "summary"} <= {
         p["id"] for p in builtin}
     assert all(p["prompt"] and p["label"] and p["target"] is None for p in builtin)
+    task_prompt = next(profile["prompt"] for profile in builtin if profile["id"] == "tasks")
+    assert "- [ ] Action | Deadline" in task_prompt
+    assert "Copy every other line exactly and in order" in task_prompt
     assert request(base, "PUT", "/v1/memos/profiles/email", {"label": "Mine"}, AUTH)[0] == 403
     assert request(base, "DELETE", "/v1/memos/profiles/email", headers=AUTH)[0] == 403
 
