@@ -241,10 +241,17 @@ def test_mixed_import_preview_partial_rejection_and_retry(tmp_path, source_root,
         (source_root / filename).write_text(filename, encoding="utf-8")
     config = _config(tmp_path, source_root, filenames)
     chunks = memory_import.plan_import(memory_import.load_config(config))
-    documents = {chunks[0].document_id: {
-        "document_metadata": memory_import._metadata(chunks[0]),
-        "content_hash": chunks[0].content_sha256,
-        "tags": memory_import._tags(chunks[0], complete=True),
+    # Freeze the format already persisted by v1 independently of the current writer.
+    digest = "e4451e79ea09adbbaf7c3836b5f50919772227025407996175105abc6fb90f82"
+    original_id = f"memory-import:codex-primary:complete.md:{digest}:0"
+    assert chunks[0].document_id == original_id
+    documents = {original_id: {
+        "document_metadata": {
+            "source_id": "codex-primary", "harness": "codex", "source_file": "complete.md",
+            "source_sha256": digest, "chunk_index": "0", "importer_version": "1",
+        },
+        "content_hash": digest,
+        "tags": ["memory-import", "codex", "memory-import-complete-v1"],
     }}
     original_complete = json.loads(json.dumps(documents[chunks[0].document_id]))
     calls = []
@@ -269,7 +276,7 @@ def test_mixed_import_preview_partial_rejection_and_retry(tmp_path, source_root,
     assert partial["failed_chunk_metadata"] == [{"document_id": chunks[2].document_id, "http_status": 422}]
     assert chunks[3].document_id not in documents
     assert documents[chunks[0].document_id] == original_complete
-    assert memory_import.COMPLETION_TAG in documents[chunks[1].document_id]["tags"]
+    assert "memory-import-complete-v1" in documents[chunks[1].document_id]["tags"]
 
     reject = False
     resumed = memory_import.import_memories(config, confirm=True, transport=transport)
