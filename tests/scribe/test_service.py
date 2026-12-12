@@ -159,8 +159,24 @@ def test_native_wav_is_canonicalized_and_other_wav_shapes_are_refused():
         out.writeframes(b"\0" * 4)
     with pytest.raises(ValueError, match="16 kHz mono PCM16"):
         memo.audio_to_wav(stereo.getvalue())
-    with pytest.raises(ValueError, match="incomplete"):
+    with pytest.raises(ValueError, match="RIFF size"):
         memo.audio_to_wav(memo.wav_header(8) + b"\x00" * 4)
+    odd_pcm = (b"RIFF" + struct.pack("<I", 40) + b"WAVEfmt "
+               + struct.pack("<IHHIIHH", 16, 1, 1, 16000, 32000, 2, 16)
+               + b"data" + struct.pack("<I", 3) + b"\0" * 4)
+    with pytest.raises(ValueError, match="odd byte count"):
+        memo.audio_to_wav(odd_pcm)
+    with pytest.raises(ValueError, match="WAV"):
+        memo.audio_to_wav(b"RIFF")
+
+
+def test_memo_transcription_skips_only_all_zero_fixed_segments(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(memo, "transcribe_segment", lambda cfg, segment: calls.append(segment) or "spoken")
+    pcm = (b"\x01\0" * 16000) + (b"\0" * memo.BYTES_PER_SECOND) + (b"\x02\0" * 16000)
+    cfg = config(tmp_path, segment_seconds=1)
+    assert memo.transcribe_memo(cfg, memo.wav_header(len(pcm)) + pcm) == "spoken spoken"
+    assert len(calls) == 2
 
 
 def test_multipart_part_floods_are_refused_before_parsing():
@@ -467,6 +483,27 @@ def test_first_live_preview_uses_the_normal_profile_rewrite(service):
     assert status == 200 and preview["draft"].startswith("[llm.voice]")
     prompt, _, rewrite_input = rewriter.calls[-1]
     assert "Current draft" not in prompt and rewrite_input == "heard 48 bytes"
+
+
+def test_invalid_formatted_preview_fields_are_refused_before_transcription(tmp_path):
+    calls = []
+    server = memo.make_server(config(tmp_path, targets=TARGETS),
+                              transcribe=lambda audio: calls.append(audio) or "never")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        for fields in (
+            {"profile": (None, b"tasks"), "clientRevision": (None, b"not-an-int")},
+            {"profile": (None, b"unknown")},
+            {"profile": (None, b"tasks"), "target": (None, b"unknown")},
+            {"priorDraft": (None, b"requires a profile")},
+        ):
+            ctype, body = multipart({"audio": ("p.wav", memo.wav_header(4) + b"\0" * 4), **fields})
+            assert request(base, "POST", "/v1/memos/preview", body, {"Content-Type": ctype, **AUTH})[0] == 400
+        assert calls == []
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_live_draft_replay_survives_later_memo_and_profile_changes(service):

@@ -27,7 +27,6 @@ import email.parser
 import email.policy
 import hashlib
 import http.client
-import io
 import ipaddress
 import json
 import os
@@ -39,7 +38,6 @@ import sys
 import threading
 import time
 import urllib.parse
-import wave
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -469,22 +467,38 @@ def ogg_to_wav(ogg: bytes, max_seconds: int = 900) -> bytes:
 
 
 def wav_to_wav(wav: bytes, max_seconds: int = 900) -> bytes:
-    """Accept only the native capture format, then rebuild a canonical WAV header."""
-    try:
-        with wave.open(io.BytesIO(wav), "rb") as source:
-            if (source.getnchannels(), source.getsampwidth(), source.getframerate(), source.getcomptype()) != (
-                    1, 2, SAMPLE_RATE, "NONE"):
-                raise ValueError("WAV must be 16 kHz mono PCM16")
-            expected_bytes = source.getnframes() * source.getnchannels() * source.getsampwidth()
-            if expected_bytes > max_seconds * BYTES_PER_SECOND:
-                raise ValueError("recording is longer than %d seconds" % max_seconds)
-            pcm = source.readframes(source.getnframes())
-    except (EOFError, wave.Error):
-        raise ValueError("audio could not be decoded") from None
-    if len(pcm) != expected_bytes:
-        raise ValueError("WAV is incomplete")
+    """Accept one complete regular native WAV recording and rebuild its canonical header."""
+    if len(wav) < 12 or wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
+        raise ValueError("audio could not be decoded")
+    if struct.unpack("<I", wav[4:8])[0] != len(wav) - 8:
+        raise ValueError("WAV RIFF size is invalid")
+    offset, fmt, pcm = 12, None, None
+    while offset < len(wav):
+        if offset + 8 > len(wav):
+            raise ValueError("WAV chunk header is incomplete")
+        name, size = wav[offset:offset + 4], struct.unpack("<I", wav[offset + 4:offset + 8])[0]
+        start, end = offset + 8, offset + 8 + size
+        if end > len(wav):
+            raise ValueError("WAV chunk is incomplete")
+        if name == b"fmt ":
+            if fmt is not None or size != 16:
+                raise ValueError("WAV format is invalid")
+            fmt = struct.unpack("<HHIIHH", wav[start:end])
+        elif name == b"data":
+            if pcm is not None:
+                raise ValueError("WAV has multiple data chunks")
+            pcm = wav[start:end]
+        offset = end + (size & 1)
+        if offset > len(wav):
+            raise ValueError("WAV padding is incomplete")
+    if offset != len(wav) or fmt != (1, 1, SAMPLE_RATE, BYTES_PER_SECOND, 2, 16):
+        raise ValueError("WAV must be 16 kHz mono PCM16")
     if not pcm:
         raise ValueError("audio could not be decoded")
+    if len(pcm) % 2:
+        raise ValueError("WAV PCM16 data has an odd byte count")
+    if len(pcm) > max_seconds * BYTES_PER_SECOND:
+        raise ValueError("recording is longer than %d seconds" % max_seconds)
     return wav_header(len(pcm)) + pcm
 
 
@@ -561,7 +575,9 @@ def transcribe_segment(config: ScribeConfig, wav: bytes) -> str:
 def transcribe_memo(config: ScribeConfig, audio: bytes) -> str:
     _, wav = audio_to_wav(audio, config.max_recording_seconds)
     segments = split_wav(wav, config.segment_seconds)
-    return " ".join(t for t in (transcribe_segment(config, s) for s in segments) if t)
+    # An automatic fixed cut can be entirely quiet during a long pause. Keep the
+    # original recording, but do not ask an STT route to transcribe known silence.
+    return " ".join(t for t in (transcribe_segment(config, s) for s in segments if any(s[44:])) if t)
 
 
 def rewrite_transcript(config: ScribeConfig, prompt: str, alias: str, transcript: str):
@@ -1146,8 +1162,13 @@ def make_server(config: ScribeConfig, *,
                                   else next(t for t, v in config.targets.items() if v.default))
         return profile, config.targets[resolved_target_id], resolved_target_id, clean_steering
 
-    def live_preview(transcript, profile_id, target_id, steering, prior_draft, client_revision):
-        """Return an ephemeral formatted revision for one disjoint transcribed segment."""
+    def live_preview_fields(profile_id, target_id, steering, prior_draft, client_revision):
+        """Validate fields that must fail before an audio segment reaches STT."""
+        if not isinstance(profile_id, str) or not profile_id.strip():
+            raise _Refusal(400, "unknown profile")
+        if target_id is not None and (not isinstance(target_id, str) or not target_id.strip()):
+            raise _Refusal(400, "unknown target")
+        clean_steering = _validate_steering(steering, required=(profile_id == FREEFORM_PROFILE_ID))
         if not isinstance(prior_draft, str):
             raise _Refusal(400, "priorDraft must be a string")
         if len(prior_draft.encode("utf-8")) > MAX_LIVE_DRAFT_BYTES:
@@ -1156,7 +1177,11 @@ def make_server(config: ScribeConfig, *,
             raise _Refusal(400, "clientRevision must be a positive integer")
         with store.lock:
             profile, target, resolved_target_id, clean_steering = selected_profile(
-                profile_id, target_id, steering)
+                profile_id, target_id, clean_steering)
+        return profile, target, resolved_target_id, clean_steering, prior_draft, client_revision
+
+    def live_preview(transcript, profile, target, resolved_target_id, clean_steering, prior_draft, client_revision):
+        """Return an ephemeral formatted revision for one disjoint transcribed segment."""
         if not transcript.strip():
             result = {"transcript": "", "draft": prior_draft, "model": target.model,
                       "profile": profile["id"], "target": resolved_target_id}
@@ -1731,6 +1756,21 @@ def make_server(config: ScribeConfig, *,
                         except UnicodeDecodeError:
                             raise _Refusal(400, "%s must be UTF-8" % name) from None
                     profile_id = text_field("profile")
+                    preview_fields = None
+                    if profile_id is None:
+                        if {"target", "steering", "priorDraft", "clientRevision"} & set(fields):
+                            raise _Refusal(400, "formatted preview fields require profile")
+                    else:
+                        target_id = text_field("target")
+                        steering = text_field("steering")
+                        prior_draft = text_field("priorDraft", "")
+                        raw_revision = text_field("clientRevision")
+                        try:
+                            client_revision = int(raw_revision) if raw_revision is not None else None
+                        except ValueError:
+                            raise _Refusal(400, "clientRevision must be a positive integer") from None
+                        preview_fields = live_preview_fields(
+                            profile_id.strip(), target_id, steering, prior_draft, client_revision)
                     started = time.monotonic()
                     try:
                         transcript = transcriber(audio)
@@ -1742,19 +1782,9 @@ def make_server(config: ScribeConfig, *,
                     decode_slots.release()
                 if profile_id is None:
                     return 200, {"transcript": transcript}, "preview"
-                try:
-                    raw_revision = text_field("clientRevision")
-                    try:
-                        client_revision = int(raw_revision) if raw_revision is not None else None
-                    except ValueError:
-                        raise _Refusal(400, "clientRevision must be a positive integer") from None
-                    result = live_preview(transcript, profile_id.strip(), text_field("target"),
-                                          text_field("steering"), text_field("priorDraft", ""),
-                                          client_revision)
-                    result["elapsedMs"] = round((time.monotonic() - started) * 1000)
-                    return 200, result, "live preview"
-                except _Refusal:
-                    raise
+                result = live_preview(transcript, *preview_fields)
+                result["elapsedMs"] = round((time.monotonic() - started) * 1000)
+                return 200, result, "live preview"
             if mode is not None and find_profile(mode) is None:  # legacy upload-time profile
                 raise _Refusal(400, "unknown mode")
             audio_suffix = "wav" if audio.startswith(b"RIFF") and audio[8:12] == b"WAVE" else "ogg"
