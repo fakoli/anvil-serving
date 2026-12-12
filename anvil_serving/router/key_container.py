@@ -116,8 +116,16 @@ def dispatch_container(args) -> int:
 def bot_grant_matches(rows, bank, key_id):
     """Two matches already prove ambiguity. Bound the private pipe response."""
     alias = "memory." + bank
-    return [row for row in rows if row["name"] == bank or row["key_id"] == key_id
-            or alias in row["models"]][:2]
+    matches = []
+    for row in rows:
+        # Never reuse a retired key. Retired predecessors with distinct IDs
+        # cannot authorize requests and must not block an approved replacement.
+        if row["key_id"] == key_id or (row["revoked_at"] is None and (
+                row["name"] == bank or any(model.lower() == alias for model in row["models"]))):
+            matches.append(row)
+            if len(matches) == 2:
+                break
+    return matches
 
 
 def main() -> int:

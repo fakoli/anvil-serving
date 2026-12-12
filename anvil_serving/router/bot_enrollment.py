@@ -189,7 +189,7 @@ def _process(bank, program, key_file, verifier, receipt, confirm):
                 receipt.update(next="Verify revocation of the newly issued key before proceeding.")
                 retired = _invoke(container, {"action": "revoke", "store_path": path, "key_id": key_id})
                 _require(retired["data"] == {"key_id": key_id, "revoked": True})
-                receipt.update(grant_present=False, next="New key revoked. Reconcile drift before re-enrollment.")
+                receipt.update(grant_present=False, next="New key revoked. Reconcile drift and have the owner approve a fresh binding.")
     return {"status": "grant_present", "credential_verified": False, "binding": binding, "binding_sha256": fingerprint, "grant_present": True,
             "bank_verified": True, "connect_admin_access": admin_access, "changed": not active}
 

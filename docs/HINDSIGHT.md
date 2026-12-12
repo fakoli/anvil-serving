@@ -303,7 +303,11 @@ filter. Older workers return the full inventory and can cause a binding hold.
 Use the exact alias
 `memory.notes`, bank `notes`, category `bot`, a login and a unique capability.
 The command reads the mounted configuration and rejects conflicting fixed
-routes, explicit Connect grants and incompatible or revoked device keys.
+routes, explicit Connect grants, incompatible live grants and reuse of a
+revoked key. Replacing a revoked key requires a fresh key, a new reviewed
+route and owner approval of the replacement binding for the existing bank.
+If the owner does not support rotation, stop for an owner review. The CLI
+cannot change the approved binding or reactivate the retired key.
 A dedicated bank limits the bot to its own memories. Existing Connect
 administrators retain their all-bank retain, recall and reflect permissions.
 The receipt reports this as `connect_admin_access` for policies on the same

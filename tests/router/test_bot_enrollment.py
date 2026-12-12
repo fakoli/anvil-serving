@@ -226,7 +226,7 @@ def test_busy_prepared_key_holds_before_provisioning(device):
 def test_large_unrelated_inventory_and_multiple_conflicts(device, monkeypatch):
     original = keys.KeyStore.list_keys
     models = [f"other{i:03}" + "x" * 120 for i in range(64)]
-    rows = [{"key_id": f"key_{i:016x}", "name": "other", "models": models} for i in range(140)]
+    rows = [{"key_id": f"key_{i:016x}", "name": "other", "models": models, "revoked_at": None} for i in range(140)]
     assert len(json.dumps(rows)) > 1024 * 1024
     monkeypatch.setattr(keys.KeyStore, "list_keys", lambda store: rows + original(store))
     assert device.run(False)["status"] == "preview"
@@ -234,3 +234,15 @@ def test_large_unrelated_inventory_and_multiple_conflicts(device, monkeypatch):
     assert not device.run()["changed"]
     rows[-1]["models"] = ["memory.notes"]
     assert device.run(False)["status"] == "hold"
+
+def test_replacement_requires_retired_predecessors_and_fresh_key(device):
+    for name, model in [("notes", "memory.other"), ("alias", "MEMORY.NOTES")]:
+        row, _ = device.store.create(name, [model], ["/v1/memory"])
+        assert device.run(False)["status"] == "hold"
+        assert device.store.revoke(row["key_id"])
+    assert not device.calls
+    assert device.run()["changed"]
+    assert not device.run()["changed"]
+    assert device.store.revoke(device.kid)
+    assert device.run()["status"] == "hold"
+    assert device.calls.count("activate") == 1
