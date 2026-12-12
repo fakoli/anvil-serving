@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- Linux routers can require a Tailscale Serve login, app capability or both
+  alongside a newly issued device key. Existing Connect credentials retain
+  their current authorization policy.
+
 ## [3.4.0] - 2026-12-05
 
 ### Added

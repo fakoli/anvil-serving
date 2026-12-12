@@ -1,0 +1,224 @@
+"""Tailscale-bound keys and Connect credentials share a single front door."""
+from dataclasses import replace
+import http.client
+import json
+from pathlib import Path
+import secrets
+import socket
+import sys
+import tempfile
+import threading
+
+import pytest
+
+from anvil_serving.router import config, connect_keys, keys
+from anvil_serving.router.front_door import make_server, MEMORY_PATH, MEMORY_MCP_PATH
+from anvil_serving.router.keys import KeyStore
+from anvil_serving.router.memory import MemoryRouter
+from tests.router.helpers import StaticBackend
+from tests.router.key_fixtures import tmp_path as tmp_path
+from tests.router.test_connect_keys import OWNER, FENCE
+from tests.router.test_memory import ROUTE
+from tests.router.test_memory_http import current_request
+
+LOGIN = "member@example.test"
+CAP = "example.test/cap/notes"
+HEADERS = {"Tailscale-User-Login": LOGIN, "Tailscale-App-Capabilities": json.dumps({CAP: [{}]})}
+RECALL = {"alias": "memory.notes", "operation": "recall", "arguments": {"query": "check"}}
+MCP = current_request(1, "tools/call", {"name": "memory_recall", "arguments": {
+    "alias": "memory.notes", "query": "check"}})
+
+
+def send(address, key, path=MEMORY_PATH, body=RECALL, headers=None):
+    client = http.client.HTTPConnection("127.0.0.1", timeout=5)
+    if isinstance(address, Path):
+        client.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        client.sock.settimeout(5)
+        client.sock.connect(str(address))
+    else:
+        client.port = address[1]
+    try:
+        client.request("GET" if body is None else "POST", path,
+                       None if body is None else json.dumps(body),
+                       {"Authorization": "Bearer " + key, "Content-Type": "application/json",
+                        "Connection": "close", **(headers or {})})
+        response = client.getresponse()
+        return response.status, response.read()
+    finally:
+        client.close()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Serve uses Linux Unix peer credentials")
+def test_identity_gate_and_connect_coexist(tmp_path, monkeypatch):
+    store = KeyStore.initialize(tmp_path / "keys.sqlite3")
+    actor = (OWNER, "1", FENCE)
+    store.owner_check = lambda *identity: identity == actor
+    connect_keys.ConnectKeys(store, ["memory.user"])
+    personal = "ask_" + secrets.token_urlsafe(32)
+    connect_keys.provision_memory_key(store, actor, secret=personal, apply=True)
+    prepared = tmp_path / "device.key"
+    assert keys.dispatch(["prepare-tailscale", "--out", str(prepared)]) == 0
+    bot = prepared.read_text().strip()
+    metadata, _ = store.create("notes", ["memory.notes"], [MEMORY_PATH, MEMORY_MCP_PATH],
+                               tailscale_verifier=keys._prepared_verifier(str(prepared)))
+    key_id = metadata["key_id"]
+    policy = tmp_path / "access.json"
+    policy.write_text(json.dumps({"schema": "anvil-memory-access/v1", "users": {
+        OWNER: {"admin": False, "default_bank": "personal", "banks": {"personal": ["recall"]}}}}))
+    policy.chmod(0o600)
+    calls = []
+
+    def transport(url, **kwargs):
+        calls.append(url)
+        return b'{"results":[]}'
+
+    memory = MemoryRouter([
+        replace(ROUTE, alias="memory.notes", principal=key_id, bank="notes"),
+        replace(ROUTE, alias="memory.user", principal="connect", bank="connect", access_file=str(policy)),
+    ], env={"HINDSIGHT_TOKEN": secrets.token_urlsafe()}, transport=transport)
+    monkeypatch.setattr(connect_keys, "principal_checker", lambda *args: store.owner_check)
+    monkeypatch.setenv("SIGNER_TEST", secrets.token_urlsafe(32))
+    monkeypatch.setenv("CHECK_TEST", secrets.token_urlsafe(32))
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        ingress = Path(directory) / "serve.sock"
+        settings = tmp_path / "router.toml"
+        settings.write_text(f"""
+[server]
+auth_env = "ROUTER_TOKEN"
+api_keys_path = "{store.path}"
+connect_keys_env = "SIGNER_TEST"
+connect_check_env = "CHECK_TEST"
+connect_home_url = "https://home.example.test"
+[server.tailscale]
+socket = "{ingress}"
+[server.tailscale.keys.{key_id}]
+login = "{LOGIN}"
+capability = "{CAP}"
+""")
+        server = make_server("127.0.0.1", 0, StaticBackend(["ok"]), auth_token=secrets.token_urlsafe(),
+                             memory=memory, server_config=config.load_server_config(str(settings)))
+        server.daemon_threads = False
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        tcp = server.server_address
+        try:
+            assert send(tcp, bot, headers=HEADERS)[0] == 403
+            assert send(tcp, bot, "/v1/models", None, HEADERS)[0] == 403
+            from anvil_serving.router import tailscale
+            monkeypatch.setattr(tailscale, "_root_peer", lambda connection: False)
+            assert send(ingress, bot, headers=HEADERS)[0] == 403
+            monkeypatch.setattr(tailscale, "_root_peer", lambda connection: connection.family == socket.AF_UNIX)
+            for path, body in ((MEMORY_PATH, RECALL), (MEMORY_MCP_PATH, MCP)):
+                for headers in ({}, {"Tailscale-User-Login": LOGIN},
+                                {**HEADERS, "Tailscale-User-Login": "other@example.test"},
+                                {**HEADERS, "Tailscale-App-Capabilities": '{"other":[]}'},
+                                {**HEADERS, "Tailscale-App-Capabilities": "invalid"}):
+                    assert send(ingress, bot, path, body, headers)[0] == 403
+                assert send(tcp, bot, path, body, HEADERS)[0] == 403
+            assert calls == []
+            assert send(ingress, bot, headers=HEADERS)[0] == 200
+            assert send(ingress, bot, MEMORY_MCP_PATH, MCP, HEADERS)[0] == 200
+            assert len(calls) == 2 and all("/banks/notes/" in url for url in calls)
+            assert send(ingress, bot, body={**RECALL, "bank": "personal"}, headers=HEADERS)[0] == 422
+            assert send(ingress, bot, body={**RECALL, "alias": "memory.user"}, headers=HEADERS)[0] == 403
+            assert send(tcp, personal)[0] == 403
+            assert len(calls) == 2
+            for address in (tcp, ingress):
+                assert send(address, personal, body={**RECALL, "alias": "memory.user"})[0] == 200
+                assert "/banks/personal/" in calls[-1]
+            store.revoke(key_id)
+            assert send(ingress, bot, headers=HEADERS)[0] == 401
+        finally:
+            server.shutdown()
+            thread.join(5)
+            server.server_close()
+        assert not ingress.exists()
+
+
+def test_preparation_and_enrollment_require_the_new_key_type(tmp_path, capsys, monkeypatch):
+    import hashlib
+    import io
+    from anvil_serving.router import key_container
+
+    path = tmp_path / "prepared.key"
+    settings = tmp_path / "router.toml"
+    store = KeyStore.initialize(tmp_path / "keys.sqlite3")
+    settings.write_text('[server]\nauth_env="ROUTER_TOKEN"\napi_keys_path=' + json.dumps(str(store.path)))
+    prepare = ["prepare-tailscale", "--out", str(path)]
+    assert keys.dispatch(prepare) == 0
+    receipt = json.loads(capsys.readouterr().out)
+    assert not receipt["enrolled"] and not store.list_keys()
+    assert keys.dispatch(prepare) == 2
+    secret = path.read_text().strip()
+    assert secret not in str(receipt)
+    enroll = ["create", "--config", str(settings), "--name", "notes", "--model", "memory.notes",
+              "--path", MEMORY_PATH, "--prepared-tailscale", str(path)]
+    assert keys.dispatch(enroll + ["--out", str(tmp_path / "new")]) == 2
+    assert keys.dispatch(enroll) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["key_id"] == receipt["key_id"] and secret not in str(result)
+    assert store.authenticate(secret) is None
+    assert store.authenticate(secret, include_tailscale=True, snapshot=True).key_id == result["key_id"]
+    with store._connect() as db:
+        assert db.execute("SELECT token_hash FROM keys").fetchone()[0] != hashlib.sha256(secret.encode()).digest()
+    server = make_server("127.0.0.1", 0, StaticBackend(["ok"]), auth_token=secrets.token_urlsafe(),
+                         server_config=config.load_server_config(str(settings)))
+    server.daemon_threads = False
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+    thread.start()
+    try:
+        assert send(server.server_address, secret, "/v1/models", None, HEADERS)[0] == 403
+    finally:
+        server.shutdown()
+        thread.join(5)
+        server.server_close()
+    assert keys.dispatch(enroll) == 2
+    assert len(store.list_keys()) == 1
+
+    # Exercise the managed worker pipe with an independent store.
+    remote = KeyStore.initialize(tmp_path / "worker.sqlite3")
+    monkeypatch.setattr(key_container, "_container_id", lambda *args: "worker")
+
+    def invoke(container, payload):
+        assert payload["action"] == "create-tailscale"
+        assert secret not in str(payload) and str(path) not in str(payload)
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({**payload, "store_path": str(remote.path)})))
+        assert key_container.main() == 0
+        answer = json.loads(capsys.readouterr().out)
+        assert set(answer) == {"data"}
+        return answer
+
+    monkeypatch.setattr(key_container, "_invoke", invoke)
+    assert keys.dispatch(enroll + ["--container", "router"]) == 0
+    assert remote.list_keys()[0]["key_id"] == result["key_id"]
+    assert secret not in capsys.readouterr().out
+
+
+def test_requirements_are_explicit_and_unambiguous():
+    from email.message import Message
+    from anvil_serving.router.tailscale import parse_policy
+    key_id = "key_ts_" + "a" * 16
+    def policy(entry):
+        return parse_policy({"socket": "/run/private/serve.sock", "keys": {key_id: entry}})
+
+    for invalid in ({}, {"login": ""}, {"login": LOGIN, "capabilty": CAP},
+                    {"capability": "*"}, {"login": "user\n"}, {"login": LOGIN, "capability": ""}):
+        with pytest.raises(ValueError):
+            policy(invalid)
+    headers = Message()
+    headers["Tailscale-User-Login"] = LOGIN
+    assert policy({"login": LOGIN}).keys[key_id].allows(headers)
+    assert not policy({"capability": CAP}).keys[key_id].allows(headers)
+    headers["Tailscale-App-Capabilities"] = json.dumps({CAP: [{}]})
+    assert policy({"capability": CAP}).keys[key_id].allows(headers)
+    required = policy({"login": LOGIN, "capability": CAP}).keys[key_id]
+    assert required.allows(headers)
+    headers["tailscale-user-login"] = LOGIN
+    assert not required.allows(headers)
+    del headers["tailscale-user-login"]
+    headers["tailscale-user-login"] = LOGIN
+    headers["tailscale-app-capabilities"] = json.dumps({CAP: [{}]})
+    assert not required.allows(headers)
+    del headers["tailscale-app-capabilities"]
+    headers["tailscale-app-capabilities"] = json.dumps({CAP: [{"role": "other"}]})
+    assert not required.allows(headers)

@@ -127,6 +127,28 @@ def _close_verifier(descriptor):
             os.close(descriptor)
 
 
+_TAILSCALE_TOKEN = re.compile(r"ask_ts1_[A-Za-z0-9_-]{43}")
+
+
+def _token_digest(token: str, *, tailscale_bound: bool) -> bytes:
+    # A pre-binding router hashes UTF-8 credentials directly. Keep bound keys
+    # outside that domain so an image rollback cannot turn them into bearer keys.
+    prefix = b"\xffanvil-tailscale-v1\x00" if tailscale_bound else b""
+    return hashlib.sha256(prefix + token.encode("utf-8")).digest()
+
+
+def _tailscale_key_id(verifier: bytes) -> str:
+    return "key_ts_" + hashlib.sha256(verifier).hexdigest()[:16]
+
+
+def _prepared_verifier(path: str) -> bytes:
+    raw = auth_file.read_private_auth_file(str(Path(path).expanduser().absolute()), max_bytes=128)
+    token = raw.decode("ascii").removesuffix("\n")
+    if not _TAILSCALE_TOKEN.fullmatch(token):
+        raise KeyStoreError("invalid prepared device key")
+    return _token_digest(token, tailscale_bound=True)
+
+
 class KeyStoreError(ValueError):
     """A safe, non-secret-bearing credential-store failure."""
 
@@ -1192,7 +1214,11 @@ class KeyStore:
         return granted_models, tuple(dict.fromkeys((_MODELS_PATH, *granted)))
 
     def create(self, name: str, models: list[str], paths: list[str], rpm: int = 60,
-               expires_days: int | None = None, *, owner=None, _secret=None) -> tuple[dict[str, Any], str]:
+               expires_days: int | None = None, *, owner=None, _secret=None,
+               tailscale_verifier: bytes | None = None) -> tuple[dict[str, Any], str]:
+        if tailscale_verifier is not None and (type(tailscale_verifier) is not bytes
+                or len(tailscale_verifier) != 32 or owner is not None or _secret is not None):
+            raise KeyStoreError("Tailscale binding requires a new device key")
         if (not isinstance(name, str) or not name.strip() or len(name) > 128
                 or any(unicodedata.category(char).startswith("C") for char in name)):
             raise KeyStoreError("invalid key name")
@@ -1207,10 +1233,13 @@ class KeyStore:
         # so a lost pipe response can be recovered by normal authentication.
         if _secret is not None and (not isinstance(_secret, str) or re.fullmatch(r"ask_[A-Za-z0-9_-]{43}", _secret) is None):
             raise KeyStoreError("invalid protected onboarding credential")
-        secret = _secret if _secret is not None else "ask_" + secrets.token_urlsafe(32)
-        digest = hashlib.sha256(secret.encode("ascii")).digest()
-        for _ in range(4):
-            key_id = "key_" + secrets.token_hex(8)
+        if tailscale_verifier is None:
+            secret = _secret if _secret is not None else "ask_" + secrets.token_urlsafe(32)
+            digest = _token_digest(secret, tailscale_bound=False)
+        else:
+            secret, digest = "", tailscale_verifier
+        for _ in range(4 if tailscale_verifier is None else 1):
+            key_id = "key_" + secrets.token_hex(8) if tailscale_verifier is None else _tailscale_key_id(digest)
             try:
                 with self._write() as connection:
                     connection.execute("BEGIN IMMEDIATE")
@@ -1364,13 +1393,16 @@ class KeyStore:
                 "policy_digest_before": before.caller_snapshot.grant.policy_digest,
                 "policy_digest_after": after.caller_snapshot.grant.policy_digest}
 
-    def _authenticate_in_transaction(self, connection, token, *, snapshot=False):
+    def _authenticate_in_transaction(self, connection, token, *, snapshot=False, include_tailscale=False):
         """Read token and grants in the caller's already-owned transaction."""
         if type(snapshot) is not bool or not connection.in_transaction:
             raise KeyStoreError("invalid authentication request")
         if not isinstance(token, str) or not 40 <= len(token) <= 128:
             return None
-        digest = hashlib.sha256(token.encode("utf-8")).digest()
+        tailscale_bound = _TAILSCALE_TOKEN.fullmatch(token) is not None
+        if tailscale_bound and not include_tailscale:
+            return None
+        digest = _token_digest(token, tailscale_bound=tailscale_bound)
         rows = connection.execute(
             "SELECT key_id, token_hash FROM keys WHERE token_hash = ? LIMIT 2", (digest,)
         ).fetchall()
@@ -1380,6 +1412,7 @@ class KeyStore:
             raise KeyStoreError("credential store contains duplicate token hashes")
         key_id, stored = rows[0]
         if (not isinstance(key_id, str) or _KEY_ID_RE.fullmatch(key_id) is None
+                or key_id.startswith("key_ts_") != tailscale_bound
                 or not isinstance(stored, bytes) or len(stored) != 32 or not hmac.compare_digest(stored, digest)):
             raise KeyStoreError("credential store token index is invalid")
         from .connect_keys import Denied
@@ -1388,7 +1421,7 @@ class KeyStore:
         except Denied:
             return None
 
-    def authenticate(self, token: str, *, check_owner=True, snapshot=False) -> Principal | None:
+    def authenticate(self, token: str, *, check_owner=True, snapshot=False, include_tailscale=False) -> Principal | None:
         """Authenticate complete grants; opt into bounded tracked metadata explicitly."""
         if type(snapshot) is not bool:
             raise KeyStoreError("invalid authentication request")
@@ -1397,7 +1430,8 @@ class KeyStore:
         try:
             with self._connect() as connection:
                 connection.execute("BEGIN")
-                principal = self._authenticate_in_transaction(connection, token, snapshot=snapshot)
+                principal = self._authenticate_in_transaction(
+                    connection, token, snapshot=snapshot, include_tailscale=include_tailscale)
                 connection.execute("COMMIT")
         except KeyStoreError:
             raise
@@ -1575,6 +1609,8 @@ class _Parser(argparse.ArgumentParser):
 def _parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="anvil-serving router keys", allow_abbrev=False)
     actions = parser.add_subparsers(dest="action", required=True, parser_class=_Parser)
+    prepare = actions.add_parser("prepare-tailscale", allow_abbrev=False)
+    prepare.add_argument("--out", required=True, metavar="PATH")
     for action in ("init", "create", "list", "revoke", "usage", "bind", "grant", "backup", "restore", "migrate"):
         item = actions.add_parser(action, allow_abbrev=False)
         item.add_argument("--config", metavar="PATH")
@@ -1596,7 +1632,9 @@ def _parser() -> argparse.ArgumentParser:
             item.add_argument("--path", action="append", required=True)
             item.add_argument("--rpm", type=int, default=60)
             item.add_argument("--expires-days", type=int)
-            item.add_argument("--out", required=True, metavar="PATH")
+            credential = item.add_mutually_exclusive_group(required=True)
+            credential.add_argument("--prepared-tailscale", metavar="PATH")
+            credential.add_argument("--out", metavar="PATH")
         elif action == "revoke":
             item.add_argument("--key-id", required=True)
         elif action == "bind":
@@ -1663,6 +1701,12 @@ def dispatch(argv: list[str] | None = None) -> int:
     """Run the local credential CLI; stdout is always public JSON."""
     try:
         args = _parser().parse_args(argv)
+        if args.action == "prepare-tailscale":
+            secret = "ask_ts1_" + secrets.token_urlsafe(32)
+            _write_secret(args.out, secret)
+            print(json.dumps({"key_id": _tailscale_key_id(_token_digest(secret, tailscale_bound=True)),
+                              "enrolled": False}))
+            return 0
         if args.action == 'migrate':
             if not args.offline or not args.confirm or args.container:
                 raise KeyStoreError('explicit offline migration is required')
@@ -1679,11 +1723,11 @@ def dispatch(argv: list[str] | None = None) -> int:
             print(json.dumps(result, sort_keys=True))
             return 0
         if args.action == 'create' and (args.compose or args.offline or args.confirm):
-            if not args.compose or not args.offline or not args.confirm or args.container or args.config:
+            if not args.compose or not args.offline or not args.confirm or args.container or args.config or args.prepared_tailscale:
                 raise KeyStoreError('explicit Compose offline issuance is required')
             from ..router_manage import create_key_offline
-            result = create_key_offline(args.compose, {k: getattr(args, k) for k in
-                ('name', 'model', 'path', 'rpm', 'expires_days', 'out')})
+            request = {k: getattr(args, k) for k in ('name', 'model', 'path', 'rpm', 'expires_days', 'out')}
+            result = create_key_offline(args.compose, request)
             print(json.dumps(result, sort_keys=True))
             return 0
         if args.container:
@@ -1692,6 +1736,11 @@ def dispatch(argv: list[str] | None = None) -> int:
         if args.action == "init":
             store = _store_from_config(args.config, initialize=True)
             result: Any = {"initialized": True, "key_count": len(store.list_keys())}
+        elif args.action == "create" and args.prepared_tailscale is not None:
+            verifier = _prepared_verifier(args.prepared_tailscale)
+            store = _store_from_config(args.config, initialize=False)
+            result, _ = store.create(args.name, args.model, args.path, args.rpm, args.expires_days,
+                                     tailscale_verifier=verifier)
         elif args.action == "create":
             output = Path(args.out).expanduser().absolute()
             if os.path.lexists(output):

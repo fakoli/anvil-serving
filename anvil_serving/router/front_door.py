@@ -143,6 +143,31 @@ class _RouterHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
     allow_reuse_port = False
 
+    _serve_ingress = None
+
+    def enable_tailscale(self, policy):
+        from .tailscale import bind_ingress
+        self._serve_ingress, self._close_ingress = bind_ingress(policy, self)
+
+    def serve_forever(self, poll_interval=0.5):
+        if self._serve_ingress is None:
+            return super().serve_forever(poll_interval)
+        listener = self._serve_ingress
+        thread = threading.Thread(target=listener.serve_forever, args=(poll_interval,), daemon=True)
+        thread.start()
+        try:
+            super().serve_forever(poll_interval)
+        finally:
+            listener.shutdown()
+            thread.join()
+
+    def server_close(self):
+        try:
+            if self._serve_ingress is not None:
+                self._close_ingress()
+        finally:
+            super().server_close()
+
     def __init__(self, server_address, request_handler_class):
         try:
             super().__init__(server_address, request_handler_class)
@@ -760,13 +785,19 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 return False
             try:
                 with self._anvil_key_permit.bind():
-                    principal = api_keys.authenticate(supplied, check_owner=False, snapshot=self._tracked_request())
+                    principal = api_keys.authenticate(supplied, check_owner=False, snapshot=self._tracked_request(),
+                                                      include_tailscale=True)
                 if principal is None:
                     self._device_error(401, "authentication_error", "invalid or missing API key")
                     return False
                 self._anvil_device = principal
                 self._anvil_client_id = principal.key_id
                 self._start_request_correlation()
+                if principal.key_id.startswith("key_ts_"):
+                    policy = server_config.tailscale
+                    if policy is None or not policy.allows(principal.key_id, self.connection, self.headers):
+                        self._device_error(403, "key_access_denied", "device identity required")
+                        return False
                 if not principal.allows_path(self.command, path):
                     self._device_error(403, "key_access_denied", "API key does not grant this endpoint")
                     return False
@@ -3746,6 +3777,12 @@ def make_server(host: str, port: int,
                     media_signed_downloads, route_manager, bind_host=host, realtime=realtime,
         ),
     )
+    if server_config is not None and server_config.tailscale is not None:
+        try:
+            httpd.enable_tailscale(server_config.tailscale)
+        except BaseException:
+            httpd.server_close()
+            raise
     httpd.anvil_router_admission = router_admission
     httpd.daemon_threads = True  # don't let connection threads block shutdown
     return httpd

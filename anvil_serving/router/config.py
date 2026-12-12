@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .identity import WebUIProfile
+    from .tailscale import ServePolicy
 
 
 # Tier dialect + privacy enums as NAMED constants, defined once here so the bare
@@ -573,6 +574,7 @@ class ServerConfig:
     usage_domain_id: Optional[str] = None
     usage_enabled: bool = False
     usage_metrics_enabled: bool = False
+    tailscale: ServePolicy | None = None
 
 
 _SERVER_KEYS = frozenset({
@@ -586,7 +588,7 @@ _SERVER_KEYS = frozenset({
     "workload_host",
     "authorization_policy_path", "api_keys_path", "connect_keys_env", "connect_home_url", "connect_check_env", "client_limits", "admission_timeout_s",
     "startup_timeout_s", "idle_timeout_s", "total_timeout_s",
-    "heartbeat_interval_s", "trace_export_url", "webui_identity",
+    "heartbeat_interval_s", "trace_export_url", "webui_identity", "tailscale",
     "router_owner_id", "router_owner_backend", "router_owner_roster", "usage_domain_id", "usage_enabled", "usage_metrics_enabled",
 })
 _WORKLOAD_HOST_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
@@ -748,6 +750,16 @@ def _parse_server_config(data: Mapping[str, Any], path: str, *, container_paths:
     except (IdentityError, TypeError, UnicodeError):
         raise ConfigError("invalid [server].webui_identity profile") from None
 
+    tailscale = None
+    if "tailscale" in server:
+        from .tailscale import parse_policy
+        try:
+            if paths["api_keys_path"] is None:
+                raise ValueError
+            tailscale = parse_policy(server["tailscale"])
+        except ValueError:
+            raise ConfigError("invalid [server.tailscale] device key policy") from None
+
     owner_id = server.get("router_owner_id")
     owner_backend = server.get("router_owner_backend", "native-process")
     if type(owner_backend) is not str or owner_backend not in {"native-process", "managed-container"}:
@@ -788,7 +800,7 @@ def _parse_server_config(data: Mapping[str, Any], path: str, *, container_paths:
         connect_check_env=connect_check_env,
         client_limits=MappingProxyType(dict(client_limits)),
         trace_export_url=trace_export_url,
-        webui_identity=webui_identity,
+        webui_identity=webui_identity, tailscale=tailscale,
         router_owner_id=owner_id, router_owner_backend=owner_backend, router_owner_roster=tuple(owner_roster),
         usage_domain_id=usage_domain, usage_enabled=usage_enabled, usage_metrics_enabled=usage_metrics_enabled,
         **durations,

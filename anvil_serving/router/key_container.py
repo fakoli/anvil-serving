@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-from .keys import KeyStore, KeyStoreError, _write_secret
+from .keys import KeyStore, KeyStoreError, _prepared_verifier, _write_secret
 
 _CONFIG = "/etc/anvil/config.toml"
 _PROC_CMDLINE = "/proc/1/cmdline"
@@ -72,7 +72,7 @@ def dispatch_container(args) -> int:
         path = load_server_config(resolve_config_path(args.config), container_paths=True).api_keys_path
         if not path:
             raise KeyStoreError("router credential store path is not configured")
-        if args.action == "create":
+        if args.action == "create" and args.out is not None:
             from pathlib import Path
             import os
             if os.path.lexists(Path(args.out).expanduser()):
@@ -83,12 +83,17 @@ def dispatch_container(args) -> int:
         payload["store_path"] = path
         if args.action == "create":
             payload.pop("out", None)
+            prepared = payload.pop("prepared_tailscale", None)
+            if prepared is not None:
+                # Old images must refuse rather than silently issue an ordinary key.
+                payload["action"] = "create-tailscale"
+                payload["verifier"] = _prepared_verifier(prepared).hex()
         if args.action in {"backup", "restore"}:
             targets = (args.out, args.snapshot) if args.action == "restore" else (args.out,)
             if any(_container_id(args.container, target) != container_id for target in targets):
                 raise KeyStoreError("router container ownership changed")
         response = _invoke(container_id, payload)
-        if args.action == "create":
+        if payload["action"] == "create":
             try:
                 secret = response["secret"]
                 if not isinstance(secret, str) or not re.fullmatch(r"ask_[A-Za-z0-9_-]{43}", secret):
@@ -124,6 +129,11 @@ def main() -> int:
         elif action == "create":
             data, response["secret"] = store.create(
                 payload["name"], payload["model"], payload["path"], payload["rpm"], payload["expires_days"],
+            )
+        elif action == "create-tailscale":
+            data, _ = store.create(
+                payload["name"], payload["model"], payload["path"], payload["rpm"], payload["expires_days"],
+                tailscale_verifier=bytes.fromhex(payload["verifier"]),
             )
         elif action == "memory-key":
             import os

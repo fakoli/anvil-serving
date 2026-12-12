@@ -211,6 +211,13 @@ its writable persistent mount, then executes as the router user. The generated
 secret travels through a captured pipe into the host `--out` file; it is never
 printed or passed in process arguments. Keep issued files out of Git.
 
+For an additional login or device requirement, use
+[Tailscale-bound router keys](../TAILSCALE-NETWORKING.md#tailscale-bound-router-keys).
+`router keys prepare-tailscale --out PATH` prepares an inactive key.
+`router keys create --prepared-tailscale PATH` takes that file in place of
+`--out` for local or running-container enrollment. Offline Compose issuance
+supports ordinary keys only.
+
 A key granted `/v1/audio/transcriptions` or `/v1/audio/speech` is bound to
 audio routes: its `--model` grants name the `[[router.audio_routes]]` ids it
 may select, and a request whose resolved route is not granted is refused
