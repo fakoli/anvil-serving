@@ -521,7 +521,6 @@ def _memory_route_migration_scope(old_config, new_config, old_document, new_docu
     old_router.pop("memory_routes", None)
     new_router.pop("memory_routes", None)
     old_document["router"], new_document["router"] = old_router, new_router
-    _require(old_document == new_document, "route_memory_migration_restart_required")
     for field in fields(old_config):
         if field.name != "memory_routes":
             _require(getattr(old_config, field.name) == getattr(new_config, field.name),
@@ -535,6 +534,18 @@ def _memory_route_migration_scope(old_config, new_config, old_document, new_docu
     _require(not (added and removed), "route_memory_migration_mixed_change")
     changed = added or removed
     _require(1 <= len(changed) <= 3, "route_memory_migration_scope_invalid")
+    # A dedicated binding can travel with its one new fixed route, in either
+    # direction. Never edit a retained login, socket, key or Connect setting.
+    smaller, larger = (old_document, new_document) if added else (new_document, old_document)
+    if smaller != larger and len(changed) == 1:
+        _, principal = next(iter(changed))
+        server = larger.get("server", {})
+        policy = server.get("tailscale")
+        if policy and principal in policy["keys"] and all(key[1] != principal for key in shared):
+            del policy["keys"][principal]
+            if not policy["keys"]:
+                del server["tailscale"]
+    _require(old_document == new_document, "route_memory_migration_restart_required")
     return {"direction": "add" if added else "remove", "memory_route_count": len(changed)}
 
 
@@ -545,7 +556,8 @@ def migrate_route_state_base_config(
     """Atomically rebind settled route authority across a scoped boot configuration change.
 
     Memory changes are limited to one to three complete memory-route additions
-    or removals. A realtime change may add, remove or edit realtime routes and
+    or removals. A single fixed route may include its own new device binding.
+    A realtime change may add, remove or edit realtime routes and
     the realtime session cap; an audio change may add, remove or edit audio
     routes and audio gateway limits. A direct tier may drop its prefill offload.
     The new base must reconstruct every retained route projection and operation.

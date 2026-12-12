@@ -77,11 +77,11 @@ def commands() -> CommandNode:
                         action, summary,
                         handler=_handler("anvil_serving.router.keys", attribute="dispatch", argv_prefix=(action,),
                                          forward_confirm_flag=action in {"migrate", "create"}),
-                        mutation_class="mutate" if action in {"init", "create", "revoke", "bind", "grant", "backup", "restore", "migrate"} else "read",
-                        options=(
+                        mutation_class="mutate" if action in {"init", "create", "prepare-tailscale", "revoke", "bind", "grant", "backup", "restore", "migrate"} else "read",
+                        options=(() if action == "prepare-tailscale" else (
                             _option("--config", summary="Router config declaring server.api_keys_path.", value_name="PATH"),
                             _option("--container", summary="Run storage operations as the verified router container user; secret output stays on this host.", value_name="NAME"),
-                        ) + options,
+                        )) + options,
                         docs_anchor="docs/cli/router.md#device-api-keys",
                     )
                     for action, summary, options in (
@@ -95,7 +95,10 @@ def commands() -> CommandNode:
                             _option("--journal-mode", summary="Explicit offline WAL conversion; requires the fixed native SQLite runtime.", value_name="WAL"),
                             _option("--maintenance-receipt", summary="Protected exact legacy-stop receipt to retain unknown pre-accounting coverage.", value_name="PATH"),
                         )),
-                        ("create", "Create a scoped device key and save its secret once to a protected file.", (
+                        ("prepare-tailscale", "Prepare a Tailscale device key without granting access.", (
+                            _option("--out", summary="New protected secret file (required).", value_name="PATH"),
+                        )),
+                        ("create", "Create a scoped device key or enroll a prepared Tailscale key.", (
                             _option("--compose", summary="Selected bounded offline native issuance worker.", value_name="PATH"),
                             _option("--offline", summary="Issue under exclusive producer/writer custody in the stopped native store."),
                             _option("--confirm", summary="Confirm offline unique-key issuance.", requires_confirmation=True),
@@ -103,8 +106,9 @@ def commands() -> CommandNode:
                             _option("--model", summary="Allowed alias, purpose-model name, or audio route id; repeat for multiple grants (required).", value_name="MODEL"),
                             _option("--path", summary="Allowed inference endpoint; repeat for multiple grants (required).", value_name="PATH"),
                             _option("--rpm", summary="Request token bucket capacity and refill per minute (default 60).", value_name="COUNT"),
+                            _option("--prepared-tailscale", summary="Enroll a prepared Tailscale key instead of --out.", value_name="PATH"),
                             _option("--expires-days", summary="Expire the key after this many days.", value_name="DAYS"),
-                            _option("--out", summary="New protected secret file (required); never overwritten.", value_name="PATH"),
+                            _option("--out", summary="New protected secret file unless enrolling a prepared key. Never overwritten.", value_name="PATH"),
                         )),
                         ("list", "List key IDs, grants, and lifecycle state without secrets.", ()),
                         ("revoke", "Revoke a device key for subsequent requests.", (

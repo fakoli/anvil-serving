@@ -85,10 +85,76 @@ surfaces even when Tailscale grants restrict who can reach them. Conversely, a
 valid Anvil token does not create a network path through a grant that denies
 the connection.
 
-Tailscale Serve can add identity headers to proxied requests, but Anvil
-Serving does not treat those headers as its authentication contract. This
-avoids accidentally replacing application auth with an unreviewed proxy-header
-trust boundary.
+### Tailscale-bound router keys
+
+On Linux, prepare a device key before granting it access. The first command
+returns a public key ID and writes the credential once to a private file.
+Configure the returned ID in the identity policy and exactly one fixed memory
+route before running the second command. Enrollment requires the normalized
+route alias as the sole model grant. Keep the file outside Git.
+
+```sh
+anvil-serving router keys prepare-tailscale --out ~/.config/anvil-serving/device-secrets/notes.key
+anvil-serving router keys create --name notes --model memory.notes --path /v1/memory --path /v1/memory/mcp --prepared-tailscale ~/.config/anvil-serving/device-secrets/notes.key
+```
+
+Use the normal [container option](cli/router.md#device-api-keys) for enrollment
+when the router owns the store in Compose. The CLI and worker both need this
+feature. Use the returned ID in your private server policy and as the principal
+of a [fixed memory route](HINDSIGHT.md#configure-a-principal-bound-route).
+Provision a separate bank. Bound keys accept one alias and only the REST
+or MCP memory paths, plus the standard scoped catalog. They cannot acquire
+additional model grants.
+
+```toml
+[server.tailscale]
+socket = "/run/router-serve/ingress.sock"
+
+[server.tailscale.keys.key_ts_0123456789abcdef]
+category = "bot"
+login = "member@example.test"
+capability = "example.test/cap/notes"
+```
+
+Keep the existing server authentication and device store. Each entry requires
+an exact ASCII login, a dedicated app capability, or both. When both are
+present, both must match on every request. An absent policy denies the bound
+key. The dedicated socket only admits bound device keys. Keep the existing
+TCP listener for ordinary clients and Connect, with their existing checks. Rotate
+by preparing a fresh key, updating the binding and revoking the old key.
+
+Set `category = "bot"` for a bot. Connect-owned credentials are `"human"`.
+Other device keys default to `"device"` regardless of usage accounting.
+The router exposes this operator-defined classification as `Principal.category`
+to REST and MCP handlers. It confers no permissions. It does not change the
+usage ledger's accounting actor or create a Connect owner. Requests cannot
+choose a category by sending a header.
+
+1. Provide a dedicated owner-only directory (0700) owned by the router UID,
+   mounted writable at the declared socket directory in a container. Keep
+   ancestors protected and the socket accessible only to the router and
+   root-run Tailscale Serve. The router refuses an occupied path. After an
+   unclean shutdown verify the previous owner has stopped before removing a
+   stale socket.
+2. In [Tailscale grants](https://tailscale.com/docs/reference/syntax/grants),
+   scope the source to the intended device and the destination to the router
+   host. Grant a unique capability with exactly one empty parameter object,
+   e.g. `"app": {"example.test/cap/notes": [{}]}`. Recheck the source addresses
+   when re-enrolling a node. A login alone can cover multiple devices. Tagged
+   sources have no user login.
+3. Configure a tailnet-only [Serve HTTPS reverse proxy](https://tailscale.com/docs/features/tailscale-serve)
+   to the host-side `unix:` socket using `--accept-app-caps=example.test/cap/notes`.
+   Tailscale documents [app capability headers](https://tailscale.com/docs/features/tailscale-serve#app-capabilities-header)
+   starting at v1.92. Use a current patched release and verify Unix socket
+   proxy support separately. See the [Serve release notes](https://tailscale.com/changelog)
+   for root-only configuration and per-request capability handling. Preserve other listeners.
+   Serve must be the only proxy to this socket. The router requires a UID 0
+   Unix peer and never accepts identity headers from its TCP listener.
+4. Test the intended key and identity together, rejection from a second
+   device and continued access by existing clients before handing off the key.
+   The normal key scopes, expiry, rate limits and revocation still apply.
+
+See [ADR-0051](adr/0051-tailscale-bound-device-keys.md) for the trust boundary.
 
 ## Identity and least privilege
 

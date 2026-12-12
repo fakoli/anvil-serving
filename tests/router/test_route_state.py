@@ -194,6 +194,39 @@ def test_memory_route_authority_rebase_preserves_settled_route_history_and_rever
     assert reverse["direction"] == "remove" and json.loads(path.read_text()) == before
 
 
+def test_paired_device_route_rebase_preserves_other_keys_and_server(tmp_path):
+    first = "key_ts_" + "1" * 16
+    second = "key_ts_" + "2" * 16
+    alpha = ("memory.alpha", first, "alpha")
+    beta = ("memory.beta", second, "beta")
+    base = memory_configuration()
+    policy = b'\n[server.tailscale]\nsocket="/run/private/serve.sock"\n'
+    def binding(key):
+        return f'[server.tailscale.keys.{key}]\nlogin="member@example.test"\n'.encode()
+
+    one = memory_configuration(alpha) + policy + binding(first)
+    both = memory_configuration(alpha, beta) + policy + binding(first) + binding(second)
+    path = tmp_path / "routes.json"
+    updates.initialize_route_state(base, path)
+    original = path.read_bytes()
+
+    def migrate(old, new):
+        return updates.migrate_route_state_base_config(
+            old, new, path, expected_old_config_sha256=sha256(old), expected_new_config_sha256=sha256(new),
+            expected_state_sha256=sha256(path.read_bytes()), apply=True)
+
+    assert migrate(base, one)["direction"] == "add"
+    for invalid in (both.replace(b"member@", b"other@", 1), both.replace(b"serve.sock", b"other.sock"),
+                    both.replace(b"ROUTER_TOKEN", b"OTHER_TOKEN"), both.replace(binding(second), binding("key_ts_" + "3" * 16)),
+                    both.replace(binding(first), b"")):
+        with pytest.raises(updates.RouteUpdateError, match="migration_restart_required"):
+            migrate(one, invalid)
+    assert migrate(one, both)["direction"] == "add"
+    assert migrate(both, one)["direction"] == "remove"
+    assert migrate(one, base)["direction"] == "remove"
+    assert path.read_bytes() == original
+
+
 def test_memory_route_authority_rebase_fails_closed_on_hash_scope_and_pending_state(tmp_path):
     old = memory_configuration(("memory.alpha", "device_a", "bank_a"))
     path = tmp_path / "routes.json"

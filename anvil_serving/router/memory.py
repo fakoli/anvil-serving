@@ -143,7 +143,7 @@ class MemoryRouter:
             raise MemoryError(422, "invalid_request", "memory alias must be a non-empty string")
         alias = normalize_model_alias(alias_value)
         route_binding = self._routes.get((alias, key_id))
-        if route_binding is None and isinstance(principal, Principal) and principal.owner is not None:
+        if route_binding is None and isinstance(principal, Principal) and principal.category == "human":
             route_binding = self._routes.get((alias, "connect"))
         if route_binding is None:
             if alias in self._aliases:
@@ -291,7 +291,7 @@ class MemoryRouter:
         if not isinstance(key_id, str) or not key_id.strip():
             return ()
         aliases = {alias for alias, route_principal in self._routes if route_principal == key_id}
-        if isinstance(principal, Principal) and principal.owner is not None:
+        if isinstance(principal, Principal) and principal.category == "human":
             for (alias, _), (route, _) in self._routes.items():
                 if route.access_file:
                     try:

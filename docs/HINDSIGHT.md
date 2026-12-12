@@ -41,6 +41,11 @@ another principal's alias returns 403. Missing credentials or unavailable
 upstreams return 503. Selecting the reserved `hermes` backend returns 501;
 no adapter reads or writes existing Hermes/Pi stores.
 
+For a bot that also requires a tailnet login or a device-specific grant,
+use a [Tailscale-bound key](TAILSCALE-NETWORKING.md#tailscale-bound-router-keys)
+with its own fixed bank. This leaves Connect account provisioning, shared
+bank grants and the per-user policy unchanged.
+
 ## Operations
 
 The following limits also apply to per-user routes described below.

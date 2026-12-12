@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .identity import WebUIProfile
+    from .tailscale import ServePolicy
 
 
 # Tier dialect + privacy enums as NAMED constants, defined once here so the bare
@@ -573,6 +574,7 @@ class ServerConfig:
     usage_domain_id: Optional[str] = None
     usage_enabled: bool = False
     usage_metrics_enabled: bool = False
+    tailscale: ServePolicy | None = None
 
 
 _SERVER_KEYS = frozenset({
@@ -586,7 +588,7 @@ _SERVER_KEYS = frozenset({
     "workload_host",
     "authorization_policy_path", "api_keys_path", "connect_keys_env", "connect_home_url", "connect_check_env", "client_limits", "admission_timeout_s",
     "startup_timeout_s", "idle_timeout_s", "total_timeout_s",
-    "heartbeat_interval_s", "trace_export_url", "webui_identity",
+    "heartbeat_interval_s", "trace_export_url", "webui_identity", "tailscale",
     "router_owner_id", "router_owner_backend", "router_owner_roster", "usage_domain_id", "usage_enabled", "usage_metrics_enabled",
 })
 _WORKLOAD_HOST_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
@@ -748,6 +750,16 @@ def _parse_server_config(data: Mapping[str, Any], path: str, *, container_paths:
     except (IdentityError, TypeError, UnicodeError):
         raise ConfigError("invalid [server].webui_identity profile") from None
 
+    tailscale = None
+    if "tailscale" in server:
+        from .tailscale import parse_policy
+        try:
+            if paths["api_keys_path"] is None:
+                raise ValueError
+            tailscale = parse_policy(server["tailscale"])
+        except ValueError:
+            raise ConfigError("invalid [server.tailscale] device key policy") from None
+
     owner_id = server.get("router_owner_id")
     owner_backend = server.get("router_owner_backend", "native-process")
     if type(owner_backend) is not str or owner_backend not in {"native-process", "managed-container"}:
@@ -788,7 +800,7 @@ def _parse_server_config(data: Mapping[str, Any], path: str, *, container_paths:
         connect_check_env=connect_check_env,
         client_limits=MappingProxyType(dict(client_limits)),
         trace_export_url=trace_export_url,
-        webui_identity=webui_identity,
+        webui_identity=webui_identity, tailscale=tailscale,
         router_owner_id=owner_id, router_owner_backend=owner_backend, router_owner_roster=tuple(owner_roster),
         usage_domain_id=usage_domain, usage_enabled=usage_enabled, usage_metrics_enabled=usage_metrics_enabled,
         **durations,
@@ -2312,7 +2324,7 @@ def _parse_router_config(
     )
 
 
-def _load_bytes(raw: bytes, path: str) -> RouterConfig:
+def _parse_snapshot(raw: bytes, path: str, *, container_paths: bool = False) -> tuple[RouterConfig, ServerConfig]:
     if type(raw) is not bytes:
         raise ConfigError("router config bytes must be an exact bytes value")
     if len(raw) > MAX_ROUTER_CONFIG_BYTES:
@@ -2324,18 +2336,19 @@ def _load_bytes(raw: bytes, path: str) -> RouterConfig:
         data = tomllib.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"invalid TOML in router config {path!r}: {exc}") from exc
-    server_config = _parse_server_config(data, path)
-    return _parse_router_config(
+    server_config = _parse_server_config(data, path, container_paths=container_paths)
+    router_config = _parse_router_config(
         data,
         path,
         media_gateway_enabled=server_config.media_principal is not None,
         server_config=server_config,
     )
+    return router_config, server_config
 
 
 def load_bytes(raw: bytes) -> RouterConfig:
     """Load a complete router config from one bounded, exact byte snapshot."""
-    return _load_bytes(raw, "<bytes>")
+    return _parse_snapshot(raw, "<bytes>")[0]
 
 
 def load(path: str) -> RouterConfig:
@@ -2344,10 +2357,16 @@ def load(path: str) -> RouterConfig:
     Never reads ``os.environ`` for a secret and never requires any secret to be
     set: it only records each tier's ``auth_env`` env-var NAME.
     """
+    return load_snapshot(path)[0]
+
+
+def load_snapshot(path: str, *, container_paths: bool = False) -> tuple[RouterConfig, ServerConfig, bytes]:
+    """Bind routes, server policy and the revision digest to the same file read."""
     path = os.path.expanduser(path)
     try:
         with open(path, "rb") as handle:
             raw = handle.read(MAX_ROUTER_CONFIG_BYTES + 1)
     except OSError as exc:
         raise ConfigError(f"cannot read router config {path!r}: {exc}") from exc
-    return _load_bytes(raw, path)
+    router, server = _parse_snapshot(raw, path, container_paths=container_paths)
+    return router, server, raw

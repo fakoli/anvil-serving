@@ -143,6 +143,36 @@ class _RouterHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
     allow_reuse_port = False
 
+    _serve_ingress = None
+
+    def enable_tailscale(self, policy):
+        from .tailscale import bind_ingress
+        self._serve_ingress, self._close_ingress = bind_ingress(policy, self)
+
+    def serve_forever(self, poll_interval=0.5):
+        if self._serve_ingress is None:
+            return super().serve_forever(poll_interval)
+        listener = self._serve_ingress
+        try:
+            thread = threading.Thread(target=listener.serve_forever, args=(poll_interval,), daemon=True)
+            thread.start()
+        except BaseException:
+            # No serving thread exists to shut down or join on startup failure.
+            self._close_ingress()
+            raise
+        try:
+            super().serve_forever(poll_interval)
+        finally:
+            listener.shutdown()
+            thread.join()
+
+    def server_close(self):
+        try:
+            if self._serve_ingress is not None:
+                self._close_ingress()
+        finally:
+            super().server_close()
+
     def __init__(self, server_address, request_handler_class):
         try:
             super().__init__(server_address, request_handler_class)
@@ -732,7 +762,14 @@ def _make_handler(backend: Backend, timeout: Optional[float],
         def _device_access(self):
             """Apply device policy before every dispatch, including operator routes."""
             path = self.path.split("?", 1)[0].rstrip("/")
-            if api_keys is None or (self.command == "GET" and path == _HEALTHZ_PATH):
+            bound_ingress = (server_config is not None and server_config.tailscale is not None
+                             and self.connection.family == getattr(socket, "AF_UNIX", None))
+            if bound_ingress:
+                # The auxiliary listener offers no Connect, operator or health exceptions.
+                if api_keys is None or path in {_HEALTHZ_PATH, "/v1/connect/keys"}:
+                    self._device_error(403, "key_access_denied", "bound device key required")
+                    return False
+            elif api_keys is None or (self.command == "GET" and path == _HEALTHZ_PATH):
                 return True
             if self.path == "/v1/connect/keys" and connect_keys is not None:
                 if self.command == "POST":
@@ -743,7 +780,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
             if supplied is None:
                 self._device_error(401, "authentication_error", "invalid or missing API key")
                 return False
-            if hmac.compare_digest(supplied.encode(), auth_token.encode()):
+            if not bound_ingress and hmac.compare_digest(supplied.encode(), auth_token.encode()):
                 if self.command != "GET" and path != TRANSITION_ENDPOINT and not self._admit_key_store():
                     return False
                 self._anvil_client_id = "_legacy"
@@ -751,7 +788,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 return True
             # Generated device keys use a reserved namespace. Existing scoped
             # operator credentials do not depend on availability of this store.
-            if not supplied.startswith("ask_"):
+            if not bound_ingress and not supplied.startswith("ask_"):
                 return True
             if not self._admit_key_store():
                 return False
@@ -760,13 +797,25 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 return False
             try:
                 with self._anvil_key_permit.bind():
-                    principal = api_keys.authenticate(supplied, check_owner=False, snapshot=self._tracked_request())
+                    principal = api_keys.authenticate(supplied, check_owner=False, snapshot=self._tracked_request(),
+                                                      include_tailscale=True)
                 if principal is None:
                     self._device_error(401, "authentication_error", "invalid or missing API key")
                     return False
                 self._anvil_device = principal
                 self._anvil_client_id = principal.key_id
                 self._start_request_correlation()
+                if principal.key_id.startswith("key_ts_"):
+                    policy = server_config.tailscale
+                    if policy is None or not policy.allows(principal.key_id, self.connection, self.headers):
+                        self._device_error(403, "key_access_denied", "device identity required")
+                        return False
+                    if memory is None or memory.aliases(principal) != principal.models:
+                        self._device_error(403, "key_access_denied", "fixed memory route required")
+                        return False
+                elif bound_ingress:
+                    self._device_error(403, "key_access_denied", "bound device key required")
+                    return False
                 if not principal.allows_path(self.command, path):
                     self._device_error(403, "key_access_denied", "API key does not grant this endpoint")
                     return False
@@ -3683,7 +3732,9 @@ def make_server(host: str, port: int,
     if server_config is not None and server_config.api_keys_path is not None:
         if auth_token is None:
             raise ValueError("device API keys require a resolved front-door auth token")
-        api_keys = KeyStore(server_config.api_keys_path)
+        bindings = server_config.tailscale.keys if server_config.tailscale is not None else {}
+        bot_key_ids = frozenset(key for key, binding in bindings.items() if binding.category == "bot")
+        api_keys = KeyStore(server_config.api_keys_path, bot_key_ids=bot_key_ids)
     router_admission = (router_admission or getattr(backend, "_router_admission", None)
                         or getattr(getattr(usage_store, "key_store", None), "_router_admission", None)
                         or getattr(api_keys, "_router_admission", None) or RouterAdmission())
@@ -3746,6 +3797,12 @@ def make_server(host: str, port: int,
                     media_signed_downloads, route_manager, bind_host=host, realtime=realtime,
         ),
     )
+    if server_config is not None and server_config.tailscale is not None:
+        try:
+            httpd.enable_tailscale(server_config.tailscale)
+        except BaseException:
+            httpd.server_close()
+            raise
     httpd.anvil_router_admission = router_admission
     httpd.daemon_threads = True  # don't let connection threads block shutdown
     return httpd

@@ -211,6 +211,13 @@ its writable persistent mount, then executes as the router user. The generated
 secret travels through a captured pipe into the host `--out` file; it is never
 printed or passed in process arguments. Keep issued files out of Git.
 
+For an additional login or device requirement, use
+[Tailscale-bound router keys](../TAILSCALE-NETWORKING.md#tailscale-bound-router-keys).
+`router keys prepare-tailscale --out PATH` prepares an inactive key.
+`router keys create --prepared-tailscale PATH` takes that file in place of
+`--out` for local or running-container enrollment. Offline Compose issuance
+supports ordinary keys only.
+
 A key granted `/v1/audio/transcriptions` or `/v1/audio/speech` is bound to
 audio routes: its `--model` grants name the `[[router.audio_routes]]` ids it
 may select, and a request whose resolved route is not granted is refused
@@ -1213,6 +1220,12 @@ including any model selected since boot. If a retained projection still needs
 the disabled declaration, the helper reports `route_prefill_declaration_required`
 and preserves the authority. Keep the declaration to retain that history.
 Adding or retargeting an offload is refused.
+For one fixed memory route, its matching Tailscale binding may be added or
+removed in the same direction when no retained route uses that principal.
+The first binding adds the dedicated socket and the last removes it. Existing
+bindings and retained sockets must stay unchanged. Upgrade the router image
+with the existing configuration first so the stopped helper understands the
+new server policy before attempting this migration.
 For each migration every other parsed TOML setting
 must remain semantically equal. It never starts or readmits the router.
 
