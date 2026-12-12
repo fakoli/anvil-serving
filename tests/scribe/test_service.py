@@ -798,6 +798,8 @@ def test_builtin_profiles_are_listed_and_read_only(service):
     assert "Move only the requested day and time for the task itself" in task_prompt
     assert "Copy every other checklist line exactly and in order" in task_prompt
     assert "Keep existing checkboxes as they are, even if already checked" in task_prompt
+    assert "Output the updated checklist exactly once" in task_prompt
+    assert "Never include the input labels or the spoken instructions" in task_prompt
     assert request(base, "PUT", "/v1/memos/profiles/email", {"label": "Mine"}, AUTH)[0] == 403
     assert request(base, "DELETE", "/v1/memos/profiles/email", headers=AUTH)[0] == 403
 

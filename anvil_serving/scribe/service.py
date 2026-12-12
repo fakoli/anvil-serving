@@ -142,7 +142,7 @@ _TASK_LIST_PROMPT = (
     "are, even if already checked. If nothing changed, return the checklist lines verbatim. Use only "
     "explicitly requested actions and deadlines. When replacing a deadline, discard its old time unless the "
     "new request includes one. Use neutral wording instead of first person. Capitalize the first word in each "
-    "field."
+    "field. Output the updated checklist exactly once. Never include the input labels or the spoken instructions."
 )
 BUILTIN_PROFILES = (
     ("email", "Email", "A polished email in your voice.",
