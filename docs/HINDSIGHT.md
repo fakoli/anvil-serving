@@ -282,3 +282,54 @@ bank policy owns the default, shared grants, and administrator all-bank view.
 The router and native Connect package must both support `users memory-key`.
 Open WebUI enrollment belongs to the infrastructure provisioner, using its
 native encrypted personal settings after the person's first sign-in.
+
+## Bot enrollment
+
+On the Linux router host, preview the reviewed binding for a bot named
+`notes`. The second command provisions its dedicated bank and grants access
+in one operation.
+
+```sh
+anvil-serving router enroll-bot --bank notes
+anvil-serving router enroll-bot --bank notes --confirm
+```
+
+First [prepare the key and deploy the fixed route](TAILSCALE-NETWORKING.md#tailscale-bound-router-keys).
+The default key file is `~/.config/anvil-serving/device-secrets/notes.key`.
+Use `--prepared-tailscale PATH` for a different protected location. The
+managed router must already support bound keys. Use the exact alias
+`memory.notes`, bank `notes`, category `bot`, a login and a unique capability.
+The command reads the mounted configuration and rejects conflicting fixed
+routes, explicit Connect grants and incompatible or revoked device keys.
+It leaves route deployment, node grants, backups and the client's secret
+store under operator control. Verify actual node eligibility separately.
+
+The host owner installs its **trusted Python provisioner** at
+`~/.config/anvil-serving/bot-bank/bot-bank.py`. An explicit `--provisioner`
+overrides that path. This runs local code even during preview. Use a reviewed
+absolute path with operator or root ownership and no group or other write
+access along the entire path. The owner handles backend credentials privately.
+
+The provisioner receives one argument, `preview` or `provision`, and one
+JSON binding on stdin. The binding contains `bank`, `alias`, `category`,
+`key_id`, `login_sha256` (SHA-256 of the exact ASCII login), `capability`
+and `origin`. Require independent approval of the complete binding. The
+receipt's `binding_sha256` hashes Python's UTF-8 `json.dumps(binding, sort_keys=True)`.
+Keep receipts private. They contain no key material.
+
+- Preview is read-only. For an approved fresh bank return the exact binding
+  under `binding` with `state` set to `absent`. Refuse an unowned existing bank.
+- Provision through the backend's serialized, recoverable creation path.
+  Verify ownership, journal outcome, bank identity and both stored and
+  effective sensitive-data blocking. On either operation, a verified result
+  contains the exact `binding`, `state` set to `verified`, and boolean
+  `journaled` and `defense_verified` both true. Emit only that JSON on stdout.
+  Exit nonzero on ambiguity, a blocked write or any mismatch.
+- After creation the CLI requests independent readback and rechecks the
+  router before enabling the REST and MCP grants and scoped catalog at
+  60 requests per minute. A matching active key is a no-op. A hold leaves
+  existing banks intact. If activation was attempted and the result is
+  uncertain, check the key inventory and repeat preview before any retry.
+
+See the repository skill `anvil-serving-bot-memory`
+for client acceptance, revocation and rollback.
