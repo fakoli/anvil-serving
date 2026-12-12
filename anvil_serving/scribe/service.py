@@ -1369,8 +1369,6 @@ def make_server(config: ScribeConfig, *,
             raise _Refusal(400, "unknown profile")
         if not isinstance(target_id, str) or not target_id.strip():
             raise _Refusal(400, "unknown target")
-        if target_id not in config.targets:
-            raise _Refusal(400, "unknown target")
         clean_draft = _validate_live_draft(draft)
         clean_steering = _validate_steering(steering, required=(profile_id == FREEFORM_PROFILE_ID))
         expected_rev = _validate_revision(expected_revision, required=True)
@@ -1387,8 +1385,10 @@ def make_server(config: ScribeConfig, *,
                     if output.get("liveDraftFingerprint") != fingerprint:
                         raise _Refusal(409, "Idempotency-Key already used with a different request")
                     return output
-            if memo.get("transcript") is None:
-                raise _Refusal(409, "memo has no transcript")
+            if not any((store.root / (memo_id + suffix)).is_file() for suffix in (".ogg", ".wav")):
+                raise _Refusal(409, "memo has no recorded audio")
+            if target_id not in config.targets:
+                raise _Refusal(400, "unknown target")
             if memo["transcriptRevision"] != expected_rev:
                 raise _Refusal(409, "transcript revision conflict")
             if idempotency_key in store._read_jobs_locked(memo_id):

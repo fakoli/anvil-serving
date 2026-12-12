@@ -552,7 +552,7 @@ def test_live_draft_replay_survives_later_memo_and_profile_changes(service):
         "label": "Changed", "prompt": "Changed prompt.",
     }, AUTH)[0] == 200
     assert request(base, "DELETE", f"/v1/memos/profiles/{profile['id']}", headers=AUTH)[0] == 204
-    created = request(base, "POST", "/v1/memos", {"transcript": "First note."}, AUTH)[2]
+    created = request(base, "POST", "/v1/memos", preview_body, {"Content-Type": ctype, **AUTH})[2]
     body = {"profile": profile["id"], "target": preview["target"], "draft": preview["draft"],
             "expectedRevision": 1, "clientRevision": 1}
     headers = {**AUTH, "Idempotency-Key": "live-replay-1"}
@@ -564,6 +564,36 @@ def test_live_draft_replay_survives_later_memo_and_profile_changes(service):
     }, AUTH)[0] == 200
     replay = request(base, "POST", f"/v1/memos/{created['id']}/live-draft", body, headers)
     assert replay[0] == 200 and replay[2]["output"] == first[2]["output"]
+
+
+def test_live_draft_replay_survives_a_restart_without_its_previous_target(tmp_path):
+    server, base = start(config(tmp_path, targets={"voice": TARGETS["voice"]}))
+    try:
+        created = record(base, size=10)[2]
+        body = {"profile": "tasks", "target": "voice", "draft": "- [ ] First task",
+                "expectedRevision": 1, "clientRevision": 1}
+        headers = {**AUTH, "Idempotency-Key": "live-replay-removed-target"}
+        first = request(base, "POST", f"/v1/memos/{created['id']}/live-draft", body, headers)
+        assert first[0] == 200
+        assert request(base, "PATCH", f"/v1/memos/{created['id']}/transcript", {
+            "transcript": "Edited later.", "expectedRevision": 1,
+        }, AUTH)[0] == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    replacement_target = memo.Target("Replacement", "llm.primary", "", True)
+    server, base = start(config(tmp_path, targets={"primary": replacement_target}))
+    try:
+        replay = request(base, "POST", f"/v1/memos/{created['id']}/live-draft", body, headers)
+        assert replay[0] == 200 and replay[2]["output"] == first[2]["output"]
+        changed = {**body, "draft": "- [ ] Changed task"}
+        assert request(base, "POST", f"/v1/memos/{created['id']}/live-draft", changed, headers)[0] == 409
+        assert request(base, "POST", f"/v1/memos/{created['id']}/live-draft", body,
+                       {**AUTH, "Idempotency-Key": "live-new-removed-target"})[0] == 400
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_live_preview_rejects_oversized_draft_and_legacy_transcription_errors(tmp_path):
@@ -677,7 +707,7 @@ def test_a_config_path_that_is_a_directory_fails_closed(tmp_path):
 def test_failed_transcription_keeps_audio_and_a_visible_record(tmp_path):
     def broken(ogg):
         raise memo.TranscriptionError("gateway returned HTTP 503")
-    cfg = config(tmp_path)
+    cfg = config(tmp_path, targets=TARGETS)
     server = memo.make_server(cfg, transcribe=broken)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
@@ -686,7 +716,19 @@ def test_failed_transcription_keeps_audio_and_a_visible_record(tmp_path):
         status, _, data = request(base, "POST", "/v1/memos", body, {"Content-Type": ctype, **AUTH})
         assert status == 502
         assert (cfg.data_dir / (data["id"] + ".ogg")).read_bytes() == b"z" * 10
-        assert request(base, "GET", "/v1/memos/" + data["id"], headers=AUTH)[2]["transcript"] is None
+        failed_memo = request(base, "GET", "/v1/memos/" + data["id"], headers=AUTH)[2]
+        assert failed_memo["rawTranscript"] is None and failed_memo["transcript"] is None
+        live_draft = {"profile": "tasks", "target": "voice", "draft": "- [ ] Saved from preview",
+                      "expectedRevision": 1, "clientRevision": 1}
+        saved = request(base, "POST", f"/v1/memos/{data['id']}/live-draft", live_draft,
+                        {**AUTH, "Idempotency-Key": "saved-after-stt-failure"})
+        assert saved[0] == 200 and saved[2]["output"]["source"] == "client_submitted_live_draft"
+        stale = {**live_draft, "expectedRevision": 2}
+        assert request(base, "POST", f"/v1/memos/{data['id']}/live-draft", stale,
+                       {**AUTH, "Idempotency-Key": "stale-after-stt-failure"})[0] == 409
+        text_memo = request(base, "POST", "/v1/memos", {"transcript": "Not an audio recording."}, AUTH)[2]
+        assert request(base, "POST", f"/v1/memos/{text_memo['id']}/live-draft", live_draft,
+                       {**AUTH, "Idempotency-Key": "non-audio-live-draft"})[0] == 409
         assert request(base, "POST", f"/v1/memos/{data['id']}/process", {"profile": "note"}, AUTH)[0] == 409
     finally:
         server.shutdown()
