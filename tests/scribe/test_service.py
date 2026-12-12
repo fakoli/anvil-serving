@@ -449,26 +449,35 @@ def test_live_preview_revises_a_disjoint_wav_segment_and_saves_explicit_client_d
     wav = memo.wav_header(32) + b"\x00" * 32
     ctype, body = multipart({
         "audio": ("preview.wav", wav), "profile": (None, b"tasks"),
+        "target": (None, b"primary"),
         "priorDraft": (None, b"- [ ] Buy milk"), "clientRevision": (None, b"7"),
     })
     before = set(store.iterdir())
     status, _, preview = request(base, "POST", "/v1/memos/preview", body, {"Content-Type": ctype, **AUTH})
     assert status == 200 and preview["clientRevision"] == 7 and preview["profile"] == "tasks"
-    assert preview["draft"].startswith("[llm.voice]") and preview["transcript"] == "heard 76 bytes"
+    assert preview["draft"].startswith("[llm.primary]") and preview["transcript"] == "heard 76 bytes"
     prompt, _, supplied = rewriter.calls[-1]
     assert "Current draft" not in prompt and "heard 76 bytes" not in prompt
-    assert json.loads(supplied) == {"currentDraft": "- [ ] Buy milk", "dictation": "heard 76 bytes"}
+    assert "- [ ] Buy milk" not in prompt
+    assert supplied == "Document:\n- [ ] Buy milk\n\nDictation:\nheard 76 bytes"
     assert set(store.iterdir()) == before
 
     final = request(base, "POST", "/v1/memos", body, {"Content-Type": ctype, **AUTH})[2]
     assert (store / (final["id"] + ".wav")).is_file()
     saved = request(base, "POST", f"/v1/memos/{final['id']}/live-draft", {
-        "profile": "tasks", "draft": preview["draft"], "expectedRevision": final["transcriptRevision"],
+        "profile": "tasks", "target": preview["target"], "draft": preview["draft"],
+        "expectedRevision": final["transcriptRevision"],
         "clientRevision": 7,
     }, {**AUTH, "Idempotency-Key": "live-draft-7"})
     assert saved[0] == 200 and saved[2]["output"]["source"] == "client_submitted_live_draft"
+    assert saved[2]["output"]["target"] == preview["target"]
     assert request(base, "POST", f"/v1/memos/{final['id']}/live-draft", {
-        "profile": "tasks", "draft": "different", "expectedRevision": final["transcriptRevision"],
+        "profile": "tasks", "draft": preview["draft"], "expectedRevision": final["transcriptRevision"],
+        "clientRevision": 8,
+    }, {**AUTH, "Idempotency-Key": "live-draft-missing-target"})[0] == 400
+    assert request(base, "POST", f"/v1/memos/{final['id']}/live-draft", {
+        "profile": "tasks", "target": preview["target"], "draft": "different",
+        "expectedRevision": final["transcriptRevision"],
         "clientRevision": 7,
     }, {**AUTH, "Idempotency-Key": "live-draft-7"})[0] == 409
     assert request(base, "POST", f"/v1/memos/{final['id']}/process", {"profile": "tasks"},
@@ -494,6 +503,7 @@ def test_invalid_formatted_preview_fields_are_refused_before_transcription(tmp_p
     try:
         for fields in (
             {"profile": (None, b"tasks"), "clientRevision": (None, b"not-an-int")},
+            {"profile": (None, b"tasks")},
             {"profile": (None, b"unknown")},
             {"profile": (None, b"tasks"), "target": (None, b"unknown")},
             {"priorDraft": (None, b"requires a profile")},
@@ -512,7 +522,7 @@ def test_live_draft_replay_survives_later_memo_and_profile_changes(service):
         "label": "Temporary", "prompt": "Rewrite briefly.",
     }, AUTH)[2]["profile"]
     created = request(base, "POST", "/v1/memos", {"transcript": "First note."}, AUTH)[2]
-    body = {"profile": profile["id"], "draft": "First formatted note.",
+    body = {"profile": profile["id"], "target": "voice", "draft": "First formatted note.",
             "expectedRevision": 1, "clientRevision": 1}
     headers = {**AUTH, "Idempotency-Key": "live-replay-1"}
     first = request(base, "POST", f"/v1/memos/{created['id']}/live-draft", body, headers)
@@ -535,7 +545,7 @@ def test_live_preview_rejects_oversized_draft_and_legacy_transcription_errors(tm
     base = f"http://127.0.0.1:{server.server_port}"
     try:
         ctype, body = multipart({"audio": ("p.wav", memo.wav_header(4) + b"\0" * 4),
-                                 "profile": (None, b"tasks")})
+                                 "profile": (None, b"tasks"), "clientRevision": (None, b"1")})
         assert request(base, "POST", "/v1/memos/preview", body, {"Content-Type": ctype, **AUTH})[0] == 502
     finally:
         server.shutdown()

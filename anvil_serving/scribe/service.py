@@ -731,7 +731,7 @@ def _process_fingerprint(profile_id: str, target_id: Optional[str], steering: Op
     return hashlib.sha256(canonical).hexdigest()
 
 
-def _live_draft_fingerprint(profile_id: str, target_id: Optional[str], steering: Optional[str],
+def _live_draft_fingerprint(profile_id: str, target_id: str, steering: Optional[str],
                             expected_revision: int, client_revision: int, draft: str) -> str:
     canonical = json.dumps(
         {"profile": profile_id, "target": target_id, "steering": steering,
@@ -1164,20 +1164,15 @@ def make_server(config: ScribeConfig, *,
 
     def live_preview_fields(profile_id, target_id, steering, prior_draft, client_revision):
         """Validate fields that must fail before an audio segment reaches STT."""
-        if not isinstance(profile_id, str) or not profile_id.strip():
-            raise _Refusal(400, "unknown profile")
-        if target_id is not None and (not isinstance(target_id, str) or not target_id.strip()):
-            raise _Refusal(400, "unknown target")
-        clean_steering = _validate_steering(steering, required=(profile_id == FREEFORM_PROFILE_ID))
         if not isinstance(prior_draft, str):
             raise _Refusal(400, "priorDraft must be a string")
         if len(prior_draft.encode("utf-8")) > MAX_LIVE_DRAFT_BYTES:
             raise _Refusal(400, "priorDraft exceeds %d UTF-8 bytes" % MAX_LIVE_DRAFT_BYTES)
-        if client_revision is not None and (type(client_revision) is not int or client_revision < 1):
+        if type(client_revision) is not int or client_revision < 1:
             raise _Refusal(400, "clientRevision must be a positive integer")
         with store.lock:
             profile, target, resolved_target_id, clean_steering = selected_profile(
-                profile_id, target_id, clean_steering)
+                profile_id, target_id, steering)
         return profile, target, resolved_target_id, clean_steering, prior_draft, client_revision
 
     def live_preview(transcript, profile, target, resolved_target_id, clean_steering, prior_draft, client_revision):
@@ -1186,11 +1181,11 @@ def make_server(config: ScribeConfig, *,
             result = {"transcript": "", "draft": prior_draft, "model": target.model,
                       "profile": profile["id"], "target": resolved_target_id}
         else:
-            prompt = _compose_prompt(profile["prompt"], clean_steering)
+            prompt = profile["prompt"] + ("\n" + clean_steering if clean_steering else "")
             if prior_draft:
-                prompt += ("\n\nRevise the current draft with the new dictated segment. Retain prior facts unless "
-                           "the new segment explicitly corrects them. Return only the revised draft.")
-                rewrite_input = json.dumps({"currentDraft": prior_draft, "dictation": transcript}, ensure_ascii=False)
+                prompt += ("\nApply the next dictation to the existing document. Preserve other entries. "
+                           "Output only the complete updated document.")
+                rewrite_input = "Document:\n%s\n\nDictation:\n%s" % (prior_draft, transcript)
             else:
                 rewrite_input = transcript
             try:
@@ -1205,8 +1200,7 @@ def make_server(config: ScribeConfig, *,
                 raise _Refusal(502, "live rewrite result exceeds %d UTF-8 bytes" % MAX_LIVE_DRAFT_BYTES)
             result = {"transcript": transcript, "draft": draft, "model": model,
                       "profile": profile["id"], "target": resolved_target_id}
-        if client_revision is not None:
-            result["clientRevision"] = client_revision
+        result["clientRevision"] = client_revision
         return result
 
     def process(memo_id, profile_id, target_id=None, *, steering=None, expected_revision=None,
@@ -1360,15 +1354,13 @@ def make_server(config: ScribeConfig, *,
         """
         if not isinstance(profile_id, str) or not profile_id.strip():
             raise _Refusal(400, "unknown profile")
-        if target_id is not None and (not isinstance(target_id, str) or not target_id.strip()):
+        if not isinstance(target_id, str) or not target_id.strip():
             raise _Refusal(400, "unknown target")
         clean_draft = _validate_live_draft(draft)
         clean_steering = _validate_steering(steering, required=(profile_id == FREEFORM_PROFILE_ID))
         expected_rev = _validate_revision(expected_revision, required=True)
         if type(client_revision) is not int or client_revision < 1:
             raise _Refusal(400, "clientRevision must be a positive integer")
-        if idempotency_key is None:
-            raise _Refusal(400, "Idempotency-Key is required")
         fingerprint = _live_draft_fingerprint(profile_id, target_id, clean_steering, expected_rev,
                                               client_revision, clean_draft)
         with store.lock:
@@ -1676,6 +1668,8 @@ def make_server(config: ScribeConfig, *,
                     if not isinstance(body, dict) or set(body) - {
                             "profile", "target", "steering", "draft", "expectedRevision", "clientRevision"}:
                         raise _Refusal(400, "live-draft takes profile, draft, expectedRevision and clientRevision")
+                    if "target" not in body:
+                        raise _Refusal(400, "live-draft requires the concrete preview target")
                     raw_keys = self.headers.get_all("Idempotency-Key") or []
                     if len(raw_keys) != 1:
                         raise _Refusal(400, "live-draft requires one Idempotency-Key header")
