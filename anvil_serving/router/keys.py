@@ -1346,7 +1346,7 @@ class KeyStore:
                 if connection.execute("PRAGMA user_version").fetchone()[0] != 4:
                     raise KeyStoreError("owner binding requires accounting migration")
                 principal = self._caller_candidate(connection, key_id, time.time())
-                if principal is None or principal.owner is not None:
+                if principal is None or principal.owner is not None or key_id.startswith("key_ts_"):
                     raise KeyStoreError("ordinary credential key is unavailable")
                 current = self._bound_actor(connection, key_id).binding_revision or 0
                 if current != expected_revision:

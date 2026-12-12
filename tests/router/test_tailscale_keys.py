@@ -199,6 +199,11 @@ def test_preparation_and_enrollment_require_the_new_key_type(tmp_path, capsys, m
         store.authenticate(secret, include_tailscale="false")
     with pytest.raises(keys.KeyStoreError, match="ordinary credential"):
         store.grant_models(result["key_id"], ["memory.other"], ["memory.notes"], frozenset({"memory.other"}))
+    from anvil_serving.router.usage_store import UsageStore
+    UsageStore(store).migrate()
+    for kind in ("service", "human"):
+        with pytest.raises(keys.KeyStoreError, match="ordinary credential"):
+            store.bind_owner(result["key_id"], kind, kind + ":fixture", 0)
     assert store.authenticate(secret, include_tailscale=True, snapshot=True).key_id == result["key_id"]
     with store._connect() as db:
         assert db.execute("SELECT token_hash FROM keys").fetchone()[0] != hashlib.sha256(secret.encode()).digest()
