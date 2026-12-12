@@ -1,0 +1,4 @@
+interface:
+  display_name: "Anvil Serving Bot Memory"
+  short_description: "Enroll a bot with its own protected Hindsight bank"
+  default_prompt: "Use $anvil-serving-bot-memory to preview enrollment for a device-bound bot."

@@ -113,6 +113,21 @@ def dispatch_container(args) -> int:
         return 2
 
 
+def bot_grant_matches(rows, bank, key_id):
+    """Two matches already prove ambiguity. Bound the private pipe response."""
+    alias = "memory." + bank
+    matches = []
+    for row in rows:
+        # Never reuse a retired key. Retired predecessors with distinct IDs
+        # cannot authorize requests and must not block an approved replacement.
+        if row["key_id"] == key_id or (row["revoked_at"] is None and (
+                row["name"] == bank or any(model.lower() == alias for model in row["models"]))):
+            matches.append(row)
+            if len(matches) == 2:
+                break
+    return matches
+
+
 def main() -> int:
     """Private pipe protocol, executed inside the router with no shell or TTY."""
     try:
@@ -171,6 +186,8 @@ def main() -> int:
             data = {"key_id": payload["key_id"], "revoked": row is None or store.revoke(row[0])}
         elif action == "list":
             data = store.list_keys()
+            if "bot_bank" in payload:
+                data = bot_grant_matches(data, payload["bot_bank"], payload["key_id"])
         elif action == "usage":
             data = store.usage(payload["key_id"], payload["limit"])
         elif action == "client-readback":
