@@ -131,9 +131,10 @@ def main() -> int:
                 payload["name"], payload["model"], payload["path"], payload["rpm"], payload["expires_days"],
             )
         elif action == "create-tailscale":
-            from .keys import _require_bound_route
+            from .keys import _bound_store_path
             verifier = bytes.fromhex(payload["verifier"])
-            _require_bound_route(_runtime_config(), path, verifier, payload["model"], container_paths=True)
+            if _bound_store_path(_runtime_config(), verifier, payload["model"], container_paths=True) != path:
+                raise KeyStoreError("router credential store path differs")
             data, _ = store.create(
                 payload["name"], payload["model"], payload["path"], payload["rpm"], payload["expires_days"],
                 tailscale_verifier=verifier,

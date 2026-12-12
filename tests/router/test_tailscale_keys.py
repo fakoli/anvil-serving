@@ -76,6 +76,13 @@ def test_identity_gate_and_connect_coexist(tmp_path, monkeypatch):
         replace(ROUTE, alias="memory.notes", principal=key_id, bank="notes"),
         replace(ROUTE, alias="memory.user", principal="connect", bank="connect", access_file=str(policy)),
     ], env={"HINDSIGHT_TOKEN": secrets.token_urlsafe()}, transport=transport)
+    # Even an inconsistent principal carrying a human owner cannot give a bot
+    # the Connect alias through discovery or dispatch.
+    from anvil_serving.router.memory import MemoryError
+    mixed = replace(store.authenticate(personal), is_bot=True)
+    assert memory.aliases(mixed) == ()
+    with pytest.raises(MemoryError, match="not available"):
+        memory.dispatch({**RECALL, "alias": "memory.user"}, principal=mixed)
     categories = []
     dispatch = memory.dispatch
 
@@ -218,6 +225,14 @@ login = "{LOGIN}"
 '''.encode())
 
     configure(store)
+    # Two individually incompatible revisions must never be combined during enrollment.
+    with monkeypatch.context() as patch:
+        good = settings.read_bytes()
+        reads = iter((good.replace(b"memory.notes", b"memory.changed"),
+                      good.split(b"[server.tailscale]")[0]))
+        patch.setattr(config, "open", lambda *_: io.BytesIO(next(reads)), raising=False)
+        assert keys.dispatch(enroll) == 2
+        assert next(reads).endswith(b"\n")
     mismatched = ["llm.primary" if arg == "memory.notes" else arg for arg in enroll]
     assert keys.dispatch(mismatched) == 2
     assert not store.list_keys()

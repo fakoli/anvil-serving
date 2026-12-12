@@ -2324,7 +2324,7 @@ def _parse_router_config(
     )
 
 
-def _load_bytes(raw: bytes, path: str) -> RouterConfig:
+def _parse_snapshot(raw: bytes, path: str, *, container_paths: bool = False) -> tuple[RouterConfig, ServerConfig]:
     if type(raw) is not bytes:
         raise ConfigError("router config bytes must be an exact bytes value")
     if len(raw) > MAX_ROUTER_CONFIG_BYTES:
@@ -2336,18 +2336,19 @@ def _load_bytes(raw: bytes, path: str) -> RouterConfig:
         data = tomllib.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"invalid TOML in router config {path!r}: {exc}") from exc
-    server_config = _parse_server_config(data, path)
-    return _parse_router_config(
+    server_config = _parse_server_config(data, path, container_paths=container_paths)
+    router_config = _parse_router_config(
         data,
         path,
         media_gateway_enabled=server_config.media_principal is not None,
         server_config=server_config,
     )
+    return router_config, server_config
 
 
 def load_bytes(raw: bytes) -> RouterConfig:
     """Load a complete router config from one bounded, exact byte snapshot."""
-    return _load_bytes(raw, "<bytes>")
+    return _parse_snapshot(raw, "<bytes>")[0]
 
 
 def load(path: str) -> RouterConfig:
@@ -2356,10 +2357,16 @@ def load(path: str) -> RouterConfig:
     Never reads ``os.environ`` for a secret and never requires any secret to be
     set: it only records each tier's ``auth_env`` env-var NAME.
     """
+    return load_snapshot(path)[0]
+
+
+def load_snapshot(path: str, *, container_paths: bool = False) -> tuple[RouterConfig, ServerConfig, bytes]:
+    """Bind routes, server policy and the revision digest to the same file read."""
     path = os.path.expanduser(path)
     try:
         with open(path, "rb") as handle:
             raw = handle.read(MAX_ROUTER_CONFIG_BYTES + 1)
     except OSError as exc:
         raise ConfigError(f"cannot read router config {path!r}: {exc}") from exc
-    return _load_bytes(raw, path)
+    router, server = _parse_snapshot(raw, path, container_paths=container_paths)
+    return router, server, raw

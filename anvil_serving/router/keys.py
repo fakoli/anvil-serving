@@ -146,14 +146,15 @@ def _tailscale_key_id(verifier: bytes) -> str:
     return "key_ts_" + hashlib.sha256(verifier).hexdigest()[:16]
 
 
-def _require_bound_route(config_path, store_path, verifier, models, *, container_paths=False):
-    from .config import load, load_server_config
-    server = load_server_config(config_path, container_paths=container_paths)
+def _bound_store_path(config_path, verifier, models, *, container_paths=False):
+    from .config import load_snapshot
+    router, server, _ = load_snapshot(config_path, container_paths=container_paths)
     key_id = _tailscale_key_id(verifier)
-    aliases = [route.alias for route in load(config_path).memory_routes if route.principal == key_id]
-    if (server.api_keys_path != store_path or server.tailscale is None or key_id not in server.tailscale.keys
+    aliases = [route.alias for route in router.memory_routes if route.principal == key_id]
+    if (not server.api_keys_path or server.tailscale is None or key_id not in server.tailscale.keys
             or len(aliases) != 1 or aliases != models):
         raise KeyStoreError("bound key requires its configured identity and exact fixed memory alias")
+    return server.api_keys_path
 
 
 def _prepared_verifier(path: str) -> bytes:
@@ -1772,8 +1773,7 @@ def dispatch(argv: list[str] | None = None) -> int:
         elif args.action == "create" and args.prepared_tailscale is not None:
             from .serve import resolve_config_path
             verifier = _prepared_verifier(args.prepared_tailscale)
-            store = _store_from_config(args.config, initialize=False)
-            _require_bound_route(resolve_config_path(args.config), str(store.path), verifier, args.model)
+            store = KeyStore(_bound_store_path(resolve_config_path(args.config), verifier, args.model))
             result, _ = store.create(args.name, args.model, args.path, args.rpm, args.expires_days,
                                      tailscale_verifier=verifier)
         elif args.action == "create":

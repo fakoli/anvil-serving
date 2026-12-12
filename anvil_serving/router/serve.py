@@ -53,7 +53,7 @@ from .config import (
     RouterConfig,
     Tier,
     _REPLICA_ID_RE,
-    load,
+    load_snapshot,
     load_server_config,
     normalize_model_alias,
 )
@@ -2469,18 +2469,11 @@ def build_server(
     observe_workloads: bool = True,
 ) -> ThreadingHTTPServer:
     """Load configured capability routes and build an un-started authenticated front door."""
-    config = load(config_path)
-    server_config = load_server_config(config_path)
-    config_bytes = None
+    config, server_config, config_bytes = load_snapshot(config_path)
     if server_config.route_state_path:
-        import tomllib
-        from .config import MAX_ROUTER_CONFIG_BYTES, _parse_server_config, load_bytes
-        with open(config_path, "rb") as config_file:
-            config_bytes = config_file.read(MAX_ROUTER_CONFIG_BYTES + 1)
-        captured_config = load_bytes(config_bytes)
-        captured_server = _parse_server_config(tomllib.loads(config_bytes.decode("utf-8")), config_path)
-        if captured_config != config or captured_server != server_config:
-            raise ConfigError("router configuration changed during startup")
+        with open(os.path.expanduser(config_path), "rb") as config_file:
+            if config_file.read(len(config_bytes) + 1) != config_bytes:
+                raise ConfigError("router configuration changed during startup")
     environ: Mapping[str, str] = os.environ if env is None else env
     auth_token: Optional[str] = None
     if server_config.auth_env:
@@ -2539,7 +2532,7 @@ def build_server(
         admission = _durable_admission(server_config.admission_state_path, config)
     with ExitStack() as cleanup:
         import hashlib
-        configuration_revision = (hashlib.sha256(Path(config_path).read_bytes()).hexdigest()
+        configuration_revision = (hashlib.sha256(config_bytes).hexdigest()
                                   if server_config.router_owner_id else "unmanaged")
         router_owner, owner_usage, owner_run = managed_router_admission(server_config, configuration_revision)
         def release_unassembled_owner():
