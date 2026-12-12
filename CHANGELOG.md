@@ -12,6 +12,13 @@ All notable changes to this project are documented here. The format is based on
   alongside a newly issued device key. Existing Connect credentials retain
   their current authorization policy.
 
+### Security
+
+- Anvil Connect 0.3.1 updates `github.com/go-jose/go-jose/v4` from 4.1.5 to
+  4.1.6 for GO-2026-6810, a denial of service when parsing JWKs with RSA keys.
+  Connect reaches the affected code through credential key checks, OIDC
+  sign-in and identity assertion parsing.
+
 ## [3.4.0] - 2026-12-05
 
 ### Added
