@@ -27,6 +27,7 @@ import email.parser
 import email.policy
 import hashlib
 import http.client
+import io
 import ipaddress
 import json
 import os
@@ -38,6 +39,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import wave
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -78,6 +80,7 @@ MAX_SEGMENT_SECONDS = 130
 MAX_CUSTOM_PROFILES = 64
 MAX_TRANSCRIPT_BYTES = 64 * 1024
 MAX_STEERING_BYTES = 2048
+MAX_LIVE_DRAFT_BYTES = 4096
 MAX_IDEMPOTENCY_KEY_CHARS = 128
 MAX_MEMO_JOBS = 256
 _MAX_RESPONSE_BYTES = 1024 * 1024
@@ -465,6 +468,30 @@ def ogg_to_wav(ogg: bytes, max_seconds: int = 900) -> bytes:
     return result.stdout
 
 
+def wav_to_wav(wav: bytes, max_seconds: int = 900) -> bytes:
+    """Accept only the native capture format, then rebuild a canonical WAV header."""
+    try:
+        with wave.open(io.BytesIO(wav), "rb") as source:
+            if (source.getnchannels(), source.getsampwidth(), source.getframerate(), source.getcomptype()) != (
+                    1, 2, SAMPLE_RATE, "NONE"):
+                raise ValueError("WAV must be 16 kHz mono PCM16")
+            pcm = source.readframes(source.getnframes())
+    except (EOFError, wave.Error):
+        raise ValueError("audio could not be decoded") from None
+    if not pcm or len(pcm) > max_seconds * BYTES_PER_SECOND:
+        raise ValueError("recording is longer than %d seconds" % max_seconds)
+    return wav_header(len(pcm)) + pcm
+
+
+def audio_to_wav(audio: bytes, max_seconds: int = 900) -> tuple[str, bytes]:
+    """Normalize accepted Ogg Opus or native capture WAV, without format guessing."""
+    if audio.startswith(b"OggS"):
+        return "ogg", ogg_to_wav(audio, max_seconds)
+    if audio.startswith(b"RIFF") and audio[8:12] == b"WAVE":
+        return "wav", wav_to_wav(audio, max_seconds)
+    raise ValueError("audio must be Ogg Opus or 16 kHz mono PCM16 WAV")
+
+
 def wav_header(pcm_len: int) -> bytes:
     return (b"RIFF" + struct.pack("<I", 36 + pcm_len) + b"WAVE"
             + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, SAMPLE_RATE, BYTES_PER_SECOND, 2, 16)
@@ -526,8 +553,9 @@ def transcribe_segment(config: ScribeConfig, wav: bytes) -> str:
     return text.strip()
 
 
-def transcribe_memo(config: ScribeConfig, ogg: bytes) -> str:
-    segments = split_wav(ogg_to_wav(ogg, config.max_recording_seconds), config.segment_seconds)
+def transcribe_memo(config: ScribeConfig, audio: bytes) -> str:
+    _, wav = audio_to_wav(audio, config.max_recording_seconds)
+    segments = split_wav(wav, config.segment_seconds)
     return " ".join(t for t in (transcribe_segment(config, s) for s in segments) if t)
 
 
@@ -537,11 +565,14 @@ def rewrite_transcript(config: ScribeConfig, prompt: str, alias: str, transcript
         {"role": "system", "content": prompt}, {"role": "user", "content": transcript}]},
         config.conversion_timeout_seconds)
     try:
-        text = reply["choices"][0]["message"]["content"]
+        choice = reply["choices"][0]
+        text = choice["message"]["content"]
     except (KeyError, IndexError, TypeError):
         raise TranscriptionError("gateway returned an invalid completion") from None
     if not isinstance(text, str):
         raise TranscriptionError("gateway returned an invalid completion")
+    if choice.get("finish_reason") == "length":
+        raise TranscriptionError("gateway returned a truncated completion")
     model = reply.get("model") if isinstance(reply.get("model"), str) else alias
     # ponytail: drops inline reasoning a model may emit; the gateway normally separates it.
     return text.rsplit("</think>", 1)[-1].strip(), model
@@ -612,6 +643,14 @@ def _validate_transcript(value) -> str:
         raise _Refusal(400, "transcript must not be blank")
     if len(value.encode("utf-8")) > MAX_TRANSCRIPT_BYTES:
         raise _Refusal(400, "transcript exceeds %d UTF-8 bytes" % MAX_TRANSCRIPT_BYTES)
+    return value
+
+
+def _validate_live_draft(value) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise _Refusal(400, "draft must be a non-empty string")
+    if len(value.encode("utf-8")) > MAX_LIVE_DRAFT_BYTES:
+        raise _Refusal(400, "draft exceeds %d UTF-8 bytes" % MAX_LIVE_DRAFT_BYTES)
     return value
 
 
@@ -751,11 +790,13 @@ class MemoStore:
             raise _Refusal(500, "memo record is unreadable")
         return self._complete(memo)
 
-    def create(self, audio, duration_ms, origin="glasses"):
+    def create(self, audio, duration_ms, origin="glasses", audio_suffix="ogg"):
         if origin not in AUDIO_MEMO_ORIGINS:
             raise _Refusal(400, "invalid origin")
+        if audio_suffix not in ("ogg", "wav"):
+            raise _Refusal(400, "invalid audio format")
         memo_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
-        audio_path = self.root / (memo_id + ".ogg")
+        audio_path = self.root / (memo_id + "." + audio_suffix)
         memo = {
             "id": memo_id,
             "origin": origin,
@@ -922,6 +963,7 @@ class MemoStore:
                 raise _Refusal(404, "memo not found")
             # Audio and job receipts first: if this stops halfway, the record still lists and can be deleted again.
             (self.root / (memo_id + ".ogg")).unlink(missing_ok=True)
+            (self.root / (memo_id + ".wav")).unlink(missing_ok=True)
             (self.root / (memo_id + ".jobs.json")).unlink(missing_ok=True)
             path.unlink()
 
@@ -1063,6 +1105,72 @@ def make_server(config: ScribeConfig, *,
                 return profile
         return None
 
+    def selected_profile(profile_id, target_id, steering):
+        """Resolve one profile and target while the profile store is stable."""
+        if not isinstance(profile_id, str) or not profile_id.strip():
+            raise _Refusal(400, "unknown profile")
+        if target_id is not None and (not isinstance(target_id, str) or not target_id.strip()):
+            raise _Refusal(400, "unknown target")
+        clean_steering = _validate_steering(steering, required=(profile_id == FREEFORM_PROFILE_ID))
+        if profile_id == FREEFORM_PROFILE_ID:
+            profile = {"id": FREEFORM_PROFILE_ID, "label": "Freeform",
+                       "prompt": _FREEFORM_PROMPT, "target": None}
+        else:
+            profile = find_profile_locked(profile_id)
+            if profile is None:
+                raise _Refusal(400, "unknown profile")
+        if not config.targets:
+            raise _Refusal(400, "no rewrite targets are configured")
+        if target_id is not None:
+            if target_id not in config.targets:
+                raise _Refusal(400, "unknown target")
+            resolved_target_id = target_id
+        else:
+            profile_target = profile.get("target")
+            resolved_target_id = (profile_target if isinstance(profile_target, str) and profile_target in config.targets
+                                  else next(t for t, v in config.targets.items() if v.default))
+        return profile, config.targets[resolved_target_id], resolved_target_id, clean_steering
+
+    def live_preview(audio, profile_id, target_id, steering, prior_draft, client_revision):
+        """Return an ephemeral formatted revision for one disjoint live-audio segment."""
+        if not isinstance(prior_draft, str):
+            raise _Refusal(400, "priorDraft must be a string")
+        if len(prior_draft.encode("utf-8")) > MAX_LIVE_DRAFT_BYTES:
+            raise _Refusal(400, "priorDraft exceeds %d UTF-8 bytes" % MAX_LIVE_DRAFT_BYTES)
+        if client_revision is not None and (type(client_revision) is not int or client_revision < 1):
+            raise _Refusal(400, "clientRevision must be a positive integer")
+        with store.lock:
+            profile, target, resolved_target_id, clean_steering = selected_profile(
+                profile_id, target_id, steering)
+        started = time.monotonic()
+        try:
+            transcript = transcriber(audio)
+        except _FAILURES:
+            raise _Refusal(502, "transcription failed") from None
+        if not transcript.strip():
+            result = {"transcript": "", "draft": prior_draft, "model": target.model,
+                      "profile": profile["id"], "target": resolved_target_id,
+                      "elapsedMs": round((time.monotonic() - started) * 1000)}
+        else:
+            prompt = _compose_prompt(profile["prompt"], clean_steering)
+            prompt += ("\n\nRevise the current draft with the new dictated segment. Retain prior facts unless "
+                       "the new segment explicitly corrects them. Return only the revised draft.")
+            try:
+                draft, model = rewriter(prompt, target.model, json.dumps(
+                    {"currentDraft": prior_draft, "dictation": transcript}, ensure_ascii=False))
+            except TimeoutError:
+                raise _Refusal(504, "live rewrite timed out") from None
+            except _FAILURES:
+                raise _Refusal(502, "live rewrite failed") from None
+            if not draft.strip():
+                raise _Refusal(502, "live rewrite returned an empty draft")
+            result = {"transcript": transcript, "draft": draft, "model": model,
+                      "profile": profile["id"], "target": resolved_target_id,
+                      "elapsedMs": round((time.monotonic() - started) * 1000)}
+        if client_revision is not None:
+            result["clientRevision"] = client_revision
+        return result
+
     def process(memo_id, profile_id, target_id=None, *, steering=None, expected_revision=None,
                 idempotency_key=None):
         """Rewrite one stored memo; appends one output or raises without appending."""
@@ -1071,6 +1179,11 @@ def make_server(config: ScribeConfig, *,
             memo = store.get(memo_id)
             if memo.get("transcript") is None:
                 raise _Refusal(409, "memo has no transcript")
+            if idempotency_key is not None and any(
+                    isinstance(output, dict) and output.get("idempotencyKey") == idempotency_key
+                    and output.get("source") == "client_submitted_live_draft"
+                    for output in memo["outputs"]):
+                raise _Refusal(409, "Idempotency-Key is already used by a live draft")
             if not isinstance(profile_id, str) or not profile_id.strip():
                 raise _Refusal(400, "unknown profile")
             if target_id is not None and (not isinstance(target_id, str) or not target_id.strip()):
@@ -1100,26 +1213,7 @@ def make_server(config: ScribeConfig, *,
                         raise _Refusal(409, "request with this Idempotency-Key is already in progress")
                     raise _Refusal(existing.get("errorStatus") or 502,
                                    "previous request with this Idempotency-Key failed")
-            if profile_id == FREEFORM_PROFILE_ID:
-                profile = {"id": FREEFORM_PROFILE_ID, "label": "Freeform",
-                           "prompt": _FREEFORM_PROMPT, "target": None}
-            else:
-                profile = find_profile_locked(profile_id)
-                if profile is None:
-                    raise _Refusal(400, "unknown profile")
-            if not config.targets:
-                raise _Refusal(400, "no rewrite targets are configured")
-            if target_id is not None:
-                if target_id not in config.targets:
-                    raise _Refusal(400, "unknown target")
-                resolved_target_id = target_id
-            else:
-                profile_target = profile.get("target")
-                if isinstance(profile_target, str) and profile_target in config.targets:
-                    resolved_target_id = profile_target
-                else:
-                    resolved_target_id = next(t for t, v in config.targets.items() if v.default)
-            target = config.targets[resolved_target_id]
+            profile, target, resolved_target_id, clean_steering = selected_profile(profile_id, target_id, steering)
             if expected_rev is not None and memo["transcriptRevision"] != expected_rev:
                 raise _Refusal(409, "transcript revision conflict")
             transcript_text = memo["transcript"]
@@ -1218,6 +1312,47 @@ def make_server(config: ScribeConfig, *,
             if idempotency_key is not None:
                 with store.lock:
                     in_flight.discard((memo_id, idempotency_key))
+
+    def save_live_draft(memo_id, profile_id, target_id, steering, draft, expected_revision, client_revision,
+                        idempotency_key):
+        """Persist a client-supplied live preview after final audio is safely stored.
+
+        The provenance is deliberately explicit. A client draft is never presented as
+        a fresh server rewrite of the final transcript.
+        """
+        clean_draft = _validate_live_draft(draft)
+        expected_rev = _validate_revision(expected_revision, required=True)
+        if type(client_revision) is not int or client_revision < 1:
+            raise _Refusal(400, "clientRevision must be a positive integer")
+        if idempotency_key is None:
+            raise _Refusal(400, "Idempotency-Key is required")
+        with store.lock:
+            memo = store.get(memo_id)
+            if memo.get("transcript") is None:
+                raise _Refusal(409, "memo has no transcript")
+            if memo["transcriptRevision"] != expected_rev:
+                raise _Refusal(409, "transcript revision conflict")
+            profile, _, resolved_target_id, clean_steering = selected_profile(profile_id, target_id, steering)
+            fingerprint = _process_fingerprint(profile_id, target_id, clean_steering, expected_rev)
+            if idempotency_key in store._read_jobs_locked(memo_id):
+                raise _Refusal(409, "Idempotency-Key is already used by a server rewrite")
+            for output in memo["outputs"]:
+                if isinstance(output, dict) and output.get("idempotencyKey") == idempotency_key:
+                    if (output.get("liveDraftFingerprint") != fingerprint or output.get("clientRevision") != client_revision
+                            or output.get("text") != clean_draft):
+                        raise _Refusal(409, "Idempotency-Key already used with a different request")
+                    return output
+            output = {
+                "id": "out-" + secrets.token_hex(4), "profile": profile["id"],
+                "profileLabel": profile["label"], "steering": clean_steering, "target": resolved_target_id,
+                "mode": "client_submitted_live_draft", "source": "client_submitted_live_draft",
+                "transcriptRevision": expected_rev, "text": clean_draft, "createdAt": _now(),
+                "idempotencyKey": idempotency_key, "clientRevision": client_revision,
+                "liveDraftFingerprint": fingerprint,
+            }
+            memo["outputs"].append(output)
+            _write_json(store._memo_path(memo_id), memo)
+            return output
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "anvil-scribe/3"
@@ -1491,6 +1626,19 @@ def make_server(config: ScribeConfig, *,
                         expected_revision=body.get("expectedRevision"),
                         idempotency_key=idempotency_key,
                     )}, ""
+                if len(parts) == 5 and parts[4] == "live-draft":
+                    body = self._json_body()
+                    if not isinstance(body, dict) or set(body) - {
+                            "profile", "target", "steering", "draft", "expectedRevision", "clientRevision"}:
+                        raise _Refusal(400, "live-draft takes profile, draft, expectedRevision and clientRevision")
+                    raw_keys = self.headers.get_all("Idempotency-Key") or []
+                    if len(raw_keys) != 1:
+                        raise _Refusal(400, "live-draft requires one Idempotency-Key header")
+                    return 200, {"output": save_live_draft(
+                        parts[3], body.get("profile"), body.get("target"), body.get("steering"),
+                        body.get("draft"), body.get("expectedRevision"), body.get("clientRevision"),
+                        _validate_idempotency_key(raw_keys[0]),
+                    )}, ""
                 if path == MEMOS_PATH and _media_type(self.headers.get("Content-Type")) == "application/json":
                     body = self._json_body()
                     if not isinstance(body, dict):
@@ -1550,14 +1698,35 @@ def make_server(config: ScribeConfig, *,
                 if not decode_slots.acquire(blocking=False):  # the next tick retries
                     return 503, {"error": "busy"}, "preview busy"
                 try:
-                    return 200, {"transcript": transcriber(audio)}, "preview"
-                except _FAILURES as error:
-                    return 502, {"error": "transcription failed"}, type(error).__name__
+                    allowed = {"audio", "profile", "target", "steering", "priorDraft", "clientRevision",
+                               "origin", "durationMs", "mode"}
+                    if set(fields) - allowed:
+                        raise _Refusal(400, "preview has unknown fields")
+                    def text_field(name, default=None):
+                        value = fields.get(name)
+                        if value is None:
+                            return default
+                        try:
+                            return value[1].decode("utf-8")
+                        except UnicodeDecodeError:
+                            raise _Refusal(400, "%s must be UTF-8" % name) from None
+                    profile_id = text_field("profile")
+                    if profile_id is None:
+                        return 200, {"transcript": transcriber(audio)}, "preview"
+                    raw_revision = text_field("clientRevision")
+                    try:
+                        client_revision = int(raw_revision) if raw_revision is not None else None
+                    except ValueError:
+                        raise _Refusal(400, "clientRevision must be a positive integer") from None
+                    return 200, live_preview(audio, profile_id.strip(), text_field("target"),
+                                             text_field("steering"), text_field("priorDraft", ""),
+                                             client_revision), "live preview"
                 finally:
                     decode_slots.release()
             if mode is not None and find_profile(mode) is None:  # legacy upload-time profile
                 raise _Refusal(400, "unknown mode")
-            memo = store.create(audio, duration_ms, origin=origin)  # audio is kept even if no slot frees up
+            audio_suffix = "wav" if audio.startswith(b"RIFF") and audio[8:12] == b"WAVE" else "ogg"
+            memo = store.create(audio, duration_ms, origin=origin, audio_suffix=audio_suffix)
             if not decode_slots.acquire(timeout=_UPLOAD_SLOT_WAIT_SECONDS):
                 return 503, {"error": "busy; recording saved without a transcript", "id": memo["id"]}, "upload busy"
             try:

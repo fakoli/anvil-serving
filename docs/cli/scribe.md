@@ -4,7 +4,7 @@
 
 Anvil Scribe is record-first dictation serving both the MemoMind glasses/phone
 plugin and the standalone cross-platform Anvil Scribe desktop app (Rust + GPUI).
-A client records Ogg Opus audio or posts typed text; Scribe saves the raw
+A client records Ogg Opus or native 16 kHz mono PCM16 WAV audio, or posts typed text; Scribe saves the raw
 transcript, then rewrites it only when the caller asks, with a saved profile on
 an allowlisted target. Raw text and every rewrite stay in a private history.
 Scribe consumes Anvil Voice speech-to-text and the Capability Gateway's chat
@@ -25,9 +25,10 @@ the reference file is `examples/primary-node/scribe.toml`.
 
 | Request | Result |
 | --- | --- |
-| `POST /v1/memos` (multipart `audio`, `durationMs`, optional `origin`, `droppedFrames`) | Stores `<id>.ogg` and `<id>.json` (`origin` defaults to `glasses` → `trainingPolicy: "excluded_device_terms"`); returns `{id, origin, trainingPolicy, createdAt, durationMs, rawTranscript, transcript, transcriptRevision, outputs: []}`. |
+| `POST /v1/memos` (multipart `audio`, `durationMs`, optional `origin`, `droppedFrames`) | Stores `<id>.ogg` or `<id>.wav` and `<id>.json` (`origin` defaults to `glasses` → `trainingPolicy: "excluded_device_terms"`); returns `{id, origin, trainingPolicy, createdAt, durationMs, rawTranscript, transcript, transcriptRevision, outputs: []}`. |
 | `POST /v1/memos` (`application/json` `{transcript, origin?}`) | Creates a text-only memo (`origin`: `desktop_typed` default, or `web`; `durationMs: 0`, no audio file) and returns `201` with the full memo record. |
-| `POST /v1/memos/preview` (multipart audio, a trailing window) | Returns `{transcript}`; stores nothing. |
+| `POST /v1/memos/preview` (multipart disjoint `audio`, `profile`, optional `target`, `steering`, `priorDraft`, `clientRevision`) | With `profile`, returns ephemeral `{transcript, draft, model, profile, target, elapsedMs, clientRevision?}`. `priorDraft` is capped at 4,096 UTF-8 bytes. The client renders only the latest echoed revision. Without `profile`, returns the legacy `{transcript}`. Preview stores nothing. |
+| `POST /v1/memos/{id}/live-draft` (`{profile, target?, steering?, draft, expectedRevision, clientRevision}` and one `Idempotency-Key`) | Persists a final client-submitted live draft after the raw memo upload. The output is explicitly marked `mode` and `source: "client_submitted_live_draft"`, never represented as a model recomputation of the final transcript. Revision or idempotency conflicts return `409`. |
 | `PATCH /v1/memos/{id}/transcript` (`{transcript, expectedRevision}`) | Optimistically updates working `transcript` and increments `transcriptRevision` while preserving `rawTranscript`, `origin`, and `trainingPolicy` (`409` on revision mismatch, `403` on provenance mutation). |
 | `POST /v1/memos/{id}/process` (`{profile, target?, steering?, expectedRevision?}`, optional `Idempotency-Key` header) | Rewrites the current working transcript (built-in, custom, or `"freeform"` with non-empty `steering`) and appends `{id, profile, profileLabel, steering, target, mode, model, transcriptRevision, text, createdAt, ms, idempotencyKey?}` to `outputs`; identical `Idempotency-Key` retries return the committed output (`200`) without re-calling the gateway, conflicting bodies return `409`, and 502/504 append nothing. |
 | `GET /v1/memos/{id}/jobs/{idempotencyKey}` | Metadata-only idempotency receipt (`pending \| succeeded \| failed \| not_found`, plus `outputId` or `errorStatus`) for unknown-outcome reconciliation. |
@@ -41,7 +42,7 @@ the reference file is `examples/primary-node/scribe.toml`.
 | `OPTIONS` on any `/v1/memos` path | CORS preflight (`GET, POST, PUT, PATCH, DELETE`; `Content-Type, Idempotency-Key`) for an allowlisted `Origin`. |
 | `GET /healthz` | Token-free liveness. |
 
-Each recording is decoded to 16 kHz mono PCM16 with ffmpeg and transcribed in
+Ogg recordings are decoded with ffmpeg. Native WAV must already be 16 kHz mono PCM16 and is canonically validated before transcription. Each recording is transcribed in
 segments through the gateway's `POST /v1/audio/transcriptions`, so the gateway
 applies its admission, accounting and decision log. A failed transcription
 keeps the audio and leaves a visible record whose transcript is `null`.
@@ -86,8 +87,7 @@ default) returns 504, and neither appends anything. Eight built-in profiles
 (email, technical-doc, note, message, minutes, tasks, clarify, summary) have
 read-only labels, descriptions, and prompts, while their preferred default
 target overrides (`builtinTargets`) and custom profiles live in `profiles.json`
-inside `data_dir`, so every device sees the same set. Preview requests never
-rewrite.
+inside `data_dir`, so every device sees the same set. A formatted live preview uses the same selected profile and optional steering with only the compact prior draft plus the newly transcribed disjoint segment. A failed, timed-out, empty, or length-truncated completion leaves the prior draft unchanged at the client. Preview requests never persist a rewrite.
 
 ## Access
 

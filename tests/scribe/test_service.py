@@ -149,6 +149,18 @@ def test_split_wav_preserves_samples_within_gateway_limit():
     assert memo.MAX_SEGMENT_SECONDS * memo.BYTES_PER_SECOND + 44 <= 4 * 1024 * 1024  # gateway default
 
 
+def test_native_wav_is_canonicalized_and_other_wav_shapes_are_refused():
+    wav = memo.wav_header(8) + b"\x01\x00" * 4
+    kind, canonical = memo.audio_to_wav(wav)
+    assert kind == "wav" and canonical == wav
+    stereo = io.BytesIO()
+    with wave.open(stereo, "wb") as out:
+        out.setparams((2, 2, 16000, 1, "NONE", "not compressed"))
+        out.writeframes(b"\0" * 4)
+    with pytest.raises(ValueError, match="16 kHz mono PCM16"):
+        memo.audio_to_wav(stereo.getvalue())
+
+
 def test_multipart_part_floods_are_refused_before_parsing():
     many = b"".join(b"--b\r\nContent-Disposition: form-data; name=\"f%d\"\r\n\r\nx\r\n" % i for i in range(17))
     # Every spelling the parser accepts is counted, including ones a regex would misread.
@@ -287,6 +299,14 @@ def test_rewrite_goes_through_gateway_chat_with_target_alias(tmp_path, fake_gate
         {"role": "system", "content": "Rewrite."}, {"role": "user", "content": "um buy milk"}]}
 
 
+def test_rewrite_refuses_a_gateway_length_stop(tmp_path, monkeypatch):
+    monkeypatch.setattr(memo, "_post_json", lambda *args: (200, json.dumps({
+        "choices": [{"finish_reason": "length", "message": {"content": "partial"}}],
+    }).encode()))
+    with pytest.raises(memo.TranscriptionError, match="truncated"):
+        memo.rewrite_transcript(config(tmp_path), "Rewrite.", "llm.voice", "text")
+
+
 def test_gateway_denial_is_a_transcription_error(tmp_path, fake_gateway):
     FakeGateway.status = 403
     with pytest.raises(memo.TranscriptionError, match="403"):
@@ -404,6 +424,37 @@ def test_preview_transcribes_without_storing(service):
     status, _, data = request(base, "POST", "/v1/memos/preview", body, {"Content-Type": ctype, **AUTH})
     assert status == 200 and data == {"transcript": "heard 42 bytes"}
     assert set(store.iterdir()) == before
+
+
+def test_live_preview_revises_a_disjoint_wav_segment_and_saves_explicit_client_draft(service):
+    base, store, rewriter = service
+    wav = memo.wav_header(32) + b"\x00" * 32
+    ctype, body = multipart({
+        "audio": ("preview.wav", wav), "profile": (None, b"tasks"),
+        "priorDraft": (None, b"- [ ] Buy milk"), "clientRevision": (None, b"7"),
+    })
+    before = set(store.iterdir())
+    status, _, preview = request(base, "POST", "/v1/memos/preview", body, {"Content-Type": ctype, **AUTH})
+    assert status == 200 and preview["clientRevision"] == 7 and preview["profile"] == "tasks"
+    assert preview["draft"].startswith("[llm.voice]") and preview["transcript"] == "heard 76 bytes"
+    prompt, _, supplied = rewriter.calls[-1]
+    assert "Current draft" not in prompt and "heard 76 bytes" not in prompt
+    assert json.loads(supplied) == {"currentDraft": "- [ ] Buy milk", "dictation": "heard 76 bytes"}
+    assert set(store.iterdir()) == before
+
+    final = request(base, "POST", "/v1/memos", body, {"Content-Type": ctype, **AUTH})[2]
+    assert (store / (final["id"] + ".wav")).is_file()
+    saved = request(base, "POST", f"/v1/memos/{final['id']}/live-draft", {
+        "profile": "tasks", "draft": preview["draft"], "expectedRevision": final["transcriptRevision"],
+        "clientRevision": 7,
+    }, {**AUTH, "Idempotency-Key": "live-draft-7"})
+    assert saved[0] == 200 and saved[2]["output"]["source"] == "client_submitted_live_draft"
+    assert request(base, "POST", f"/v1/memos/{final['id']}/live-draft", {
+        "profile": "tasks", "draft": "different", "expectedRevision": final["transcriptRevision"],
+        "clientRevision": 7,
+    }, {**AUTH, "Idempotency-Key": "live-draft-7"})[0] == 409
+    assert request(base, "POST", f"/v1/memos/{final['id']}/process", {"profile": "tasks"},
+                   {**AUTH, "Idempotency-Key": "live-draft-7"})[0] == 409
 
 
 def test_refuses_unknown_login_origin_and_oversize(service):
