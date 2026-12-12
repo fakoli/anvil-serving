@@ -38,10 +38,15 @@ def send(address, key, path=MEMORY_PATH, body=RECALL, headers=None):
     else:
         client.port = address[1]
     try:
-        client.request("GET" if body is None else "POST", path,
-                       None if body is None else json.dumps(body),
-                       {"Authorization": "Bearer " + key, "Content-Type": "application/json",
-                        "Connection": "close", **(headers or {})})
+        try:
+            client.request("GET" if body is None else "POST", path,
+                           None if body is None else json.dumps(body),
+                           {"Authorization": "Bearer " + key, "Content-Type": "application/json",
+                            "Connection": "close", **(headers or {})})
+        except BrokenPipeError:
+            # A denial can close the socket after headers, before the body.
+            # Still require the actual HTTP response and its exact status.
+            pass
         response = client.getresponse()
         return response.status, response.read()
     finally:

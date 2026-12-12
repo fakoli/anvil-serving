@@ -19,6 +19,7 @@ from .. import memory_access, router_manage
 from ..connect.key_transport import _container_id, _invoke
 from ..observability.dashboard.contracts import strict_json
 from .config import _parse_snapshot
+from .key_container import bot_grant_matches
 from .keys import _prepared_verifier, _tailscale_key_id
 
 PATHS = ["/v1/memory", "/v1/memory/mcp"]
@@ -70,8 +71,10 @@ def _inspect(bank, verifier):
     binding = {"bank": bank, "alias": alias, "key_id": key_id, "category": rule.category,
                "login_sha256": hashlib.sha256(rule.login.encode()).hexdigest(),
                "capability": rule.capability, "origin": route.base_url}
-    rows = _invoke(container, {"action": "list", "store_path": path})["data"]
-    matches = [r for r in rows if r["name"] == bank or r["key_id"] == key_id or alias in r["models"]]
+    rows = _invoke(container, {"action": "list", "store_path": path,
+                               "bot_bank": bank, "key_id": key_id})["data"]
+    # Older workers ignore the filter. Recheck locally for either protocol.
+    matches = bot_grant_matches(rows, bank, key_id)
     if matches:
         row, = matches
         _require(row["key_id"] == key_id and row["name"] == bank and row["models"] == [alias]

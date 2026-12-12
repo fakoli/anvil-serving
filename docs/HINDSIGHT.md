@@ -297,7 +297,10 @@ anvil-serving router enroll-bot --bank notes --confirm
 First [prepare the key and deploy the fixed route](TAILSCALE-NETWORKING.md#tailscale-bound-router-keys).
 The default key file is `~/.config/anvil-serving/device-secrets/notes.key`.
 Use `--prepared-tailscale PATH` for a different protected location. The
-managed router must already support bound keys. Use the exact alias
+managed router must already support bound keys. For key inventories larger
+than the 1 MiB transport limit, use a router worker with the enrollment
+filter. Older workers return the full inventory and can cause a binding hold.
+Use the exact alias
 `memory.notes`, bank `notes`, category `bot`, a login and a unique capability.
 The command reads the mounted configuration and rejects conflicting fixed
 routes, explicit Connect grants and incompatible or revoked device keys.

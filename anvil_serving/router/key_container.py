@@ -113,6 +113,13 @@ def dispatch_container(args) -> int:
         return 2
 
 
+def bot_grant_matches(rows, bank, key_id):
+    """Two matches already prove ambiguity. Bound the private pipe response."""
+    alias = "memory." + bank
+    return [row for row in rows if row["name"] == bank or row["key_id"] == key_id
+            or alias in row["models"]][:2]
+
+
 def main() -> int:
     """Private pipe protocol, executed inside the router with no shell or TTY."""
     try:
@@ -171,6 +178,8 @@ def main() -> int:
             data = {"key_id": payload["key_id"], "revoked": row is None or store.revoke(row[0])}
         elif action == "list":
             data = store.list_keys()
+            if "bot_bank" in payload:
+                data = bot_grant_matches(data, payload["bot_bank"], payload["key_id"])
         elif action == "usage":
             data = store.usage(payload["key_id"], payload["limit"])
         elif action == "client-readback":
