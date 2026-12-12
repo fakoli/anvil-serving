@@ -85,6 +85,7 @@ vertical bar. A date that identifies the item stays in the action, as in
 `- [ ] Send the April report | Friday`. Without a deadline, the line ends after the action. For
 example, “Buy milk” becomes `- [ ] Buy milk`. Say a correction to replace an
 earlier item while keeping other lines and their checkbox states intact.
+The prompt asks for a single updated checklist without the dictation or input labels.
 Review the draft before relying on its names and dates.
 
 The eight built-in profiles have read-only prompts (each can still carry a
