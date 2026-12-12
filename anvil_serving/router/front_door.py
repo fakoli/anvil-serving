@@ -153,8 +153,13 @@ class _RouterHTTPServer(ThreadingHTTPServer):
         if self._serve_ingress is None:
             return super().serve_forever(poll_interval)
         listener = self._serve_ingress
-        thread = threading.Thread(target=listener.serve_forever, args=(poll_interval,), daemon=True)
-        thread.start()
+        try:
+            thread = threading.Thread(target=listener.serve_forever, args=(poll_interval,), daemon=True)
+            thread.start()
+        except BaseException:
+            # No serving thread exists to shut down or join on startup failure.
+            self._close_ingress()
+            raise
         try:
             super().serve_forever(poll_interval)
         finally:

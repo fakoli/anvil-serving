@@ -98,9 +98,11 @@ def bind_ingress(policy, router):
     identity = None
 
     def close():
+        nonlocal identity
         listener.server_close()
+        owned, identity = identity, None
         try:
-            if identity is not None and os.path.samestat(identity, path.lstat()):
+            if owned is not None and os.path.samestat(owned, path.lstat()):
                 path.unlink()
         except FileNotFoundError:
             pass

@@ -161,6 +161,26 @@ capability = "{CAP}"
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Serve uses Linux Unix peer credentials")
+def test_listener_thread_failure_releases_socket_before_restart(monkeypatch):
+    from types import SimpleNamespace
+    from anvil_serving.router.front_door import _RouterHTTPServer
+
+    def unavailable(thread):
+        raise RuntimeError("thread unavailable")
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        ingress = Path(directory) / "serve.sock"
+        policy = SimpleNamespace(socket_path=str(ingress))
+        with _RouterHTTPServer(("127.0.0.1", 0), None) as server:
+            server.enable_tailscale(policy)
+            monkeypatch.setattr(threading.Thread, "start", unavailable)
+            with pytest.raises(RuntimeError, match="thread unavailable"):
+                server.serve_forever()
+            assert not ingress.exists()
+            assert server._serve_ingress.fileno() == -1
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Serve uses Linux Unix peer credentials")
 @pytest.mark.parametrize("fail_before_identity", [True, False])
 def test_failed_socket_setup_only_unlinks_verified_path(monkeypatch, fail_before_identity):
     from types import SimpleNamespace
