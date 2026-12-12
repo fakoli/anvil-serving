@@ -130,6 +130,10 @@ capability = "{CAP}"
             assert send(ingress, bot, MEMORY_MCP_PATH, MCP, HEADERS)[0] == 200
             assert categories == ["bot", "bot"]
             assert len(calls) == 2 and all("/banks/notes/" in url for url in calls)
+            with monkeypatch.context() as changed:
+                changed.setattr(memory, "aliases", lambda principal: ("memory.changed",))
+                assert send(ingress, bot, "/v1/models", None, HEADERS)[0] == 403
+                assert send(ingress, bot, headers=HEADERS)[0] == 403
             assert send(ingress, bot, body={**RECALL, "bank": "personal"}, headers=HEADERS)[0] == 422
             assert send(ingress, bot, body={**RECALL, "alias": "memory.user"}, headers=HEADERS)[0] == 403
             assert send(tcp, personal)[0] == 403
@@ -184,6 +188,7 @@ def test_preparation_and_enrollment_require_the_new_key_type(tmp_path, capsys, m
     import hashlib
     import io
     from anvil_serving.router import key_container
+    from tests.router.test_route_state import memory_configuration
 
     path = tmp_path / "prepared.key"
     settings = tmp_path / "router.toml"
@@ -200,6 +205,22 @@ def test_preparation_and_enrollment_require_the_new_key_type(tmp_path, capsys, m
     path.write_bytes(secret.encode("ascii") + b"\r\n")
     enroll = ["create", "--config", str(settings), "--name", "notes", "--model", "memory.notes",
               "--path", MEMORY_PATH, "--prepared-tailscale", str(path)]
+    assert keys.dispatch(enroll) == 2
+
+    def configure(database):
+        raw = memory_configuration(("memory.notes", receipt["key_id"], "notes"))
+        raw = raw.replace(b'"/protected/keys.sqlite3"', json.dumps(str(database.path)).encode())
+        settings.write_bytes(raw + f'''
+[server.tailscale]
+socket = "/run/private/serve.sock"
+[server.tailscale.keys.{receipt["key_id"]}]
+login = "{LOGIN}"
+'''.encode())
+
+    configure(store)
+    mismatched = ["llm.primary" if arg == "memory.notes" else arg for arg in enroll]
+    assert keys.dispatch(mismatched) == 2
+    assert not store.list_keys()
     assert keys.dispatch(enroll + ["--out", str(tmp_path / "new")]) == 2
     assert keys.dispatch(enroll + ["--path", "/v1/chat/completions"]) == 2
     assert keys.dispatch(enroll + ["--model", "memory.other"]) == 2
@@ -221,7 +242,7 @@ def test_preparation_and_enrollment_require_the_new_key_type(tmp_path, capsys, m
     with store._connect() as db:
         assert db.execute("SELECT token_hash FROM keys").fetchone()[0] != hashlib.sha256(secret.encode()).digest()
     server = make_server("127.0.0.1", 0, StaticBackend(["ok"]), auth_token=secrets.token_urlsafe(),
-                         server_config=config.load_server_config(str(settings)))
+                         server_config=replace(config.load_server_config(str(settings)), tailscale=None))
     server.daemon_threads = False
     thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
@@ -236,12 +257,16 @@ def test_preparation_and_enrollment_require_the_new_key_type(tmp_path, capsys, m
 
     # Exercise the managed worker pipe with an independent store.
     remote = KeyStore.initialize(tmp_path / "worker.sqlite3")
+    configure(remote)
+    monkeypatch.setattr(key_container, "_runtime_config", lambda: str(settings))
     monkeypatch.setattr(key_container, "_container_id", lambda *args: "worker")
 
     def invoke(container, payload):
         assert payload["action"] == "create-tailscale"
         assert secret not in str(payload) and str(path) not in str(payload)
-        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({**payload, "store_path": str(remote.path)})))
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({**payload, "model": ["llm.primary"]})))
+        assert key_container.main() == 2 and not remote.list_keys()
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
         assert key_container.main() == 0
         answer = json.loads(capsys.readouterr().out)
         assert set(answer) == {"data"}

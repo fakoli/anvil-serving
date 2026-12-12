@@ -805,6 +805,9 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                     if policy is None or not policy.allows(principal.key_id, self.connection, self.headers):
                         self._device_error(403, "key_access_denied", "device identity required")
                         return False
+                    if memory is None or memory.aliases(principal) != principal.models:
+                        self._device_error(403, "key_access_denied", "fixed memory route required")
+                        return False
                 elif bound_ingress:
                     self._device_error(403, "key_access_denied", "bound device key required")
                     return False

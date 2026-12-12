@@ -89,7 +89,9 @@ the connection.
 
 On Linux, prepare a device key before granting it access. The first command
 returns a public key ID and writes the credential once to a private file.
-The second enrolls its verifier in the router. Keep the file outside Git.
+Configure the returned ID in the identity policy and exactly one fixed memory
+route before running the second command. Enrollment requires the normalized
+route alias as the sole model grant. Keep the file outside Git.
 
 ```sh
 anvil-serving router keys prepare-tailscale --out ~/.config/anvil-serving/device-secrets/notes.key
