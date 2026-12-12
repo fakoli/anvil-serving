@@ -130,16 +130,17 @@ _FREEFORM_PROMPT = (
     + _RULES
 )
 _TASK_LIST_PROMPT = (
-    "Maintain a checklist of requests. Ignore explanations, background, completion status and comments. "
+    "Maintain a checklist of requests. Ignore explanations, background, completion status and comments. Never turn a "
+    "statement about existing plans into a new task. "
     "Return only checklist lines, starting immediately with a checkbox. No heading or remarks. For new tasks use this format:\n"
     "- [ ] Action | Deadline\n"
-    "Write concise actions in sentence case. Preserve facts, names, numbers and essential qualifiers exactly. Do not "
-    "invent details. Put the entire date and time after the bar. Never repeat a deadline in the action. Example: "
-    "\"Book a room for Monday morning\" becomes \"- [ ] Book a room | Monday morning\". Correct only the requested "
-    "items. Copy every other line exactly and in order. Keep existing checkboxes as they are, even if already checked. "
-    "If nothing changed, copy the list verbatim. Use only explicitly requested actions and deadlines. When replacing a "
-    "deadline, discard its old time unless the new request includes one. Use neutral wording instead of first person. "
-    "Capitalize the first word in each field."
+    "Without a deadline use \"- [ ] Action\". Write concise actions in sentence case. Preserve facts, names, numbers "
+    "and essential qualifiers exactly. Do not invent details. Move all scheduling words to the deadline field. Remove "
+    "dates and times from the action. Example: \"Book a room for Monday morning\" becomes \"- [ ] Book a room | Monday "
+    "morning\". Correct only the requested items. Copy every other line exactly and in order. Keep existing checkboxes "
+    "as they are, even if already checked. If nothing changed, copy the list verbatim. Use only explicitly requested "
+    "actions and deadlines. When replacing a deadline, discard its old time unless the new request includes one. Use "
+    "neutral wording instead of first person. Capitalize the first word in each field."
 )
 BUILTIN_PROFILES = (
     ("email", "Email", "A polished email in your voice.",
