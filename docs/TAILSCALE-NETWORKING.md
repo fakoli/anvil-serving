@@ -114,7 +114,8 @@ capability = "example.test/cap/notes"
 Keep the existing server authentication and device store. Each entry requires
 an exact ASCII login, a dedicated app capability, or both. When both are
 present, both must match on every request. An absent policy denies the bound
-key. Ordinary client and Connect keys retain their existing checks. Rotate
+key. The dedicated socket only admits bound device keys. Keep the existing
+TCP listener for ordinary clients and Connect, with their existing checks. Rotate
 by preparing a fresh key, updating the binding and revoking the old key.
 
 1. Provide a dedicated owner-only directory (0700) owned by the router UID,

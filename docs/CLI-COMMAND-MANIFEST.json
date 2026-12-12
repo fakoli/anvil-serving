@@ -15073,6 +15073,145 @@
         },
         {
           "flags": [
+            "--out"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "New protected secret file (required).",
+          "value_name": "PATH"
+        }
+      ],
+      "output_policy": "bounded",
+      "path": "router keys prepare-tailscale",
+      "product_family": "capability-gateway",
+      "recovery_capable": false,
+      "remote_operation": null,
+      "resource_role": null,
+      "summary": "Prepare a Tailscale device key without granting access.",
+      "transports": [],
+      "visible": true
+    },
+    {
+      "coowned_resource_roles": [],
+      "docs_anchor": "docs/cli/router.md#device-api-keys",
+      "execution_host_os": [],
+      "execution_policy": "offline",
+      "execution_runtime_roles": [],
+      "gpu_role_required": false,
+      "handler": "anvil_serving.router.keys:dispatch",
+      "mutation_class": "mutate",
+      "options": [
+        {
+          "flags": [
+            "--topology"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Topology document used for target resolution (default: operator config home).",
+          "value_name": "PATH"
+        },
+        {
+          "flags": [
+            "--topology-overlay"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Deployment overlay applied to the topology.",
+          "value_name": "PATH"
+        },
+        {
+          "flags": [
+            "--command-host"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Declared command host.",
+          "value_name": "host:ID"
+        },
+        {
+          "flags": [
+            "--command-runtime"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Declared command runtime.",
+          "value_name": "runtime:ID"
+        },
+        {
+          "flags": [
+            "--target"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Explicit resource-owner target.",
+          "value_name": "host:ID|host-role:ROLE"
+        },
+        {
+          "flags": [
+            "--transport"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Execution transport.",
+          "value_name": "auto|local|controller|ssh"
+        },
+        {
+          "flags": [
+            "--allow-ssh-fallback"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Allow verified SSH recovery after a proven pre-dispatch controller failure.",
+          "value_name": null
+        },
+        {
+          "flags": [
+            "--experimental-model-workload"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Allow a topology-permitted experimental model workload on a model-free host.",
+          "value_name": null
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Emit the machine-readable result envelope.",
+          "value_name": null
+        },
+        {
+          "flags": [
+            "--quiet"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Suppress nonessential human output.",
+          "value_name": null
+        },
+        {
+          "flags": [
+            "--verbose"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Include diagnostic human output.",
+          "value_name": null
+        },
+        {
+          "flags": [
+            "-h",
+            "--help"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Show focused help and exit.",
+          "value_name": null
+        },
+        {
+          "flags": [
             "--config"
           ],
           "output_policy": null,
@@ -15154,6 +15293,15 @@
         },
         {
           "flags": [
+            "--prepared-tailscale"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Enroll a prepared Tailscale key instead of --out.",
+          "value_name": "PATH"
+        },
+        {
+          "flags": [
             "--expires-days"
           ],
           "output_policy": null,
@@ -15167,7 +15315,7 @@
           ],
           "output_policy": null,
           "requires_confirmation": false,
-          "summary": "New protected secret file (required); never overwritten.",
+          "summary": "New protected secret file unless enrolling a prepared key. Never overwritten.",
           "value_name": "PATH"
         }
       ],
@@ -15177,7 +15325,7 @@
       "recovery_capable": false,
       "remote_operation": null,
       "resource_role": null,
-      "summary": "Create a scoped device key and save its secret once to a protected file.",
+      "summary": "Create a scoped device key or enroll a prepared Tailscale key.",
       "transports": [],
       "visible": true
     },
@@ -19959,7 +20107,7 @@
       "recovery_capable": false,
       "remote_operation": null,
       "resource_role": "router",
-      "summary": "Rebase stopped protected route authority across a memory-, realtime-, or audio-route-only boot-config migration.",
+      "summary": "Rebase stopped route authority for a scoped memory, realtime, audio, or prefill-removal migration.",
       "transports": [
         "local"
       ],

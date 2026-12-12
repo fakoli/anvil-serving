@@ -757,7 +757,14 @@ def _make_handler(backend: Backend, timeout: Optional[float],
         def _device_access(self):
             """Apply device policy before every dispatch, including operator routes."""
             path = self.path.split("?", 1)[0].rstrip("/")
-            if api_keys is None or (self.command == "GET" and path == _HEALTHZ_PATH):
+            bound_ingress = (server_config is not None and server_config.tailscale is not None
+                             and self.connection.family == getattr(socket, "AF_UNIX", None))
+            if bound_ingress:
+                # The auxiliary listener offers no Connect, operator or health exceptions.
+                if api_keys is None or path in {_HEALTHZ_PATH, "/v1/connect/keys"}:
+                    self._device_error(403, "key_access_denied", "bound device key required")
+                    return False
+            elif api_keys is None or (self.command == "GET" and path == _HEALTHZ_PATH):
                 return True
             if self.path == "/v1/connect/keys" and connect_keys is not None:
                 if self.command == "POST":
@@ -768,7 +775,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
             if supplied is None:
                 self._device_error(401, "authentication_error", "invalid or missing API key")
                 return False
-            if hmac.compare_digest(supplied.encode(), auth_token.encode()):
+            if not bound_ingress and hmac.compare_digest(supplied.encode(), auth_token.encode()):
                 if self.command != "GET" and path != TRANSITION_ENDPOINT and not self._admit_key_store():
                     return False
                 self._anvil_client_id = "_legacy"
@@ -776,7 +783,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 return True
             # Generated device keys use a reserved namespace. Existing scoped
             # operator credentials do not depend on availability of this store.
-            if not supplied.startswith("ask_"):
+            if not bound_ingress and not supplied.startswith("ask_"):
                 return True
             if not self._admit_key_store():
                 return False
@@ -798,6 +805,9 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                     if policy is None or not policy.allows(principal.key_id, self.connection, self.headers):
                         self._device_error(403, "key_access_denied", "device identity required")
                         return False
+                elif bound_ingress:
+                    self._device_error(403, "key_access_denied", "bound device key required")
+                    return False
                 if not principal.allows_path(self.command, path):
                     self._device_error(403, "key_access_denied", "API key does not grant this endpoint")
                     return False

@@ -143,7 +143,8 @@ def _tailscale_key_id(verifier: bytes) -> str:
 
 def _prepared_verifier(path: str) -> bytes:
     raw = auth_file.read_private_auth_file(str(Path(path).expanduser().absolute()), max_bytes=128)
-    token = raw.decode("ascii").removesuffix("\n")
+    token = raw.decode("ascii")
+    token = token.removesuffix("\r\n" if token.endswith("\r\n") else "\n")
     if not _TAILSCALE_TOKEN.fullmatch(token):
         raise KeyStoreError("invalid prepared device key")
     return _token_digest(token, tailscale_bound=True)

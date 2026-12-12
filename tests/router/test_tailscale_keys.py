@@ -123,9 +123,10 @@ capability = "{CAP}"
             assert send(ingress, bot, body={**RECALL, "alias": "memory.user"}, headers=HEADERS)[0] == 403
             assert send(tcp, personal)[0] == 403
             assert len(calls) == 2
-            for address in (tcp, ingress):
-                assert send(address, personal, body={**RECALL, "alias": "memory.user"})[0] == 200
-                assert "/banks/personal/" in calls[-1]
+            assert send(ingress, personal, body={**RECALL, "alias": "memory.user"})[0] == 403
+            assert send(ingress, bot, "/v1/connect/keys", headers=HEADERS)[0] == 403
+            assert send(tcp, personal, body={**RECALL, "alias": "memory.user"})[0] == 200
+            assert "/banks/personal/" in calls[-1]
             store.revoke(key_id)
             assert send(ingress, bot, headers=HEADERS)[0] == 401
         finally:
@@ -151,6 +152,8 @@ def test_preparation_and_enrollment_require_the_new_key_type(tmp_path, capsys, m
     assert keys.dispatch(prepare) == 2
     secret = path.read_text().strip()
     assert secret not in str(receipt)
+    # A file prepared on Windows can be enrolled on either platform.
+    path.write_bytes(secret.encode("ascii") + b"\r\n")
     enroll = ["create", "--config", str(settings), "--name", "notes", "--model", "memory.notes",
               "--path", MEMORY_PATH, "--prepared-tailscale", str(path)]
     assert keys.dispatch(enroll + ["--out", str(tmp_path / "new")]) == 2

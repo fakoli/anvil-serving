@@ -1220,6 +1220,12 @@ including any model selected since boot. If a retained projection still needs
 the disabled declaration, the helper reports `route_prefill_declaration_required`
 and preserves the authority. Keep the declaration to retain that history.
 Adding or retargeting an offload is refused.
+For one fixed memory route, its matching Tailscale binding may be added or
+removed in the same direction when no retained route uses that principal.
+The first binding adds the dedicated socket and the last removes it. Existing
+bindings and retained sockets must stay unchanged. Upgrade the router image
+with the existing configuration first so the stopped helper understands the
+new server policy before attempting this migration.
 For each migration every other parsed TOML setting
 must remain semantically equal. It never starts or readmits the router.
 
