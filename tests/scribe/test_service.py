@@ -159,6 +159,8 @@ def test_native_wav_is_canonicalized_and_other_wav_shapes_are_refused():
         out.writeframes(b"\0" * 4)
     with pytest.raises(ValueError, match="16 kHz mono PCM16"):
         memo.audio_to_wav(stereo.getvalue())
+    with pytest.raises(ValueError, match="incomplete"):
+        memo.audio_to_wav(memo.wav_header(8) + b"\x00" * 4)
 
 
 def test_multipart_part_floods_are_refused_before_parsing():
@@ -455,6 +457,65 @@ def test_live_preview_revises_a_disjoint_wav_segment_and_saves_explicit_client_d
     }, {**AUTH, "Idempotency-Key": "live-draft-7"})[0] == 409
     assert request(base, "POST", f"/v1/memos/{final['id']}/process", {"profile": "tasks"},
                    {**AUTH, "Idempotency-Key": "live-draft-7"})[0] == 409
+
+
+def test_first_live_preview_uses_the_normal_profile_rewrite(service):
+    base, _, rewriter = service
+    ctype, body = multipart({"audio": ("preview.wav", memo.wav_header(4) + b"\0" * 4),
+                             "profile": (None, b"tasks"), "clientRevision": (None, b"1")})
+    status, _, preview = request(base, "POST", "/v1/memos/preview", body, {"Content-Type": ctype, **AUTH})
+    assert status == 200 and preview["draft"].startswith("[llm.voice]")
+    prompt, _, rewrite_input = rewriter.calls[-1]
+    assert "Current draft" not in prompt and rewrite_input == "heard 48 bytes"
+
+
+def test_live_draft_replay_survives_later_memo_and_profile_changes(service):
+    base, _, _ = service
+    profile = request(base, "POST", "/v1/memos/profiles", {
+        "label": "Temporary", "prompt": "Rewrite briefly.",
+    }, AUTH)[2]["profile"]
+    created = request(base, "POST", "/v1/memos", {"transcript": "First note."}, AUTH)[2]
+    body = {"profile": profile["id"], "draft": "First formatted note.",
+            "expectedRevision": 1, "clientRevision": 1}
+    headers = {**AUTH, "Idempotency-Key": "live-replay-1"}
+    first = request(base, "POST", f"/v1/memos/{created['id']}/live-draft", body, headers)
+    assert first[0] == 200
+    assert request(base, "PATCH", f"/v1/memos/{created['id']}/transcript", {
+        "transcript": "Edited later.", "expectedRevision": 1,
+    }, AUTH)[0] == 200
+    assert request(base, "DELETE", f"/v1/memos/profiles/{profile['id']}", headers=AUTH)[0] == 204
+    replay = request(base, "POST", f"/v1/memos/{created['id']}/live-draft", body, headers)
+    assert replay[0] == 200 and replay[2]["output"] == first[2]["output"]
+
+
+def test_live_preview_rejects_oversized_draft_and_legacy_transcription_errors(tmp_path):
+    def oversized_rewrite(prompt, alias, text):
+        return "x" * (memo.MAX_LIVE_DRAFT_BYTES + 1), alias
+
+    server = memo.make_server(config(tmp_path, targets=TARGETS), transcribe=lambda audio: "new item",
+                              rewrite=oversized_rewrite)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        ctype, body = multipart({"audio": ("p.wav", memo.wav_header(4) + b"\0" * 4),
+                                 "profile": (None, b"tasks")})
+        assert request(base, "POST", "/v1/memos/preview", body, {"Content-Type": ctype, **AUTH})[0] == 502
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    def failed_transcription(audio):
+        raise memo.TranscriptionError("gateway unavailable")
+
+    server = memo.make_server(config(tmp_path / "legacy"), transcribe=failed_transcription)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        ctype, body = multipart({"audio": ("p.ogg", b"OggSfixture")})
+        assert request(base, "POST", "/v1/memos/preview", body, {"Content-Type": ctype, **AUTH})[0] == 502
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_refuses_unknown_login_origin_and_oversize(service):
