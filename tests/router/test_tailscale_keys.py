@@ -76,6 +76,14 @@ def test_identity_gate_and_connect_coexist(tmp_path, monkeypatch):
         replace(ROUTE, alias="memory.notes", principal=key_id, bank="notes"),
         replace(ROUTE, alias="memory.user", principal="connect", bank="connect", access_file=str(policy)),
     ], env={"HINDSIGHT_TOKEN": secrets.token_urlsafe()}, transport=transport)
+    categories = []
+    dispatch = memory.dispatch
+
+    def record_dispatch(body, *, principal):
+        categories.append(principal.category)
+        return dispatch(body, principal=principal)
+
+    monkeypatch.setattr(memory, "dispatch", record_dispatch)
     monkeypatch.setattr(connect_keys, "principal_checker", lambda *args: store.owner_check)
     monkeypatch.setenv("SIGNER_TEST", secrets.token_urlsafe(32))
     monkeypatch.setenv("CHECK_TEST", secrets.token_urlsafe(32))
@@ -92,6 +100,7 @@ connect_home_url = "https://home.example.test"
 [server.tailscale]
 socket = "{ingress}"
 [server.tailscale.keys.{key_id}]
+category = "bot"
 login = "{LOGIN}"
 capability = "{CAP}"
 """)
@@ -117,8 +126,9 @@ capability = "{CAP}"
                     assert send(ingress, bot, path, body, headers)[0] == 403
                 assert send(tcp, bot, path, body, HEADERS)[0] == 403
             assert calls == []
-            assert send(ingress, bot, headers=HEADERS)[0] == 200
+            assert send(ingress, bot, headers={**HEADERS, "X-Caller-Category": "human"})[0] == 200
             assert send(ingress, bot, MEMORY_MCP_PATH, MCP, HEADERS)[0] == 200
+            assert categories == ["bot", "bot"]
             assert len(calls) == 2 and all("/banks/notes/" in url for url in calls)
             assert send(ingress, bot, body={**RECALL, "bank": "personal"}, headers=HEADERS)[0] == 422
             assert send(ingress, bot, body={**RECALL, "alias": "memory.user"}, headers=HEADERS)[0] == 403
@@ -126,7 +136,9 @@ capability = "{CAP}"
             assert len(calls) == 2
             assert send(ingress, personal, body={**RECALL, "alias": "memory.user"})[0] == 403
             assert send(ingress, bot, "/v1/connect/keys", headers=HEADERS)[0] == 403
-            assert send(tcp, personal, body={**RECALL, "alias": "memory.user"})[0] == 200
+            assert send(tcp, personal, body={**RECALL, "alias": "memory.user"},
+                        headers={"X-Caller-Category": "bot"})[0] == 200
+            assert categories[-1] == "human"
             assert "/banks/personal/" in calls[-1]
             store.revoke(key_id)
             assert send(ingress, bot, headers=HEADERS)[0] == 401
@@ -205,6 +217,7 @@ def test_preparation_and_enrollment_require_the_new_key_type(tmp_path, capsys, m
         with pytest.raises(keys.KeyStoreError, match="ordinary credential"):
             store.bind_owner(result["key_id"], kind, kind + ":fixture", 0)
     assert store.authenticate(secret, include_tailscale=True, snapshot=True).key_id == result["key_id"]
+    assert store.authenticate(secret, include_tailscale=True).category == "device"
     with store._connect() as db:
         assert db.execute("SELECT token_hash FROM keys").fetchone()[0] != hashlib.sha256(secret.encode()).digest()
     server = make_server("127.0.0.1", 0, StaticBackend(["ok"]), auth_token=secrets.token_urlsafe(),
@@ -247,7 +260,8 @@ def test_requirements_are_explicit_and_unambiguous():
     def policy(entry):
         return parse_policy({"socket": "/run/private/serve.sock", "keys": {key_id: entry}})
 
-    for invalid in ({}, {"login": ""}, {"login": LOGIN, "capabilty": CAP},
+    for invalid in ({}, {"category": "bot"}, {"category": "human", "login": LOGIN},
+                    {"login": ""}, {"login": LOGIN, "capabilty": CAP},
                     {"capability": "*"}, {"login": "user\n"}, {"login": LOGIN, "capability": ""}):
         with pytest.raises(ValueError):
             policy(invalid)

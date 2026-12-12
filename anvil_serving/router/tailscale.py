@@ -19,6 +19,7 @@ from ..observability.dashboard.contracts import strict_json
 class Requirement:
     login: str | None
     capability: str | None
+    category: str = "device"
 
     def allows(self, headers) -> bool:
         if self.login is not None and headers.get_all("Tailscale-User-Login") != [self.login]:
@@ -58,7 +59,11 @@ def parse_policy(raw) -> ServePolicy:
     keys = {}
     for key_id, entry in entries.items():
         if (not re.fullmatch(r"key_ts_[0-9a-f]{16}", key_id) or type(entry) is not dict
-                or not entry or set(entry) - {"login", "capability"}):
+                or not ({"login", "capability"} & entry.keys())
+                or set(entry) - {"login", "capability", "category"}):
+            raise ValueError
+        category = entry.get("category", "device")
+        if category not in ("device", "bot"):
             raise ValueError
         login, capability = entry.get("login"), entry.get("capability")
         if "login" in entry and (type(login) is not str or not re.fullmatch(r"[!-~]{1,254}", login)
@@ -67,7 +72,7 @@ def parse_policy(raw) -> ServePolicy:
         if "capability" in entry and (type(capability) is not str or len(capability) > 256
                 or not re.fullmatch(r"[a-z0-9.-]+/[a-zA-Z0-9._/-]+", capability)):
             raise ValueError
-        keys[key_id] = Requirement(login, capability)
+        keys[key_id] = Requirement(login, capability, category)
     return ServePolicy(path, MappingProxyType(keys))
 
 

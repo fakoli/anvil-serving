@@ -3724,7 +3724,9 @@ def make_server(host: str, port: int,
     if server_config is not None and server_config.api_keys_path is not None:
         if auth_token is None:
             raise ValueError("device API keys require a resolved front-door auth token")
-        api_keys = KeyStore(server_config.api_keys_path)
+        bindings = server_config.tailscale.keys if server_config.tailscale is not None else {}
+        bot_key_ids = frozenset(key for key, binding in bindings.items() if binding.category == "bot")
+        api_keys = KeyStore(server_config.api_keys_path, bot_key_ids=bot_key_ids)
     router_admission = (router_admission or getattr(backend, "_router_admission", None)
                         or getattr(getattr(usage_store, "key_store", None), "_router_admission", None)
                         or getattr(api_keys, "_router_admission", None) or RouterAdmission())

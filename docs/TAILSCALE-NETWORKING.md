@@ -109,6 +109,7 @@ additional model grants.
 socket = "/run/router-serve/ingress.sock"
 
 [server.tailscale.keys.key_ts_0123456789abcdef]
+category = "bot"
 login = "member@example.test"
 capability = "example.test/cap/notes"
 ```
@@ -119,6 +120,13 @@ present, both must match on every request. An absent policy denies the bound
 key. The dedicated socket only admits bound device keys. Keep the existing
 TCP listener for ordinary clients and Connect, with their existing checks. Rotate
 by preparing a fresh key, updating the binding and revoking the old key.
+
+Set `category = "bot"` for a bot. Connect-owned credentials are `"human"`.
+Other device keys default to `"device"` regardless of usage accounting.
+The router exposes this operator-defined classification as `Principal.category`
+to REST and MCP handlers. It confers no permissions. It does not change the
+usage ledger's accounting actor or create a Connect owner. Requests cannot
+choose a category by sending a header.
 
 1. Provide a dedicated owner-only directory (0700) owned by the router UID,
    mounted writable at the declared socket directory in a container. Keep

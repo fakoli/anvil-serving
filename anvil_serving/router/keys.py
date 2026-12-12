@@ -168,6 +168,16 @@ class Principal:
     paths: tuple[str, ...]
     owner: tuple[str, str, str] | None = None
     caller_snapshot: CallerSnapshot | None = None
+    is_bot: bool = False
+
+    @property
+    def category(self) -> str:
+        """Router classification, independent of the accounting actor and key grants."""
+        if self.is_bot:
+            return "bot"
+        if self.owner is not None:
+            return "human"
+        return "device"
 
     def allows_model(self, model: str, normalize: bool = True) -> bool:
         if not isinstance(model, str):
@@ -755,10 +765,12 @@ class _WriterConnection(sqlite3.Connection):
 class KeyStore:
     """A small SQLite-backed device-key store with fail-closed reads."""
 
-    def __init__(self, path: str | os.PathLike[str], *, owner_check=None, _defer_open=False) -> None:
+    def __init__(self, path: str | os.PathLike[str], *, owner_check=None, _defer_open=False,
+                 bot_key_ids: frozenset[str] = frozenset()) -> None:
         self._process_id = os.getpid()
         self._check_process()
         self.owner_check = owner_check
+        self._bot_key_ids = frozenset(bot_key_ids)
         self._writer_condition = threading.Condition()
         self._writer_queue = deque()
         self._writer_context = threading.local()
@@ -1313,8 +1325,9 @@ class KeyStore:
             binding, account = owned_account(connection, key_id)
             if binding is not None:
                 owner = binding[:3]
+        is_bot = owner is None and key_id.startswith("key_ts_") and key_id in self._bot_key_ids
         if not snapshot:
-            return Principal(key_id, policy["models"], policy["paths"], owner)
+            return Principal(key_id, policy["models"], policy["paths"], owner, is_bot=is_bot)
         from .identity import Actor, CallerSnapshot, EffectiveGrant, _digest, connect_reference
         if owner is not None:
             actor = Actor("human", binding[0], binding[3], binding[1], binding[2])
@@ -1327,7 +1340,7 @@ class KeyStore:
         actor = self._bound_actor(connection, key_id) if version in (3, 4) else Actor("unattributed")
         grant = EffectiveGrant("key_policy", reference=key_id, policy_digest=_digest(policy), **policy)
         caller = CallerSnapshot(key_id, actor, grant, "unbound" if actor.kind == "unattributed" else "owned_" + actor.kind)
-        return Principal(key_id, policy["models"], policy["paths"], owner, caller)
+        return Principal(key_id, policy["models"], policy["paths"], owner, caller, is_bot=is_bot)
 
     def bind_owner(self, key_id, kind, owner_id, expected_revision, *, dry_run=False):
         """Operator-only ordinary-key binding CAS; grants are unchanged."""
