@@ -518,16 +518,29 @@ def wav_header(pcm_len: int) -> bytes:
 
 
 def split_wav(wav: bytes, seconds: int) -> list:
-    """Split a 16 kHz mono PCM16 WAV into standalone WAV segments of at most ``seconds``."""
+    """Split voiced 16 kHz mono PCM16 WAV into balanced standalone segments.
+
+    Exact digital silence at the tail is retained in the original memo, but does
+    not make a tiny final STT request containing the end of a word.
+    """
     index = wav.find(b"data", 12)
     if wav[:4] != b"RIFF" or index < 0:
         raise ValueError("not a WAV file")
     pcm = wav[index + 8:]  # piped ffmpeg output may carry a placeholder size; trust the bytes
     pcm = pcm[: len(pcm) - (len(pcm) % 2)]
     step = seconds * BYTES_PER_SECOND
-    # ponytail: fixed cuts can split a word; cut on silence if seam accuracy matters.
+    last_nonzero_byte = len(pcm.rstrip(b"\0"))
+    voiced_end = ((last_nonzero_byte + 1) // 2) * 2
+    if not voiced_end:
+        return []
+    # Balance the required number of requests so a final word fragment is not
+    # isolated behind a long exact-silence tail. All voiced samples remain.
+    segment_count = (voiced_end + step - 1) // step
+    segment_size = (voiced_end + segment_count - 1) // segment_count
+    segment_size += segment_size % 2
     return [wav_header(len(piece)) + piece
-            for piece in (pcm[i:i + step] for i in range(0, len(pcm), step)) if piece]
+            for piece in (pcm[i:min(i + segment_size, voiced_end)]
+                          for i in range(0, voiced_end, segment_size))]
 
 
 def _post_json(url: str, payload: dict, token: str, timeout: float):
@@ -1181,11 +1194,11 @@ def make_server(config: ScribeConfig, *,
             result = {"transcript": "", "draft": prior_draft, "model": target.model,
                       "profile": profile["id"], "target": resolved_target_id}
         else:
-            prompt = profile["prompt"] + ("\n" + clean_steering if clean_steering else "")
+            prompt = _compose_prompt(profile["prompt"], clean_steering)
             if prior_draft:
-                prompt += ("\nApply the next dictation to the existing document. Preserve other entries. "
-                           "Output only the complete updated document.")
-                rewrite_input = "Document:\n%s\n\nDictation:\n%s" % (prior_draft, transcript)
+                prompt += ("\nKeep the current document up to date as the speaker dictates. Apply corrections "
+                           "to the earlier entry. Return the complete document without commentary.")
+                rewrite_input = "Current document:\n%s\n\nNew dictation:\n%s" % (prior_draft, transcript)
             else:
                 rewrite_input = transcript
             try:
@@ -1356,6 +1369,8 @@ def make_server(config: ScribeConfig, *,
             raise _Refusal(400, "unknown profile")
         if not isinstance(target_id, str) or not target_id.strip():
             raise _Refusal(400, "unknown target")
+        if target_id not in config.targets:
+            raise _Refusal(400, "unknown target")
         clean_draft = _validate_live_draft(draft)
         clean_steering = _validate_steering(steering, required=(profile_id == FREEFORM_PROFILE_ID))
         expected_rev = _validate_revision(expected_revision, required=True)
@@ -1376,12 +1391,13 @@ def make_server(config: ScribeConfig, *,
                 raise _Refusal(409, "memo has no transcript")
             if memo["transcriptRevision"] != expected_rev:
                 raise _Refusal(409, "transcript revision conflict")
-            profile, _, resolved_target_id, clean_steering = selected_profile(profile_id, target_id, steering)
             if idempotency_key in store._read_jobs_locked(memo_id):
                 raise _Refusal(409, "Idempotency-Key is already used by a server rewrite")
+            profile_label = ("Freeform" if profile_id == FREEFORM_PROFILE_ID else next(
+                (label for known_id, label, _, _ in BUILTIN_PROFILES if known_id == profile_id), profile_id))
             output = {
-                "id": "out-" + secrets.token_hex(4), "profile": profile["id"],
-                "profileLabel": profile["label"], "steering": clean_steering, "target": resolved_target_id,
+                "id": "out-" + secrets.token_hex(4), "profile": profile_id,
+                "profileLabel": profile_label, "steering": clean_steering, "target": target_id,
                 "mode": "client_submitted_live_draft", "source": "client_submitted_live_draft",
                 "transcriptRevision": expected_rev, "text": clean_draft, "createdAt": _now(),
                 "idempotencyKey": idempotency_key, "clientRevision": client_revision,

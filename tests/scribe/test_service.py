@@ -179,6 +179,24 @@ def test_memo_transcription_skips_only_all_zero_fixed_segments(tmp_path, monkeyp
     assert len(calls) == 2
 
 
+def test_memo_transcription_balances_a_short_voiced_tail_before_digital_silence(tmp_path, monkeypatch):
+    calls = []
+
+    def transcribe(cfg, segment):
+        calls.append(segment)
+        assert len(segment) - 44 >= memo.BYTES_PER_SECOND
+        return "spoken"
+
+    monkeypatch.setattr(memo, "transcribe_segment", transcribe)
+    voiced = b"\x01\0" * (60 * memo.SAMPLE_RATE + 272)  # 60.017 s
+    original = memo.wav_header(len(voiced) + 12 * memo.BYTES_PER_SECOND) + voiced + b"\0" * (12 * memo.BYTES_PER_SECOND)
+    cfg = config(tmp_path, segment_seconds=30)
+    assert memo.transcribe_memo(cfg, original) == "spoken spoken spoken"
+    assert len(calls) == 3
+    assert all(len(segment) - 44 <= 30 * memo.BYTES_PER_SECOND for segment in calls)
+    assert b"".join(segment[44:] for segment in calls) == voiced
+
+
 def test_multipart_part_floods_are_refused_before_parsing():
     many = b"".join(b"--b\r\nContent-Disposition: form-data; name=\"f%d\"\r\n\r\nx\r\n" % i for i in range(17))
     # Every spelling the parser accepts is counted, including ones a regex would misread.
@@ -450,6 +468,7 @@ def test_live_preview_revises_a_disjoint_wav_segment_and_saves_explicit_client_d
     ctype, body = multipart({
         "audio": ("preview.wav", wav), "profile": (None, b"tasks"),
         "target": (None, b"primary"),
+        "steering": (None, b"Keep dates."),
         "priorDraft": (None, b"- [ ] Buy milk"), "clientRevision": (None, b"7"),
     })
     before = set(store.iterdir())
@@ -459,7 +478,8 @@ def test_live_preview_revises_a_disjoint_wav_segment_and_saves_explicit_client_d
     prompt, _, supplied = rewriter.calls[-1]
     assert "Current draft" not in prompt and "heard 76 bytes" not in prompt
     assert "- [ ] Buy milk" not in prompt
-    assert supplied == "Document:\n- [ ] Buy milk\n\nDictation:\nheard 76 bytes"
+    assert "Additional user steering" in prompt and "Keep dates." in prompt
+    assert supplied == "Current document:\n- [ ] Buy milk\n\nNew dictation:\nheard 76 bytes"
     assert set(store.iterdir()) == before
 
     final = request(base, "POST", "/v1/memos", body, {"Content-Type": ctype, **AUTH})[2]
@@ -487,11 +507,13 @@ def test_live_preview_revises_a_disjoint_wav_segment_and_saves_explicit_client_d
 def test_first_live_preview_uses_the_normal_profile_rewrite(service):
     base, _, rewriter = service
     ctype, body = multipart({"audio": ("preview.wav", memo.wav_header(4) + b"\0" * 4),
-                             "profile": (None, b"tasks"), "clientRevision": (None, b"1")})
+                             "profile": (None, b"tasks"), "steering": (None, b"Keep dates."),
+                             "clientRevision": (None, b"1")})
     status, _, preview = request(base, "POST", "/v1/memos/preview", body, {"Content-Type": ctype, **AUTH})
     assert status == 200 and preview["draft"].startswith("[llm.voice]")
     prompt, _, rewrite_input = rewriter.calls[-1]
     assert "Current draft" not in prompt and rewrite_input == "heard 48 bytes"
+    assert "Additional user steering" in prompt and "Keep dates." in prompt
 
 
 def test_invalid_formatted_preview_fields_are_refused_before_transcription(tmp_path):
@@ -521,16 +543,25 @@ def test_live_draft_replay_survives_later_memo_and_profile_changes(service):
     profile = request(base, "POST", "/v1/memos/profiles", {
         "label": "Temporary", "prompt": "Rewrite briefly.",
     }, AUTH)[2]["profile"]
+    ctype, preview_body = multipart({
+        "audio": ("preview.wav", memo.wav_header(4) + b"\0" * 4),
+        "profile": (None, profile["id"].encode()), "clientRevision": (None, b"1"),
+    })
+    preview = request(base, "POST", "/v1/memos/preview", preview_body, {"Content-Type": ctype, **AUTH})[2]
+    assert request(base, "PUT", f"/v1/memos/profiles/{profile['id']}", {
+        "label": "Changed", "prompt": "Changed prompt.",
+    }, AUTH)[0] == 200
+    assert request(base, "DELETE", f"/v1/memos/profiles/{profile['id']}", headers=AUTH)[0] == 204
     created = request(base, "POST", "/v1/memos", {"transcript": "First note."}, AUTH)[2]
-    body = {"profile": profile["id"], "target": "voice", "draft": "First formatted note.",
+    body = {"profile": profile["id"], "target": preview["target"], "draft": preview["draft"],
             "expectedRevision": 1, "clientRevision": 1}
     headers = {**AUTH, "Idempotency-Key": "live-replay-1"}
     first = request(base, "POST", f"/v1/memos/{created['id']}/live-draft", body, headers)
     assert first[0] == 200
+    assert first[2]["output"]["profileLabel"] == profile["id"]
     assert request(base, "PATCH", f"/v1/memos/{created['id']}/transcript", {
         "transcript": "Edited later.", "expectedRevision": 1,
     }, AUTH)[0] == 200
-    assert request(base, "DELETE", f"/v1/memos/profiles/{profile['id']}", headers=AUTH)[0] == 204
     replay = request(base, "POST", f"/v1/memos/{created['id']}/live-draft", body, headers)
     assert replay[0] == 200 and replay[2]["output"] == first[2]["output"]
 
