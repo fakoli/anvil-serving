@@ -9,13 +9,16 @@ import threading
 import pytest
 
 from anvil_serving.router.config import MemoryRoute, ServerConfig
-from anvil_serving.router.front_door import MEMORY_MCP_PATH, MEMORY_PATH, make_server
+from anvil_serving.router.front_door import make_server
 from anvil_serving.router.keys import KeyStore
 from anvil_serving.router.memory import MemoryRouter
 from tests.router.helpers import StaticBackend
 from tests.router.key_fixtures import tmp_path as tmp_path
 
 
+# Keep client addresses independent of server constants so a route rename fails this test.
+MEMORY_PATH = "/v1/memory"
+MEMORY_MCP_PATH = "/v1/memory/mcp"
 ALIAS = "memory.imported"
 BANK = "fleet-imported"
 VERSIONS = ("2025-11-25", "2026-07-28")
