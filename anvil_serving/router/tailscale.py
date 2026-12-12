@@ -89,16 +89,23 @@ def bind_ingress(policy, router):
         raise ValueError("Tailscale ingress requires Linux peer credentials")
     path = Path(policy.socket_path)
     _secure_directory(path.parent, create=False)
-    listener = socketserver.UnixStreamServer(str(path), router.RequestHandlerClass)
-    identity = path.lstat()
-    listener.process_request = router.process_request
+    listener = socketserver.UnixStreamServer(str(path), router.RequestHandlerClass, bind_and_activate=False)
+    identity = None
 
     def close():
         listener.server_close()
         try:
-            if os.path.samestat(identity, path.lstat()):
+            if identity is not None and os.path.samestat(identity, path.lstat()):
                 path.unlink()
         except FileNotFoundError:
             pass
 
+    try:
+        listener.process_request = router.process_request
+        listener.server_bind()
+        identity = path.lstat()
+        listener.server_activate()
+    except BaseException:
+        close()
+        raise
     return listener, close

@@ -100,7 +100,9 @@ Use the normal [container option](cli/router.md#device-api-keys) for enrollment
 when the router owns the store in Compose. The CLI and worker both need this
 feature. Use the returned ID in your private server policy and as the principal
 of a [fixed memory route](HINDSIGHT.md#configure-a-principal-bound-route).
-Provision a separate bank and grant only the endpoints and alias it needs.
+Provision a separate bank. Bound keys accept one alias and only the REST
+or MCP memory paths, plus the standard scoped catalog. They cannot acquire
+additional model grants.
 
 ```toml
 [server.tailscale]
@@ -132,12 +134,17 @@ by preparing a fresh key, updating the binding and revoking the old key.
    sources have no user login.
 3. Configure a tailnet-only [Serve HTTPS reverse proxy](https://tailscale.com/docs/features/tailscale-serve)
    to the host-side `unix:` socket using `--accept-app-caps=example.test/cap/notes`.
-   Use Serve 1.92 or later with Unix socket support. Preserve other listeners.
+   Tailscale documents [app capability headers](https://tailscale.com/docs/features/tailscale-serve#app-capabilities-header)
+   starting at v1.92. Use a current patched release and verify Unix socket
+   proxy support separately. See the [Serve release notes](https://tailscale.com/changelog)
+   for root-only configuration and per-request capability handling. Preserve other listeners.
    Serve must be the only proxy to this socket. The router requires a UID 0
    Unix peer and never accepts identity headers from its TCP listener.
 4. Test the intended key and identity together, rejection from a second
    device and continued access by existing clients before handing off the key.
    The normal key scopes, expiry, rate limits and revocation still apply.
+
+See [ADR-0051](adr/0051-tailscale-bound-device-keys.md) for the trust boundary.
 
 ## Identity and least privilege
 

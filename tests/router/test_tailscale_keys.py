@@ -112,6 +112,7 @@ capability = "{CAP}"
                 for headers in ({}, {"Tailscale-User-Login": LOGIN},
                                 {**HEADERS, "Tailscale-User-Login": "other@example.test"},
                                 {**HEADERS, "Tailscale-App-Capabilities": '{"other":[]}'},
+                                {**HEADERS, "Tailscale-App-Capabilities": "invalid-\xff"},
                                 {**HEADERS, "Tailscale-App-Capabilities": "invalid"}):
                     assert send(ingress, bot, path, body, headers)[0] == 403
                 assert send(tcp, bot, path, body, HEADERS)[0] == 403
@@ -136,6 +137,37 @@ capability = "{CAP}"
         assert not ingress.exists()
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Serve uses Linux Unix peer credentials")
+@pytest.mark.parametrize("fail_before_identity", [True, False])
+def test_failed_socket_setup_only_unlinks_verified_path(monkeypatch, fail_before_identity):
+    from types import SimpleNamespace
+    from anvil_serving.router import tailscale
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        ingress = Path(directory) / "serve.sock"
+        listener = tailscale.socketserver.UnixStreamServer(str(ingress), None, bind_and_activate=False)
+        with monkeypatch.context() as patch:
+            patch.setattr(tailscale.socketserver, "UnixStreamServer", lambda *args, **kwargs: listener)
+            original = Path.lstat
+
+            def fail_identity(path):
+                if path == ingress:
+                    raise OSError("unverified socket")
+                return original(path)
+
+            def fail_activation():
+                raise OSError("socket activation")
+
+            if fail_before_identity:
+                patch.setattr(Path, "lstat", fail_identity)
+            else:
+                patch.setattr(listener, "server_activate", fail_activation)
+            router = SimpleNamespace(RequestHandlerClass=None, process_request=None)
+            with pytest.raises(OSError, match="socket"):
+                tailscale.bind_ingress(SimpleNamespace(socket_path=str(ingress)), router)
+        assert listener.fileno() == -1 and ingress.is_socket() == fail_before_identity
+
+
 def test_preparation_and_enrollment_require_the_new_key_type(tmp_path, capsys, monkeypatch):
     import hashlib
     import io
@@ -157,10 +189,16 @@ def test_preparation_and_enrollment_require_the_new_key_type(tmp_path, capsys, m
     enroll = ["create", "--config", str(settings), "--name", "notes", "--model", "memory.notes",
               "--path", MEMORY_PATH, "--prepared-tailscale", str(path)]
     assert keys.dispatch(enroll + ["--out", str(tmp_path / "new")]) == 2
+    assert keys.dispatch(enroll + ["--path", "/v1/chat/completions"]) == 2
+    assert keys.dispatch(enroll + ["--model", "memory.other"]) == 2
     assert keys.dispatch(enroll) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["key_id"] == receipt["key_id"] and secret not in str(result)
     assert store.authenticate(secret) is None
+    with pytest.raises(keys.KeyStoreError, match="invalid authentication"):
+        store.authenticate(secret, include_tailscale="false")
+    with pytest.raises(keys.KeyStoreError, match="ordinary credential"):
+        store.grant_models(result["key_id"], ["memory.other"], ["memory.notes"], frozenset({"memory.other"}))
     assert store.authenticate(secret, include_tailscale=True, snapshot=True).key_id == result["key_id"]
     with store._connect() as db:
         assert db.execute("SELECT token_hash FROM keys").fetchone()[0] != hashlib.sha256(secret.encode()).digest()

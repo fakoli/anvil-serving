@@ -130,6 +130,11 @@ def _close_verifier(descriptor):
 _TAILSCALE_TOKEN = re.compile(r"ask_ts1_[A-Za-z0-9_-]{43}")
 
 
+def _require_memory_grants(models, paths):
+    if len(models) != 1 or not set(paths) <= {_MODELS_PATH, "/v1/memory", "/v1/memory/mcp"}:
+        raise KeyStoreError("Tailscale keys require one alias and memory endpoints only")
+
+
 def _token_digest(token: str, *, tailscale_bound: bool) -> bytes:
     # A pre-binding router hashes UTF-8 credentials directly. Keep bound keys
     # outside that domain so an image rollback cannot turn them into bearer keys.
@@ -1224,6 +1229,8 @@ class KeyStore:
                 or any(unicodedata.category(char).startswith("C") for char in name)):
             raise KeyStoreError("invalid key name")
         grants_models, grants_paths = self._grants(models, paths, strict_case=True)
+        if tailscale_verifier is not None:
+            _require_memory_grants(grants_models, grants_paths)
         if type(rpm) is not int or not 1 <= rpm <= 100_000:
             raise KeyStoreError("rpm must be an integer from 1 to 100000")
         if expires_days is not None and (type(expires_days) is not int or not 1 <= expires_days <= 3650):
@@ -1293,6 +1300,8 @@ class KeyStore:
         if row is None:
             return None
         metadata = self._metadata(row)
+        if key_id.startswith("key_ts_"):
+            _require_memory_grants(metadata["models"], metadata["paths"])
         if metadata["revoked_at"] is not None or (metadata["expires_at"] is not None and metadata["expires_at"] <= int(now)):
             return None
         policy = {name: tuple(metadata[name]) if name in {"models", "paths"} else metadata[name]
@@ -1369,7 +1378,7 @@ class KeyStore:
                 connection.execute("BEGIN IMMEDIATE")
                 now = time.time()  # One clock for both reads: a key cannot expire between them.
                 before = self._caller_candidate(connection, key_id, now, snapshot=True)
-                if before is None or before.owner is not None:
+                if before is None or before.owner is not None or key_id.startswith("key_ts_"):
                     raise KeyStoreError("ordinary credential key is unavailable")
                 if list(before.models) != expected:
                     raise KeyStoreError("admission_policy_changed")
@@ -1396,7 +1405,7 @@ class KeyStore:
 
     def _authenticate_in_transaction(self, connection, token, *, snapshot=False, include_tailscale=False):
         """Read token and grants in the caller's already-owned transaction."""
-        if type(snapshot) is not bool or not connection.in_transaction:
+        if type(snapshot) is not bool or type(include_tailscale) is not bool or not connection.in_transaction:
             raise KeyStoreError("invalid authentication request")
         if not isinstance(token, str) or not 40 <= len(token) <= 128:
             return None
@@ -1424,7 +1433,7 @@ class KeyStore:
 
     def authenticate(self, token: str, *, check_owner=True, snapshot=False, include_tailscale=False) -> Principal | None:
         """Authenticate complete grants; opt into bounded tracked metadata explicitly."""
-        if type(snapshot) is not bool:
+        if type(snapshot) is not bool or type(include_tailscale) is not bool:
             raise KeyStoreError("invalid authentication request")
         if not isinstance(token, str) or not 40 <= len(token) <= 128:
             return None
