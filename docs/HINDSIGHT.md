@@ -301,7 +301,12 @@ managed router must already support bound keys. Use the exact alias
 `memory.notes`, bank `notes`, category `bot`, a login and a unique capability.
 The command reads the mounted configuration and rejects conflicting fixed
 routes, explicit Connect grants and incompatible or revoked device keys.
-It leaves route deployment, node grants, backups and the client's secret
+A dedicated bank limits the bot to its own memories. Existing Connect
+administrators retain their all-bank retain, recall and reflect permissions.
+The receipt reports this as `connect_admin_access`. If the bot needs isolation
+from administrators, stop here. This workflow preserves Connect's policy.
+
+The command leaves route deployment, node grants, backups and the client's secret
 store under operator control. Verify actual node eligibility separately.
 
 The host owner installs its **trusted Python provisioner** at

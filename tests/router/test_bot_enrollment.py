@@ -129,15 +129,16 @@ def test_conflicts_never_call_owner(device, case):
     assert device.run()["status"] == "hold" and not device.calls
 
 
-def test_connect_policy_conflict_and_unchanged_readback(tmp_path):
+@pytest.mark.parametrize("admin", [False, True])
+def test_connect_policy_conflict_and_unchanged_readback(tmp_path, admin):
     policy = tmp_path / "access.json"
     raw = json.dumps({"schema": "anvil-memory-access/v1", "users": {"human:" + "a" * 64: {
-        "default_bank": "notes", "banks": {"notes": ["recall"]}, "admin": False}}})
+        "default_bank": "notes", "banks": {"notes": ["recall"]}, "admin": admin}}})
     policy.write_text(raw)
     policy.chmod(0o600)
     custody = {"mounts": [{"destination": "/run/access", "source": str(tmp_path),
                            "type": "bind", "read_only": True}]}
-    bot._check_access(custody, "/run/access/access.json", "other")
+    assert bot._check_access(custody, "/run/access/access.json", "other") is admin
     with pytest.raises(ValueError):
         bot._check_access(custody, "/run/access/access.json", "notes")
     assert policy.read_text() == raw

@@ -51,7 +51,9 @@ Use the actual approved name in place of `notes`. Start with
 `anvil-serving router enroll-bot --bank notes`.
 
 - On `preview`, verify the key ID, bank, alias, category, login digest,
-  capability and backend against the private declaration. After approval
+  capability and backend against the private declaration. Report
+  `connect_admin_access`. Existing Connect administrators keep all-bank
+  access. Stop if the requested isolation excludes administrators. After approval
   run `anvil-serving router enroll-bot --bank notes --confirm` once. The owner
   creates and verifies the bank before the router activates the key.
 - On `active`, verify the binding and repeat preview for unchanged readback.

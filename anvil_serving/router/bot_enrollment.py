@@ -32,7 +32,10 @@ def _check_access(custody, path, bank):
     _require(mount["type"] == "bind" and mount["read_only"]
              and Path(mount["destination"]) == path.parent and Path(mount["source"]).is_absolute())
     policy = memory_access.read(str(Path(mount["source"]) / path.name))
+    # A dedicated device route preserves Connect's existing all-bank administration.
+    # Refuse explicit sharing, including native operation grants to an administrator.
     _require(all(bank not in grant["banks"] for grant in policy["users"].values()))
+    return any(grant["admin"] for grant in policy["users"].values())
 
 
 def _inspect(bank, verifier):
@@ -51,9 +54,10 @@ def _inspect(bank, verifier):
     route, = [r for r in router.memory_routes if r.principal == key_id or r.alias == alias or r.bank == bank]
     _require(route.principal == key_id and route.alias == alias and route.bank == bank
              and route.backend == "hindsight" and not route.access_file)
+    admin_access = False
     for other in router.memory_routes:
         if other.access_file:
-            _check_access(custody, other.access_file, bank)
+            admin_access |= _check_access(custody, other.access_file, bank)
     binding = {"bank": bank, "alias": alias, "key_id": key_id, "category": rule.category,
                "login_sha256": hashlib.sha256(rule.login.encode()).hexdigest(),
                "capability": rule.capability, "origin": route.base_url}
@@ -64,7 +68,7 @@ def _inspect(bank, verifier):
         _require(row["key_id"] == key_id and row["name"] == bank and row["models"] == [alias]
                  and set(row["paths"]) == {"/v1/models", *PATHS} and row["rpm"] == 60
                  and row["revoked_at"] is None and row["expires_at"] is None)
-    return binding, container, path, hashlib.sha256(raw).digest(), bool(matches)
+    return binding, container, path, hashlib.sha256(raw).digest(), admin_access, bool(matches)
 
 
 def _owner(program, binding, action):
@@ -95,9 +99,10 @@ def enroll(bank, program, key_file, *, confirm=False):
         key_file = key_file or Path.home() / ".config/anvil-serving/device-secrets" / (bank + ".key")
         verifier = _prepared_verifier(str(key_file))
         initial = _inspect(bank, verifier)
-        binding, container, path, _, active = initial
+        binding, container, path, _, admin_access, active = initial
         fingerprint = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
         receipt.update(binding=binding, binding_sha256=fingerprint, phase="bank", key_active=active,
+                       connect_admin_access=admin_access,
                        next="Check the approved capture release, bank ownership, journal and protection.")
         ready = _owner(program, binding, "preview")
         _require(not active or ready)
@@ -118,7 +123,7 @@ def enroll(bank, program, key_file, *, confirm=False):
                                 "rpm": 60, "expires_days": None, "verifier": verifier.hex()})
             _require(_inspect(bank, verifier) == (*initial[:-1], True))
         return {"status": "active", "binding": binding, "binding_sha256": fingerprint, "key_active": True,
-                "bank_verified": True, "changed": not active}
+                "bank_verified": True, "connect_admin_access": admin_access, "changed": not active}
     except (ValueError, TypeError, OSError, KeyError, RuntimeError, subprocess.SubprocessError):
         return receipt
 
