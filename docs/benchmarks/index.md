@@ -19,7 +19,7 @@ and never promotes a model by itself.
 
 | Hardware | Published evidence | Start here |
 |---|---|---|
-| 2× NVIDIA RTX PRO 6000 Blackwell Max-Q, 192 GB aggregate | Dual-card reference configuration: split workloads or exclusive TP=2 | [RTX PRO 6000](hardware/rtx-pro-6000.md) |
+| 2× NVIDIA RTX PRO 6000 Blackwell Max-Q, 192 GB aggregate; 256 GB system memory since 2026-12-13 (128 GB before) | Dual-card reference configuration: split workloads or exclusive TP=2 | [RTX PRO 6000](hardware/rtx-pro-6000.md) |
 | NVIDIA GeForce RTX 5090, 32 GB | Single-card qualification configuration and historical results | [RTX 5090](hardware/rtx-5090.md) |
 | Apple M4 Max, 48 GB unified memory | Same-host voice candidate evidence; no LLM promotion | [Apple M4 Max](hardware/apple-m4-max.md) |
 
