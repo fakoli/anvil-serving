@@ -12,6 +12,15 @@ All notable changes to this project are documented here. The format is based on
   alongside a newly issued device key. Existing Connect credentials retain
   their current authorization policy.
 
+### Fixed
+
+- A router with `[server].tailscale` no longer fails to start on the Serve
+  socket file a killed predecessor left behind. It replaces the file only when
+  nothing accepts connections on it, and still refuses a socket with a live
+  listener or a path that is not a socket. A managed router now makes this
+  check before it registers ownership, so an unusable socket path no longer
+  strands a registered run.
+
 ### Security
 
 - Anvil Connect 0.3.1 updates `github.com/go-jose/go-jose/v4` from 4.1.5 to
