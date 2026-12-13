@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from anvil_serving.memory.policy import Bank, Grant, Policy, Principal
-from anvil_serving.memory.recipes import RecipeError, _digest, preview
+from anvil_serving.memory.recipes import RecipeError, _digest, preview, publication_scope
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 ACTOR = Principal('human:owner', 'human', True)
@@ -24,7 +24,7 @@ class Authority:
         self.members = ['one', 'unapproved']
         self.current_readers = ['reader']
         self.transform_digest = 'a'*64
-        self.record = {'source_digest':_digest(SOURCE), 'output_digest':_digest('approved text'),
+        self.record = {'scope_digest':publication_scope(self.saved, 'one'), 'source_digest':_digest(SOURCE), 'output_digest':_digest('approved text'),
                        'destination_id':'copy', 'destination_digest':'b'*64}
         self.destination_digest = 'b'*64
         self.source_value = deepcopy(SOURCE)
@@ -195,3 +195,15 @@ def test_adapter_mutable_list_is_copied_for_final_comparison():
     auth.transform = transform
     with pytest.raises(RecipeError):
         preview("recipe", "human-session", auth)
+
+
+@pytest.mark.parametrize("previous", [{"revision": "r0"}, {"target_bank": "other"}, {"source_bank": "elsewhere"},
+                                     {"audience": ["old"]}, {"transformation_digest": "c" * 64}])
+def test_same_document_id_and_content_cannot_authorize_cross_scope_refresh(previous):
+    auth = Authority()
+    auth.record["scope_digest"] = publication_scope({**auth.saved, **previous}, "one")
+    auth.destination = lambda *_: pytest.fail("prior target must not be inspected under the new approval")
+    result = preview("recipe", "human-session", auth)
+    assert result["items"][0]["status"] == "conflict"
+    assert result["requires_review"] and not result["automatic_refresh_eligible"]
+    assert "publication_scope_changed" in result["review_reasons"]

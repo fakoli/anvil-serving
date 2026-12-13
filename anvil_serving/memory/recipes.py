@@ -32,6 +32,11 @@ def _digest(value):
         ensure_ascii=False, allow_nan=False).encode()).hexdigest()
 
 
+def publication_scope(recipe, source_id):
+    """Bind a copy to the entire approved recipe, including both banks and revision."""
+    return _digest({"recipe": recipe, "source_id": source_id})
+
+
 def _ids(values, limit):
     return (type(values) is list and len(values) <= limit and len(values) == len(set(values))
             and all(_id(value) for value in values))
@@ -167,12 +172,18 @@ def preview(recipe_id, session, authority):
             source_checks.append((source_id, deepcopy(source)))
             prior = read(authority.publication, recipe_id, source_id)
             publication_checks.append((source_id, deepcopy(prior)))
-            if prior is not None and (type(prior) is not dict or set(prior) != {"source_digest", "output_digest", "destination_id", "destination_digest"}
+            if prior is not None and (type(prior) is not dict or set(prior) != {"scope_digest", "source_digest", "output_digest", "destination_id", "destination_digest"}
                     or any(type(prior[key]) is not str or not _HASH.fullmatch(prior[key])
-                           for key in ("source_digest", "output_digest", "destination_digest"))
+                           for key in ("scope_digest", "source_digest", "output_digest", "destination_digest"))
                     or not _id(prior["destination_id"]) or prior["destination_id"] == source_id):
                 raise ValueError
             row = {"source_id": source_id, "source_revision": source["revision"], "source_digest": _digest(source)}
+            row["scope_digest"] = publication_scope(recipe, source_id)
+            if prior is not None and prior["scope_digest"] != row["scope_digest"]:
+                row["status"] = "conflict"
+                reasons.add("publication_scope_changed")
+                rows.append(row)
+                continue
             if "transformation_changed" in reasons:
                 row["status"] = "excluded"
                 rows.append(row)
