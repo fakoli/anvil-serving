@@ -44,7 +44,10 @@ def test_discovery_and_invocation_recheck_grant_per_operation(version):
     assert set(tools) == {"memory_recall", "memory_reflect"}
     assert tools["memory_recall"]["inputSchema"]["properties"]["grant_id"]["enum"] == ["grant-recall"]
     assert "alias" not in tools["memory_recall"]["inputSchema"]["properties"]
-    assert "ttlMs" not in listed
+    if version == protocol.PROTOCOL_VERSION:
+        assert listed["ttlMs"] == 0 and listed["cacheScope"] == "private"
+    else:
+        assert "ttlMs" not in listed and "cacheScope" not in listed
     reply = request(mcp, version, "tools/call", {"name": "memory_recall",
                     "arguments": {"grant_id": "grant-recall", "query": "facts"}})["result"]
     assert not reply["isError"]
@@ -152,7 +155,7 @@ def test_borrowed_only_mcp_cannot_invoke_connect_home(version, monkeypatch):
 
 
 @pytest.mark.parametrize("home_active", [False, True])
-def test_governed_catalog_has_no_cache_hint_without_borrowed_grants(home_active):
+def test_governed_catalog_expires_immediately_without_borrowed_grants(home_active):
     from dataclasses import replace
     from tests.router.test_memory_governance import GRANTS, PERSON, setup_router
 
@@ -162,7 +165,7 @@ def test_governed_catalog_has_no_cache_hint_without_borrowed_grants(home_active)
     mcp = MemoryMCP(router, PERSON, ("memory.user",))
     result = request(mcp, protocol.PROTOCOL_VERSION, "tools/list", {})["result"]
     assert bool(result["tools"]) is home_active
-    assert "ttlMs" not in result and "cacheScope" not in result
+    assert result["ttlMs"] == 0 and result["cacheScope"] == "private"
 
 
 @pytest.mark.parametrize("metadata_version, header, error_code", [

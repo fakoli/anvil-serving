@@ -25,7 +25,7 @@ VERSIONS = ("2025-11-25", "2026-07-28")
 
 
 @contextmanager
-def fleet_server(tmp_path):
+def fleet_server(tmp_path, *, governed=False):
     store = KeyStore.initialize(tmp_path / "keys.sqlite3")
     metadata, allowed_key = store.create("allowed", [ALIAS], [MEMORY_PATH, MEMORY_MCP_PATH])
     _, other_key = store.create("other", [ALIAS], [MEMORY_PATH, MEMORY_MCP_PATH])
@@ -48,7 +48,8 @@ def fleet_server(tmp_path):
         ALIAS, metadata["key_id"], "hindsight", BANK, "http://127.0.0.1:9010", "TEST_MEMORY_TOKEN"
     )
     memory = MemoryRouter(
-        (route,), env={"TEST_MEMORY_TOKEN": secrets.token_hex(32)}, transport=transport
+        (route,), env={"TEST_MEMORY_TOKEN": secrets.token_hex(32)}, transport=transport,
+        policy_reader=object() if governed else None,
     )
     httpd = make_server(
         "127.0.0.1",
@@ -227,3 +228,17 @@ def test_mcp_discovery_and_calls_use_the_same_fixed_route(tmp_path, version):
         )
         assert denied["isError"] is True
         assert len(calls) == count
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_fresh_bridge_discovery_with_governance_enabled(tmp_path, version):
+    with fleet_server(tmp_path, governed=True) as (address, key, _, calls):
+        result = mcp_call(address, key, version, "tools/list", {})
+        assert {tool["name"] for tool in result["tools"]} == {
+            "memory_retain", "memory_recall", "memory_reflect",
+        }
+        if version == "2026-07-28":
+            assert result["ttlMs"] == 0 and result["cacheScope"] == "private"
+        else:
+            assert "ttlMs" not in result and "cacheScope" not in result
+        assert not calls
