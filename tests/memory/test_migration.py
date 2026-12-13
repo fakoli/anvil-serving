@@ -34,7 +34,8 @@ POLICY = Policy("revision-1", BANKS, GRANTS)
 
 
 def comparison(**overrides):
-    params = {"legacy_policy": LEGACY, "fixed_routes": [ROUTE],
+    params = {"proposed_defaults": {USER: "personal", ADMIN: "personal"},
+              "legacy_policy": LEGACY, "fixed_routes": [ROUTE],
               "principal_map": {USER: PERSON, ADMIN: ADMIN_ACTOR, KEY: FLEET_ACTOR},
               "known_banks": frozenset({"personal", "shared", "fleet-imported"}),
               "inventory_complete": True, "connect_user_activity": {USER: True, ADMIN: True},
@@ -113,3 +114,28 @@ def test_validation_rejects_bad_inputs():
         comparison(fixed_route_activity={ROUTE_KEY: "true"})
     with pytest.raises(ValueError):
         comparison(legacy_policy={"schema": "bad", "users": {}})
+
+
+def test_default_change_is_reviewable_even_with_unchanged_grants():
+    original = comparison()
+    changed = comparison(proposed_defaults={USER: "shared", ADMIN: "personal"})
+    assert changed["rights"] == original["rights"]
+    default, = [change for change in changed["changes"] if change["change"] == "default_bank"]
+    assert (default["legacy_principal"], default["old"], default["new"]) == (USER, "personal", "shared")
+    assert default["id"] in changed["missing_dispositions"]
+    assert "missing_default:" + USER in comparison(proposed_defaults={ADMIN: "personal"})["unresolved"]
+
+
+@pytest.mark.parametrize("operation", ["invalidate", "restore"])
+def test_old_mutation_without_detail_is_not_effective(operation):
+    from copy import deepcopy
+
+    legacy = deepcopy(LEGACY)
+    legacy["users"][USER]["banks"]["personal"].append(operation)
+    policy = replace(POLICY, grants=(replace(GRANTS[0], operations=GRANTS[0].operations | {operation}), *GRANTS[1:]))
+    report = comparison(legacy_policy=legacy, proposed_policy=policy)
+    assert any(change["change"] == "expansion" and change.get("operation") == operation
+               and change["legacy_principal"] == USER for change in report["changes"])
+    legacy["users"][USER]["banks"]["personal"].append("detail")
+    report = comparison(legacy_policy=legacy, proposed_policy=policy)
+    assert not any(change.get("operation") == operation for change in report["changes"])

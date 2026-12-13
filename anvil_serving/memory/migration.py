@@ -40,6 +40,7 @@ def _digest(value):
 def compare(legacy_policy: dict, fixed_routes: Sequence[MemoryRoute], *,
             principal_map: Mapping[str, Principal], known_banks: frozenset[str],
             inventory_complete: bool, connect_user_activity: Mapping[str, bool],
+            proposed_defaults: Mapping[str, str | None],
             fixed_route_activity: Mapping[tuple[str, str, str], bool],
             proposed_fixed_routes: frozenset[tuple[str, str, str]], proposed_policy: Policy,
             revoked_grant_ids: frozenset[str], revocations_complete: bool, now: datetime,
@@ -52,6 +53,8 @@ def compare(legacy_policy: dict, fixed_routes: Sequence[MemoryRoute], *,
     legacy users or key IDs, and values are trusted authenticated principals.
     Connect activity means the account, route, key, alias and endpoint grants
     were independently verified; an absent entry is unresolved.
+    Map each legacy Connect user to its proposed personal default, explicitly
+    specifying None for removal. Missing accounts remain unresolved.
     Revocation IDs are an independently supplied complete tombstone inventory.
     Disposition keys are per-change hashes bound to inputs and grant time states;
     their values must be nonempty owner dispositions. They are not authorization.
@@ -69,6 +72,10 @@ def compare(legacy_policy: dict, fixed_routes: Sequence[MemoryRoute], *,
             or not isinstance(principal_map, Mapping) or not isinstance(connect_user_activity, Mapping)
             or any(type(key) is not str or type(value) is not bool for key, value in connect_user_activity.items())
             or set(connect_user_activity) - set(legacy_policy["users"])
+            or not isinstance(proposed_defaults, Mapping)
+            or any(key not in legacy_policy["users"] or (bank is not None and
+                   (type(bank) is not str or not memory_access.BANK.fullmatch(bank)))
+                   for key, bank in proposed_defaults.items())
             or not isinstance(fixed_route_activity, Mapping)
             or not isinstance(fixed_routes, (list, tuple))):
         raise ValueError("invalid inventory")
@@ -124,6 +131,7 @@ def compare(legacy_policy: dict, fixed_routes: Sequence[MemoryRoute], *,
         if tombstones.get(grant_id) is not True:
             unresolved.append("revocation:" + grant_id)
     all_banks = set(known_banks) | {bank for grant in legacy_policy["users"].values() for bank in grant["banks"]}
+    all_banks.update(bank for bank in proposed_defaults.values() if bank is not None)
     all_banks.update(bank.bank_id for bank in proposed_policy.banks)
     all_banks.update(route.bank for route in routes.values())
     all_banks.update(bank for _, _, bank in proposed_fixed_routes)
@@ -132,6 +140,7 @@ def compare(legacy_policy: dict, fixed_routes: Sequence[MemoryRoute], *,
     snapshot = {"legacy": legacy_policy, "routes": [asdict(routes[key]) for key in sorted(routes)],
                 "principals": dict(principal_map), "banks": known_banks,
                 "inventory_complete": inventory_complete,
+                "proposed_defaults": dict(proposed_defaults),
                 "connect_user_activity": dict(connect_user_activity),
                 "route_activity": [[*key, value] for key, value in sorted(fixed_route_activity.items())],
                 "proposed_routes": sorted(proposed_fixed_routes), "policy": proposed_policy,
@@ -148,11 +157,25 @@ def compare(legacy_policy: dict, fixed_routes: Sequence[MemoryRoute], *,
         if not isinstance(actor, Principal) or actor.authenticated is not True:
             continue
         old_user = legacy_policy["users"].get(legacy_id) if connect_user_activity.get(legacy_id) is True else None
+        if legacy_id in legacy_policy["users"]:
+            old_default = old_user["default_bank"] if old_user else None
+            new_default = proposed_defaults.get(legacy_id)
+            if legacy_id not in proposed_defaults:
+                unresolved.append("missing_default:" + legacy_id)
+            elif old_default != new_default:
+                change = {"change": "default_bank", "legacy_principal": legacy_id,
+                          "old": old_default, "new": new_default}
+                change["id"] = _digest({"snapshot": snapshot_id, "change": change})
+                changes.append(change)
         for bank in sorted(all_banks):
             fixed = [key for key in routes if key[1] == legacy_id and key[2] == bank
                      and fixed_route_activity.get(key) is True]
             for operation in sorted(OPERATIONS):
-                explicit = old_user is not None and operation in old_user["banks"].get(bank, [])
+                legacy_ops = old_user["banks"].get(bank, []) if old_user else []
+                # The old router also requires detail for mutation preflight
+                # and reconciliation, even for a legacy administrator.
+                explicit = operation in legacy_ops and (
+                    operation not in {"invalidate", "restore"} or "detail" in legacy_ops)
                 inherited = bool(old_user and old_user["admin"] and operation in memory_access.LEGACY_OPERATIONS)
                 fixed_old = bool(fixed and operation in memory_access.LEGACY_OPERATIONS)
                 old = bool(explicit or inherited or fixed_old)
