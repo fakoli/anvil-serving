@@ -179,7 +179,7 @@ _REALTIME_ROUTE_KEYS = frozenset({"id", "base_url", "auth_env", "health_path", "
 _MEMORY_ROUTE_KEYS = frozenset({
     "alias", "principal", "backend", "bank", "base_url", "auth_env", "timeout", "access_file",
 })
-_MEMORY_POLICY_KEYS = frozenset({"directory", "witness_directory", "reader_gid", "workflow_directory"})
+_MEMORY_POLICY_KEYS = frozenset({"directory", "witness_directory", "reader_gid", "workflow_directory", "bot_workflows"})
 _MEMORY_ALIAS_RE = re.compile(r"^[a-z][a-z0-9._-]{0,127}$")
 
 
@@ -462,6 +462,16 @@ class MemoryRoute:
 
 
 @dataclass(frozen=True)
+class BotWorkflowBinding:
+    """Explicitly opt one enrolled bot into one human-reviewed workflow."""
+
+    bot_subject: str
+    source_bank: str
+    reviewer_subject: str
+    target_bank: str
+
+
+@dataclass(frozen=True)
 class MemoryPolicyConfig:
     """Operator-provisioned policy and independently mounted witness directories."""
 
@@ -469,6 +479,7 @@ class MemoryPolicyConfig:
     witness_directory: str
     reader_gid: int
     workflow_directory: Optional[str] = None
+    bot_workflows: tuple[BotWorkflowBinding, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -2008,7 +2019,24 @@ def _parse_memory_policy(raw: object) -> MemoryPolicyConfig:
     gid = raw.get("reader_gid")
     if type(gid) is not int or gid < 0:
         raise ConfigError("[router.memory_policy].reader_gid must be a nonnegative integer")
-    return MemoryPolicyConfig(str(directory), str(witness), gid, str(paths[2]) if len(paths) > 2 else None)
+    raw_bindings = raw.get("bot_workflows", [])
+    if type(raw_bindings) is not list or len(raw_bindings) > 32:
+        raise ConfigError("[router.memory_policy].bot_workflows must be a bounded array")
+    bindings = []
+    for entry in raw_bindings:
+        if (type(entry) is not dict or set(entry) != {"bot_subject", "source_bank", "reviewer_subject", "target_bank"}
+                or type(entry["bot_subject"]) is not str or not re.fullmatch(r"bot:[A-Za-z0-9_.:-]{1,124}", entry["bot_subject"])
+                or type(entry["reviewer_subject"]) is not str or not re.fullmatch(r"human:[0-9a-f]{64}", entry["reviewer_subject"])
+                or any(type(entry[name]) is not str or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", entry[name])
+                       for name in ("source_bank", "target_bank"))
+                or entry["source_bank"] == entry["target_bank"]):
+            raise ConfigError("invalid bot workflow binding")
+        bindings.append(BotWorkflowBinding(**entry))
+    if (bindings and "workflow_directory" not in raw
+            or len({binding.bot_subject for binding in bindings}) != len(bindings)):
+        raise ConfigError("bot workflows require a workflow directory and unique bot subjects")
+    return MemoryPolicyConfig(str(directory), str(witness), gid, str(paths[2]) if len(paths) > 2 else None,
+                              tuple(bindings))
 
 
 def _parse_router_config(

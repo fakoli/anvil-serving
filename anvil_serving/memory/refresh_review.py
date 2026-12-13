@@ -125,10 +125,12 @@ def prepare(proposal_id, session, proposals, authority, receipts, *, expires_at)
         raise LessonPublicationError('lesson publication unavailable or stale') from None
 
 
-def recovery_ready(proposal_id, session, proposals, authority):
+def recovery_ready(proposal_id, session, proposals, authority, *, observe=None):
     """Check recovery under the same current destination authority as preview."""
     ready = authority.recovered('retain') is True
-    _fence(proposal_id, session, proposals, authority, recovery_ready=ready)
+    _, generation, deadline, _ = _fence(proposal_id, session, proposals, authority, recovery_ready=ready)
+    if observe is not None:
+        observe(generation, deadline)
     return ready
 
 
@@ -151,7 +153,7 @@ def _readback(session, authority, record, generation, deadline):
     return observed['revision']
 
 
-def status(receipt, proposal_id, session, proposals, authority, receipts):
+def status(receipt, proposal_id, session, proposals, authority, receipts, *, observe=None):
     """Project the current job state without mutating the receipt or returning IDs."""
     plan = _plan(receipts, receipt)
     record = plan['record']
@@ -176,10 +178,13 @@ def status(receipt, proposal_id, session, proposals, authority, receipts):
         raise ValueError
     if state == 'preview' and receipts._now() >= observed_receipt['expires_at']:
         raise ValueError
+    if observe is not None:
+        observe(generation, deadline, observed_receipt['expires_at'] if state == 'preview' else None)
     return state
 
 
-def reconcile(receipt, session, proposals, authority, receipts, *, native_admission=None, expected_proposal_id=None):
+def reconcile(receipt, session, proposals, authority, receipts, *,
+              native_admission=None, expected_proposal_id=None, observe=None):
     """Read back an unknown write; never send another retain."""
     try:
         plan = _plan(receipts, receipt)
@@ -226,6 +231,8 @@ def reconcile(receipt, session, proposals, authority, receipts, *, native_admiss
                 receipts.require_applied(receipt, scope)
         receipts.require_applied(receipt, scope)
         recheck()
+        if observe is not None:
+            observe(generation, deadline)
         return {'status': 'applied', 'receipt': receipt, 'destination_id': record['destination_id'],
                 'destination_revision': revision, 'unmanaged_copies': 'unknown'}
     except Exception:

@@ -248,7 +248,7 @@ def test_workflow_service_is_initialized_only_when_enabled(tmp_path, monkeypatch
     server = _build_memory_server(config_path)
     try:
         if enabled:
-            factory.assert_called_once_with(memory, '/run/memory-governance/workflows')
+            factory.assert_called_once_with(memory, '/run/memory-governance/workflows', bot_bindings=())
             assert memory.workflows is service
             assert listener.call_args.kwargs['memory'] is memory
         else:
@@ -272,3 +272,21 @@ def test_workflow_initialization_failure_prevents_listener_and_is_redacted(tmp_p
         _build_memory_server(config_path)
     assert caught.value.__suppress_context__ and 'private' not in str(caught.value)
     listener.assert_not_called()
+
+
+def test_bot_workflow_settings_are_explicit_bounded_and_roundtrip(tmp_path):
+    relation = ('{bot_subject="bot:one", source_bank="bot-home", reviewer_subject="human:'
+                + 'a' * 64 + '", target_bank="personal"}')
+    policy = _POLICY + '\nworkflow_directory = "/run/memory-governance/workflows"\n'
+    policy += 'bot_workflows = [' + relation + ']\n'
+    loaded = load(_config(tmp_path, _ROUTE + policy))
+    binding, = loaded.memory_policy.bot_workflows
+    assert (binding.bot_subject, binding.source_bank, binding.reviewer_subject, binding.target_bank) == (
+        'bot:one', 'bot-home', 'human:' + 'a' * 64, 'personal')
+    assert load_bytes(_config(tmp_path, _ROUTE + policy).read_bytes()).memory_policy.bot_workflows == (binding,)
+    with pytest.raises(ConfigError):
+        load(_config(tmp_path, _ROUTE + policy.replace('[' + relation + ']', '[' + relation + ',' + relation + ']')))
+    with pytest.raises(ConfigError):
+        load(_config(tmp_path, _ROUTE + policy.replace('target_bank="personal"', 'target_bank="bot-home"')))
+    with pytest.raises(ConfigError):
+        load(_config(tmp_path, _ROUTE + policy.replace('workflow_directory = "/run/memory-governance/workflows"\n', '')))

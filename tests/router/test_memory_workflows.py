@@ -1,4 +1,5 @@
 """Real local proposal custody and synthetic native evidence, without network I/O."""
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
@@ -637,3 +638,403 @@ def test_workflow_directory_inode_alias_is_rejected(workflow, tmp_path):
         pytest.skip('directory symlinks unavailable')
     with pytest.raises(ValueError, match='^separate workflow directory required$'):
         AssistantWorkflows(memory, alias)
+
+
+
+@contextmanager
+def signed_publication_calls(workflow, monkeypatch):
+    from tests.router.test_connect_keys import assertion, running, send_http
+
+    workflows = workflow['workflows']
+    memory = workflows.memory
+    memory.workflows = workflows
+    portal = (ConnectKeys(workflow['keys'], ['memory.user']), workflow['permitted'])
+    workflows.keys = None
+    with running(portal, monkeypatch, memory=memory) as (address, secret, _check, _master):
+        def call(request):
+            body = json.dumps(request).encode()
+            target = '/v1/connect/memory?body_sha256=' + sha256(body).hexdigest()
+            signed = assertion(secret, owner=OWNER, target=target)
+            return send_http(address, target, body, {'X-Anvil-Connect-Identity': signed})
+        yield call
+
+
+@pytest.mark.parametrize('change', ['expiry', 'generation'])
+def test_signed_history_rechecks_writer_after_final_home_admission(workflow, monkeypatch, change):
+    from anvil_serving.memory.review import ReviewService
+
+    workflows = workflow['workflows']
+    writer = publication_writer(workflow)
+    workflows.publication_writer = writer
+    base_time = writer.now()
+    clock = [base_time]
+    writer.now = lambda: clock[0]
+    deadline = base_time + timedelta(seconds=20)
+    writer.deadline = lambda *_: deadline
+    proposal_id = submit_publication(workflow)
+    decide_publication(workflow, proposal_id)
+    original_check = ReviewService._check
+    changed = []
+
+    def check(service, assertion, context, record=None):
+        result = original_check(service, assertion, context, record)
+        if record is None:
+            changed.append(True)
+            if change == 'expiry':
+                clock[0] = deadline
+            else:
+                writer.epoch = 'later-generation'
+        return result
+
+    monkeypatch.setattr(ReviewService, '_check', check)
+    with signed_publication_calls(workflow, monkeypatch) as call:
+        status, _, raw = call({'operation': 'history'})
+    assert status == 200 and changed == [True]
+    item, = json.loads(raw)['decisions']
+    assert item['id'] == proposal_id and item['status'] == 'approved'
+    assert 'publication_status' not in item
+    assert writer.writes == ['redacted lesson']
+
+
+def test_signed_history_rechecks_earlier_writer_deadline_after_later_row(workflow, monkeypatch):
+    workflows = workflow['workflows']
+    writer = publication_writer(workflow)
+    workflows.publication_writer = writer
+    first_id, later_id = sorted(submit_publication(workflow) for _ in range(2))
+    for proposal_id in (first_id, later_id):
+        decide_publication(workflow, proposal_id)
+    base_time = writer.now()
+    clock = [base_time]
+    writer.now = lambda: clock[0]
+    earliest = base_time + timedelta(seconds=20)
+    deadlines = {first_id: earliest, later_id: base_time + timedelta(seconds=40)}
+    writer.deadline = lambda _session, approved: deadlines[approved['id']]
+    readback = writer.readback
+    read_order = []
+
+    def expire_earlier_row(*args):
+        result = readback(*args)
+        read_order.append(result['proposal_id'])
+        if result['proposal_id'] == later_id:
+            clock[0] = earliest
+        return result
+
+    writer.readback = expire_earlier_row
+    with signed_publication_calls(workflow, monkeypatch) as call:
+        status, _, raw = call({'operation': 'history'})
+    assert status == 200 and read_order == [first_id, later_id]
+    first, later = json.loads(raw)['decisions']
+    assert first['id'] == first_id and 'publication_status' not in first
+    assert later['id'] == later_id and later['publication_status'] == 'applied'
+    assert len(writer.writes) == 2
+
+
+def test_signed_settlement_withholds_result_if_writer_expires_after_readback(workflow, monkeypatch):
+    from anvil_serving.memory import plans, refresh_review
+    from anvil_serving.memory.review import ReviewService
+
+    workflows = workflow['workflows']
+    writer = publication_writer(workflow, lost=True)
+    workflows.publication_writer = writer
+    base_time = writer.now()
+    clock = [base_time]
+    writer.now = lambda: clock[0]
+    deadline = base_time + timedelta(seconds=20)
+    writer.deadline = lambda *_: deadline
+    proposal_id = submit_publication(workflow)
+    decide_publication(workflow, proposal_id)
+    proposal = workflows.store.get(proposal_id)
+    receipt = plans.load(workflows.receipts, proposal['receipt'])['job_receipt']
+    assert workflows.receipts.show(receipt, actor=workflow['subject'])['status'] == 'unknown'
+    original_reconcile = refresh_review.reconcile
+    original_check = ReviewService._check
+    completed = []
+    later_checks = []
+
+    def reconcile(*args, **kwargs):
+        result = original_reconcile(*args, **kwargs)
+        completed.append(True)
+        return result
+
+    def check(service, assertion, context, record=None):
+        result = original_check(service, assertion, context, record)
+        if completed:
+            later_checks.append(True)
+            if len(later_checks) == 2:
+                clock[0] = deadline
+        return result
+
+    monkeypatch.setattr(refresh_review, 'reconcile', reconcile)
+    monkeypatch.setattr(ReviewService, '_check', check)
+    with signed_publication_calls(workflow, monkeypatch) as call:
+        status, headers, raw = call({'operation': 'reconcile_publication', 'proposal_id': proposal_id})
+    assert completed == [True] and later_checks == [True, True]
+    assert status == 503 and headers['Cache-Control'] == 'no-store'
+    assert b'applied' not in raw and receipt.encode() not in raw and b'redacted lesson' not in raw
+    assert workflows.receipts.show(receipt, actor=workflow['subject'])['status'] == 'applied'
+    assert writer.writes == ['redacted lesson']
+
+
+def bot_workflow(fixture):
+    from anvil_serving.memory.policy import BotBinding
+    from anvil_serving.router.config import BotWorkflowBinding
+    from anvil_serving.router.tailscale import Requirement
+
+    workflows, reader, keys = fixture['workflows'], fixture['reader'], fixture['keys']
+    now = workflows.memory._clock()
+    from anvil_serving.router.keys import _token_digest
+    bot_secret = 'ask_ts1_' + secrets.token_urlsafe(32)
+    fixture['bot_secret'] = bot_secret
+    metadata, _ = keys.create('bot', ['memory.bot'], ['/v1/memory', '/v1/memory/mcp'],
+                              tailscale_verifier=_token_digest(bot_secret, tailscale_bound=True))
+    key_id = metadata['key_id']
+    keys._bot_key_ids = frozenset({key_id})
+    requirement = Requirement('bot@example.test', 'example.test/cap/bot', 'bot')
+    enrollment = BotBinding('bot:one', key_id, requirement.login, '100.64.0.10', requirement.capability, 'bot-home')
+    relation = BotWorkflowBinding('bot:one', 'bot-home', fixture['subject'], BANK)
+    bot_grant = Grant('bot-home-grant', 'bot:one', 'bot', 'bot-home', now,
+                      frozenset({'detail', 'source', 'publish', 'retain'}), permanent=True)
+    reviewer_grant = Grant('human-bot-review', fixture['subject'], 'human', 'bot-home', now,
+                           frozenset({'source', 'publish', 'retain'}), permanent=True)
+    reader.policy = replace(reader.policy, banks=(*reader.policy.banks, Bank('bot-home', 'bot:one', 'bot')),
+                            grants=(*reader.policy.grants, bot_grant, reviewer_grant), bot_bindings=(enrollment,))
+    old = workflows.memory
+    route = MemoryRoute('memory.bot', key_id, 'hindsight', 'bot-home', 'http://127.0.0.1:8888', 'NATIVE_TOKEN')
+    human_route = MemoryRoute('memory.user', 'connect', 'hindsight', BANK, 'http://127.0.0.1:8888',
+                              'NATIVE_TOKEN', access_file='fixture')
+    document = {**fixture['doc'], 'bank_id': 'bot-home'}
+    def transport(url, **kwargs):
+        if url.endswith('/documents/source') and '/banks/bot-home/' in url:
+            fixture['calls'].append((url, kwargs))
+            return json.dumps(document).encode()
+        return old._transport(url, **kwargs)
+    workflows.memory = MemoryRouter([human_route, route], env={'NATIVE_TOKEN': 'fixture'}, transport=transport,
+                                    policy_reader=reader, clock=old._clock)
+    workflows.memory.workflows = workflows
+    workflows.bot_bindings = (relation,)
+    bot = replace(keys._workflow_candidate(key_id), verified_tailscale=requirement, verified_device_id='100.64.0.10')
+    return bot, document, relation
+
+
+def test_bot_mcp_to_human_review_and_protected_publication(workflow):
+    from anvil_serving.router.memory_mcp import MemoryMCP
+
+    bot, _document, _relation = bot_workflow(workflow)
+    workflows = workflow['workflows']
+    mcp = MemoryMCP(workflows.memory, bot, ('memory.bot',))
+    assert {'memory_explain', 'memory_propose'} <= {item['name'] for item in mcp._list_tools()}
+    explanation = mcp._call_workflow('memory_explain', {'memory_id': MEMORY})
+    assert explanation['ok'] and explanation['source']['passage']
+    source = explanation['source']
+    proposal = mcp._call_workflow('memory_propose', {'action': 'publish', 'source_id': source['document_id'],
+        'source_revision': source['current_revision'], 'source_digest': source['digest'], 'proposed_text': 'draft'})
+    assert proposal['ok'] and set(proposal) == {'ok', 'id', 'status'}
+    writer = publication_writer(workflow)
+    workflows.publication_writer = writer
+    assert writer.data == {}
+    detail = workflows.dispatch(workflow['assertion'], {'operation': 'review', 'proposal_id': proposal['id']})['proposal']
+    outcome = workflows.dispatch(workflow['assertion'], {'operation': 'decide', 'proposal_id': proposal['id'],
+        'decision': 'approve', 'expected_digest': detail['digest'], 'reviewed_text': 'redacted lesson'})
+    assert outcome['proposal']['status'] == 'approved'
+    assert writer.writes == ['redacted lesson'] and writer.reads
+    from anvil_serving.memory.policy import Principal as MemoryPrincipal
+    assert writer.can_read(MemoryPrincipal(workflow['subject'], 'human', True), BANK)
+    assert not writer.can_read(MemoryPrincipal('human:other', 'human', True), BANK)
+    visible = writer.readback(workflow['assertion'], BANK, next(iter(writer.data)), writer.epoch,
+                              writer.deadline(workflow['assertion'], {}))
+    assert visible['text'] == 'redacted lesson' and 'draft' not in str(visible)
+
+
+def test_bot_correction_requires_explicit_human_review(workflow):
+    from anvil_serving.router.memory_mcp import MemoryMCP
+
+    bot, _document, _relation = bot_workflow(workflow)
+    mcp = MemoryMCP(workflow['workflows'].memory, bot, ('memory.bot',))
+    source = mcp._call_workflow('memory_explain', {'memory_id': MEMORY})['source']
+    args = {'action': 'correction', 'source_id': source['document_id'],
+            'source_revision': source['current_revision'], 'source_digest': source['digest'], 'proposed_text': 'fix'}
+    proposal = mcp._call_workflow('memory_propose', args)
+    assert proposal['ok']
+    assert workflow['service'].dispatch(workflow['assertion'], {'operation': 'list'})['proposals'][0]['id'] == proposal['id']
+    with pytest.raises(ReviewError):
+        workflow['service'].dispatch(bot, {'operation': 'review', 'proposal_id': proposal['id']})
+    detail = workflow['service'].dispatch(workflow['assertion'], {'operation': 'review', 'proposal_id': proposal['id']})['proposal']
+    result = workflow['service'].dispatch(workflow['assertion'], {'operation': 'decide', 'proposal_id': proposal['id'],
+        'decision': 'reject', 'expected_digest': detail['digest'], 'reviewed_text': 'reject correction'})
+    assert result['proposal']['status'] == 'rejected'
+    assert all(call[1]['method'] == 'GET' for call in workflow['calls'])
+
+
+@pytest.mark.parametrize('change', ['binding', 'source_grant', 'wrong_node', 'missing_login', 'target_grant'])
+def test_bot_workflow_is_never_available_without_exact_opt_in_and_grants(workflow, change):
+    from anvil_serving.router.memory_mcp import MemoryMCP
+    from anvil_serving.router.tailscale import Requirement
+
+    bot, _document, _relation = bot_workflow(workflow)
+    if change == 'binding': workflow['workflows'].bot_bindings = ()
+    elif change == 'source_grant':
+        grants = list(workflow['reader'].policy.grants)
+        grants[-1] = replace(grants[-1], revoked=True)
+        workflow['reader'].policy = replace(workflow['reader'].policy, grants=tuple(grants))
+    elif change == 'target_grant':
+        grants = list(workflow['reader'].policy.grants)
+        grants[0] = replace(grants[0], revoked=True)
+        workflow['reader'].policy = replace(workflow['reader'].policy, grants=tuple(grants))
+    elif change == 'wrong_node': bot = replace(bot, verified_device_id='100.64.0.11')
+    else: bot = replace(bot, verified_tailscale=Requirement(None, 'example.test/cap/bot', 'bot'))
+    mcp = MemoryMCP(workflow['workflows'].memory, bot, ('memory.bot',))
+    assert not {'memory_explain', 'memory_propose'} & {item['name'] for item in mcp._list_tools()}
+    assert not mcp._call_workflow('memory_explain', {'memory_id': MEMORY})['ok']
+
+
+def test_bot_revocation_or_relation_change_hides_pending_lesson(workflow):
+    from anvil_serving.router.memory_mcp import MemoryMCP
+
+    bot, _document, relation = bot_workflow(workflow)
+    mcp = MemoryMCP(workflow['workflows'].memory, bot, ('memory.bot',))
+    source = mcp._call_workflow('memory_explain', {'memory_id': MEMORY})['source']
+    proposal = mcp._call_workflow('memory_propose', {'action': 'publish', 'source_id': source['document_id'],
+        'source_revision': source['current_revision'], 'source_digest': source['digest'], 'proposed_text': 'draft'})
+    assert proposal['ok']
+    assert workflow['service'].dispatch(workflow['assertion'], {'operation': 'list'})['proposals']
+    workflow['workflows'].bot_bindings = (replace(relation, reviewer_subject='human:' + 'f' * 64),)
+    assert workflow['service'].dispatch(workflow['assertion'], {'operation': 'list'}) == {'proposals': []}
+    with pytest.raises(ReviewError):
+        workflow['service'].dispatch(workflow['assertion'], {'operation': 'review', 'proposal_id': proposal['id']})
+
+
+def test_bot_lesson_is_hidden_from_other_humans_and_revocation_holds_publication(workflow):
+    from anvil_serving.router.memory_mcp import MemoryMCP
+
+    bot, document, _relation = bot_workflow(workflow)
+    mcp = MemoryMCP(workflow['workflows'].memory, bot, ('memory.bot',))
+    source = mcp._call_workflow('memory_explain', {'memory_id': MEMORY})['source']
+    proposal = mcp._call_workflow('memory_propose', {'action': 'publish', 'source_id': source['document_id'],
+        'source_revision': source['current_revision'], 'source_digest': source['digest'], 'proposed_text': 'draft'})
+    assert proposal['ok']
+    wrong = ConnectAssertion(ConnectBinding(OTHER, '1' * 32, 1, 1, FENCE, 'member'), int(time.time()) + 3600, 'member')
+    admin = ConnectAssertion(ConnectBinding(OWNER, '1' * 32, 1, 1, FENCE, 'admin'), int(time.time()) + 3600, 'admin')
+    for assertion in (wrong, admin):
+        with pytest.raises(ReviewError):
+            workflow['service'].dispatch(assertion, {'operation': 'review', 'proposal_id': proposal['id']})
+    document['original_text'] += ' changed'
+    with pytest.raises(ReviewError):
+        workflow['service'].dispatch(workflow['assertion'], {'operation': 'review', 'proposal_id': proposal['id']})
+    assert workflow['workflows'].store.get(proposal['id'])['status'] == 'pending'
+
+
+def test_bot_approval_cannot_publish_after_review_grant_revocation(workflow):
+    from anvil_serving.router.memory_mcp import MemoryMCP
+
+    bot, _document, _relation = bot_workflow(workflow)
+    mcp = MemoryMCP(workflow['workflows'].memory, bot, ('memory.bot',))
+    source = mcp._call_workflow('memory_explain', {'memory_id': MEMORY})['source']
+    proposal = mcp._call_workflow('memory_propose', {'action': 'publish', 'source_id': source['document_id'],
+        'source_revision': source['current_revision'], 'source_digest': source['digest'], 'proposed_text': 'draft'})
+    detail = workflow['service'].dispatch(workflow['assertion'], {'operation': 'review', 'proposal_id': proposal['id']})['proposal']
+    def withdraw():
+        grants = list(workflow['reader'].policy.grants)
+        grants[-1] = replace(grants[-1], revoked=True)
+        workflow['reader'].policy = replace(workflow['reader'].policy, grants=tuple(grants))
+    writer = publication_writer(workflow, withdraw=withdraw)
+    workflow['workflows'].publication_writer = writer
+    try:
+        workflow['service'].dispatch(workflow['assertion'], {'operation': 'decide', 'proposal_id': proposal['id'],
+            'decision': 'approve', 'expected_digest': detail['digest'], 'reviewed_text': 'redacted'})
+    except ReviewError:
+        pass  # The decision may have committed; publication remains held.
+    assert writer.writes == [] and writer.data == {}
+
+
+@pytest.mark.skipif(__import__('sys').platform != 'linux', reason='Tailscale Unix ingress requires Linux')
+def test_bot_mcp_to_signed_connect_review_and_reader(workflow, monkeypatch):
+    import socket
+    import tempfile
+    import threading
+    from pathlib import Path
+    from anvil_serving.router import connect_keys, tailscale
+    from anvil_serving.router.config import ServerConfig
+    from anvil_serving.router.front_door import MEMORY_MCP_PATH, make_server
+    from anvil_serving.router.tailscale import ServePolicy
+    from tests.router.helpers import StaticBackend
+    from tests.router.test_connect_keys import assertion, send_http
+    from tests.router.test_tailscale_keys import send
+
+    bot, _document, _relation = bot_workflow(workflow)
+    workflows = workflow['workflows']
+    writer = publication_writer(workflow)
+    workflows.publication_writer = writer
+    workflows.keys = None
+    signer, checker, master = (secrets.token_urlsafe(32) for _ in range(3))
+    monkeypatch.setenv('TEST_BOT_REVIEW_SIGNER', signer)
+    monkeypatch.setenv('TEST_BOT_REVIEW_CHECK', checker)
+    monkeypatch.setattr(connect_keys, 'principal_checker', lambda *_: workflow['keys'].owner_check)
+    monkeypatch.setattr(tailscale, '_root_peer', lambda connection: connection.family == socket.AF_UNIX)
+    with tempfile.TemporaryDirectory(dir='/tmp') as directory:
+        ingress = Path(directory) / 'serve.sock'
+        policy = ServePolicy(str(ingress), {bot.key_id: bot.verified_tailscale})
+        server_config = ServerConfig(api_keys_path=str(workflow['keys'].path),
+            connect_keys_env='TEST_BOT_REVIEW_SIGNER', connect_check_env='TEST_BOT_REVIEW_CHECK',
+            connect_home_url='https://home.example.test', tailscale=policy)
+        server = make_server('127.0.0.1', 0, StaticBackend(['ok']), auth_token=master,
+            model_routes=['llm.primary'], server_config=server_config, memory=workflows.memory)
+        server.daemon_threads = False
+        thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True)
+        thread.start()
+        try:
+            headers = {'Tailscale-User-Login': 'bot@example.test',
+                'Tailscale-App-Capabilities': json.dumps({'example.test/cap/bot': [{}]}),
+                'X-Forwarded-For': '100.64.0.10'}
+            probe = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list', 'params': {}}
+            wrong_node = {**headers, 'X-Forwarded-For': '100.64.0.11'}
+            no_login = {key: value for key, value in headers.items() if key != 'Tailscale-User-Login'}
+            status, raw = send(ingress, workflow['bot_secret'], MEMORY_MCP_PATH, probe, headers=wrong_node)
+            assert status in (200, 403)
+            if status == 200:
+                assert not {'memory_explain', 'memory_propose'} & {
+                    item['name'] for item in json.loads(raw)['result']['tools']}
+            assert send(ingress, workflow['bot_secret'], MEMORY_MCP_PATH, probe, headers=no_login)[0] == 403
+            def bot_call(name, arguments):
+                request = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                           'params': {'name': name, 'arguments': arguments}}
+                status, raw = send(ingress, workflow['bot_secret'], MEMORY_MCP_PATH, request, headers=headers)
+                assert status == 200
+                return json.loads(json.loads(raw)['result']['content'][0]['text'])
+            source = bot_call('memory_explain', {'memory_id': MEMORY})['source']
+            proposal = bot_call('memory_propose', {'action': 'publish', 'source_id': source['document_id'],
+                'source_revision': source['current_revision'], 'source_digest': source['digest'], 'proposed_text': 'draft'})
+            assert proposal['ok'] and writer.data == {}
+            def review_call(request, *, owner=OWNER, role='member'):
+                body = json.dumps(request).encode()
+                target = '/v1/connect/memory?body_sha256=' + sha256(body).hexdigest()
+                return send_http(server.server_address, target, body, {'X-Anvil-Connect-Identity':
+                    assertion(signer, owner=owner, role=role, target=target)})
+            assert review_call({'operation': 'review', 'proposal_id': proposal['id']}, owner=OTHER)[0] != 200
+            assert review_call({'operation': 'review', 'proposal_id': proposal['id']}, role='admin')[0] != 200
+            status, _, raw = review_call({'operation': 'review', 'proposal_id': proposal['id']})
+            assert status == 200
+            digest = json.loads(raw)['proposal']['digest']
+            status, _, raw = review_call({'operation': 'decide', 'proposal_id': proposal['id'], 'decision': 'approve',
+                                           'expected_digest': digest, 'reviewed_text': 'reviewed lesson'})
+            assert status == 200 and json.loads(raw)['proposal']['status'] == 'approved'
+            assert writer.writes == ['reviewed lesson'] and writer.reads
+            assert next(iter(writer.data.values()))['text'] == 'reviewed lesson'
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(5)
+
+
+def test_bot_key_revocation_hides_unreviewed_proposal(workflow):
+    from anvil_serving.router.memory_mcp import MemoryMCP
+
+    bot, _document, _relation = bot_workflow(workflow)
+    mcp = MemoryMCP(workflow['workflows'].memory, bot, ('memory.bot',))
+    source = mcp._call_workflow('memory_explain', {'memory_id': MEMORY})['source']
+    proposal = mcp._call_workflow('memory_propose', {'action': 'publish', 'source_id': source['document_id'],
+        'source_revision': source['current_revision'], 'source_digest': source['digest'], 'proposed_text': 'draft'})
+    assert proposal['ok']
+    workflow['keys'].revoke(bot.key_id)
+    assert workflow['service'].dispatch(workflow['assertion'], {'operation': 'list'}) == {'proposals': []}
+    with pytest.raises(ReviewError):
+        workflow['service'].dispatch(workflow['assertion'], {'operation': 'review', 'proposal_id': proposal['id']})

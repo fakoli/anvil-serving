@@ -33,7 +33,7 @@ class AssistantEvidence:
 
     def __init__(self, memory, bank, *, principal):
         if (type(bank) is not str or BANK.fullmatch(bank) is None or not memory.governed
-                or not isinstance(principal, Principal) or principal.category != "human"):
+                or not isinstance(principal, Principal) or principal.category not in {"human", "bot"}):
             raise EvidenceError("assistant evidence unavailable")
         self._memory, self._bank, self._principal = memory, bank, principal
         self._version_verified = False
@@ -42,7 +42,10 @@ class AssistantEvidence:
     def _get(self, path, *, timeout=3.0, maximum=_MAX_RESPONSE_BYTES):
         try:
             route, token = self._memory._governed_transport(self._principal)
-            if normalize_model_alias(route.alias) != "memory.user" or not route.access_file:
+            if self._principal.category == "human":
+                if normalize_model_alias(route.alias) != "memory.user" or not route.access_file:
+                    raise ValueError
+            elif route.bank != self._bank or normalize_model_alias(route.alias) == "memory.imported":
                 raise ValueError
             budget = min(route.timeout, timeout, self._deadline - monotonic())
             if budget <= 0 or not self._memory._limit.acquire(blocking=False):

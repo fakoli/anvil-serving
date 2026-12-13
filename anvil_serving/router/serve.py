@@ -2652,7 +2652,8 @@ def build_server(
             if config.memory_policy is not None and config.memory_policy.workflow_directory is not None:
                 try:
                     from .memory_workflows import AssistantWorkflows
-                    memory.workflows = AssistantWorkflows(memory, config.memory_policy.workflow_directory)
+                    memory.workflows = AssistantWorkflows(memory, config.memory_policy.workflow_directory,
+                        bot_bindings=config.memory_policy.bot_workflows)
                 except Exception:
                     raise ConfigError("[router.memory_policy].workflow_directory is unavailable or invalid") from None
         gateway: Optional[ProtocolGateway] = None
