@@ -65,8 +65,10 @@ class NativeTransfer:
     """Explicitly qualified isolated backend; no discovery or address fallback."""
     def __init__(self, origin, token, *, instance, certificate_sha256):
         try:
+            if type(origin) is not str:
+                raise ValueError
             parsed = urlsplit(origin)
-            if (type(origin) is not str or parsed.scheme != 'https' or parsed.hostname != '127.0.0.1'
+            if (parsed.scheme != 'https' or parsed.hostname != '127.0.0.1'
                     or parsed.username is not None or parsed.password is not None or parsed.path not in {'', '/'}
                     or parsed.query or parsed.fragment or parsed.port is None or not 1 <= parsed.port <= 65535
                     or parsed.netloc != f'127.0.0.1:{parsed.port}'
@@ -286,7 +288,7 @@ class NativeTransfer:
                         raise ValueError
                     if parts[-1] != 'transfer.zip':
                         raise ValueError
-                    download = '/v1/default/files/download/' + '/'.join(quote(part, safe='') for part in parts)
+                    download = '/v1/default/files/download/' + '/'.join(quote(part, safe=':') for part in parts)
                     status, raw = self._request('GET', download, deadline=deadline, guard=export_guard,
                                                 max_bytes=MAX_ARCHIVE_BYTES, expected_type='application/zip')
                     if status != 200 or len(raw) != byte_size or not is_zipfile(BytesIO(raw)):

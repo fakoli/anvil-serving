@@ -366,3 +366,25 @@ def test_managed_tls_admission_refuses_drift_and_copies_exact_subset(backend):
     assert client.merge('target', exported, before_dispatch=lambda:binding) == JOB
     assert state['copied'] == {'note-1':'A reusable note.'}
     assert client.status('target', JOB) == 'completed'
+
+
+@pytest.mark.parametrize('origin', [None, 1, [], {}, b'https://127.0.0.1:443'])
+def test_non_string_origin_raises_safe_configuration_error(origin):
+    with pytest.raises(NativeTransferError):
+        NativeTransfer(origin, 'token', instance='isolated-1', certificate_sha256='a'*64)
+
+
+def test_colon_tenant_download_passes_native_client_and_guard(backend):
+    client, state = backend
+    raw, source, documents = sample_archive()
+    state['key'] = f'tenants/org:1/banks/source/exports/{FILE_ID}/transfer.zip'
+    state['archive'], state['size'] = raw, len(raw)
+    state['documents']['source'] = set(documents)
+    binding = grant()
+    selection = {'source':source, 'destination':'target', 'documents':documents,
+                 'archive_sha256':hashlib.sha256(raw).hexdigest(),
+                 'download_path':'/v1/default/files/download/' + state['key']}
+    authority = {**binding, 'authorized':True, 'selection':selection}
+    state['admission'] = TransferGuard(threading.RLock(), lambda:authority)
+    assert client.export(source, sorted(documents), before_dispatch=lambda:binding) == raw
+    assert ('GET', selection['download_path']) in state['requests']

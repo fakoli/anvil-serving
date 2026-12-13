@@ -104,3 +104,40 @@ def test_download_rejects_unsafe_tenant_path(tenant):
     header = json.dumps(binding, sort_keys=True, separators=(',', ':'))
     with pytest.raises(TransferGuardError):
         guard.admit('GET', path, None, b'', header, lambda:None)
+
+
+def test_multipart_boundary_inside_screened_zip_is_refused():
+    from copy import deepcopy
+    from io import BytesIO, UnsupportedOperation
+    from zipfile import ZIP_STORED, ZipFile
+    from anvil_serving.memory.transfer_archive import screen_archive
+    from tests.memory.test_transfer_archive import _DOCUMENT, _UTF8Entry, _BASE_MANIFEST
+
+    boundary = 'anvil-' + 'a'*48
+    document = deepcopy(_DOCUMENT)
+    document['original_text'] = 'approved note --' + boundary
+    document['chunks'], document['facts'] = [], []
+    manifest = {**_BASE_MANIFEST, 'document_count':1, 'fact_count':0}
+    class Stream(BytesIO):
+        def seek(self, *_args): raise UnsupportedOperation
+    output = Stream()
+    with ZipFile(output, 'w') as archive:
+        for name, value in [('documents/000000.json', document), ('manifest.json', manifest)]:
+            archive.writestr(_UTF8Entry(name), json.dumps(value).encode(), compress_type=ZIP_STORED)
+    raw = output.getvalue()
+    documents = {document['id']:hashlib.sha256(document['original_text'].encode()).hexdigest()}
+    assert screen_archive(raw, 'source', documents)['document_count'] == 1
+    binding = {'generation':'g1', 'instance':'i1', 'policy_revision':'p1', 'destination_revision':'d1',
+               'selection_digest':'a'*64, 'deadline':time.time()+60}
+    state = {**binding, 'authorized':True,
+             'selection':{'source':'source', 'destination':'target', 'documents':documents,
+                          'archive_sha256':hashlib.sha256(raw).hexdigest(), 'download_path':'/download'}}
+    body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="transfer.zip"\r\n'
+            'Content-Type: application/zip\r\n\r\n').encode() + raw + f'\r\n--{boundary}--\r\n'.encode()
+    queued = []
+    with pytest.raises(TransferGuardError):
+        TransferGuard(threading.Lock(), lambda:state).admit('POST',
+            '/v1/default/banks/target/transfer/import?mode=merge&document_conflict=skip',
+            'multipart/form-data; boundary=' + boundary, body,
+            json.dumps(binding, sort_keys=True, separators=(',', ':')), lambda:queued.append(True))
+    assert not queued
