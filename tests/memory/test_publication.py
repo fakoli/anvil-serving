@@ -237,3 +237,28 @@ def test_session_expiry_during_final_authorization_holds_result(setup):
     with pytest.raises(PublicationError):
         impact('source', 'one', 'human-session', authority, receipts, records)
     assert calls == 3
+
+
+@pytest.mark.parametrize("different", ["source_bank", "recipe_id"])
+def test_same_document_identity_is_independent_between_publication_scopes(setup, different):
+    from dataclasses import replace
+
+    authority, receipts, records = setup
+    first = stage(setup)
+    publish(first, "human-session", authority, receipts, records)
+    with pytest.raises(PublicationError):
+        stage(setup)
+    if different == "recipe_id":
+        authority.saved["id"] = "another-recipe"
+    else:
+        authority.saved["source_bank"] = "other"
+        bank, target = authority.policy.banks
+        source_grant, target_grant = authority.policy.grants
+        authority.policy = replace(authority.policy,
+            banks=(replace(bank, bank_id="other"), target),
+            grants=(replace(source_grant, bank_id="other"), target_grant))
+    second = prepare(authority.saved["id"], "one", "human-session", authority, receipts, records,
+                     expires_at=int(NOW.timestamp()) + 60)["receipt"]
+    assert records.get(first)["target_key"] != records.get(second)["target_key"]
+    publish(second, "human-session", authority, receipts, records)
+    assert authority.calls == 2

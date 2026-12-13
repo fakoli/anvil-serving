@@ -4,7 +4,6 @@ The adapter is trusted infrastructure, not caller input. It must implement an
 atomic, create-only retain fenced by the supplied generation and deadline, and
 must read the exact destination revision from the authoritative backend.
 """
-from contextlib import closing
 from copy import deepcopy
 import secrets
 
@@ -66,8 +65,9 @@ def _fence(authority, session, record):
             or authority.authorize(session, deepcopy(record)) is not True
             or authority.generation() != generation or authority.deadline(actor, recipe) != deadline):
         raise ValueError
+    final_generation = authority.generation()
     end = authority.now()
-    if not _utc(end) or end < now or end >= deadline or authority.generation() != generation:
+    if not _utc(end) or end < now or end >= deadline or final_generation != generation:
         raise ValueError
     return generation, deadline
 
@@ -93,7 +93,7 @@ def prepare(recipe_id, source_id, session, authority, receipts, records, *, expi
         selection = _digest({'preview': view, 'source_id': source_id})
         if authority.reviewed(session, selection) is not True:
             raise ValueError
-        target_key = 'pub-' + _digest([recipe['target_bank'], source_id])
+        target_key = 'pub-' + row['scope_digest']
         record = {'actor': actor.subject, 'action': 'publish', 'recipe_id': recipe_id,
                   'source_id': source_id, 'source_bank': recipe['source_bank'],
                   'source_revision': row['source_revision'], 'source_digest': row['source_digest'],
@@ -167,21 +167,6 @@ def publish(receipt_id, session, authority, receipts, records):
     return reconcile(receipt_id, session, authority, receipts, records)
 
 
-
-def _require_unknown(receipts, receipt_id, scope):
-    """Match all scope fields when the receipt API only exposes unknown status."""
-    with closing(receipts._connect()) as connection:
-        receipts._checked_transaction(connection, write=False)
-        row = connection.execute(
-            """SELECT 1 FROM receipts WHERE id = ? AND actor = ? AND action = ?
-            AND target = ? AND policy_revision = ? AND target_revision = ?
-            AND selection_digest = ? AND status = 'unknown'""",
-            (receipt_id, scope.actor, scope.action, scope.target, scope.policy_revision,
-             scope.target_revision, scope.selection_digest),
-        ).fetchone()
-        if row is None:
-            raise ValueError
-
 def impact(source_bank, source_id, session, authority, receipts, records):
     """List authorized managed copies after a change, including withdrawal.
 
@@ -220,7 +205,7 @@ def impact(source_bank, source_id, session, authority, receipts, records):
             if record['status'] == 'pending' and state in {'preview', 'not_applied', 'stale'}:
                 continue
             if state == 'unknown' and record['status'] in {'pending', 'approved'}:
-                _require_unknown(receipts, receipt_id, _scope(record))
+                receipts.require_unknown(receipt_id, _scope(record))
                 disposition = 'unresolved'
             elif state == 'applied' and record['status'] == 'approved':
                 receipts.require_applied(receipt_id, _scope(record))
