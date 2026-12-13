@@ -19,9 +19,10 @@ from .recipes import _FIELDS, _MAX_TEXT, _digest, _id, _ids, publication_scope
 class RefreshError(ValueError):
     """A refresh is unavailable, stale, or has an unresolved outcome."""
 
-    def __init__(self, message, *, receipt=None):
+    def __init__(self, message, *, receipt=None, dispatch_attempted=False):
         super().__init__(message)
         self.receipt = receipt
+        self.dispatch_attempted = dispatch_attempted
 
 
 def _stores(receipts, records):
@@ -157,6 +158,7 @@ def run(previous_receipt, authority, receipts, records, *, expires_at, owner_sto
     never retried and must use reconcile.
     """
     receipt = None
+    dispatch_attempted = False
     try:
         _stores(receipts, records)
         if owner_store.receipts is not receipts:
@@ -209,14 +211,15 @@ def run(previous_receipt, authority, receipts, records, *, expires_at, owner_sto
             except Exception:
                 receipts.reconcile(receipt, _scope(record), outcome='not_applied')
                 raise
-            authority.refresh_retain(deepcopy(record), deepcopy(previous), generation, deadline)
-    except Exception:
-        raise RefreshError('refresh unavailable, stale, or unresolved', receipt=receipt) from None
-    try:
+            retain = authority.refresh_retain
+            next_record, prior_record = deepcopy(record), deepcopy(previous)
+            dispatch_attempted = True
+            retain(next_record, prior_record, generation, deadline)
         return reconcile(receipt, authority, receipts, records, owner_store=owner_store, management_actor=management_actor,
                          admit_writer=admit_writer)
-    except RefreshError:
-        raise RefreshError('refresh unavailable, stale, or unresolved', receipt=receipt) from None
+    except Exception:
+        raise RefreshError('refresh unavailable, stale, or unresolved', receipt=receipt,
+                           dispatch_attempted=dispatch_attempted) from None
 
 
 def reconcile(receipt, authority, receipts, records, *, owner_store, management_actor, admit_writer=None):

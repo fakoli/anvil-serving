@@ -167,15 +167,9 @@ def run(command, **options):
         if result["status"] == "owner_authorized":
             try:
                 jobs = publication_jobs.dispatch(store, actor, backend, result["receipt"])
-            except Exception as error:
+            except Exception:
                 # Consent is durable even if the worker lost its acknowledgment.
                 jobs = {"status": "unresolved"}
-                from .refresh import RefreshError, inspect_owner
-                if isinstance(error, RefreshError) and error.receipt is not None:
-                    try:
-                        jobs["unresolved_receipt"] = inspect_owner(error.receipt, store, actor)["id"]
-                    except RefreshError:
-                        pass
             result["jobs"] = jobs
             result["content_written"] = (None if jobs["status"] == "unresolved" else bool(jobs.get("applied")))
         return result

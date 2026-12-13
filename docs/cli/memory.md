@@ -239,6 +239,10 @@ A worker must independently verify the current human decision and the
 protected writer's recovery and conditional-write guarantees. The owner
 receipt cannot replace either check. A lesson needs its own human decision.
 
+A batch that reports `jobs.status: not_dispatched` stopped before the writer
+was called for the failed item. Earlier applied receipts stay in
+`jobs.receipts` and count toward `content_written`.
+
 If a batch reports an unresolved job receipt, run
 `sudo anvil-serving memory notes publish --confirm --receipt JOB_RECEIPT`
 to read back that exact job under the current authorization and installed
