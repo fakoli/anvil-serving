@@ -123,14 +123,15 @@ def reconcile(service, session, proposal_id, receipt):
         receipts.require_applied(receipt, scope)
 
         def source_guard():
-            return _fence(service, session, record, writing=False) == fence
+            if _fence(service, session, record, writing=False) != fence:
+                raise ValueError
+            return fence[1]
 
         try:
             impact = publication.impact(record["source_bank"], record["source_id"], session,
                                         service.authority, receipts, service.store, source_guard=source_guard)
         except publication.PublicationError:
-            if not source_guard():
-                raise ValueError from None
+            source_guard()
             impact = {"status": "unavailable", "unmanaged_copies": "unknown"}
         return {"status": "verified", "receipt": receipt, "action": record["action"], "impact": impact}
     except Exception:

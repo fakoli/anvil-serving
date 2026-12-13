@@ -272,3 +272,25 @@ def test_verified_source_result_survives_unavailable_copy_review(setup, cause):
     assert result['status'] == 'verified'
     assert result['impact'] == {'status': 'unavailable', 'unmanaged_copies': 'unknown'}
     assert copy not in str(result)
+
+
+def test_source_expires_in_final_impact_generation_check(setup):
+    service, authority = setup
+    authority.curation_deadline = lambda *_: NOW + timedelta(minutes=1)
+    proposal = approved(service, authority, 'correction')
+    receipt = staged(service, proposal)
+    def index(*_):
+        # On returning the impact index, three generation reads remain:
+        # the two surrounding the source check, then the final impact check.
+        reads = iter([False, False, True])
+        def generation():
+            if next(reads, False):
+                authority.clock = NOW + timedelta(minutes=1)
+            return authority.epoch
+        authority.generation = generation
+        return []
+    authority.impact_ids = index
+    with pytest.raises(CurationError):
+        apply(service, 'human', proposal, receipt)
+    assert len(authority.writes) == 1
+    assert service.receipts.show(receipt, actor='human:alice')['status'] == 'applied'
