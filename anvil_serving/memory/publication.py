@@ -19,6 +19,11 @@ class PublicationError(ValueError):
     """A publication is unavailable, stale, or has an unresolved outcome."""
 
 
+def _require_paired_stores(receipts, records):
+    if not isinstance(receipts, ReceiptStore) or not isinstance(records, ProposalStore) or records.receipts is not receipts:
+        raise ValueError
+
+
 def _selection(view, source_id, context=None):
     value = {'preview': view, 'source_id': source_id}
     if context is not None:
@@ -108,8 +113,7 @@ def _fence(authority, session, record, *, settling=False):
 def prepare(recipe_id, source_id, session, authority, receipts, records, *, expires_at, context=None):
     """Protect one human-reviewed exact preview and return its single-use receipt."""
     try:
-        if not isinstance(receipts, ReceiptStore) or not isinstance(records, ProposalStore) or records.receipts is not receipts:
-            raise ValueError
+        _require_paired_stores(receipts, records)
         view = preview(recipe_id, session, authority)
         rows = [row for row in view['items'] if row['source_id'] == source_id]
         if len(rows) != 1 or rows[0]['status'] not in {'new', 'changed'}:
@@ -155,6 +159,7 @@ def prepare(recipe_id, source_id, session, authority, receipts, records, *, expi
 def reconcile(receipt_id, session, authority, receipts, records):
     """Prove an exact write and complete its protected record; never dispatch."""
     try:
+        _require_paired_stores(receipts, records)
         record = _checked(records, receipt_id)
         scope = _scope(record)
         state = receipts.show(receipt_id, actor=record['actor'])['status']
@@ -199,6 +204,7 @@ def reconcile(receipt_id, session, authority, receipts, records):
 def publish(receipt_id, session, authority, receipts, records):
     """Dispatch at most once; an uncertain result can only be reconciled."""
     try:
+        _require_paired_stores(receipts, records)
         record = _checked(records, receipt_id)
         if record['status'] != 'pending':
             raise ValueError
@@ -225,7 +231,8 @@ def impact(source_bank, source_id, session, authority, receipts, records, *, sou
     are inferred. Dispatched receipts with unknown outcomes are reported as
     unresolved, whether their record is pending or partially finalized; a
     prepared-only receipt is not a downstream copy. Rows contain no content.
-    Each receipt and each copy permission are rechecked before disclosure.
+    The receipt and proposal records must share custody. Receipt status and
+    permission to view each copy are rechecked before disclosure.
     The trusted impact_deadline callback returns the earliest UTC expiry for
     session/source impact authorization when record is None, or for that copy
     and session otherwise. It is independent of the withdrawn source read grant.
@@ -233,6 +240,7 @@ def impact(source_bank, source_id, session, authority, receipts, records, *, sou
     deadlines account for expiry that does not itself change generation.
     """
     try:
+        _require_paired_stores(receipts, records)
         generation = authority.generation()
         if not _id(generation) or not _id(source_bank) or not _id(source_id):
             raise ValueError

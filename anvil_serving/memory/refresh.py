@@ -202,6 +202,10 @@ def run(previous_receipt, authority, receipts, records, *, expires_at, owner_sto
                 raise ValueError
             receipts.begin(receipt, _scope(record))
             try:
+                retain = authority.refresh_retain
+                if not callable(retain):
+                    raise ValueError
+                next_record, prior_record = deepcopy(record), deepcopy(previous)
                 checked = _fence(authority, previous, recipe, decision, check_destination=True)
                 if (checked[0] != generation or checked[2:] != (source, text)
                         or min(checked[1], datetime.fromtimestamp(owner_expiry, timezone.utc), receipt_expiry) != deadline
@@ -211,8 +215,6 @@ def run(previous_receipt, authority, receipts, records, *, expires_at, owner_sto
             except Exception:
                 receipts.reconcile(receipt, _scope(record), outcome='not_applied')
                 raise
-            retain = authority.refresh_retain
-            next_record, prior_record = deepcopy(record), deepcopy(previous)
             dispatch_attempted = True
             retain(next_record, prior_record, generation, deadline)
         return reconcile(receipt, authority, receipts, records, owner_store=owner_store, management_actor=management_actor,

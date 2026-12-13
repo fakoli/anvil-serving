@@ -2,11 +2,12 @@
 from copy import deepcopy
 from datetime import timedelta
 import os
+import secrets
 
 import pytest
 
 from anvil_serving.memory.proposal_store import ProposalStore
-from anvil_serving.memory.publication import PublicationError, impact, prepare, publish, reconcile
+from anvil_serving.memory.publication import PublicationError, _scope, impact, prepare, publish, reconcile
 from anvil_serving.memory.receipts import ReceiptStore
 from tests.memory.test_recipes import Authority, NOW
 
@@ -67,12 +68,45 @@ def test_write_and_lost_ack_reconcile_without_repeat(setup):
     assert authority.calls == 1
     with pytest.raises(PublicationError):
         publish(receipt, 'human-session', authority, receipts, records)
+    authority.clock = NOW + timedelta(seconds=61)
+    receipts.clock = lambda: authority.clock.timestamp()
+    assert receipts.show(receipt, actor='human:owner')['expires_at'] < receipts.clock()
     result = reconcile(receipt, 'human-session', authority, receipts, records)
     assert result['status'] == 'applied' and authority.calls == 1
     assert reconcile(receipt, 'human-session', authority, receipts, records) == result
     assert records.get(receipt)['destination_revision'] == 'v1'
     authority.index = [receipt]
     assert impact('source', 'one', 'human-session', authority, receipts, records)['items'][0]['decision_required']
+
+
+@pytest.mark.parametrize('operation', [publish, reconcile, impact])
+def test_matching_receipt_in_separate_custody_is_rejected(setup, tmp_path, monkeypatch, operation):
+    authority, receipts, records = setup
+    receipt = stage(setup)
+    scope = _scope(records.get(receipt))
+    directory = tmp_path / 'separate-custody'
+    directory.mkdir(mode=0o700)
+    separate_receipts = ReceiptStore(directory, clock=lambda: NOW.timestamp(), initialize=True)
+    token_hex = secrets.token_hex
+    with monkeypatch.context() as patch:
+        patch.setattr(secrets, 'token_hex', lambda size: receipt if size == 16 else token_hex(size))
+        assert separate_receipts.create(scope, expires_at=int(NOW.timestamp()) + 60) == receipt
+    if operation is not publish:
+        separate_receipts.begin(receipt, scope)
+    if operation is reconcile:
+        authority.lost = True
+        with pytest.raises(PublicationError):
+            publish(receipt, 'human-session', authority, receipts, records)
+    authority.index = [receipt]
+    authority.source_calls.clear()
+    identity = ('source', 'one') if operation is impact else (receipt,)
+    with pytest.raises(PublicationError):
+        operation(*identity, 'human-session', authority, separate_receipts, records)
+    assert authority.source_calls == []
+    assert authority.calls == (1 if operation is reconcile else 0)
+    assert records.get(receipt)['status'] == 'pending'
+    assert receipts.show(receipt, actor='human:owner')['status'] == ('unknown' if operation is reconcile else 'preview')
+    assert separate_receipts.show(receipt, actor='human:owner')['status'] == ('preview' if operation is publish else 'unknown')
 
 
 def test_modified_destination_or_late_revocation_prevents_acknowledgement(setup):
