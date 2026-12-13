@@ -199,19 +199,14 @@ def test_manual_revoke_is_not_revived_by_repeat_or_suspend_resume(environment):
         publish(config, reenroll=True)
 
 
-@pytest.mark.parametrize("owner_action", ["withdraw", "revoke", "resume-withdraw"])
+@pytest.mark.parametrize("owner_action", ["withdraw", "revoke"])
 def test_owner_action_after_personal_suspend_prevents_automatic_resume(environment, owner_action):
     config, store = environment
     subject = publish(config)["subject"]
     home_grant = store._document()["humans"][0]["home_grant"]
     withdraw_personal(config, USER, expected_revision=current_revision(config))
     assert store._document()["humans"][0]["resume_operations"]
-    if owner_action == "resume-withdraw":
-        direct(store, "resume", subject)
-        assert store._document()["humans"][0]["resume_operations"] == []
-        direct(store, "withdraw", subject)
-    else:
-        direct(store, owner_action, home_grant if owner_action == "revoke" else subject)
+    direct(store, owner_action, home_grant if owner_action == "revoke" else subject)
     assert store._document()["humans"][0]["resume_operations"] == []
     with pytest.raises(StoreError, match="previously authorized"):
         publish(config, reenroll=True)
@@ -401,3 +396,15 @@ def test_invalid_personal_inputs_are_store_errors(environment, key, value):
     payload[key] = value
     with pytest.raises(StoreError, match="invalid personal enrollment"):
         store._transition(store._document(), "personal-publish", payload)
+
+
+
+def test_generic_resume_cannot_consume_personal_reenrollment(environment):
+    config, store = environment
+    subject = publish(config)["subject"]
+    withdraw_personal(config, USER, expected_revision=current_revision(config))
+    before = store._document()
+    with pytest.raises(StoreError, match="explicit Connect"):
+        direct(store, "resume", subject)
+    assert store._document() == before
+    assert publish(config, reenroll=True)["subject"] == subject
