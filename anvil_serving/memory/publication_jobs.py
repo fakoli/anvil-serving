@@ -52,8 +52,9 @@ def dispatch(store, actor, backend, owner_receipt):
                                      management_actor=actor, recipe=recipe, decision=decision, owner_receipt=owner_receipt,
                                      admit_writer=admit_writer)
             except refresh.RefreshError as error:
-                result = {"status": "unresolved", **counts, "receipts": completed_receipts}
-                if error.receipt is not None:
+                status = "unresolved" if error.dispatch_attempted else "not_dispatched"
+                result = {"status": status, **counts, "receipts": completed_receipts}
+                if error.dispatch_attempted and error.receipt is not None:
                     try:
                         projection = refresh.inspect_owner(error.receipt, store, actor)
                         result["unresolved_receipt"] = projection["id"]
