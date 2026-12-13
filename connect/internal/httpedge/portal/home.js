@@ -286,18 +286,23 @@ window.addEventListener("pagehide",clearKeySecret);
 
 // Memory responses are personal and are kept only while the session is active.
 let memoryCSRF = "", memoryEpoch = 0, memoryView = 0, memoryRefresh = 0, memorySerial = Promise.resolve();
+// Leave optional review hidden until reload when initial discovery fails.
+let memoryAvailable = null;
 function clearMemory() {
   memoryEpoch++; memoryView++; memoryRefresh++; memoryCSRF="";
   byID("memory-refresh").disabled=false;
   byID("memory-list").replaceChildren(); byID("memory-history").replaceChildren(); byID("memory-review").replaceChildren();
-  byID("memory-notice").textContent=""; byID("memory").hidden=true;
+  memoryMessage(""); byID("memory").hidden=true;
 }
 async function memoryRequest(operation, epoch) {
   const pending=memorySerial.then(async()=>{
     if(epoch!==memoryEpoch || homeSignedOut || document.hidden) throw new Error("Session changed.");
     const response=await fetch(home+"/memory",{credentials:"same-origin",cache:"no-store",...(operation?{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":memoryCSRF},body:JSON.stringify(operation)}:{})});
     if(epoch!==memoryEpoch || homeSignedOut || document.hidden) throw new Error("Session changed.");
-    if(response.status===401) { clearMemory(); throw new Error("Your session changed. Reload this page to sign in again."); }
+    if(response.status===401) {
+      if(memoryAvailable===null) memoryAvailable=false;
+      clearMemory(); throw new Error("Your session changed. Reload this page to sign in again.");
+    }
     if(!response.ok) throw new Error("Memory review is unavailable or this proposal changed. Refresh and review it again before deciding.");
     memoryCSRF=response.headers.get("X-CSRF-Token")||memoryCSRF;
     const result=await response.json();
@@ -330,6 +335,9 @@ async function loadMemory(preserveMessage=false) {
   byID("memory-review").replaceChildren();
   try {
     const result=await memoryRequest(null,epoch);
+    if(epoch!==memoryEpoch || view!==memoryView) return;
+    if(!Array.isArray(result?.proposals)) throw new Error("Memory review is unavailable. Refresh and try again.");
+    memoryAvailable=true;
     const history=await memoryRequest({operation:"history"},epoch);
     if(epoch!==memoryEpoch || view!==memoryView) return;
     byID("memory-list").replaceChildren(...(result.proposals.length?result.proposals.map(memoryItem):[element("p","No proposals awaiting review.","memory-empty")]));
@@ -339,7 +347,12 @@ async function loadMemory(preserveMessage=false) {
     }):[element("p","No decisions yet.","memory-empty")]));
     if(!preserveMessage) memoryMessage(""); return true;
   } catch(error) {
-    if(epoch===memoryEpoch && view===memoryView) { byID("memory-list").replaceChildren(); byID("memory-history").replaceChildren(); if(!preserveMessage) memoryMessage(error.message,true); } return false;
+    if(epoch===memoryEpoch && view===memoryView) {
+      byID("memory-list").replaceChildren(); byID("memory-history").replaceChildren();
+      if(memoryAvailable===null) memoryAvailable=false;
+      if(memoryAvailable && !preserveMessage) memoryMessage(error.message,true);
+    }
+    return false;
   } finally { if(epoch===memoryEpoch && refresh===memoryRefresh) button.disabled=false; }
 }
 async function openMemory(id) {
@@ -386,9 +399,10 @@ async function openMemory(id) {
 byID("memory-refresh").addEventListener("click",()=>loadMemory());
 window.addEventListener("pagehide",clearMemory);
 async function activateMemory() {
+  if(memoryAvailable===false) return;
   const epoch=memoryEpoch;
   await loadMemory();
-  if(epoch===memoryEpoch && !homeSignedOut && !document.hidden) byID("memory").hidden=false;
+  if(memoryAvailable && epoch===memoryEpoch && !homeSignedOut && !document.hidden) byID("memory").hidden=false;
 }
 document.addEventListener("visibilitychange",()=>{
   if(document.hidden) clearMemory();

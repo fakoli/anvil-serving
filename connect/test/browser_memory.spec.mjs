@@ -21,7 +21,11 @@ test.beforeAll(async()=>{
       if(state.lost){res.writeHead(401);res.end();return;}
       if(state.failRefresh && !state.pending){res.writeHead(state.failRefresh===401?401:503);res.end();return;}
       res.setHeader('Content-Type','application/json');res.setHeader('X-CSRF-Token','fixture-csrf');
-      if(req.method==='GET'){if(state.holdList) {await new Promise(resolve=>{state.releaseList=resolve;});if(state.heldListUnauthorized){res.writeHead(401);res.end();return;}}res.end(JSON.stringify({proposals:state.pending?[{id:'proposal-1',digest,action:state.action||'correction'}]:[]}));return;}
+      if(req.method==='GET'){
+        if(state.holdList) {await new Promise(resolve=>{state.releaseList=resolve;});if(state.heldListUnauthorized){res.writeHead(401);res.end();return;}}
+        if(state.listStatus){res.writeHead(state.listStatus);res.end();return;}
+        res.end(JSON.stringify(state.listPayload||{proposals:state.pending?[{id:'proposal-1',digest,action:state.action||'correction'}]:[]}));return;
+      }
       if(req.headers['x-csrf-token']!=='fixture-csrf'){res.writeHead(403);res.end();return;}
       const chunks=[];for await(const chunk of req)chunks.push(chunk);const op=JSON.parse(Buffer.concat(chunks));state.operations.push(op);
       if(op.operation==='history'){res.end(JSON.stringify({decisions:state.history}));return;}
@@ -38,6 +42,59 @@ test.beforeAll(async()=>{
 });
 test.afterAll(async()=>{await new Promise(resolve=>server.close(resolve));});
 test.beforeEach(()=>{state={pending:true,history:[],operations:[],stale:false,lost:false,failRefresh:false,keyCalls:0,memoryCalls:0,evidence:{before:'Earlier personal fact',uncertainty:'Date is approximate',complete:false}};});
+
+for(const [reason,status] of [['the route is missing',404],['the upstream is unavailable',503],['the account is unenrolled',403]]) {
+  test(`optional review stays hidden when ${reason}`,async({page})=>{
+    state.listStatus=status;
+    const probe=page.waitForResponse(response=>response.url().endsWith('/memory')&&response.status()===status);
+    await page.goto(base);await probe;
+    await expect(page.locator('#memory-refresh')).toBeEnabled();
+    await expect(page.locator('#memory')).toBeHidden();
+    await expect(page.locator('#memory-notice')).toBeEmpty();
+    await expect(page.getByRole('heading',{name:'Router API keys'})).toBeVisible();
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));
+      Object.defineProperty(document,'hidden',{configurable:true,value:false});document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForTimeout(150);
+    expect(state.memoryCalls).toBe(1);
+  });
+}
+
+test('an unrecognized list does not establish optional review',async({page})=>{
+  state.listPayload={proposals:null};
+  const probe=page.waitForResponse(response=>response.url().endsWith('/memory')&&response.request().method()==='GET');
+  await page.goto(base);await probe;
+  await expect(page.locator('#memory-refresh')).toBeEnabled();
+  await expect(page.locator('#memory')).toBeHidden();
+  await expect(page.locator('#memory-notice')).toBeEmpty();
+  expect(state.memoryCalls).toBe(1);
+});
+
+test('an admitted empty list still enables optional review',async({page})=>{
+  state.pending=false;
+  await page.goto(base);
+  await expect(page.getByRole('heading',{name:'Memory review'})).toBeVisible();
+  await expect(page.getByText('No proposals awaiting review.')).toBeVisible();
+});
+
+test('review refresh clears stale content and reports a recoverable error after admission',async({page})=>{
+  await page.goto(base);await page.getByRole('button',{name:'Review proposal-1'}).click();
+  await expect(page.getByText('Earlier personal fact')).toBeVisible();
+  state.listStatus=403;
+  await page.locator('#memory-refresh').click();
+  await expect(page.locator('#memory')).toBeVisible();
+  await expect(page.locator('#memory-notice')).toHaveAttribute('role','alert');
+  await expect(page.locator('#memory-review')).toBeEmpty();
+  await expect(page.locator('#memory-list')).toBeEmpty();
+  await expect(page.locator('#memory-history')).toBeEmpty();
+  state.listStatus=0;
+  await page.locator('#memory-refresh').click();
+  await expect(page.getByRole('button',{name:'Review proposal-1'})).toBeVisible();
+  await expect(page.locator('#memory-notice')).toBeEmpty();
+  await expect(page.locator('#memory-notice')).toHaveAttribute('role','status');
+});
+
 for(const viewport of [{name:'desktop',width:1280,height:900},{name:'mobile',width:390,height:844}]) {
   test(`review, redact and approve on ${viewport.name}`,async({page})=>{
     await page.setViewportSize({width:viewport.width,height:viewport.height});const errors=[];page.on('pageerror',error=>errors.push(error.message));
