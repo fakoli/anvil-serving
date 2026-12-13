@@ -250,7 +250,7 @@ def require_successor(path, compose, service, container, stopped, *, _run, env_f
 
 
 def _verify_unconsumed_death(receipt, stopped, *, _run, service, container, env_file,
-                             execution_env, compose=None):
+                             execution_env, compose=None, verify_startup=True):
     preview, auth = receipt['preview'], receipt['authorization']
     native = preview['native']
     marker = {'schema': 'router-current-stop-permission/v1', 'authorization': auth,
@@ -270,7 +270,7 @@ def _verify_unconsumed_death(receipt, stopped, *, _run, service, container, env_
         f" require(marker=={marker!r} and binding(store)=={native['observation']['store_binding']!r})\n"
         f" require(closure(store)['closure']=={native['observation']['closure']!r})\n"
         " require(record['death']['closure_sha256']==digest(closure(store)))\n"
-        "_offline_router_start()\nprint(json.dumps(record))\n")
+        + ("_offline_router_start()\n" if verify_startup else "") + "print(json.dumps(record))\n")
     record = validate(lifecycle._offline_compose_run(compose or preview['compose_path'], service, container, code,
         _run=_run, env_file=env_file, execution_env=execution_env, _owner_state_only=True))
     require(record['phase'] == 'ready' and record['anchor'] == native['record']['anchor']

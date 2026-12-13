@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from anvil_serving import router_manage, router_route_rebase
 from anvil_serving.router.container_owner import digest
+import pytest
 
 
 def _arguments():
@@ -75,6 +76,74 @@ def test_rebase_host_binds_preview_digest_before_apply(monkeypatch):
     assert applied == {"applied": True, "dry_run": False, "plan_sha256": digest(plan), "result": final}
     assert [call["apply"] for call in calls] == [False, True]
     assert len(checks) == 3 and observed == ["exited"]
+
+
+def test_reverse_policy_rebase_uses_receipt_bound_paths_and_cas(tmp_path, monkeypatch):
+    from anvil_serving import router_current_stop
+    from anvil_serving.router import route_updates
+    from tests.router.test_route_state import MEMORY_POLICY, memory_configuration, sha256
+
+    old = memory_configuration(('memory.alpha', 'device_a', 'bank_a'))
+    new = old + MEMORY_POLICY
+    state = tmp_path / 'routes.json'
+    route_updates.initialize_route_state(old, state)
+    initial = state.read_bytes()
+    forward = route_updates.migrate_route_state_base_config(old, new, state,
+        expected_old_config_sha256=sha256(old), expected_new_config_sha256=sha256(new),
+        expected_state_sha256=sha256(initial), apply=True)
+    values = {'abort_declaration':None, 'abort_receipt':None,
+        'current_stop_receipt':{'authorization':{'successor':{'compose_sha256':'d'*64}}},
+        'helper_custody':{'helper_image_id':'sha256:'+'e'*64, 'helper_module_sha256':'f'*64},
+        'stopped':{'daemon_id':'daemon', 'container_id':'a'*64, 'image_id':'sha256:'+'e'*64, 'finished_at':'time'},
+        'user':'1000:1000', 'old_raw':old, 'new_raw':new, 'state_path':str(state),
+        'old_mount':{'type':'bind', 'source':'/old', 'destination':'/run/anvil-router-rebase/old.toml'},
+        'new_mount':{'type':'bind', 'source':'/new', 'destination':'/etc/anvil/config.toml'},
+        'route_mount':{'type':'bind', 'source':'/state', 'destination':'/state'}}
+    monkeypatch.setattr(router_route_rebase, '_validated_inputs', lambda **_kwargs: values)
+    monkeypatch.setattr(router_manage, '_compose_execution_env', lambda *_a, **_k: {'PATH':'/bin'})
+    death = []
+    monkeypatch.setattr(router_current_stop, '_verify_unconsumed_death',
+                        lambda *_a, **kw: death.append(kw['verify_startup']))
+    mounted = []
+    @contextmanager
+    def helper(_image, _user, mounts, *_a, **_kw):
+        mounted.append(mounts)
+        yield 'helper', 'name', lambda _: None
+    monkeypatch.setattr(router_route_rebase, '_native_container', helper)
+    def native(_helper, request):
+        return route_updates.migrate_route_state_base_config(new, old, state,
+            expected_old_config_sha256=request['expected_old_config_sha256'],
+            expected_new_config_sha256=request['expected_new_config_sha256'],
+            expected_state_sha256=request['expected_state_sha256'], apply=request['apply'])
+    kwargs = dict(old_config='/old', new_config='/new', compose='/successor', env_file=None,
+        startup_abort_config=None, current_stop_receipt='/receipt', helper_image_id=None,
+        expected_state_sha256=forward['state_sha256'], reverse_current_stop=True, _native_run=native)
+    preview = router_route_rebase.run(**kwargs, dry_run=True)
+    assert preview['plan']['native']['direction'] == 'remove_memory_policy'
+    assert mounted[0][0][0]['source'] == '/new' and mounted[0][1][0]['source'] == '/old'
+    assert state.read_bytes() != initial
+    monkeypatch.setattr(router_current_stop, '_verify_unconsumed_death',
+                        lambda *_a, **_kw: (_ for _ in ()).throw(ValueError('death consumed')))
+    with pytest.raises(ValueError, match='death consumed'):
+        router_route_rebase.run(**kwargs, confirm=True, expected_plan_sha256=preview['plan_sha256'])
+    assert state.read_bytes() != initial
+    monkeypatch.setattr(router_current_stop, '_verify_unconsumed_death',
+                        lambda *_a, **kw: death.append(kw['verify_startup']))
+    result = router_route_rebase.run(**kwargs, confirm=True, expected_plan_sha256=preview['plan_sha256'])
+    assert result['applied'] is True and state.read_bytes() == initial
+    assert death == [False, False, False, False]
+    with pytest.raises(ValueError):
+        router_route_rebase.run(**kwargs, dry_run=True)
+
+
+def test_reverse_rebase_requires_original_stopped_owner_and_unconsumed_death(monkeypatch):
+    def refused(**_kwargs):
+        raise ValueError('changed owner')
+    monkeypatch.setattr(router_route_rebase, '_validated_inputs', refused)
+    with pytest.raises(ValueError, match='changed owner'):
+        router_route_rebase.run(old_config='old', new_config='new', compose='compose', env_file=None,
+            startup_abort_config=None, current_stop_receipt='stop', helper_image_id=None,
+            expected_state_sha256='a'*64, reverse_current_stop=True, dry_run=True)
 
 
 def test_validated_inputs_links_distinct_predecessor_to_aborted_successor(tmp_path, monkeypatch):

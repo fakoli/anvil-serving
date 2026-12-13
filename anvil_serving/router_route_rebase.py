@@ -287,7 +287,7 @@ def _plan(preview, values):
 @router_manage._serving_authority_mutation
 def run(*, old_config, new_config, compose, env_file, startup_abort_config, current_stop_receipt,
         helper_image_id, expected_state_sha256, expected_plan_sha256=None, confirm=False, dry_run=False,
-        _run=subprocess.run, _native_run=_run_helper):
+        reverse_current_stop=False, _run=subprocess.run, _native_run=_run_helper):
     """Preview or apply one receipt-bound stopped-router authority rebase."""
     expected_state_sha256 = _expected_hex(expected_state_sha256)
     require(type(confirm) is bool and type(dry_run) is bool and (confirm != dry_run))
@@ -298,17 +298,39 @@ def run(*, old_config, new_config, compose, env_file, startup_abort_config, curr
     values = _validated_inputs(old_config=old_config, new_config=new_config, compose=compose, env_file=env_file,
                                startup_abort_config=startup_abort_config, current_stop_receipt=current_stop_receipt,
                                helper_image_id=helper_image_id, _run=_run)
-    request = dict(expected_old_config_sha256=_sha256(values["old_raw"]),
-                   expected_new_config_sha256=_sha256(values["new_raw"]),
+    require(type(reverse_current_stop) is bool)
+    if reverse_current_stop:
+        require(startup_abort_config is None)
+        before = tomllib.loads(values['old_raw'].decode()).get('router', {}).get('memory_policy')
+        after = tomllib.loads(values['new_raw'].decode()).get('router', {}).get('memory_policy')
+        require((before is None) != (after is None))
+        from .router_current_stop import _verify_unconsumed_death
+        def verify_death():
+            execution_env = (router_manage._compose_execution_env(compose, env_file, environ={"PATH": os.defpath})
+                             or {"PATH": os.defpath})
+            _verify_unconsumed_death(values['current_stop_receipt'], values['stopped'], _run=_run,
+                service=router_manage.DEFAULT_SERVICE, container=router_manage.DEFAULT_CONTAINER,
+                env_file=env_file, execution_env=execution_env, verify_startup=False)
+        verify_death()
+    old_raw, new_raw = ((values['new_raw'], values['old_raw']) if reverse_current_stop
+                        else (values['old_raw'], values['new_raw']))
+    old_mount, new_mount = values['old_mount'], values['new_mount']
+    if reverse_current_stop:
+        old_mount = {**values['new_mount'], 'destination': _OLD_CONFIG_TARGET}
+        new_mount = {**values['old_mount'], 'destination': router_manage.DEFAULT_INSTALLED_CONFIG}
+    request = dict(expected_old_config_sha256=_sha256(old_raw),
+                   expected_new_config_sha256=_sha256(new_raw),
                    expected_state_sha256=expected_state_sha256, state_path=values["state_path"],
                    helper_module_sha256=values["helper_custody"]["helper_module_sha256"], apply=False)
     with _native_container(values["helper_custody"]["helper_image_id"], values["user"],
-                           [(values["old_mount"], True), (values["new_mount"], True), (values["route_mount"], False)],
+                           [(old_mount, True), (new_mount, True), (values["route_mount"], False)],
                            _helper_program(), _run=_run) as (helper, _name, observe):
         preview = _native_run(helper, request)
         require(isinstance(preview, dict) and preview.get("applied") is False
                 and isinstance(preview.get("state_sha256"), str)
                 and re.fullmatch("[0-9a-f]{64}", preview["state_sha256"]))
+        if reverse_current_stop:
+            require(preview.get('direction') == ('remove_memory_policy' if before is None else 'add_memory_policy'))
         plan = _plan(preview, values)
         plan_sha256 = digest(plan)
         if expected_plan_sha256 is not None:
@@ -320,11 +342,15 @@ def run(*, old_config, new_config, compose, env_file, startup_abort_config, curr
                                           startup_abort_config=startup_abort_config, current_stop_receipt=current_stop_receipt,
                                           helper_image_id=helper_image_id, _run=_run)
         require(after_preview == values)
+        if reverse_current_stop:
+            verify_death()
         result = _native_run(helper, {**request, "apply": True})
         require(isinstance(result, dict) and result.get("applied") is True)
         final = _validated_inputs(old_config=old_config, new_config=new_config, compose=compose, env_file=env_file,
                                   startup_abort_config=startup_abort_config, current_stop_receipt=current_stop_receipt,
                                   helper_image_id=helper_image_id, _run=_run)
         require(final == values)
+        if reverse_current_stop:
+            verify_death()
         observe("exited")
     return {"applied": True, "dry_run": False, "plan_sha256": plan_sha256, "result": result}

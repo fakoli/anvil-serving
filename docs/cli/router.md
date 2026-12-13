@@ -1233,6 +1233,22 @@ new server policy before attempting this migration.
 For each migration every other parsed TOML setting
 must remain semantically equal. It never starts or readmits the router.
 
+If a memory-policy rebase completed but the successor has not started, recover
+the exact receipt-bound predecessor by previewing the inverse with the same
+`--old-config`, `--new-config`, successor `--compose`, environment and
+`--current-stop-receipt` used for the forward operation. Add
+`--reverse-current-stop --dry-run` and supply the current route-state digest as
+`--expected-state-sha256`. Review the returned plan, then use
+`--reverse-current-stop --confirm --expected-plan-sha256 PLAN_SHA256` with the
+same inputs. The reverse checks the original stopped incarnation, unconsumed
+death proof, custody and state digest; it only reverses the memory-policy
+configuration binding. It cannot restore policy records or earlier grants.
+After verified reverse readback, preview and confirm the exact predecessor with
+`router up --rollback-current-stop` as described above, then separately readmit.
+If the rebase outcome is uncertain, inspect the protected route state before
+choosing a direction; do not replay either operation blindly. A successor that
+has started requires its own supported recovery procedure.
+
 ## Failed startup recovery
 
 ```bash
