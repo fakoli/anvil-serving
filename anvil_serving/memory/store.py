@@ -1,0 +1,393 @@
+"""Protected single-writer memory policy and read-only verified snapshots.
+
+Both directories must be owner-provisioned, on independent recovery boundaries,
+root-owned and group-readable. Mount both directories read-only into consumers.
+The witness must never be restored with the policy snapshot. Readers reopen both
+files on each request; any uncertain publication or rollback fails closed.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, is_dataclass
+from datetime import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import stat
+
+try:
+    import fcntl
+except ImportError:  # Read-only imports remain available on non-POSIX clients.
+    fcntl = None
+
+from .policy import Bank, BotBinding, EmergencyRead, Grant, Policy, Principal, _utc, _valid_policy
+from .receipts import ReceiptError, ReceiptStore, Scope
+
+SCHEMA = "anvil-memory-policy-store/v1"
+_OWNER_UID = 0
+_MAX_BYTES = 2 * 1024 * 1024
+
+
+class StoreError(ValueError):
+    """The policy store is stale, unavailable, or outside the reviewed scope."""
+
+
+def _canonical(value):
+    if is_dataclass(value):
+        return _canonical(asdict(value))
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, frozenset):
+        return sorted(value)
+    if isinstance(value, dict):
+        return {key: _canonical(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_canonical(item) for item in value]
+    return value
+
+
+def _bytes(value):
+    raw = json.dumps(_canonical(value), sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+    if len(raw) > _MAX_BYTES:
+        raise StoreError("policy data too large")
+    return raw
+
+
+def _hash(value):
+    return hashlib.sha256(_bytes(value)).hexdigest()
+
+
+def _text(value):
+    return type(value) is str and bool(value.strip()) and len(value) <= 256
+
+
+def _private_dir(path, gid):
+    if not path.is_absolute() or ".." in path.parts or os.name != "posix":
+        raise StoreError("invalid policy directory")
+    try:
+        for parent in (path, *path.parents):
+            info = parent.lstat()
+            if (not stat.S_ISDIR(info.st_mode) or info.st_uid not in {0, _OWNER_UID}
+                    or (info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX)):
+                raise StoreError("unsafe policy directory ancestry")
+        info = path.lstat()
+        if info.st_uid != _OWNER_UID or info.st_gid != gid or stat.S_IMODE(info.st_mode) != 0o750:
+            raise StoreError("invalid policy directory custody")
+    except OSError as exc:
+        raise StoreError("policy directory unavailable") from exc
+
+
+def _read(path, gid):
+    try:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+        fd = os.open(path, flags)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != _OWNER_UID or info.st_gid != gid
+                    or stat.S_IMODE(info.st_mode) != 0o640 or info.st_nlink != 1):
+                raise StoreError("invalid policy file custody")
+            raw = stream.read(_MAX_BYTES + 1)
+        if len(raw) > _MAX_BYTES:
+            raise StoreError("policy file too large")
+        return raw
+    except OSError as exc:
+        raise StoreError("policy file unavailable") from exc
+
+
+def _atomic(path, payload, gid, *, create=False):
+    temporary = path.parent / (".memory-" + secrets.token_hex(16))
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        os.fchown(fd, _OWNER_UID, gid)
+        os.fchmod(fd, 0o640)
+        with os.fdopen(fd, "wb") as out:
+            fd = -1
+            out.write(payload)
+            out.flush()
+            os.fsync(out.fileno())
+        if create:
+            os.link(temporary, path, follow_symlinks=False)
+        else:
+            os.replace(temporary, path)
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        if fd != -1:
+            os.close(fd)
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def _decode(raw):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise StoreError("duplicate policy field")
+            result[key] = value
+        return result
+    try:
+        return json.loads(raw, object_pairs_hook=unique)
+    except (ValueError, UnicodeError) as exc:
+        raise StoreError("invalid policy snapshot") from exc
+
+
+def _policy(document):
+    try:
+        if (type(document) is not dict or set(document) != {"schema", "revision", "owner", "banks", "grants", "bots", "emergencies", "withdrawn"}
+                or document["schema"] != SCHEMA or type(document["revision"]) is not int
+                or document["revision"] < 1 or not _text(document["owner"])
+                or any(type(document[k]) is not list for k in ("banks", "grants", "bots", "emergencies", "withdrawn"))
+                or any(not _text(subject) for subject in document["withdrawn"])
+                or len(document["withdrawn"]) != len(set(document["withdrawn"]))):
+            raise ValueError
+        grants = []
+        for item in document["grants"]:
+            item = dict(item)
+            if (type(item.get("starts_at")) is not str
+                    or (item.get("expires_at") is not None and type(item["expires_at"]) is not str)
+                    or type(item.get("operations")) is not list
+                    or len(item["operations"]) != len(set(item["operations"]))):
+                raise ValueError
+            item["starts_at"] = datetime.fromisoformat(item["starts_at"])
+            item["expires_at"] = datetime.fromisoformat(item["expires_at"]) if item["expires_at"] is not None else None
+            item["operations"] = frozenset(item["operations"])
+            grants.append(Grant(**item))
+        policy = Policy(str(document["revision"]), tuple(Bank(**item) for item in document["banks"]),
+                        tuple(grants), tuple(BotBinding(**item) for item in document["bots"]))
+        if not _valid_policy(policy):
+            raise ValueError
+        if any(not grant.revoked and grant.subject in document["withdrawn"] for grant in policy.grants):
+            raise ValueError
+        ids = set()
+        for item in document["emergencies"]:
+            if (type(item) is not dict or set(item) != {"audit_id", "actor_subject", "bank_id", "reason", "starts_at", "expires_at"}
+                    or not all(_text(item[k]) for k in ("audit_id", "actor_subject", "bank_id", "reason"))
+                    or item["audit_id"] in ids or item["actor_subject"] != document["owner"]
+                    or item["bank_id"] not in {bank.bank_id for bank in policy.banks}):
+                raise ValueError
+            start, end = datetime.fromisoformat(item["starts_at"]), datetime.fromisoformat(item["expires_at"])
+            if not _utc(start) or not _utc(end) or start >= end:
+                raise ValueError
+            ids.add(item["audit_id"])
+        return policy
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise StoreError("invalid policy snapshot") from exc
+
+
+class PolicyReader:
+    """Read group-readable state and its separately mounted rollback witness."""
+
+    def __init__(self, directory, witness_directory, *, reader_gid):
+        self.directory, self.witness_directory = Path(directory), Path(witness_directory)
+        if self.directory == self.witness_directory or type(reader_gid) is not int or reader_gid < 0:
+            raise StoreError("separate witness directory is required")
+        self.gid = reader_gid
+
+    def _document(self):
+        _private_dir(self.directory, self.gid)
+        _private_dir(self.witness_directory, self.gid)
+        witness = _read(self.witness_directory / "policy.witness", self.gid)
+        raw = _read(self.directory / "policy.json", self.gid)
+        if witness != _read(self.witness_directory / "policy.witness", self.gid):
+            raise StoreError("policy changed during read")
+        if witness != hashlib.sha256(raw).hexdigest().encode():
+            raise StoreError("policy witness mismatch")
+        document = _decode(raw)
+        _policy(document)
+        if document["emergencies"]:
+            raise StoreError("emergency records must remain owner-only")
+        return document
+
+    def snapshot(self):
+        return _policy(self._document())
+
+class PolicyStore(PolicyReader):
+    """Root-only CAS writer; caller verifies management identity before entry."""
+
+    def __init__(self, directory, witness_directory, *, reader_gid, receipts: ReceiptStore):
+        super().__init__(directory, witness_directory, reader_gid=reader_gid)
+        if not isinstance(receipts, ReceiptStore):
+            raise StoreError("receipt store required")
+        self.receipts = receipts
+
+    def _root(self):
+        if os.name != "posix" or fcntl is None or os.geteuid() != 0:
+            raise StoreError("policy writes require root")
+        _private_dir(self.directory, self.gid)
+        _private_dir(self.witness_directory, self.gid)
+
+    def initialize(self, owner):
+        self._root()
+        if not _text(owner):
+            raise StoreError("invalid serving owner")
+        document = {"schema": SCHEMA, "revision": 1, "owner": owner, "banks": [], "grants": [], "bots": [], "emergencies": [], "withdrawn": []}
+        # Exclusive creation is explicit and cannot replace an existing store.
+        raw = _bytes(document)
+        _atomic(self.witness_directory / "policy.witness", hashlib.sha256(raw).hexdigest().encode(), self.gid, create=True)
+        _atomic(self.directory / "policy.json", raw, self.gid, create=True)
+
+    def _actor(self, actor, document):
+        if (not isinstance(actor, Principal) or actor.kind != "management" or actor.authenticated is not True
+                or actor.subject != document["owner"]):
+            raise StoreError("verified serving owner required")
+
+    def _audit_path(self, audit_id):
+        if not _text(audit_id):
+            raise StoreError("invalid emergency record")
+        return self.receipts.directory / ("emergency-" + hashlib.sha256(audit_id.encode()).hexdigest() + ".json")
+
+    def _write_audit(self, payload, receipt, scope):
+        record = {"event": _canonical(payload), "receipt": receipt, "revision": scope.policy_revision}
+        raw = _bytes(record)
+        path = self._audit_path(payload["audit_id"])
+        # An interrupted or uncertain write is never silently adopted on retry.
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as out:
+                fd = -1
+                out.write(raw)
+                out.flush()
+                os.fsync(out.fileno())
+            self.receipts._sync_directory()
+        finally:
+            if fd != -1:
+                os.close(fd)
+
+    def _require_new_audit(self, action, payload):
+        if action == "emergency" and os.path.lexists(self._audit_path(payload["audit_id"])):
+            raise StoreError("emergency audit ID already used")
+
+    def emergency(self, audit_id, *, actor):
+        """Read a record only after its exact owner-scoped receipt is applied."""
+        self._root()
+        document = self._document()
+        self._actor(actor, document)
+        try:
+            fd = os.open(self._audit_path(audit_id), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != _OWNER_UID
+                        or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
+                    raise StoreError("invalid emergency record custody")
+                raw = stream.read(_MAX_BYTES + 1)
+            if len(raw) > _MAX_BYTES:
+                raise StoreError("emergency record too large")
+            record = _decode(raw)
+            if type(record) is not dict or set(record) != {"event", "receipt", "revision"}:
+                raise StoreError("invalid emergency record")
+            event = record["event"]
+            if (type(event) is not dict or set(event) != {"audit_id", "actor_subject", "bank_id", "reason", "starts_at", "expires_at"}
+                    or event["audit_id"] != audit_id or event["actor_subject"] != actor.subject):
+                raise StoreError("emergency record does not match actor")
+            scope = Scope(actor.subject, "emergency", "memory-policy", record["revision"], record["revision"], _hash(event))
+            self.receipts.require_applied(record["receipt"], scope)
+            start, end = datetime.fromisoformat(event["starts_at"]), datetime.fromisoformat(event["expires_at"])
+            if (not all(_text(event[key]) for key in ("bank_id", "reason")) or not _utc(start) or not _utc(end)
+                    or start >= end or event["bank_id"] not in {bank.bank_id for bank in _policy(document).banks}):
+                raise StoreError("invalid emergency record")
+            return EmergencyRead(audit_id, actor.subject, event["bank_id"], event["reason"], start, end, True)
+        except (OSError, KeyError, TypeError, ValueError, ReceiptError) as exc:
+            raise StoreError("emergency record unavailable") from exc
+
+    def preview(self, actor, action, payload, *, expected_revision, expires_at):
+        self._root()
+        doc = self._document()
+        self._actor(actor, doc)
+        candidate = self._transition(doc, action, payload)
+        self._require_new_audit(action, payload)
+        candidate["revision"] += 1
+        _bytes(candidate)
+        revision = str(doc["revision"])
+        if expected_revision != revision:
+            raise StoreError("stale policy revision")
+        scope = Scope(actor.subject, action, "memory-policy", revision, revision, _hash(payload))
+        receipt = self.receipts.create(scope, expires_at=expires_at)
+        return receipt, scope
+
+    def apply(self, actor, action, payload, *, receipt, scope, now):
+        self._root()
+        if not _utc(now):
+            raise StoreError("trusted UTC time required")
+        lock_path = self.witness_directory / "policy.lock"
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != _OWNER_UID or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1:
+                raise StoreError("invalid policy lock")
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            doc = self._document()
+            self._actor(actor, doc)
+            revision = str(doc["revision"])
+            expected = Scope(actor.subject, action, "memory-policy", revision, revision, _hash(payload))
+            if scope != expected:
+                raise StoreError("stale or mismatched policy preview")
+            next_doc = self._transition(doc, action, payload)
+            self._require_new_audit(action, payload)
+            if action == "emergency":
+                next_doc["emergencies"].pop()
+            next_doc["revision"] += 1
+            _policy(next_doc)
+            raw = _bytes(next_doc)
+            self.receipts.begin(receipt, scope)
+            if action == "emergency":
+                self._write_audit(payload, receipt, scope)
+            # Publish the witness first. A crash or partial write denies all reads.
+            _atomic(self.witness_directory / "policy.witness", hashlib.sha256(raw).hexdigest().encode(), self.gid)
+            _atomic(self.directory / "policy.json", raw, self.gid)
+            self.receipts.reconcile(receipt, scope, outcome="applied")
+            result = {"revision": str(next_doc["revision"]), "receipt": receipt, "action": action}
+            if action in {"revoke", "withdraw"}:
+                policy = _policy(next_doc)
+                affected = [g for g in policy.grants if (g.grant_id == payload if action == "revoke" else g.subject == payload)]
+                residual = []
+                for grant in affected:
+                    for other in policy.grants:
+                        if (other.subject, other.subject_kind, other.bank_id) != (grant.subject, grant.subject_kind, grant.bank_id):
+                            continue
+                        if not other.revoked and other.starts_at <= now and (other.permanent or now < other.expires_at):
+                            residual.append(other.grant_id)
+                result["residual_grant_ids"] = sorted(set(residual))
+            return result
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def _transition(doc, action, payload):
+        value = _decode(_bytes(doc))
+        if action == "add-bank" and isinstance(payload, Bank):
+            if any(bank["bank_id"] == payload.bank_id for bank in value["banks"]):
+                raise StoreError("bank already exists")
+            value["banks"].append(asdict(payload))
+        elif action == "bind-bot" and isinstance(payload, BotBinding):
+            if any(bot["subject"] == payload.subject for bot in value["bots"]):
+                raise StoreError("bot binding already exists")
+            value["bots"].append(asdict(payload))
+        elif action == "grant" and isinstance(payload, Grant):
+            if payload.revoked or payload.subject in value["withdrawn"] or any(grant["grant_id"] == payload.grant_id for grant in value["grants"]):
+                raise StoreError("grant ID already used or revoked")
+            value["grants"].append(_canonical(asdict(payload)))
+        elif action in {"revoke", "withdraw"} and _text(payload):
+            matches = [g for g in value["grants"] if (g["grant_id"] == payload if action == "revoke" else g["subject"] == payload)]
+            if action == "revoke" and not matches:
+                raise StoreError("grant or subject unavailable")
+            for grant in matches:
+                grant["revoked"] = True
+            if action == "withdraw" and payload not in value["withdrawn"]:
+                value["withdrawn"].append(payload)
+        elif action == "resume" and _text(payload):
+            if payload not in value["withdrawn"]:
+                raise StoreError("subject is not withdrawn")
+            value["withdrawn"].remove(payload)
+        elif action == "emergency" and type(payload) is dict and set(payload) == {"audit_id", "actor_subject", "bank_id", "reason", "starts_at", "expires_at"}:
+            value["emergencies"].append(_canonical(payload))
+        else:
+            raise StoreError("unsupported policy operation")
+        _policy(value)
+        return value

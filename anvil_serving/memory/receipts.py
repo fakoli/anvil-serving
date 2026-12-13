@@ -13,7 +13,7 @@ import secrets
 import sqlite3
 import stat
 import time
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass
 
 
@@ -75,18 +75,19 @@ class ReceiptStore:
                 marker_identity = self._write_witness(self._marker, identity)
                 created.append((self._marker, marker_identity))
                 fd = os.open(self.path, flags | os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
-                db_info = os.fstat(fd)
-                created.append((self.path, (db_info.st_dev, db_info.st_ino)))
             else:
                 fd = os.open(self.path, flags | os.O_RDWR)
             try:
                 info = os.fstat(fd)
+                if initialize is True:
+                    created.append((self.path, (info.st_dev, info.st_ino)))
                 if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
                         or info.st_mode & 0o077 or info.st_nlink != 1):
                     raise ReceiptError("receipt file must be owner-only")
                 self._file_identity = (info.st_dev, info.st_ino)
             finally:
-                os.close(fd)
+                with suppress(OSError):
+                    os.close(fd)
             if initialize is not True:
                 with closing(self._connect()) as connection:
                     self._checked_transaction(connection, write=False)
@@ -140,23 +141,31 @@ class ReceiptStore:
             info = path.lstat()
             if (info.st_dev, info.st_ino) == identity:
                 path.unlink()
-        except FileNotFoundError:
+        except OSError:
             pass
 
     @staticmethod
     def _write_witness(path, identity):
         flags = os.O_WRONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_CREAT | os.O_EXCL
         fd = os.open(path, flags, 0o600)
-        info = os.fstat(fd)
-        file_identity = (info.st_dev, info.st_ino)
+        file_identity = None
         try:
-            with os.fdopen(fd, "wb") as stream:
+            info = os.fstat(fd)
+            file_identity = (info.st_dev, info.st_ino)
+            stream = os.fdopen(fd, "wb")
+            fd = None
+            with stream:
                 stream.write(identity.encode())
                 stream.flush()
                 os.fsync(stream.fileno())
         except Exception:
-            ReceiptStore._remove_owned(path, file_identity)
+            if file_identity is not None:
+                ReceiptStore._remove_owned(path, file_identity)
             raise
+        finally:
+            if fd is not None:
+                with suppress(OSError):
+                    os.close(fd)
         return file_identity
 
     def _checked_transaction(self, connection, *, write=True):
@@ -295,3 +304,19 @@ class ReceiptStore:
         if row is None:
             raise ReceiptError("receipt unavailable")
         return dict(row)
+
+    def require_applied(self, receipt_id: str, scope: Scope) -> None:
+        """Require a durable applied receipt matching the entire reviewed scope."""
+        if type(receipt_id) is not str or not re.fullmatch(r"[0-9a-f]{32}", receipt_id) or type(scope) is not Scope:
+            raise ReceiptError("invalid receipt")
+        try:
+            with closing(self._connect()) as connection:
+                self._checked_transaction(connection, write=False)
+                row = connection.execute("""SELECT 1 FROM receipts WHERE id = ? AND actor = ?
+                    AND action = ? AND target = ? AND policy_revision = ? AND target_revision = ?
+                    AND selection_digest = ? AND status = 'applied'""",
+                    (receipt_id, *(getattr(scope, name) for name in _FIELDS))).fetchone()
+        except sqlite3.Error as exc:
+            raise ReceiptError("receipt storage unavailable") from exc
+        if row is None:
+            raise ReceiptError("applied receipt unavailable")
