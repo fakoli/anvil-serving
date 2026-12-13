@@ -476,6 +476,57 @@ def test_native_mutation_hides_result_when_detail_revoked_during_patch(tmp_path,
     assert error.value.status == 403 and len(calls) == 2
 
 
+@pytest.mark.parametrize('operation', ['invalidate', 'restore'])
+@pytest.mark.parametrize('revoke', [False, True])
+def test_observation_preflight_rechecks_before_rejection(operation, revoke):
+    router, reader, _, calls = setup_router()
+    home = replace(GRANTS[0], operations=frozenset({'detail', operation}))
+    reader.policy = replace(reader.policy, grants=(home, GRANTS[1]))
+    record = {'id':'00000000-0000-4000-8000-000000000001', 'text':'private', 'type':'observation'}
+    def transport(_url, **_kwargs):
+        calls.append(True)
+        if revoke:
+            reader.policy = replace(reader.policy, grants=(replace(home, operations=frozenset({operation})), GRANTS[1]))
+        return json.dumps(record).encode()
+    router._transport = transport
+    arguments = {'id':record['id']}
+    if operation == 'invalidate': arguments['reason'] = 'correction'
+    with pytest.raises(MemoryError) as error:
+        router.dispatch({'alias':'memory.user', 'operation':operation, 'arguments':arguments}, principal=PERSON)
+    assert error.value.status == (403 if revoke else 422)
+    assert len(calls) == 1 and 'private' not in str(error.value)
+
+
+@pytest.mark.parametrize('version', ['2025-11-25', '2026-07-28'])
+def test_mcp_discovery_busy_then_recovery_and_independent_call(version):
+    router, reader, _, calls = setup_router()
+    checks = []
+    def recheck():
+        checks.append(True)
+        if len(checks) == 1:
+            raise OwnerCheckBusy()
+        return True
+    snapshots = []
+    original = reader.snapshot
+    def snapshot():
+        snapshots.append(True)
+        return original()
+    reader.snapshot = snapshot
+    mcp = MemoryMCP(router, replace(PERSON, memory_owner_recheck=recheck), ('memory.user',))
+    meta = {} if version == '2025-11-25' else {'_meta': {
+        'io.modelcontextprotocol/protocolVersion':version, 'io.modelcontextprotocol/clientCapabilities':{}}}
+    def invoke(method, params):
+        return mcp.handle({'jsonrpc':'2.0', 'id':1, 'method':method, 'params':{**meta, **params}},
+                          {'MCP-Protocol-Version':version})
+    assert invoke('tools/list', {})['error']['data']['code'] == 'account_check_busy'
+    before = len(checks), len(snapshots)
+    listing = invoke('tools/list', {})['result']['tools']
+    assert len(checks) - before[0] == 1 and len(snapshots) - before[1] == 1
+    assert any(item['name'] == 'memory_recall' for item in listing)
+    result = invoke('tools/call', {'name':'memory_recall', 'arguments':{'alias':'memory.user', 'query':'x'}})
+    assert not result['result']['isError'] and len(calls) == 1
+
+
 def test_authority_must_be_unique_independent_of_missing_credentials():
     reader = Reader(Policy("1", BANKS, GRANTS))
     other = replace(ROUTE, alias="memory.other", principal="some-other-key", base_url="http://127.0.0.1:9011", auth_env="MISSING")

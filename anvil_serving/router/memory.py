@@ -284,8 +284,6 @@ class MemoryRouter:
                 before = self._transport(route.base_url.rstrip("/") + "/v1/default/banks/" + quote(bank, safe="") + native_path,
                     data=None, headers={"Authorization": f"Bearer {token}"}, timeout=route.timeout, max_bytes=_MAX_RESPONSE_BYTES)
                 current = memory_browser.project_record(json.loads(before), expected_id=arguments["id"])
-                if current["type"] == "observation":
-                    raise MemoryError(422, "memory_rejected", "derived observations must be curated through their source facts")
                 # Recheck permission after preflight; no stale authority can authorize PATCH.
                 if governed:
                     self._owned_check(principal, bank, operation)
@@ -293,6 +291,8 @@ class MemoryRouter:
                 else:
                     memory_access.resolve(route.access_file, principal.owner[0], operation, bank)
                     memory_access.resolve(route.access_file, principal.owner[0], "detail", bank)
+                if current["type"] == "observation":
+                    raise MemoryError(422, "memory_rejected", "derived observations must be curated through their source facts")
             raw = self._transport(
                 route.base_url.rstrip("/") + "/v1/default/banks" + (
                     "?limit=" + str(page_limit) + "&offset=" + str(offset) if operation == "banks"
@@ -462,6 +462,70 @@ class MemoryRouter:
             return {}
         except Exception:
             return {}
+
+    def discovery(self, principal):
+        """Build a governed catalog from one witnessed policy and identity check."""
+        if self._policy_reader is None:
+            return self.aliases(principal), {}
+        if not isinstance(principal, Principal):
+            return self.aliases(principal), {}
+        key_id = principal.key_id
+        aliases = {alias for alias, key in self._routes if key == key_id and principal.allows_model(alias)}
+        if principal.category not in {'human', 'bot'}:
+            return tuple(sorted(aliases)), {}
+        if principal.category == 'human':
+            aliases = {alias for alias in aliases if not self._routes[(alias, key_id)][0].access_file}
+            if not any(alias != 'memory.imported' and principal.allows_model(alias)
+                       and (key == key_id or key == 'connect')
+                       for (alias, key), _ in self._routes.items()):
+                return tuple(sorted(aliases)), {}
+        try:
+            snapshot = self._policy_reader.snapshot()
+            actor = memory_governance.actor(snapshot, principal)
+        except memory_governance.OwnerCheckBusy:
+            raise
+        except PermissionError:
+            return (tuple(sorted(aliases)) if principal.category == 'human' else ()), {}
+        except Exception:
+            raise MemoryError(503, 'memory_unavailable', 'memory access policy is unavailable') from None
+        if principal.category == 'human':
+            try:
+                self._verify_authority()
+                memory_access.personal_view(snapshot, actor, self._clock())
+                aliases.update(alias for (alias, _), (route, _) in self._routes.items()
+                               if route.access_file and principal.allows_model(alias))
+            except PermissionError:
+                pass
+            except Exception:
+                raise MemoryError(503, 'memory_unavailable', 'memory access policy is unavailable') from None
+        else:
+            for alias in tuple(aliases):
+                if alias == 'memory.imported':
+                    continue
+                try:
+                    self._verify_authority()
+                    route, _ = self._routes[(alias, key_id)]
+                    if not any(decide(snapshot, actor, route.bank, op, now=self._clock())['allowed'] for op in _PATHS):
+                        aliases.discard(alias)
+                except Exception:
+                    aliases.discard(alias)
+        try:
+            self._governed_transport(principal)
+        except PermissionError:
+            return tuple(sorted(aliases)), {}
+        except Exception:
+            raise MemoryError(503, 'memory_unavailable', 'memory access policy is unavailable') from None
+        now = self._clock()
+        result = {}
+        for grant in snapshot.grants:
+            bank = next((item for item in snapshot.banks if item.bank_id == grant.bank_id), None)
+            if (bank is None or not memory_access.BANK.fullmatch(grant.bank_id)
+                    or (bank.owner_subject, bank.owner_kind) == (actor.subject, actor.kind)):
+                continue
+            for operation in sorted(grant.operations & _PATHS.keys()):
+                if decide(snapshot, actor, grant.bank_id, operation, now=now, grant_id=grant.grant_id)['allowed']:
+                    result.setdefault(operation, []).append(grant.grant_id)
+        return tuple(sorted(aliases)), {op: sorted(ids) for op, ids in result.items()}
 
     def _dispatch_granted(self, body, principal):
         if set(body) != {"grant_id", "operation", "arguments"}:
