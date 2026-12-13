@@ -230,3 +230,45 @@ def test_privilege_expiry_during_readback_holds_result(setup):
     assert len(authority.writes) == 1
     with pytest.raises(CurationError): reconcile(service, 'human', proposal, receipt)
     assert len(authority.writes) == 1
+
+
+def test_drift_while_begin_waits_releases_undispatched_receipt(setup, monkeypatch):
+    service, authority = setup
+    proposal = approved(service, authority, 'correction')
+    receipt = staged(service, proposal)
+    begin = service.receipts.begin
+    def drift(*args):
+        begin(*args)
+        authority.epoch = 'g2'
+    with monkeypatch.context() as patch:
+        patch.setattr(service.receipts, 'begin', drift)
+        with pytest.raises(CurationError):
+            apply(service, 'human', proposal, receipt)
+    assert not authority.writes
+    assert service.receipts.show(receipt, actor='human:alice')['status'] == 'not_applied'
+    fresh = staged(service, proposal)
+    assert apply(service, 'human', proposal, fresh)['status'] == 'verified'
+    assert len(authority.writes) == 1
+
+
+@pytest.mark.parametrize('cause', ['copy_expired', 'no_index'])
+def test_verified_source_result_survives_unavailable_copy_review(setup, cause):
+    service, authority = setup
+    proposal = approved(service, authority, 'correction')
+    receipt = staged(service, proposal)
+    copy = add_publication(service)
+    authority.impact_index = [copy]
+    def index(*_):
+        if cause == 'no_index':
+            raise OSError
+        authority.curation_allowed = expire_copy
+        return [copy]
+    def expire_copy(*_):
+        authority.clock = NOW + timedelta(minutes=2)
+        return True
+    authority.impact_ids = index
+    authority.impact_deadline = lambda *args: NOW + timedelta(minutes=1 if args[-1] else 5)
+    result = apply(service, 'human', proposal, receipt)
+    assert result['status'] == 'verified'
+    assert result['impact'] == {'status': 'unavailable', 'unmanaged_copies': 'unknown'}
+    assert copy not in str(result)

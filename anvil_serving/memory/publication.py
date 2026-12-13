@@ -169,7 +169,7 @@ def publish(receipt_id, session, authority, receipts, records):
     return reconcile(receipt_id, session, authority, receipts, records)
 
 
-def impact(source_bank, source_id, session, authority, receipts, records):
+def impact(source_bank, source_id, session, authority, receipts, records, *, source_guard=None):
     """List authorized managed copies after a change, including withdrawal.
 
     The protected index supplied by the adapter must be complete for the
@@ -231,6 +231,10 @@ def impact(source_bank, source_id, session, authority, receipts, records):
                 or authority.impact_deadline(session, source_bank, source_id, None) != session_deadline
                 or any(authority.impact_deadline(session, source_bank, source_id, deepcopy(record)) != deadline
                        for record, deadline in zip(visible_records, copy_deadlines))):
+            raise ValueError
+        # Any enclosing source authorization must finish before the final
+        # generation and per-copy expiry checks.
+        if source_guard is not None and source_guard() is not True:
             raise ValueError
         final_generation = authority.generation()
         finished = authority.now()

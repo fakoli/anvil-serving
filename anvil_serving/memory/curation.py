@@ -121,10 +121,17 @@ def reconcile(service, session, proposal_id, receipt):
         if status == "unknown":
             receipts.reconcile(receipt, scope, outcome="applied")
         receipts.require_applied(receipt, scope)
-        impact = publication.impact(record["source_bank"], record["source_id"], session,
-                                    service.authority, receipts, service.store)
-        if _fence(service, session, record, writing=False) != fence:
-            raise ValueError
+
+        def source_guard():
+            return _fence(service, session, record, writing=False) == fence
+
+        try:
+            impact = publication.impact(record["source_bank"], record["source_id"], session,
+                                        service.authority, receipts, service.store, source_guard=source_guard)
+        except publication.PublicationError:
+            if not source_guard():
+                raise ValueError from None
+            impact = {"status": "unavailable", "unmanaged_copies": "unknown"}
         return {"status": "verified", "receipt": receipt, "action": record["action"], "impact": impact}
     except Exception:
         raise CurationError("source change unresolved or result unavailable") from None
@@ -144,7 +151,16 @@ def apply(service, session, proposal_id, receipt):
     try:
         if _fence(service, session, record, writing=True) != (generation, deadline):
             raise ValueError
-        service.authority.apply_curation(session, deepcopy(record), receipt, generation=generation, deadline=deadline)
+        dispatch = service.authority.apply_curation
+        payload = deepcopy(record)
+    except Exception:
+        try:
+            service.receipts.reconcile(receipt, _bound(scope, binding), outcome="not_applied")
+        except Exception:
+            raise CurationError("dispatch withheld; receipt reconciliation unavailable") from None
+        raise CurationError("source change withheld before dispatch") from None
+    try:
+        dispatch(session, payload, receipt, generation=generation, deadline=deadline)
     except Exception:
         raise CurationError("source change uncertain; reconcile before retrying") from None
     return reconcile(service, session, proposal_id, receipt)
