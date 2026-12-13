@@ -298,3 +298,44 @@ def test_cleanup_failure_does_not_mask_publication_failure(storage, monkeypatch)
         patch.setattr(module.Path, "unlink", fail_cleanup)
         with pytest.raises(OSError, match="original publication"):
             module._atomic(storage.directory / "fresh.json", b"{}", storage.gid)
+
+
+def test_invalid_owner_cannot_create_unusable_policy(storage):
+    for path in (storage.directory / "policy.json", storage.witness_directory / "policy.witness"):
+        path.unlink()
+    for owner in ("owner@example.test", "owner/identifier", "a" * 129):
+        with pytest.raises(StoreError, match="invalid serving owner"):
+            storage.initialize(owner)
+    assert not list(storage.witness_directory.iterdir())
+    assert not list(storage.directory.iterdir())
+
+
+def test_first_install_can_only_resume_same_empty_policy(storage, monkeypatch):
+    policy = storage.directory / "policy.json"
+    witness = storage.witness_directory / "policy.witness"
+    witness.unlink()
+    with pytest.raises(FileExistsError):
+        storage.initialize("operator")
+    assert not witness.exists()
+    policy.unlink()
+    original = module._atomic
+
+    def fail_policy(path, *args, **kwargs):
+        if path == policy:
+            raise OSError("injected initial write failure")
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "_atomic", fail_policy)
+        with pytest.raises(OSError, match="initial write"):
+            storage.initialize("owner")
+    with pytest.raises(StoreError, match="witness"):
+        storage.initialize("another")
+    assert not policy.exists()
+    storage.initialize("owner")
+    assert storage.snapshot().revision == "1"
+    change(storage, "add-bank", Bank("personal", USER.subject, "human"))
+    policy.unlink()
+    with pytest.raises(StoreError, match="witness"):
+        storage.initialize("owner")
+    assert not policy.exists()
