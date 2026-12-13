@@ -360,3 +360,22 @@ def test_cleanup_failure_does_not_mask_initialization_error(tmp_path, monkeypatc
     assert str(failure.value.__cause__) == "injected primary failure"
     assert (tmp_path / "receipts.identity").exists()
     assert not (tmp_path / "receipts.sqlite3").exists()
+
+
+def test_reconciliation_precommit_runs_under_lock_and_preserves_unknown_on_refusal(tmp_path, scope):
+    store = ReceiptStore(tmp_path, initialize=True, clock=lambda:100)
+    receipt = store.create(scope, expires_at=110)
+    store.begin(receipt, scope)
+    def guard():
+        rival = sqlite3.connect(store.path, isolation_level=None, timeout=0)
+        try:
+            with pytest.raises(sqlite3.OperationalError, match='locked'):
+                rival.execute('BEGIN IMMEDIATE')
+        finally:
+            rival.close()
+        return False
+    with pytest.raises(ReceiptError, match='authorization changed'):
+        store.reconcile(receipt, scope, outcome='applied', precommit=guard)
+    assert store.show(receipt, actor=scope.actor)['status'] == 'unknown'
+    store.reconcile(receipt, scope, outcome='applied', precommit=lambda: True)
+    assert store.show(receipt, actor=scope.actor)['status'] == 'applied'

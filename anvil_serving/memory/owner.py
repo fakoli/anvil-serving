@@ -160,7 +160,9 @@ def run(command, **options):
         return check(store, snapshot, options["set"])
     if command == "notes transfer":
         from .transfer import run_owner
-        if set(options) == {"plan"}:
+        if set(options) == {"retire_copy"}:
+            _name(options["retire_copy"])
+        elif set(options) == {"plan"}:
             _name(options["plan"])
         elif set(options) == {"confirm", "receipt"} and options["confirm"] is True:
             _name(options["receipt"])
