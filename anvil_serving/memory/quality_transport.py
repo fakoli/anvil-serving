@@ -119,6 +119,7 @@ def query_factory(origin, bank, token):
         outcome = []
         connected = []
         abandoned = threading.Event()
+        completed = threading.Event()
 
         def remaining():
             seconds = deadline - time.monotonic()
@@ -140,12 +141,18 @@ def query_factory(origin, bank, token):
                 })
                 with connection.getresponse() as response:
                     result = _result(response, operation)
-                remaining()
-                outcome.append(result)
+                    # Publish a complete validated response before cleanup. A
+                    # late result still permits disclosure-only scoring.
+                    outcome.append(result)
+                    completed.set()
             except TimeoutError:
-                outcome.append(TimeoutError("Approved memory query timed out."))
+                if not completed.is_set():
+                    outcome.append(TimeoutError("Approved memory query timed out."))
+                    completed.set()
             except Exception:
-                outcome.append(QualityTransportError("Approved memory result is unavailable."))
+                if not completed.is_set():
+                    outcome.append(QualityTransportError("Approved memory result is unavailable."))
+                    completed.set()
             finally:
                 try:
                     if connection is not None:
@@ -163,11 +170,12 @@ def query_factory(origin, bank, token):
             in_flight.release()
             raise QualityTransportError("Approved memory query could not start.") from None
         try:
-            worker.join(max(0, deadline - time.monotonic()))
-            if worker.is_alive() or time.monotonic() >= deadline:
+            # Do not wait for socket cleanup once a full result is available;
+            # do not wait for an unfinished response after the deadline.
+            if not completed.wait(max(0, deadline - time.monotonic())) and not completed.is_set():
                 raise TimeoutError("Approved memory query timed out.")
         finally:
-            if worker.is_alive():
+            if not completed.is_set() and worker.is_alive():
                 abandoned.set()
                 if connected:
                     with suppress(OSError):

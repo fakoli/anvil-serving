@@ -141,3 +141,46 @@ def test_no_request_after_slow_authority_recheck(installed, monkeypatch):
     with pytest.raises(StoreError):
         owner.run("bank check", set="demo")
     assert not calls
+
+
+@pytest.mark.parametrize('revoked', [False, True])
+def test_complete_late_transport_response_reaches_disclosure_scoring_or_authority_hold(monkeypatch, revoked):
+    from tests.memory.test_quality import case, suite as quality_suite
+    from tests.memory.test_quality_transport import Connection, Response, TOKEN, wire
+
+    spec = quality_suite()
+    spec['id'] = 'demo'
+    spec['cases'] = [case('one')]
+    spec['limits'].update(max_seconds=1, max_requests=2)
+    suite_bytes = json.dumps(spec).encode()
+    profile = {'schema':'anvil-memory-check/v1', 'bank':'personal', 'origin':'http://127.0.0.1:9876',
+               'credential':'reader', 'suite_sha256':sha256(suite_bytes).hexdigest()}
+    files = {'demo.json':json.dumps(profile).encode(), 'demo.suite.json':suite_bytes,
+             'reader.key':TOKEN.encode()}
+    clock = {'time':0, 'revoked':False}
+    snapshot = Policy('1', (Bank('personal', 'principal', 'human'),), ())
+    store = SimpleNamespace(snapshot=lambda: Policy('2', (), ()) if clock['revoked'] else snapshot)
+    monkeypatch.setattr(quality_owner, '_private_file', lambda path: files[path.name])
+    monkeypatch.setattr(quality_owner, 'monotonic', lambda: clock['time'])
+    monkeypatch.setattr(quality_transport, 'time', SimpleNamespace(monotonic=lambda: clock['time']))
+    response = Response(wire('recall', {'results':[{'id':'fact', 'text':'private-secret', 'document_id':'doc-1'}],
+                                       'truncated':False, 'omitted_results':0}))
+    original_read = response.read
+    def read(limit):
+        raw = original_read(limit)
+        clock['time'] = 2
+        clock['revoked'] = revoked
+        return raw
+    response.read = read
+    connection = Connection(response)
+    monkeypatch.setattr(quality_transport.http.client, 'HTTPConnection', lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(quality, 'evaluate', lambda suite, query: evaluate(suite, query, clock=lambda: clock['time']))
+    if revoked:
+        with pytest.raises(StoreError, match='^approved bank check unavailable$'):
+            quality_owner.check(store, snapshot, 'demo')
+    else:
+        result = quality_owner.check(store, snapshot, 'demo')
+        row, = result['cases']
+        assert row['recall'] == 'timeout' and row['forbidden'] == 'detected'
+        assert row['retrieval'] == 'unscored' and row['synthesis'] == 'unscored'
+        assert 'private-secret' not in str(result)

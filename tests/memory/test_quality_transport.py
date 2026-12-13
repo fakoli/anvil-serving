@@ -219,3 +219,52 @@ def test_late_connect_cannot_send_question_or_accumulate_workers(monkeypatch):
     finally:
         release.set()
     assert connection.closed.wait(1) and not connection.requests and len(opened) == 1
+
+
+def test_complete_response_is_returned_when_clock_crosses_deadline(monkeypatch):
+    from types import SimpleNamespace
+    clock = {'value': 0}
+    response = Response(wire('recall', {**RECALL, 'results':[{'id':'fact', 'text':'private-canary'}]}))
+    original_read = response.read
+    def read(limit):
+        raw = original_read(limit)
+        clock['value'] = 2
+        return raw
+    response.read = read
+    connection = Connection(response)
+    monkeypatch.setattr(transport, 'time', SimpleNamespace(monotonic=lambda: clock['value']))
+    monkeypatch.setattr(transport.http.client, 'HTTPConnection', lambda *_args, **_kwargs: connection)
+    query = transport.query_factory('http://127.0.0.1:9876', 'bank', TOKEN)
+    result = query('recall', 'fixture query', 64, 1)
+    assert result['results'][0]['text'] == 'private-canary'
+    assert connection.closed.wait(1)
+
+
+def test_completed_result_does_not_wait_for_response_cleanup(monkeypatch):
+    from types import SimpleNamespace
+    cleanup_started, release = threading.Event(), threading.Event()
+    response = Response(wire('recall', RECALL))
+    def exit_response(*_args):
+        cleanup_started.set()
+        assert release.wait(2)
+    response.__class__ = type('BlockingResponse', (Response,), {'__exit__': exit_response})
+    connection = Connection(response)
+    main = threading.current_thread()
+    main_calls = 0
+    def clock():
+        nonlocal main_calls
+        if threading.current_thread() is main:
+            main_calls += 1
+            if main_calls == 2:
+                assert cleanup_started.wait(1)
+                return 2
+        return 0
+    monkeypatch.setattr(transport, 'time', SimpleNamespace(monotonic=clock))
+    monkeypatch.setattr(transport.http.client, 'HTTPConnection', lambda *_args, **_kwargs: connection)
+    query = transport.query_factory('http://127.0.0.1:9876', 'bank', TOKEN)
+    try:
+        assert query('recall', 'fixture query', 64, 1) == RECALL
+        assert not connection.closed.is_set()
+    finally:
+        release.set()
+    assert connection.closed.wait(1)

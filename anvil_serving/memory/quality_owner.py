@@ -58,7 +58,9 @@ def check(store, snapshot, name):
             available = deadline - monotonic()
             if available <= 0:
                 raise TimeoutError
-            return request(operation, question, tokens, available)
+            result = request(operation, question, tokens, available)
+            recheck()
+            return result
 
         report = evaluate(suite, query)
         recheck()
