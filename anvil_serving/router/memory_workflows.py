@@ -18,6 +18,7 @@ from ..observability.dashboard.access import ConnectAssertion
 from .connect_keys import identity
 from .keys import Principal
 from .memory_assistant import AssistantEvidence
+from .memory_governance import OwnerCheckBusy
 
 
 def _screened(text):
@@ -63,6 +64,8 @@ class AssistantWorkflows:
     def operations(self, principal):
         try:
             return _Authority(self, principal).operations()
+        except OwnerCheckBusy:
+            raise
         except Exception:
             return ()
 
@@ -165,7 +168,9 @@ class _Authority:
         for binding, expected in self.bindings.items():
             if self.keys.workflow_author(binding) != expected:
                 raise PermissionError
-        return self.snapshot().revision
+        revision = self.snapshot().revision
+        self._check_key_expiry(self.now())
+        return revision
 
     def review_deadline(self, session, bank):
         if not self.interactive(session) or bank != self.bank:
@@ -197,12 +202,19 @@ class _Authority:
     def _allowed(self, operation):
         return decide(self.snapshot(), self.actor, self.bank, operation, now=self.now())["allowed"]
 
+    def _check_key_expiry(self, now):
+        for principal in self.bindings.values():
+            expiry = principal.caller_snapshot.grant.expires_at
+            if expiry is not None and now.timestamp() >= expiry:
+                raise PermissionError
+
     def current_rights(self, policy):
         # Finish all I/O before sampling the same instant for each decision.
         # A temporary grant can expire without a policy revision change.
         if self.generation() != policy.revision or self.snapshot() != policy:
             raise PermissionError
         now = self.now()
+        self._check_key_expiry(now)
         return {operation for operation in ("source", "detail", "publish", "retain")
                 if decide(policy, self.actor, self.bank, operation, now=now)["allowed"]}
 
@@ -224,6 +236,7 @@ class _Authority:
         if not self._catalog(initial):
             return ()
         self.evidence.deployment()
+        self.authenticate(self.session)
         return self._catalog(initial & self.current_rights(policy))
 
     def author_binding(self, session):

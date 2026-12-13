@@ -219,3 +219,37 @@ def test_discovery_and_disclosure_use_post_callback_time(workflow, operation, mo
     with pytest.raises(PermissionError):
         workflows.check_projection(replace(principal, memory_owner_recheck=expire_before_disclosure),
                                    "memory_explain", {"source": {"passage": "withhold"}}, reader.policy)
+
+
+def test_discovery_rechecks_native_account_after_probe(workflow):
+    workflows = workflow["workflows"]
+    original = workflows.memory._transport
+
+    def withdraw(*args, **kwargs):
+        result = original(*args, **kwargs)
+        workflow["permitted"].clear()
+        return result
+
+    workflows.memory._transport = withdraw
+    assert workflows.operations(workflow["principal"]) == ()
+
+
+def test_expired_connect_key_at_projection_with_unchanged_bank_rights(workflow):
+    workflows = workflow["workflows"]
+    principal = workflow["principal"]
+    expiry = principal.caller_snapshot.grant.expires_at
+    assert expiry is not None
+    workflows.memory._clock = lambda: datetime.fromtimestamp(expiry, timezone.utc)
+    with pytest.raises(PermissionError):
+        workflows.check_projection(principal, "memory_explain", {}, workflow["reader"].policy)
+
+
+def test_workflow_contention_is_not_an_empty_catalog(workflow):
+    from anvil_serving.router.memory_governance import OwnerCheckBusy
+
+    def busy():
+        raise OwnerCheckBusy
+
+    principal = replace(workflow["principal"], memory_owner_recheck=busy)
+    with pytest.raises(OwnerCheckBusy):
+        workflow["workflows"].operations(principal)

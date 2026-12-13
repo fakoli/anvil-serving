@@ -3071,7 +3071,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
             if self.path == "/v1/connect/keys" and connect_keys is not None:
                 self._connect_keys()
                 return
-            if self.path.split("?", 1)[0].rstrip("/") == "/v1/connect/memory":
+            if api_keys is not None and self.path.split("?", 1)[0].rstrip("/") == "/v1/connect/memory":
                 if memory_review_service is None:
                     self._device_error(404, "not_found", "personal review unavailable")
                 else:

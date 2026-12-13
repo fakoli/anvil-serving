@@ -205,3 +205,10 @@ def test_review_matches_home_escaped_response_budget(request, monkeypatch, size,
         assert status == expected and headers['Cache-Control'] == 'no-store'
         if expected == 200:
             assert 65536 < len(raw) <= 192 * 1024
+
+
+def test_single_token_router_authenticates_before_disabled_review_route():
+    from tests.router.test_front_door import running_server
+
+    with running_server(auth=True) as address:
+        assert send_http(address, "/v1/connect/memory", b"{}", {})[0] == 401
