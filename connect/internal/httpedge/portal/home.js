@@ -306,7 +306,7 @@ function memoryItem(item) {
   button.type="button"; button.setAttribute("aria-label","Review "+item.id);
   button.addEventListener("click",()=>openMemory(item.id)); row.append(text,button); return row;
 }
-async function loadMemory() {
+async function loadMemory(preserveMessage=false) {
   const epoch=memoryEpoch, view=++memoryView, button=byID("memory-refresh"); button.disabled=true;
   byID("memory-review").replaceChildren();
   try {
@@ -314,12 +314,13 @@ async function loadMemory() {
     const history=await memoryRequest({operation:"history"},epoch);
     if(epoch!==memoryEpoch || view!==memoryView) return;
     byID("memory-list").replaceChildren(...(result.proposals.length?result.proposals.map(memoryItem):[element("p","No proposals awaiting review.","memory-empty")]));
-    byID("memory-history").replaceChildren(...(history.decisions.length?history.decisions.map(item=>{
+    const decisions=history.decisions.filter(item=>["approved","rejected"].includes(item.status) && ["correction","invalidate","restore","publish"].includes(item.action));
+    byID("memory-history").replaceChildren(...(decisions.length?decisions.map(item=>{
       const row=element("div",undefined,"memory-history-row"); row.append(element("strong",memoryAction(item.action)),element("span",item.status+" · "+item.id)); return row;
     }):[element("p","No decisions yet.","memory-empty")]));
-    memoryMessage(""); return true;
+    if(!preserveMessage) memoryMessage(""); return true;
   } catch(error) {
-    if(epoch===memoryEpoch && view===memoryView) { byID("memory-list").replaceChildren(); byID("memory-history").replaceChildren(); memoryMessage(error.message,true); } return false;
+    if(epoch===memoryEpoch && view===memoryView) { byID("memory-list").replaceChildren(); byID("memory-history").replaceChildren(); if(!preserveMessage) memoryMessage(error.message,true); } return false;
   } finally { button.disabled=false; }
 }
 async function openMemory(id) {
@@ -349,19 +350,21 @@ async function openMemory(id) {
       if(!validateText()) { textarea.reportValidity(); return; }
       approve.disabled=reject.disabled=cancel.disabled=true;
       try {
-        await memoryRequest({operation:"decide",proposal_id:proposal.id,decision,expected_digest:proposal.digest,reviewed_text:textarea.value},epoch);
+        const result=await memoryRequest({operation:"decide",proposal_id:proposal.id,decision,expected_digest:proposal.digest,reviewed_text:textarea.value},epoch);
         if(epoch!==memoryEpoch || view!==memoryView) return;
+        if(result.proposal?.id!==proposal.id || result.proposal?.status!==(decision==="approve"?"approved":"rejected")) throw new Error("The decision could not be confirmed. Refresh and review it again.");
         panel.replaceChildren(); const outcome=decision==="approve"?"Proposal approved.":"Proposal rejected.";
-        const refreshed=await loadMemory();
-        if(epoch===memoryEpoch) memoryMessage(refreshed?outcome:outcome+" The review list could not be refreshed.",!refreshed);
-        else if(!refreshed) notice(outcome+" The review list could not be refreshed.");
+        memoryMessage(outcome);
+        const refresh=loadMemory(true), refreshView=memoryView;
+        const refreshed=await refresh;
+        if(epoch===memoryEpoch && refreshView===memoryView && !refreshed) memoryMessage(outcome+" The review list could not be refreshed.",true);
       } catch(error) { if(epoch===memoryEpoch && view===memoryView) { panel.replaceChildren(); memoryMessage(error.message,true); } }
     };
     form.addEventListener("submit",event=>{event.preventDefault();decide("approve");}); reject.addEventListener("click",()=>decide("reject")); cancel.addEventListener("click",()=>panel.replaceChildren());
     card.append(form); panel.replaceChildren(card); memoryMessage(""); heading.focus();
   } catch(error) { if(epoch===memoryEpoch && view===memoryView) {panel.replaceChildren();memoryMessage(error.message,true);} }
 }
-byID("memory-refresh").addEventListener("click",loadMemory);
+byID("memory-refresh").addEventListener("click",()=>loadMemory());
 window.addEventListener("pagehide",clearMemory);
 async function activateMemory() {
   const epoch=memoryEpoch;

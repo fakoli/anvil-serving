@@ -18,17 +18,17 @@ test.beforeAll(async()=>{
     if(req.url===path+'/router-keys'){res.setHeader('Content-Type','application/json');res.setHeader('X-CSRF-Token','fixture-key-csrf');res.end(JSON.stringify({account:null,keys:[],usage:[],usage_totals:{requests:0,errors:0,rate_limited:0},usage_window:'',accounts:null,models:[],paths:[]}));return;}
     if(req.url===path+'/memory'){
       if(state.lost){res.writeHead(401);res.end();return;}
-      if(state.failRefresh && !state.pending){res.writeHead(503);res.end();return;}
+      if(state.failRefresh && !state.pending){res.writeHead(state.failRefresh===401?401:503);res.end();return;}
       res.setHeader('Content-Type','application/json');res.setHeader('X-CSRF-Token','fixture-csrf');
       if(req.method==='GET'){res.end(JSON.stringify({proposals:state.pending?[{id:'proposal-1',digest,action:'correction'}]:[]}));return;}
       if(req.headers['x-csrf-token']!=='fixture-csrf'){res.writeHead(403);res.end();return;}
       const chunks=[];for await(const chunk of req)chunks.push(chunk);const op=JSON.parse(Buffer.concat(chunks));state.operations.push(op);
       if(op.operation==='history'){res.end(JSON.stringify({decisions:state.history}));return;}
-      if(op.operation==='review'){res.end(JSON.stringify({proposal:{id:'proposal-1',digest,action:'correction',source_id:'source-1',source_revision:'r1',source_digest:digest,audience:['personal'],proposed_text:'Updated personal fact',evidence:{...state.evidence,raw:'HIDDEN_RAW_EVIDENCE_SENTINEL'}}}));return;}
+      if(op.operation==='review'){if(state.holdReview) await new Promise(resolve=>{state.releaseReview=resolve;});res.end(JSON.stringify({proposal:{id:'proposal-1',digest,action:'correction',source_id:'source-1',source_revision:'r1',source_digest:digest,audience:['personal'],proposed_text:'Updated personal fact',evidence:{...state.evidence,raw:'HIDDEN_RAW_EVIDENCE_SENTINEL'}}}));return;}
       if(op.operation==='decide'){
         if(state.stale){res.writeHead(409);res.end();return;}
         state.pending=false;state.history.push({id:'proposal-1',action:'correction',status:op.decision==='approve'?'approved':'rejected',source_revision:'r1'});
-        res.end(JSON.stringify({proposal:{id:'proposal-1',status:state.history[0].status}}));return;
+        res.end(JSON.stringify({proposal:{id:state.resultID||'proposal-1',status:state.resultStatus||state.history[0].status}}));return;
       }
     }
     res.writeHead(404);res.end();
@@ -116,4 +116,33 @@ test('another tab signs out and return requires fresh admission',async({page,con
   await expect(page.locator('#memory-list')).toBeEmpty();await expect(page.locator('#memory-history')).toBeEmpty();await expect(page.locator('#memory-review')).toBeEmpty();
   expect(await page.locator('html').evaluate(node=>node.outerHTML)).not.toContain('Earlier personal fact');
   await other.close();
+});
+
+for(const decision of ['approve','reject']) {
+  test(`confirmed ${decision} is cleared when refresh loses admission`,async({page})=>{
+    await page.goto(base);await page.getByRole('button',{name:'Review proposal-1'}).click();state.failRefresh=401;
+    const expired=page.waitForResponse(response=>response.url().endsWith('/memory')&&response.status()===401);
+    await page.getByRole('button',{name:decision==='approve'?'Approve proposal':'Reject proposal'}).click();await expired;
+    await expect(page.locator('#memory')).toBeHidden();await expect(page.locator('#memory-notice')).toBeEmpty();
+    await expect(page.locator('#notice')).not.toContainText('Proposal approved');await expect(page.locator('#notice')).not.toContainText('Proposal rejected');
+    expect(await page.locator('html').evaluate(node=>node.outerHTML)).not.toContain('review list could not be refreshed');
+  });
+}
+test('an unrecognized decision response never displays success',async({page})=>{
+  await page.goto(base);await page.getByRole('button',{name:'Review proposal-1'}).click();state.resultStatus='unknown';
+  await page.getByRole('button',{name:'Approve proposal'}).click();await expect(page.locator('#memory-notice')).toContainText('could not be confirmed');
+  await expect(page.locator('#memory-notice')).not.toContainText('Proposal approved');
+});
+test('a delayed private response cannot restore content after the page is hidden',async({page})=>{
+  await page.goto(base);await expect(page.getByRole('button',{name:'Review proposal-1'})).toBeVisible();state.holdReview=true;
+  await page.getByRole('button',{name:'Review proposal-1'}).click();await expect.poll(()=>typeof state.releaseReview).toBe('function');
+  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});
+  const response=page.waitForResponse(response=>response.url().endsWith('/memory')&&response.request().method()==='POST');state.releaseReview();await response;
+  await expect(page.locator('#memory')).toBeHidden();await expect(page.locator('#memory-review')).toBeEmpty();
+  expect(await page.locator('html').evaluate(node=>node.outerHTML)).not.toContain('Earlier personal fact');
+});
+test('history excludes unrecognized decision states',async({page})=>{
+  state.history=[{id:'unknown-record',action:'correction',status:'unknown'},{id:'known-record',action:'publish',status:'approved'}];
+  await page.goto(base);await expect(page.locator('#memory-history')).toContainText('known-record');
+  await expect(page.locator('#memory-history')).not.toContainText('unknown-record');
 });

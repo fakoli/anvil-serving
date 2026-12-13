@@ -92,7 +92,7 @@ func memoryResult(raw []byte, request memoryRequest) ([]byte, error) {
 		var envelope struct {
 			Proposals []memorySummary `json:"proposals"`
 		}
-		if config.Decode(bytes.NewReader(raw), &envelope) != nil || envelope.Proposals == nil || len(envelope.Proposals) > 100 {
+		if config.Decode(bytes.NewReader(raw), &envelope) != nil || envelope.Proposals == nil || len(envelope.Proposals) > 50 {
 			return nil, ErrBrowserConfiguration
 		}
 		for _, item := range envelope.Proposals {
@@ -253,7 +253,7 @@ func (h *Home) memory(w http.ResponseWriter, r *http.Request, cookies browserCoo
 		browserFailure(w, 503)
 		return
 	}
-	if current, _, valid := h.admission(cookies.session); !valid || !sameAdmission(current, admitted) {
+	if current, _, valid := h.admission(cookies.session); !valid || !sameAdmission(current, admitted) || !time.Now().Before(admitted.ExpiresAt) {
 		browserFailure(w, 401)
 		return
 	}
