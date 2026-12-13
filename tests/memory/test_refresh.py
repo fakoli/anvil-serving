@@ -169,6 +169,58 @@ def test_receipt_expiry_fences_backend_dispatch(setup):
     assert authority.dispatch_deadline == NOW + timedelta(seconds=30)
 
 
+@pytest.mark.parametrize(('callback', 'operation'), [('source', 'source'), ('screen', 'retain')])
+def test_capability_withdrawn_by_last_adapter_read_never_previews(setup, monkeypatch, callback, operation):
+    authority, _, _, _ = setup
+    original = getattr(authority, callback)
+    reads = 0
+
+    def withdraw(*args):
+        nonlocal reads
+        result = original(*args)
+        reads += 1
+        if reads == 2:
+            monkeypatch.setattr(authority, 'available', lambda requested:requested != operation)
+        return result
+
+    monkeypatch.setattr(authority, callback, withdraw)
+    with pytest.raises(RefreshError) as caught:
+        execute(setup)
+    assert caught.value.receipt is None
+    assert authority.calls == 1
+
+
+def test_receipt_deadline_is_checked_again_after_begin(setup, monkeypatch):
+    authority, receipts, _, _ = setup
+    authority.until = NOW + timedelta(seconds=5)
+    begin = receipts.begin
+
+    def delay_until_receipt_expires(*args):
+        begin(*args)
+        monkeypatch.setattr(receipts, '_now', lambda:int(authority.until.timestamp()))
+
+    monkeypatch.setattr(receipts, 'begin', delay_until_receipt_expires)
+    with pytest.raises(RefreshError) as caught:
+        execute(setup)
+    assert receipts.show(caught.value.receipt, actor='human:owner')['status'] == 'not_applied'
+    assert authority.calls == 1
+
+
+def test_owner_reconciles_after_dispatch_receipt_expiry(setup, monkeypatch):
+    authority, receipts, records, prior = setup
+    authority.lost = True
+    with pytest.raises(RefreshError) as caught:
+        run(prior, authority, receipts, records, expires_at=int(NOW.timestamp())+5, **authority.owner_options)
+    receipt = caught.value.receipt
+    authority.clock = NOW + timedelta(seconds=6)
+    monkeypatch.setattr(receipts, '_now', lambda:int(authority.clock.timestamp()))
+    options = authority.owner_options
+    assert receipts.show(receipt, actor='human:owner')['expires_at'] < receipts._now()
+    assert reconcile(receipt, authority, receipts, records, owner_store=options['owner_store'],
+                     management_actor=options['management_actor'])['status'] == 'applied'
+    assert authority.calls == 2
+
+
 def test_unqualified_recovery_blocks_dispatch_and_reconciliation(setup):
     authority, receipts, records, prior = setup
     authority.recovery_ok = False
@@ -261,6 +313,7 @@ def test_temporary_grant_expiry_clamps_atomic_write_and_readback(setup, grant_in
     authority.refresh_readback = readback
     result = run(prior, authority, receipts, records, expires_at=int(NOW.timestamp())+60, **authority.owner_options)
     assert result['status'] == 'applied'
+    assert receipts.show(result['receipt'], actor='human:owner')['expires_at'] == int(NOW.timestamp()) + 5
     assert authority.dispatch_deadline == NOW+timedelta(seconds=5)
     assert read_deadlines == [NOW+timedelta(seconds=5)]
 
@@ -342,7 +395,8 @@ def test_temporary_grant_expires_while_receipt_reconcile_waits_for_lock(setup, m
 
 
 @pytest.mark.parametrize('stage', ['record', 'receipt'])
-def test_generation_drift_under_finalization_locks_leaves_refresh_unsettled(setup, monkeypatch, stage):
+@pytest.mark.parametrize('drift', ['generation', 'retain', 'detail'])
+def test_authority_drift_under_finalization_locks_leaves_refresh_unsettled(setup, monkeypatch, stage, drift):
     authority, receipts, records, _ = setup
     authority.lost = True
     with pytest.raises(RefreshError) as caught:
@@ -354,7 +408,10 @@ def test_generation_drift_under_finalization_locks_leaves_refresh_unsettled(setu
 
     def delayed(*args, precommit, **kwargs):
         def guard():
-            authority.epoch = 'revoked-generation'
+            if drift == 'generation':
+                authority.epoch = 'revoked-generation'
+            else:
+                monkeypatch.setattr(authority, 'available', lambda requested:requested != drift)
             return precommit()
         return original(*args, precommit=guard, **kwargs)
 
