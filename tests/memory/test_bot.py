@@ -12,6 +12,8 @@ from anvil_serving.memory.store import PolicyStore, StoreError
 
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
+    if os.name != "posix":
+        pytest.skip("protected policy store requires POSIX")
     monkeypatch.setattr(module, "_OWNER_UID", os.geteuid())
     monkeypatch.setattr(PolicyStore, "_root", lambda self: None)
     state, witness, receipts = (tmp_path / name for name in ("state", "witness", "receipts"))

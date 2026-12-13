@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,6 +13,7 @@ from anvil_serving.memory.identity import human_subject
 from anvil_serving.memory.policy import Principal
 from anvil_serving.memory.receipts import ReceiptStore
 from tests.connect.test_user_memory import personal_memory as personal_memory
+from tests.router.key_fixtures import tmp_path as tmp_path
 
 
 PROFILE = {"kind": "human", "principal": "member", "bank": "user-" + "c" * 48}
@@ -23,6 +25,8 @@ NOW = datetime.now(timezone.utc)
 
 @pytest.fixture
 def enrollment(personal_memory, tmp_path, monkeypatch):
+    if not manage.supported_platform():
+        pytest.skip("Connect native operations require Linux amd64")
     monkeypatch.setattr(storage, "_OWNER_UID", os.geteuid())
     monkeypatch.setattr(storage.PolicyStore, "_root", lambda _self: None)
     directory, witness, receipts = (tmp_path / name for name in ("policy", "witness", "receipts"))
@@ -62,11 +66,28 @@ def enrollment(personal_memory, tmp_path, monkeypatch):
         return {"operation": "human-router-identity", "principal": principal,
                 "generation": identity["generation"], "epoch": identity["fence"]}
 
-    def issue(_data, _manifest, username, subject, *, apply):
+    def issue(_data, _manifest, username, subject, *, apply, expected_container):
+        assert expected_container == "a" * 64
         assert lock_held[0] and apply and username == PROFILE["principal"] and subject == OIDC_SUBJECT
         key_calls.append(True)
         return {"applied": True, "default_bank": PROFILE["bank"], "key_id": "key_" + "a" * 16}
 
+    data["memory"]["router"] = {"container": "router", "store_path": "/keys/store"}
+    route = SimpleNamespace(alias="memory.user", backend="hindsight", principal="connect",
+                            access_file="/view/access.json", auth_env="MEMORY_AUTH", base_url=data["memory"]["base_url"])
+    mounted = SimpleNamespace(memory_routes=[route], memory_policy=SimpleNamespace(
+        directory="/policy", witness_directory="/witness", reader_gid=store.gid))
+    server = SimpleNamespace(api_keys_path="/keys/store", connect_check_env="CHECK")
+    mounts = [{"source": str(path), "destination": destination, "type": "bind", "read_only": True}
+              for destination, path in (("/policy", directory), ("/witness", witness),
+                                        ("/view", Path(data["memory"]["access_file"]).parent))]
+    identity.update(route=route, mounts=mounts, network="host", generation_id=1)
+    monkeypatch.setattr(human.key_transport, "_container_id", lambda *_: "a" * 64)
+    monkeypatch.setattr(human, "subprocess", SimpleNamespace(run=lambda *_args, **_kw: SimpleNamespace(stdout=identity["network"])))
+    monkeypatch.setattr(human.router_manage, "_restart_custody", lambda *_: {
+        "container_id": "a" * 64, "started_at": "start", "restart_count": identity["generation_id"], "mounts": mounts})
+    monkeypatch.setattr(human.router_manage, "_mounted_router_boot_config", lambda *_a, **_kw: b"router")
+    monkeypatch.setattr(human, "_parse_snapshot", lambda *_a, **_kw: (mounted, server))
     monkeypatch.setattr(human, "read_manifest", lambda _: data)
     monkeypatch.setattr(manage, "_deployment_lock", lock)
     monkeypatch.setattr(manage, "_require_no_authelia_upgrade", lambda _: None)
@@ -158,3 +179,42 @@ def test_matching_backend_name_without_local_intent_refuses_adoption(enrollment,
         human.prepare(PROFILE, store, MANAGER, NOW)
     assert not key_calls and not store.snapshot().banks
     assert not list(Path(personal_memory.data["memory"]["access_file"]).parent.glob("." + principal[6:] + "*"))
+
+
+@pytest.mark.parametrize("change", ["backend", "shadow", "writable", "namespace", "restart"])
+def test_router_authority_must_match_before_any_creation(enrollment, personal_memory, change):
+    store, _, identity, keys = enrollment
+    prepared = human.prepare(PROFILE, store, MANAGER, NOW)
+    start = len(personal_memory.calls)
+    if change == "backend":
+        identity["route"].base_url = "http://127.0.0.1:9898"
+    elif change == "shadow":
+        identity["mounts"].append({**identity["mounts"][0], "destination": "/policy/policy.json"})
+    elif change == "writable":
+        identity["mounts"][1]["read_only"] = False
+    elif change == "namespace":
+        identity["network"] = "bridge"
+    else:
+        identity["generation_id"] += 1
+    with pytest.raises(storage.StoreError):
+        human.activate(PROFILE, prepared, store, MANAGER, NOW, store.snapshot().revision)
+    assert not keys and not store.snapshot().banks
+    assert all(method == "GET" for _, method in personal_memory.calls[start:])
+
+
+def test_router_change_after_creation_holds_grant_and_key(enrollment, monkeypatch):
+    store, _, identity, keys = enrollment
+    request = user_memory.memory_backend.request
+
+    def change_network(*args, **kwargs):
+        response = request(*args, **kwargs)
+        if kwargs["method"] == "PUT":
+            identity["network"] = "bridge"
+        return response
+
+    prepared = human.prepare(PROFILE, store, MANAGER, NOW)
+    monkeypatch.setattr(user_memory.memory_backend, "request", change_network)
+    with pytest.raises(storage.StoreError, match="authorities"):
+        human.activate(PROFILE, prepared, store, MANAGER, NOW, store.snapshot().revision)
+    assert identity["network"] == "bridge"
+    assert not keys and not store.snapshot().banks

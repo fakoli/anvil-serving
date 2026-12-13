@@ -2,14 +2,57 @@
 
 from contextlib import contextmanager
 from pathlib import Path
+import hashlib
+import subprocess
 import time
 
-from .. import memory_access
+from .. import memory_access, router_manage
+from ..connect import key_transport, memory_backend
+from ..router import bot_enrollment
+from ..router.config import _parse_snapshot
+from ..router.memory import MemoryRouter
 from ..connect import manage, user_memory, user_memory_key, users
 from ..connect.config import read_manifest
 from ..connect.render import _authelia
 from .identity import human_subject
 from .store import StoreError, _hash
+
+
+def _mounted_route(data, store):
+    """Pin the local managed router, backend origin and read-only authority."""
+    memory = data["memory"]
+    config = memory["router"]
+    try:
+        name = config["container"]
+        identity = key_transport._container_id(name, config["store_path"])
+        custody = router_manage._restart_custody(name, subprocess.run)
+        if custody["container_id"] != identity:
+            raise ValueError
+        raw = router_manage._mounted_router_boot_config(name, _run=subprocess.run)
+        router, server = _parse_snapshot(raw, router_manage.DEFAULT_INSTALLED_CONFIG, container_paths=True)
+        route, = [item for item in router.memory_routes if item.alias == "memory.user"]
+        if (route.backend != "hindsight" or route.principal != "connect" or not route.access_file
+                or server.api_keys_path != config["store_path"] or not server.connect_check_env
+                or memory_backend.origin(route.base_url).rstrip("/") != memory_backend.origin(memory["base_url"]).rstrip("/")
+                or any(MemoryRouter._authority(other) != MemoryRouter._authority(route)
+                       for other in router.memory_routes if other.backend == "hindsight" and other.alias != "memory.imported")):
+            raise ValueError
+        # Loopback is host-relative. Identical URL text in a separate network
+        # namespace is insufficient evidence of a common backend.
+        network = subprocess.run(["docker", "inspect", "--format", "{{.HostConfig.NetworkMode}}", identity],
+                                 timeout=5, capture_output=True, text=True, check=True)
+        if network.stdout.strip() != "host" or "host.docker.internal" in route.base_url:
+            raise ValueError
+        bot_enrollment.verify_policy_mounts(store, router.memory_policy, custody)
+        access = Path(memory["access_file"])
+        if Path(route.access_file).name != access.name:
+            raise ValueError
+        bot_enrollment.verify_readonly_directory(custody, Path(route.access_file).parent, access.parent)
+        if router_manage._restart_custody(name, subprocess.run) != custody:
+            raise ValueError
+        return identity, _hash([hashlib.sha256(raw).hexdigest(), custody["started_at"], custody["restart_count"]])
+    except Exception:
+        raise StoreError("Connect and mounted router memory authorities must agree") from None
 
 
 @contextmanager
@@ -78,6 +121,7 @@ def _proposal(profile, store, data, identity, *, expected_revision=None):
     document = store._document()
     if expected_revision is not None and str(document["revision"]) != expected_revision:
         raise StoreError("stale Connect enrollment")
+    route = _mounted_route(data, store)
     grant = _binding(document, principal, subject, fence, bank)
     checked = user_memory.provision(data, username, oidc_subject, admin=False, publish=False, bank_id=bank,
                                     identity_fence=fence, preview=True, existing_binding=grant is not None)
@@ -85,13 +129,13 @@ def _proposal(profile, store, data, identity, *, expected_revision=None):
     if grant is not None and operations != grant["operations"]:
         raise StoreError("configured personal operations differ from the current grant")
     return {"bank": bank, "subject": subject, "operations": operations, "bank_verified": checked["ready"],
-            "identity_sha256": _hash([data, principal, generation, fence])}, checked, grant is not None
+            "identity_sha256": _hash([data, principal, generation, fence, route])}, checked, grant is not None, route
 
 
 def prepare(profile, store, actor, now):
     with _authority(profile, store, actor) as (data, manifest, auth_config):
         identity = _account(data, manifest, auth_config, profile["principal"])
-        proposal, _, _ = _proposal(profile, store, data, identity)
+        proposal, _, _, _ = _proposal(profile, store, data, identity)
         return proposal
 
 
@@ -99,9 +143,9 @@ def activate(profile, prepared, store, actor, now, expected_revision):
     with _authority(profile, store, actor) as (data, manifest, auth_config):
         username = profile["principal"]
         identity = _account(data, manifest, auth_config, username)
-        proposal, bank, existing_binding = _proposal(profile, store, data, identity,
+        proposal, bank, existing_binding, route = _proposal(profile, store, data, identity,
                                                        expected_revision=expected_revision)
-        if proposal != prepared:
+        if proposal != prepared or _mounted_route(data, store) != route:
             raise StoreError("Connect enrollment no longer matches its preview")
         oidc_subject, principal, subject, _, fence = identity
         bank_id = prepared["bank"]
@@ -109,6 +153,7 @@ def activate(profile, prepared, store, actor, now, expected_revision):
             bank = user_memory.provision(data, username, oidc_subject, admin=False, publish=False,
                                          bank_id=bank_id, identity_fence=fence)
         if (_account(data, manifest, auth_config, username) != identity or read_manifest(manifest) != data
+                or _mounted_route(data, store) != route
                 or not bank["ready"] or bank["grant"] != {"admin": False, "default_bank": bank_id,
                                                            "banks": {bank_id: prepared["operations"]}}
                 or store.snapshot().revision != expected_revision):
@@ -121,12 +166,12 @@ def activate(profile, prepared, store, actor, now, expected_revision):
         document = store._document()
         grant = _binding(document, principal, subject, fence, bank_id)
         authority, reader_gid = data["memory"]["policy"], data["memory"]["reader_gid"]
-        if (not grant or grant["operations"] != prepared["operations"]
+        if (_mounted_route(data, store) != route or not grant or grant["operations"] != prepared["operations"]
                 or memory_access.personal_grant(authority, reader_gid, principal, fence) != bank["grant"]
                 or memory_access.resolve(data["memory"]["access_file"], principal, "banks") != (bank_id, bank["grant"])):
             raise StoreError("Connect personal bank readback differs")
-        key = user_memory_key.provision(data, manifest, username, oidc_subject, apply=True)
-        if (key.get("applied") is not True or key.get("default_bank") != bank_id or not key.get("key_id")
+        key = user_memory_key.provision(data, manifest, username, oidc_subject, apply=True, expected_container=route[0])
+        if (_mounted_route(data, store) != route or key.get("applied") is not True or key.get("default_bank") != bank_id or not key.get("key_id")
                 or _account(data, manifest, auth_config, username) != identity
                 or store.snapshot().revision != str(document["revision"])):
             raise StoreError("Connect key or authorization changed during enrollment")

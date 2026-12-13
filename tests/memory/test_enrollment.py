@@ -11,6 +11,7 @@ from anvil_serving.memory.policy import Bank
 from anvil_serving.memory.receipts import ReceiptError
 from anvil_serving.memory.store import StoreError
 from .test_owner import environment as environment, SUBJECT
+from tests.router.key_fixtures import tmp_path as tmp_path
 
 
 @pytest.fixture

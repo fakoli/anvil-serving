@@ -84,6 +84,20 @@ def _inspect(bank, verifier, *, legacy=False):
     return binding, container, path, hashlib.sha256(raw).digest(), admin_access, bool(matches)
 
 
+def verify_readonly_directory(custody, destination, source):
+    destination = Path(destination)
+    mounts = [m for m in custody["mounts"] if Path(m["destination"]).is_relative_to(destination)]
+    _require(len(mounts) == 1 and Path(mounts[0]["destination"]) == destination
+             and mounts[0]["type"] == "bind" and mounts[0]["read_only"] is True
+             and Path(mounts[0]["source"]) == source)
+
+
+def verify_policy_mounts(store, policy, custody):
+    _require(policy is not None and policy.reader_gid == store.gid)
+    verify_readonly_directory(custody, policy.directory, store.directory)
+    verify_readonly_directory(custody, policy.witness_directory, store.witness_directory)
+
+
 def inspect_governed(bank, verifier, store):
     """Bind enrollment to the mounted policy authority and exact router rule."""
     initial = _inspect(bank, verifier)
@@ -91,12 +105,7 @@ def inspect_governed(bank, verifier, store):
     raw = router_manage._mounted_router_boot_config(CONTAINER, _run=subprocess.run)
     _require(custody["container_id"] == initial[1] and hashlib.sha256(raw).digest() == initial[3])
     router, server = _parse_snapshot(raw, router_manage.DEFAULT_INSTALLED_CONFIG, container_paths=True)
-    policy = router.memory_policy
-    _require(policy is not None and policy.reader_gid == store.gid)
-    for destination, source in ((policy.directory, store.directory), (policy.witness_directory, store.witness_directory)):
-        matches = [m for m in custody["mounts"] if m["destination"] == destination]
-        _require(len(matches) == 1 and matches[0]["type"] == "bind" and matches[0]["read_only"] is True
-                 and Path(matches[0]["source"]) == source)
+    verify_policy_mounts(store, router.memory_policy, custody)
     rule = server.tailscale.keys[initial[0]["key_id"]]
     return initial, rule
 
