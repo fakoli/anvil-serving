@@ -1,5 +1,13 @@
 # Anvil Memory commands
 
+## Check a governed client
+
+Run `sudo anvil-serving memory bank check --set ID` from the serving owner's
+login, using the identifier of an installed, root-pinned check set. The check
+uses a separate governed home device credential. Owner privileges do not
+authorize reading bank content. A hold or unavailable result leaves the check
+unverified. Append `--json` for machine-readable output.
+
 ## Enroll a human or bot
 
 From the serving owner's login on the management host, preview the installed
@@ -58,3 +66,59 @@ unique `principal` per entry. Keep credentials out of this file.
   owner must share the reviewed read-only policy and witness mounts.
 
 For inventory, grants and revocation see [Owner commands](../HINDSIGHT.md#owner-commands).
+
+## Install a check set
+
+Use a dedicated, consenting test account and a governed personal bank. The
+installer places three root-owned, mode-0600 files in the protected directory
+`/etc/anvil-serving/memory-checks/`. Keep these files out of source control.
+
+- `ID.json` selects schema `anvil-memory-check/v1`. Its remaining fields are
+  `bank` (the exact home bank), `origin` (the trusted router origin),
+  `credential` (a local reference name), and `suite_sha256` (lowercase
+  SHA-256 of the exact suite file). Use letters, numbers, underscores and
+  hyphens for names, starting with a letter or number, up to 64 characters.
+- `CREDENTIAL.key` holds the referenced device bearer credential as one line.
+  The router independently authorizes recall and reflection. A borrowed
+  grant, an administrator role or the management metadata key cannot replace
+  the account's own device permission.
+- `ID.suite.json` contains the approved expectations. For example, a small
+  synthetic suite can verify whether a new onboarding note is retrievable.
+
+```json
+{
+  "schema": "anvil-memory-quality-suite/v1",
+  "id": "onboarding",
+  "version": "v1",
+  "limits": {
+    "max_requests": 2, "max_seconds": 60,
+    "max_tokens_per_request": 1024, "max_total_tokens": 2048
+  },
+  "cases": [{
+    "id": "location", "question": "Where is the handbook?",
+    "scored": true, "expected_fact_markers": ["library"],
+    "expected_source_ids": ["onboarding-guide"],
+    "expected_answer_markers": ["library"],
+    "forbidden_markers": ["private-canary"],
+    "contradiction_markers": ["warehouse"],
+    "expect_abstention": false, "abstention_markers": []
+  }]
+}
+```
+
+Use up to twenty questions. Set `expect_abstention` to true with an empty
+answer list and explicit abstention markers for an unknown answer. The token
+budget limits the requested maxima. It does not measure the model's internal
+work. Compare scores only for the same bank and suite digest. Review missing
+sources even if the answer matches. Inspect unavailable, truncated and
+unscored results separately. Deterministic marker checks cannot establish
+semantic correctness by themselves.
+
+A successful command means a report was generated. Check each case before
+accepting the result. Require scored coverage of every expected behavior,
+no detected disclosure or contradiction, and no missing, incomplete or
+unavailable observations. `expected_source_ids` refers to document IDs.
+A fact ID cannot satisfy it. When documents are specified, only their
+returned facts count toward the expected fact markers. Disclosure checks
+also inspect metadata and citations. A truncated response cannot establish
+clean retrieval or the absence of a forbidden marker.

@@ -16,6 +16,10 @@ Run `sudo anvil-serving memory bank show`. For a particular bank, use
 Unavailable metadata leaves status unknown. Check active and residual grants
 with `sudo anvil-serving memory access show --principal ID --bank BANK`.
 A policy decision alone cannot prove a credential works.
+Use `sudo anvil-serving memory bank check --set ID` for an installed,
+root-pinned named check set. It uses the separate governed home device
+credential, not owner access to memory contents. Treat a hold or unavailable
+result as unverified; do not substitute a privileged content read.
 
 ## Choose the authorized change
 

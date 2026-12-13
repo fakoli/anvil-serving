@@ -22,18 +22,19 @@ def owner(monkeypatch):
     return calls
 
 
-def test_memory_family_has_five_owner_leaves():
+def test_memory_family_has_six_owner_leaves():
     family = family_for_id("memory")
     assert family.id == "anvil-memory" and family.commands == ("memory",)
     root = next(node for node in COMMAND_TREE.nodes if node.name == "memory")
     assert {group.name: {leaf.name for leaf in group.children} for group in root.children} == {
-        "bank": {"show", "create"}, "access": {"show", "grant", "revoke"}}
+        "bank": {"show", "check", "create"}, "access": {"show", "grant", "revoke"}}
     assert all(leaf.docs_anchor == "docs/HINDSIGHT.md#owner-commands"
                for group in root.children for leaf in group.children)
 
 
 @pytest.mark.parametrize("argv,expected", [
     (["bank", "show"], ("bank show", {})),
+    (["bank", "check", "--set", "set-a"], ("bank check", {"set": "set-a"})),
     (["bank", "create", "--principal", "user-a"], ("bank create", {"principal": "user-a"})),
     (["bank", "create", "--confirm", "--receipt", "receipt-a"],
      ("bank create", {"confirm": True, "receipt": "receipt-a"})),
@@ -62,6 +63,10 @@ def test_dispatch_and_json_envelope(owner, capsys, argv, expected):
 
 @pytest.mark.parametrize("argv", [
     ["bank", "create"],
+    ["bank", "check"],
+    ["bank", "check", "--set", ""],
+    ["bank", "check", "--set", "secret-a", "--set", "secret-b"],
+    ["bank", "check", "--set", "secret-a", "--bank", "secret-b"],
     ["bank", "create", "--principal", "sensitive", "--receipt", "receipt-a"],
     ["bank", "create", "--confirm", "--receipt", "receipt-a", "--principal", "sensitive"],
     ["bank", "create", "--confirm"],
