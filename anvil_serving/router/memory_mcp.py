@@ -66,6 +66,10 @@ class MemoryMCP:
         return _tools(aliases, user_banks=getattr(self.principal, "owner", None) is not None,
                       grants=self._grants())
 
+    def _list_tools(self) -> list[dict]:
+        self.tools = self._current_tools()
+        return list(self.tools.values())
+
     def handle(self, request: Mapping[str, Any], headers) -> dict | None:
         if not isinstance(request, dict):
             return protocol.jsonrpc_error(None, -32600, "invalid JSON-RPC request")
@@ -78,18 +82,18 @@ class MemoryMCP:
             return protocol.jsonrpc_error(None, -32600, "invalid JSON-RPC request")
         if "id" not in request:
             return None
-        if request["method"] == "tools/list":
-            try:
-                self.tools = self._current_tools()
-            except OwnerCheckBusy:
-                return protocol.jsonrpc_error(request_id, -32000, "Connect account check busy", {"code": "account_check_busy"})
-            except MemoryError as error:
-                return protocol.jsonrpc_error(request_id, -32000, error.message, {"code": error.code})
         version = headers.get("MCP-Protocol-Version")
-        if version == _LEGACY or (version is None and self._legacy_request(request)):
-            response = self._legacy(request)
-        else:
-            response = self._current(request, version)
+        metadata = request.get("params", {}).get("_meta")
+        body_version = metadata.get(protocol.PROTOCOL_VERSION_META_KEY, _LEGACY) if isinstance(metadata, dict) else _LEGACY
+        try:
+            if (version == body_version == _LEGACY) or (version is None and self._legacy_request(request)):
+                response = self._legacy(request)
+            else:
+                response = self._current(request, version)
+        except OwnerCheckBusy:
+            return protocol.jsonrpc_error(request_id, -32000, "Connect account check busy", {"code": "account_check_busy"})
+        except MemoryError as error:
+            return protocol.jsonrpc_error(request_id, -32000, error.message, {"code": error.code})
         # No outputSchema: text carries the complete result without duplicating memory.
         if request["method"] == "tools/call" and "result" in response:
             response["result"].pop("structuredContent", None)
@@ -124,7 +128,7 @@ class MemoryMCP:
         callable_tools.update(self.tools)
         response = protocol.handle_request(
             request, tools=callable_tools, protocol_version=protocol.PROTOCOL_VERSION,
-            server_info=protocol.SERVER_INFO, list_tools=lambda: list(self.tools.values()),
+            server_info=protocol.SERVER_INFO, list_tools=self._list_tools,
             call_tool=self._call, target_context=lambda _value: {},
         ) or {"jsonrpc": "2.0", "id": request.get("id"), "result": {}}
         if request.get("method") == "tools/list" and (getattr(self.memory, "governed", False) or any(
@@ -143,7 +147,7 @@ class MemoryMCP:
         if method == "ping":
             return {"jsonrpc": "2.0", "id": request_id, "result": {}}
         if method == "tools/list":
-            return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": list(self.tools.values())}}
+            return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": self._list_tools()}}
         if method == "tools/call":
             params = request.get("params")
             if not isinstance(params, dict) or not isinstance(params.get("name"), str):

@@ -547,9 +547,18 @@ def _set_user_access(data, manifest, username, subject, account, grants, runner,
         _human_set(data, manifest, username, subject, grants or {}, runner)
     if prepared is not None:
         from . import user_memory
-        fence = _memory_identity_fence(data, manifest, username, prepared["principal"], runner) if "policy" in data["memory"] else None
-        result["memory"] = user_memory.publish_grant(data, prepared, fence=fence,
-                                                     expected_revision=prepared.get("expected_revision"), reenroll=reenroll)
+        # Projection quarantine and native account changes precede publication.
+        # A pre-dispatch refusal here does not undo those earlier writes.
+        try:
+            fence = (_memory_identity_fence(data, manifest, username, prepared["principal"], runner)
+                     if "policy" in data["memory"] else None)
+            result["memory"] = user_memory.publish_grant(data, prepared, fence=fence,
+                expected_revision=prepared.get("expected_revision"), reenroll=reenroll)
+        except Exception:
+            if "policy" not in data["memory"]:
+                raise
+            raise _partial("Account access may have changed. If the identity changed or memory publication failed, "
+                           "inspect native access, policy and receipts before retrying.", result) from None
         if "router" in data["memory"]:
             from .user_memory_key import provision
             try:

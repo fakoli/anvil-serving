@@ -84,6 +84,14 @@ def test_legacy_fixed_only_catalog_is_unchanged():
     assert current["cacheScope"] == protocol.DEFAULT_CACHE_SCOPE
 
 
+def test_explicit_legacy_header_accepts_matching_optional_metadata():
+    mcp = MemoryMCP(Memory(), object(), ("memory.imported",))
+    listed = request(mcp, "2025-11-25", "tools/list", {
+        "_meta": {protocol.PROTOCOL_VERSION_META_KEY: "2025-11-25", "progressToken": "fixture"},
+    })["result"]
+    assert {tool["name"] for tool in listed["tools"]} == {"memory_recall", "memory_reflect", "memory_retain"}
+
+
 @pytest.mark.parametrize("home_active", [False, True])
 def test_governed_catalog_has_no_cache_hint_without_borrowed_grants(home_active):
     from dataclasses import replace
@@ -96,6 +104,31 @@ def test_governed_catalog_has_no_cache_hint_without_borrowed_grants(home_active)
     result = request(mcp, protocol.PROTOCOL_VERSION, "tools/list", {})["result"]
     assert bool(result["tools"]) is home_active
     assert "ttlMs" not in result and "cacheScope" not in result
+
+
+@pytest.mark.parametrize("metadata_version, header, error_code", [
+    (None, protocol.PROTOCOL_VERSION, -32602),
+    ("2020-01-01", protocol.PROTOCOL_VERSION, protocol.UNSUPPORTED_PROTOCOL_VERSION),
+    (protocol.PROTOCOL_VERSION, "2020-01-01", protocol.HEADER_MISMATCH),
+    (protocol.PROTOCOL_VERSION, "2025-11-25", protocol.HEADER_MISMATCH),
+])
+def test_malformed_tools_list_does_not_check_governed_discovery(metadata_version, header, error_code, monkeypatch):
+    from tests.router.test_memory_governance import PERSON, setup_router
+
+    router, reader, _, _ = setup_router()
+
+    def unexpected_read():
+        pytest.fail("invalid metadata must be rejected before reading governed policy")
+
+    monkeypatch.setattr(reader, "snapshot", unexpected_read)
+    mcp = MemoryMCP(router, PERSON, ("memory.user",))
+    params = {}
+    if metadata_version is not None:
+        params["_meta"] = {protocol.PROTOCOL_VERSION_META_KEY: metadata_version,
+                           protocol.CLIENT_CAPABILITIES_META_KEY: {}}
+    result = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": params},
+                        {"MCP-Protocol-Version": header})
+    assert result["error"]["code"] == error_code
 
 
 def test_wrong_operation_and_failed_discovery_fail_closed():

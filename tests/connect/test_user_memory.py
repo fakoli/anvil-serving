@@ -628,3 +628,24 @@ def test_personal_key_receipt_recovers_lost_response_and_renews(tmp_path, monkey
     assert receipt['previous']['retired']
     assert store.authenticate(receipt['secret']).owner[1] == '4'
     assert all(k['revoked_at'] is not None for k in store.list_keys() if k['key_id'] != receipt['key_id'])
+
+
+@pytest.mark.parametrize("failure", ["fence", "publish"])
+def test_governed_access_after_native_change_reports_partial(monkeypatch, failure):
+    calls = []
+    monkeypatch.setattr(users, "_prepare_user_memory", lambda *_: {"principal": "member", "expected_revision": "7"})
+    monkeypatch.setattr(users, "_human_set", lambda *_: calls.append("native"))
+
+    def unavailable(*_args, **_kwargs):
+        raise manage.ManageError("private rejection detail")
+
+    monkeypatch.setattr(users, "_memory_identity_fence", unavailable if failure == "fence" else lambda *_: "fence")
+    monkeypatch.setattr(user_memory, "publish_grant", unavailable)
+    with pytest.raises(manage.ManageError) as failed:
+        users._set_user_access({"memory": {"policy": {}}}, "unused", "member", "subject", {}, {}, None,
+                               {"operation": "access", "private": "hidden"})
+    assert calls == ["native"]
+    assert failed.value.may_have_executed is True
+    assert failed.value.recovery["operation"] == "access"
+    assert "private" not in str(failed.value.recovery) + str(failed.value)
+    assert "inspect" in failed.value.recovery["recovery_hint"]

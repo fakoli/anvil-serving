@@ -11,7 +11,9 @@ import pytest
 from anvil_serving.memory.identity import human_subject
 from anvil_serving.memory.policy import Bank, BotBinding, Grant, Policy
 from anvil_serving.router.config import MemoryRoute
-from anvil_serving.router.keys import Principal, _tailscale_key_id
+from anvil_serving.memory.store import StoreError
+from anvil_serving.router.internal import BackendClientError
+from anvil_serving.router.keys import KeyStoreError, Principal, _tailscale_key_id
 from anvil_serving.router.memory_governance import OwnerCheckBusy
 from anvil_serving.router.memory import MemoryError, MemoryRouter
 from anvil_serving.router.memory_mcp import MemoryMCP
@@ -257,6 +259,83 @@ def test_busy_owner_check_after_backend_rejection_hides_rejection(borrowed):
         router.dispatch(body, principal=replace(PERSON, memory_owner_recheck=recheck))
     assert (error.value.status, error.value.code) == (503, "account_check_busy")
     assert len(calls) == 1 and "private" not in str(error.value)
+
+
+@pytest.mark.parametrize("failure_at, upstream_rejects", [(1, False), (2, False), (3, False), (3, True)])
+@pytest.mark.parametrize("failure", [StoreError, KeyStoreError])
+def test_borrowed_unavailability_is_redacted_at_every_policy_check(failure_at, upstream_rejects, failure):
+    router, reader, _, calls = setup_router()
+    check_count = 0
+
+    def fail_once():
+        nonlocal check_count
+        check_count += 1
+        if check_count == failure_at:
+            raise failure("private policy or account failure")
+        return True
+
+    principal = PERSON
+    if failure is StoreError:
+        snapshot = reader.snapshot
+
+        def read_policy():
+            fail_once()
+            return snapshot()
+
+        reader.snapshot = read_policy
+    else:
+        principal = replace(PERSON, memory_owner_recheck=fail_once)
+    transport = router._transport
+
+    def respond(url, **kwargs):
+        if upstream_rejects and not calls:
+            calls.append(url)
+            raise BackendClientError(422, "private", "private upstream rejection")
+        return transport(url, **kwargs)
+
+    router._transport = respond
+    with pytest.raises(MemoryError) as caught:
+        router.dispatch(request(), principal=principal)
+    assert (caught.value.status, caught.value.code) == (503, "memory_unavailable")
+    assert "private" not in str(caught.value)
+    assert len(calls) == int(failure_at == 3)
+    assert router.dispatch(request(), principal=principal)["result"]["results"] == [{"text": "safe fact"}]
+
+
+@pytest.mark.parametrize("alias", ["memory.bot", "memory.imported"])
+@pytest.mark.parametrize("failure_at, upstream_rejects", [(1, False), (2, False), (3, False), (3, True)])
+def test_bot_policy_unavailability_is_redacted_before_and_after_dispatch(alias, failure_at, upstream_rejects):
+    key = _tailscale_key_id(bytes(32))
+    capability = "example.test/node-one"
+    bot = Principal(key, (alias,), PATHS, is_bot=True, verified_device_id="100.64.0.10",
+                    verified_tailscale=Requirement("login", capability, "bot"))
+    binding = BotBinding("bot:one", key, "login", "100.64.0.10", capability, "bot-home")
+    policy = Policy("1", (Bank("bot-home", binding.subject, "bot"),),
+                    (Grant("home", binding.subject, "bot", "bot-home", NOW, permanent=True),), (binding,))
+    reader = Reader(policy)
+    checks, calls = [], []
+
+    def read_policy():
+        checks.append(True)
+        if len(checks) == failure_at:
+            raise StoreError("private witness failure")
+        return policy
+
+    def respond(*_args, **_kwargs):
+        calls.append(True)
+        if upstream_rejects:
+            raise BackendClientError(422, "private", "private upstream rejection")
+        return b'{"results":[{"id":"fact","text":"private upstream fact"}]}'
+
+    reader.snapshot = read_policy
+    route = MemoryRoute(alias, key, "hindsight", "bot-home", "http://127.0.0.1:9010", "TOKEN")
+    router = MemoryRouter((route,), env={"TOKEN": "synthetic"}, transport=respond,
+                          policy_reader=reader, clock=lambda: NOW)
+    with pytest.raises(MemoryError) as caught:
+        router.dispatch({"alias": alias, "operation": "recall", "arguments": {"query": "x"}}, principal=bot)
+    assert (caught.value.status, caught.value.code) == (503, "memory_unavailable")
+    assert "private" not in str(caught.value)
+    assert len(checks) == failure_at and len(calls) == int(failure_at == 3)
 
 
 def test_governed_human_routes_require_owner_checker_at_server_start(tmp_path):
