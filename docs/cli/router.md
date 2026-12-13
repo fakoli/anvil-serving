@@ -958,7 +958,9 @@ independently and its native offline schema and custody check runs with the
 retained old bind sources before launch. Simultaneous image and configuration
 content changes require separate maintenance operations. Existing mounts of the
 same configuration may follow the new source at their original destinations.
-All other declarations, writable storage, owner identities and physical storage
+A separate memory policy rebase may add or remove only the two read-only
+policy and witness mounts described below. All other declarations, writable
+storage, owner identities and physical storage
 lineage remain fixed. The successor image, configuration and Compose hashes must
 match the receipt. Preview performs fenced native readback without publishing
 custody, starting a successor or changing admission. Confirmation starts the new
@@ -1221,7 +1223,14 @@ and preserves the authority. Keep the declaration to retain that history.
 Adding or retargeting an offload is refused.
 An independent rebase can add or remove the validated `[router.memory_policy]`
 table with the same stopped receipt and confirmed plan. The policy and witness
-directories must be distinct. On addition, mount both read-only in the successor.
+directories must be root-owned with mode 0750 and the configured reader GID.
+Use distinct physical directories with no overlap with other binds, including
+through aliases. On addition, mount both read-only in the successor. Review
+the custody digest in the plan. A directory replacement requires a new preview.
+After confirming the rebase and verifying state, preview the exact successor
+with `router up --compose SUCCESSOR --current-stop-receipt RECEIPT --dry-run`
+and the same environment. Replace `--dry-run` with `--confirm` to start closed.
+Verify the access projection before separately readmitting traffic.
 Changing an installed policy table or combining the rebase with a route change
 is refused. The rebase preserves the route revision and history.
 For one fixed memory route, its matching Tailscale binding may be added or
@@ -1244,7 +1253,9 @@ same inputs. The reverse checks the original stopped incarnation, unconsumed
 death proof, custody and state digest; it only reverses the memory-policy
 configuration binding. It cannot restore policy records or earlier grants.
 After verified reverse readback, preview and confirm the exact predecessor with
-`router up --rollback-current-stop` as described above, then separately readmit.
+`router up --rollback-current-stop` as described above. Check the effective legacy
+permissions against the approved grants and revocations before readmission.
+Keep admission closed if rollback would restore unauthorized access.
 If the rebase outcome is uncertain, inspect the protected route state before
 choosing a direction; do not replay either operation blindly. A successor that
 has started requires its own supported recovery procedure.

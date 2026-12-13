@@ -304,7 +304,7 @@ def test_validated_inputs_clean_current_stop_without_startup_abort_or_derived_he
     monkeypatch.setattr(
         router_current_stop,
         "_snapshot",
-        lambda *_args, **_kwargs: (receipt, {"rendered": predecessor}, successor, {"sources": []}),
+        lambda *_args, **_kwargs: (receipt, {"rendered": predecessor}, successor, {"sources": [], "policy_custody": [("protected", 3, 4)]}),
     )
 
     def run(argv, **_kwargs):
@@ -330,6 +330,9 @@ def test_validated_inputs_clean_current_stop_without_startup_abort_or_derived_he
     assert values["helper_custody"]["same_image"] is True
     assert values["helper_custody"]["helper_image_id"] == image_id
     plan = router_route_rebase._plan({"applied": False, "state_sha256": "a" * 64}, values)
+    assert plan["custody"]["policy_custody_sha256"] == digest([("protected", 3, 4)])
+    changed = {**values, "policy_custody_sha256": digest([("protected", 3, 5)])}
+    assert digest(router_route_rebase._plan(plan["native"], changed)) != digest(plan)
     assert plan["custody"]["compose_sha256"] == new_compose_sha
     assert plan["custody"]["startup_abort_receipt_sha256"] is None
 

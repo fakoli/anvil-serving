@@ -177,7 +177,7 @@ def _validated_inputs(*, old_config, new_config, compose, env_file, startup_abor
             require(env_file is None)
         else:
             require(isinstance(environment, dict) and environment.get("file") == env_file)
-        _receipt, old_snapshot, rendered, _scope = router_current_stop._snapshot(
+        _receipt, old_snapshot, rendered, scope = router_current_stop._snapshot(
             current_stop_receipt, compose, service, container, stopped,
             _run=_run, env_file=env_file, execution_env=execution_env,
         )
@@ -201,6 +201,7 @@ def _validated_inputs(*, old_config, new_config, compose, env_file, startup_abor
         )
         return dict(compose=compose, stopped=stopped, abort_declaration=None,
                     abort_receipt=None, current_stop_receipt=current_receipt,
+                    policy_custody_sha256=digest(scope["policy_custody"]) if "policy_custody" in scope else None,
                     old_raw=old_raw, new_raw=new_raw, old_mount=old_mount,
                     new_mount=_actual_mount(rendered, successor_config),
                     route_mount=_actual_mount(rendered, route_mount), user=user,
@@ -276,6 +277,8 @@ def _plan(preview, values):
     compose_sha256 = (abort_declaration["compose_sha256"] if abort_declaration is not None
                       else values["current_stop_receipt"]["authorization"]["successor"]["compose_sha256"])
     return {"native": preview, "custody": {
+        **({"policy_custody_sha256": values["policy_custody_sha256"]}
+           if values.get("policy_custody_sha256") else {}),
         "helper": values["helper_custody"],
         "stopped": {key: stopped[key] for key in ("daemon_id", "container_id", "image_id", "finished_at")},
         "compose_sha256": compose_sha256,

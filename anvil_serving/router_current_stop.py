@@ -64,18 +64,26 @@ def _policy_mount_delta(old, new, service):
     def overlap(left, right):
         left, right = PurePosixPath(left), PurePosixPath(right)
         return left.is_relative_to(right) or right.is_relative_to(left)
-    require(not overlap(chosen[0]['source'], chosen[1]['source']))
+    # Compare physical ancestry as well. A host bind alias can have an
+    # unrelated pathname while exposing the same protected directory.
+    other_mounts = volumes + unmounted['services'][service]['volumes']
+    identities = {m['source']: tuple(entry[1:3] for entry in chain)
+                  for m, chain in zip(chosen, custody)}
     for mount in chosen:
-        for other in volumes:
+        own = identities[mount['source']]
+        for other in other_mounts:
             if other is mount:
                 continue
             require(not overlap(mount['target'], other['target']))
-            if other.get('type') == 'bind':
-                require(not overlap(mount['source'], other['source']))
-        for other in unmounted['services'][service]['volumes']:
-            require(not overlap(mount['target'], other['target']))
-            if other.get('type') == 'bind':
-                require(not overlap(mount['source'], other['source']))
+            if other.get('type') != 'bind':
+                continue
+            source = other['source']
+            require(not overlap(mount['source'], source))
+            if source not in identities:
+                _, ancestry = lifecycle._storage_lineage(source)
+                identities[source] = tuple(entry[:2] for entry in ancestry)
+            lineage = identities[source]
+            require(own[0] not in lineage and lineage[0] not in own)
     return mounted is new, chosen, tuple(custody)
 
 

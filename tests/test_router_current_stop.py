@@ -443,7 +443,7 @@ reader_gid=1000
     f.receipt['authorization']['preview_sha256'] = maintenance.digest(f.receipt['preview'])
     f.protected(f.path, f.receipt)
     checked = []
-    monkeypatch.setattr(bootstrap, '_protected_policy_source', lambda source, gid: checked.append((source, gid)))
+    monkeypatch.setattr(bootstrap, '_protected_policy_source', lambda source, gid: checked.append((source, gid)) or ((source, 0, source),))
     result = bootstrap._snapshot(str(f.path), str(f.compose), 'router', 'anvil-router', f.stopped,
                                  _run=f.run, env_file=None, execution_env=None)
     assert result[2] == f.candidate
@@ -472,8 +472,9 @@ reader_gid=1000
     elif damage == 'other-config': f.config.write_text(f.config.read_text().replace('router_owner_id="fixture"', 'router_owner_id="other"'))
     elif damage == 'policy-replacement': f.router_config.write_text(f.config.read_text().replace('/run/anvil-policy', '/run/old-policy'))
     elif damage == 'autocreate': mounts[-1]['bind'] = {'create_host_path': True}
-    monkeypatch.setattr(bootstrap, '_protected_policy_source', lambda *_: None)
+    monkeypatch.setattr(bootstrap, '_protected_policy_source', lambda source, gid: ((source, 0, source),))
     if damage == 'extra':
+        monkeypatch.setattr(router_manage, '_storage_lineage', lambda path: (path, ((1, path, 0),)))
         added, selected, _ = bootstrap._policy_mount_delta(f.old, f.candidate, 'router')
         assert added and len(selected) == 2
         # The enclosing normalized Compose comparison rejects the extra mount.
@@ -495,7 +496,7 @@ reader_gid=1000
     f.old['services']['router']['volumes'].extend([
         {'type':'bind', 'source':'/protected/policy', 'target':'/run/anvil-policy', 'read_only':True},
         {'type':'bind', 'source':'/protected/witness', 'target':'/run/anvil-witness', 'read_only':True}])
-    monkeypatch.setattr(bootstrap, '_protected_policy_source', lambda *_: None)
+    monkeypatch.setattr(bootstrap, '_protected_policy_source', lambda source, gid: ((source, 0, source),))
     added, selected, _ = bootstrap._policy_mount_delta(f.old, f.candidate, 'router')
     assert added is False and len(selected) == 2
 
@@ -516,3 +517,26 @@ def test_policy_source_checks_directory_and_ancestry(monkeypatch, damage):
     monkeypatch.setattr(Path, 'lstat', metadata)
     with pytest.raises(ValueError):
         bootstrap._protected_policy_source('/protected/policy', 1000)
+
+
+@pytest.mark.parametrize('alias', ['same', 'nested', 'other-bind'])
+def test_policy_custody_rejects_physical_aliases(successor, monkeypatch, alias):
+    f = successor
+    f.config.write_text(f.config.read_text() + '''
+[router.memory_policy]
+directory="/run/anvil-policy"
+witness_directory="/run/anvil-witness"
+reader_gid=1000
+''')
+    f.candidate['services']['router']['volumes'].extend([
+        {'type':'bind', 'source':'/protected/policy', 'target':'/run/anvil-policy', 'read_only':True},
+        {'type':'bind', 'source':'/protected/witness', 'target':'/run/anvil-witness', 'read_only':True}])
+    def ancestry(source, gid):
+        if source.endswith('/policy') or alias == 'same':
+            return ((source, 11, 10),)
+        return ((source, 11, 12), ('/protected', 11, 10 if alias == 'nested' else 1))
+    monkeypatch.setattr(bootstrap, '_protected_policy_source', ancestry)
+    if alias == 'other-bind':
+        monkeypatch.setattr(router_manage, '_storage_lineage', lambda path: (path, ((11, 10, 0),)))
+    with pytest.raises(ValueError):
+        bootstrap._policy_mount_delta(f.old, f.candidate, 'router')
