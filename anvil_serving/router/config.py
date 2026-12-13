@@ -179,7 +179,7 @@ _REALTIME_ROUTE_KEYS = frozenset({"id", "base_url", "auth_env", "health_path", "
 _MEMORY_ROUTE_KEYS = frozenset({
     "alias", "principal", "backend", "bank", "base_url", "auth_env", "timeout", "access_file",
 })
-_MEMORY_POLICY_KEYS = frozenset({"directory", "witness_directory", "reader_gid"})
+_MEMORY_POLICY_KEYS = frozenset({"directory", "witness_directory", "reader_gid", "workflow_directory"})
 _MEMORY_ALIAS_RE = re.compile(r"^[a-z][a-z0-9._-]{0,127}$")
 
 
@@ -468,6 +468,7 @@ class MemoryPolicyConfig:
     directory: str
     witness_directory: str
     reader_gid: int
+    workflow_directory: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -1992,19 +1993,22 @@ def _parse_memory_policy(raw: object) -> MemoryPolicyConfig:
         raise ConfigError("[router.memory_policy] must be a table")
     _reject_unknown_keys(raw, _MEMORY_POLICY_KEYS, "[router.memory_policy]")
     paths = []
-    for name in ("directory", "witness_directory"):
+    for name in ("directory", "witness_directory", "workflow_directory"):
+        if name == "workflow_directory" and name not in raw:
+            continue
         value = raw.get(name)
         if (not isinstance(value, str) or not posixpath.isabs(value) or value.startswith("//")
                 or any(character in value for character in "\x00\r\n") or ".." in PurePosixPath(value).parts):
             raise ConfigError(f"[router.memory_policy].{name} must be an absolute POSIX path without traversal")
         paths.append(PurePosixPath(value))
-    directory, witness = paths
-    if directory == witness or directory in witness.parents or witness in directory.parents:
-        raise ConfigError("[router.memory_policy] requires distinct, non-overlapping policy and witness directories")
+    directory, witness = paths[:2]
+    if any(left == right or left in right.parents or right in left.parents
+           for index, left in enumerate(paths) for right in paths[index + 1:]):
+        raise ConfigError("[router.memory_policy] requires distinct, non-overlapping policy, witness and workflow directories")
     gid = raw.get("reader_gid")
     if type(gid) is not int or gid < 0:
         raise ConfigError("[router.memory_policy].reader_gid must be a nonnegative integer")
-    return MemoryPolicyConfig(str(directory), str(witness), gid)
+    return MemoryPolicyConfig(str(directory), str(witness), gid, str(paths[2]) if len(paths) > 2 else None)
 
 
 def _parse_router_config(
@@ -2322,6 +2326,8 @@ def _parse_router_config(
     memory_policy = (
         _parse_memory_policy(router["memory_policy"]) if "memory_policy" in router else None
     )
+    if memory_policy is not None and memory_policy.workflow_directory is not None and not memory_routes:
+        raise ConfigError("[router.memory_policy].workflow_directory requires memory routes")
 
     availability_probe_interval = _positive_seconds(
         "availability_probe_interval", 5.0

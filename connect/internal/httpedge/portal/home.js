@@ -1,7 +1,7 @@
 "use strict";
 const home = document.body.dataset.home;
 const byID = id => document.getElementById(id);
-let settings, inventory, cursor = "";
+let settings, inventory, cursor = "", homeSignedOut = false, homeKeysReady = false;
 function element(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
@@ -11,6 +11,7 @@ function element(tag, text, className) {
 function notice(message) { byID("notice").textContent = message; }
 async function request(path, options) {
   const response = await fetch(path, {credentials: "same-origin", cache: "no-store", ...options});
+  if (response.status === 401) clearMemory();
   if (!response.ok) throw new Error(response.status === 401 ? "Your session has changed. Reload this page to sign in again." : response.status === 409 ? "This account changed. Refresh accounts before trying again." : "The request could not be completed (" + response.status + ").");
   return response.status === 204 ? null : response.json();
 }
@@ -108,9 +109,9 @@ byID("next-users").addEventListener("click", () => loadUsers(cursor).catch(error
 byID("logout").addEventListener("click", async () => {
   try {
     const response = await fetch(settings.logout_path, {method:"POST",credentials:"same-origin",redirect:"manual"});
-    if (!response.ok && response.type !== "opaqueredirect") throw new Error("Sign-out failed. Try again.");
-    clearKeySecret(); byID("key-confirm").close("cancel"); byID("router-keys").hidden=true; byID("key-list").replaceChildren(); byID("router-accounts").replaceChildren();
-    byID("services").replaceChildren(); byID("service-count").textContent="0 enabled"; byID("administration").hidden=true; byID("manage-access-link").hidden=true; byID("logout").disabled=true; notice("Signed out of Connect. Your account provider may still have an active sign-in.");
+    if (!response.ok && response.status !== 401 && response.type !== "opaqueredirect") throw new Error("Sign-out failed. Try again.");
+    homeSignedOut=true; clearKeySecret(); clearMemory(); byID("key-confirm").close("cancel"); byID("router-keys").hidden=true; byID("key-list").replaceChildren(); byID("router-accounts").replaceChildren();
+    byID("services").replaceChildren(); byID("service-count").textContent="0 enabled"; byID("administration").hidden=true; byID("manage-access-link").hidden=true; byID("logout").disabled=true; notice(response.status===401?"Your Connect session has expired. Reload this page to sign in again.":"Signed out of Connect. Your account provider may still have an active sign-in.");
   } catch(error) { notice(error.message); }
 });
 (async () => {
@@ -122,7 +123,12 @@ byID("logout").addEventListener("click", async () => {
     const passkeys=byID("passkeys-link"); passkeys.href=settings.passkeys_url; passkeys.hidden=false;
     if(settings.administration_url) { const link=byID("manage-access-link"); link.href=settings.administration_url; link.hidden=false; }
     notice(settings.services.length ? "" : "No services have been assigned. Contact your operator.");
-    if(settings.router_keys) { byID("router-keys").hidden=false; await loadRouterKeys().catch(error=>keyNotice(error.message,true)); }
+    if(settings.router_keys) {
+      byID("router-keys").hidden=false;
+      await loadRouterKeys().catch(error=>keyNotice(error.message,true));
+      homeKeysReady=true;
+      if(!homeSignedOut && !document.hidden) activateMemory();
+    }
     if(settings.administration_path) { byID("administration").hidden=false; await loadUsers(""); }
   } catch(error) { notice(error.message); }
 })();
@@ -134,7 +140,7 @@ function keyNotice(message, error=false) {
 async function keyRequest(operation) {
   const response=await fetch(home+"/router-keys",{credentials:"same-origin",cache:"no-store",
     ...(operation?{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":keyCSRF},body:JSON.stringify(operation)}:{})});
-  if(response.status===401) clearKeySecret();
+  if(response.status===401) { clearKeySecret(); clearMemory(); }
   if(!response.ok) throw new Error(response.status===401?"Your session changed. Reload this page to sign in again.":response.status===403?"Your access or limits changed. Refresh before trying again.":response.status===429?"Too many requests. Wait a moment, then refresh.":response.status===400?"Check the name, permissions, and limits, then try again.":"Router access is temporarily unavailable. Wait a moment, then refresh.");
   keyCSRF=response.headers.get("X-CSRF-Token")||keyCSRF; return response.json();
 }
@@ -277,3 +283,128 @@ byID("copy-key").addEventListener("click",async()=>{try {await navigator.clipboa
 byID("reveal-key").addEventListener("click",()=>{const shown=byID("key-secret").type==="password";byID("key-secret").type=shown?"text":"password";byID("reveal-key").textContent=shown?"Hide key":"Show key";byID("reveal-key").setAttribute("aria-pressed",String(shown));});
 byID("dismiss-key").addEventListener("click",()=>{clearKeySecret();byID("copy-key").textContent="Copy API key";byID("open-create-key").disabled=keyState.keys.filter(activeKey).length>=10;byID("refresh-keys").focus();keyNotice("Key saved. You can review its usage below.");});
 window.addEventListener("pagehide",clearKeySecret);
+
+// Memory responses are personal and are kept only while the session is active.
+let memoryCSRF = "", memoryEpoch = 0, memoryView = 0, memoryRefresh = 0, memorySerial = Promise.resolve();
+// Leave optional review hidden until reload when initial discovery fails.
+let memoryAvailable = null;
+function clearMemory() {
+  memoryEpoch++; memoryView++; memoryRefresh++; memoryCSRF="";
+  byID("memory-refresh").disabled=false;
+  byID("memory-list").replaceChildren(); byID("memory-history").replaceChildren(); byID("memory-review").replaceChildren();
+  memoryMessage(""); byID("memory").hidden=true;
+}
+async function memoryRequest(operation, epoch) {
+  const pending=memorySerial.then(async()=>{
+    if(epoch!==memoryEpoch || homeSignedOut || document.hidden) throw new Error("Session changed.");
+    const response=await fetch(home+"/memory",{credentials:"same-origin",cache:"no-store",...(operation?{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":memoryCSRF},body:JSON.stringify(operation)}:{})});
+    if(epoch!==memoryEpoch || homeSignedOut || document.hidden) throw new Error("Session changed.");
+    if(response.status===401) {
+      if(memoryAvailable===null) memoryAvailable=false;
+      clearMemory(); throw new Error("Your session changed. Reload this page to sign in again.");
+    }
+    if(!response.ok) throw new Error("Memory review is unavailable or this proposal changed. Refresh and review it again before deciding.");
+    memoryCSRF=response.headers.get("X-CSRF-Token")||memoryCSRF;
+    const result=await response.json();
+    if(epoch!==memoryEpoch || homeSignedOut || document.hidden) throw new Error("Session changed.");
+    return result;
+  });
+  memorySerial=pending.catch(()=>{});
+  return pending;
+}
+function memoryMessage(message, isError=false) {
+  const node=byID("memory-notice"); node.textContent=message; node.dataset.error=String(isError); node.setAttribute("role",isError?"alert":"status");
+}
+function memoryAction(action) {
+  switch(action) {
+    case "correction": return "Correction";
+    case "invalidate": return "Invalidate";
+    case "restore": return "Restore";
+    case "publish": return "Publish";
+    default: return "Proposal";
+  }
+}
+function memoryItem(item) {
+  const row=element("article",undefined,"memory-row"), text=element("div"),button=element("button","Review");
+  text.append(element("strong",memoryAction(item.action)),element("p",item.id,"memory-hint"));
+  button.type="button"; button.setAttribute("aria-label","Review "+item.id);
+  button.addEventListener("click",()=>openMemory(item.id)); row.append(text,button); return row;
+}
+async function loadMemory(preserveMessage=false) {
+  const epoch=memoryEpoch, view=++memoryView, refresh=++memoryRefresh, button=byID("memory-refresh"); button.disabled=true;
+  byID("memory-review").replaceChildren();
+  try {
+    const result=await memoryRequest(null,epoch);
+    if(epoch!==memoryEpoch || view!==memoryView) return;
+    if(!Array.isArray(result?.proposals)) throw new Error("Memory review is unavailable. Refresh and try again.");
+    memoryAvailable=true;
+    const history=await memoryRequest({operation:"history"},epoch);
+    if(epoch!==memoryEpoch || view!==memoryView) return;
+    byID("memory-list").replaceChildren(...(result.proposals.length?result.proposals.map(memoryItem):[element("p","No proposals awaiting review.","memory-empty")]));
+    const decisions=history.decisions.filter(item=>["approved","rejected"].includes(item.status) && ["correction","invalidate","restore","publish"].includes(item.action));
+    byID("memory-history").replaceChildren(...(decisions.length?decisions.map(item=>{
+      const row=element("div",undefined,"memory-history-row"); row.append(element("strong",memoryAction(item.action)),element("span",item.status+" · "+item.id)); return row;
+    }):[element("p","No decisions yet.","memory-empty")]));
+    if(!preserveMessage) memoryMessage(""); return true;
+  } catch(error) {
+    if(epoch===memoryEpoch && view===memoryView) {
+      byID("memory-list").replaceChildren(); byID("memory-history").replaceChildren();
+      if(memoryAvailable===null) memoryAvailable=false;
+      if(memoryAvailable && !preserveMessage) memoryMessage(error.message,true);
+    }
+    return false;
+  } finally { if(epoch===memoryEpoch && refresh===memoryRefresh) button.disabled=false; }
+}
+async function openMemory(id) {
+  const epoch=memoryEpoch, view=++memoryView, panel=byID("memory-review"); panel.replaceChildren(); memoryMessage("Loading proposal…");
+  try {
+    const {proposal}=await memoryRequest({operation:"review",proposal_id:id},epoch);
+    if(epoch!==memoryEpoch || view!==memoryView) return;
+    const evidence=proposal.evidence, heading=element("h3","Review "+memoryAction(proposal.action).toLowerCase()); heading.tabIndex=-1;
+    const card=element("article",undefined,"memory-card");
+    card.append(heading,element("p","Audience: "+proposal.audience.join(", "),"memory-audience"));
+    card.append(element("p",evidence.complete?"Evidence provided":"Evidence is incomplete. Review with care.",evidence.complete?"memory-hint":"memory-warning"));
+    if(evidence.uncertainty) card.append(element("p","Uncertainty: "+evidence.uncertainty,"memory-warning"));
+    const comparison=element("div",undefined,"memory-comparison"),before=element("div"),after=element("div");
+    before.append(element("h4","Current text"),element("p",evidence.before||"Not available","memory-text"));
+    after.append(element("h4","Proposed text"),element("p",proposal.proposed_text,"memory-text")); comparison.append(before,after); card.append(comparison);
+    const form=element("form"),label=element("label","Text to approve"),textarea=element("textarea");
+    textarea.name="reviewed_text"; textarea.required=true; textarea.value=proposal.proposed_text; label.append(textarea);
+    const validateText=()=>{
+      const error=!textarea.value.trim()?"Enter the text to review.":new TextEncoder().encode(textarea.value).length>16384?"Text must be at most 16,384 UTF-8 bytes.":"";
+      textarea.setCustomValidity(error); return !error;
+    };
+    textarea.addEventListener("input",validateText);
+    const actions=element("div",undefined,"memory-actions"),approve=element("button","Approve proposal","primary"),reject=element("button","Reject proposal","danger"),cancel=element("button","Close review");
+    approve.type="submit"; reject.type=cancel.type="button"; actions.append(approve,reject,cancel);
+    form.append(label,element("p","Edit this text to remove details before approving. Approval records your decision; it may require a separate publishing step.","memory-hint"),actions);
+    const decide=async decision=>{
+      if(!validateText()) { textarea.reportValidity(); return; }
+      approve.disabled=reject.disabled=cancel.disabled=true;
+      try {
+        const result=await memoryRequest({operation:"decide",proposal_id:proposal.id,decision,expected_digest:proposal.digest,reviewed_text:textarea.value},epoch);
+        if(epoch!==memoryEpoch || view!==memoryView) return;
+        if(result.proposal?.id!==proposal.id || result.proposal?.status!==(decision==="approve"?"approved":"rejected")) throw new Error("The decision could not be confirmed. Refresh and review it again.");
+        panel.replaceChildren(); const outcome=decision==="approve"?"Proposal approved.":"Proposal rejected.";
+        memoryMessage(outcome);
+        const refresh=loadMemory(true), refreshView=memoryView;
+        const refreshed=await refresh;
+        if(epoch===memoryEpoch && refreshView===memoryView && !refreshed) memoryMessage(outcome+" The review list could not be refreshed.",true);
+      } catch(error) { if(epoch===memoryEpoch && view===memoryView) { panel.replaceChildren(); memoryMessage(error.message,true); } }
+    };
+    form.addEventListener("submit",event=>{event.preventDefault();decide("approve");}); reject.addEventListener("click",()=>decide("reject")); cancel.addEventListener("click",()=>panel.replaceChildren());
+    card.append(form); panel.replaceChildren(card); memoryMessage(""); heading.focus();
+  } catch(error) { if(epoch===memoryEpoch && view===memoryView) {panel.replaceChildren();memoryMessage(error.message,true);} }
+}
+byID("memory-refresh").addEventListener("click",()=>loadMemory());
+window.addEventListener("pagehide",clearMemory);
+async function activateMemory() {
+  if(memoryAvailable===false) return;
+  const epoch=memoryEpoch;
+  await loadMemory();
+  if(memoryAvailable && epoch===memoryEpoch && !homeSignedOut && !document.hidden) byID("memory").hidden=false;
+}
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden) clearMemory();
+  else if(settings?.router_keys && homeKeysReady && !homeSignedOut) activateMemory();
+});
