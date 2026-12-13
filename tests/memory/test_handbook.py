@@ -75,6 +75,10 @@ def test_changed_page_is_reviewed_published_and_read_back_with_hidden_history_ex
                       expires_at=int(NOW.timestamp()) + 60)['receipt']
     result = publish('guide', receipt, 'human-session', authority, receipts, records)
     assert result['status'] == 'applied' and authority.calls == 1
+    authority.is_assistant = lambda _session: True
+    with pytest.raises(HandbookError):
+        serve(receipt, 'human-session', authority, receipts, records)
+    authority.is_assistant = lambda _session: False
     exported = serve(receipt, 'human-session', authority, receipts, records)
     assert exported['markdown'] == view['markdown'] and 'HIDDEN' not in str(exported)
     authority.reader_allowed = False

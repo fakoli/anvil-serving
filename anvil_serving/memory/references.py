@@ -228,13 +228,10 @@ def propose_linked_note(session, authority, proposals, bank, *, text):
         if (not isinstance(state['actor'], Principal) or state['actor'].kind != 'human'
                 or authority.interactive(session) is not True or authority.is_assistant(session) is not False):
             raise ValueError
-        _capability(state['deployment'], _SEARCH, state['owner'])  # Validate verified deployment facts.
-        missing = []
-        if (_SEARCH not in state['deployment']['operations']
-                or state['deployment']['recovery'].get(_SEARCH) is not True):
-            missing.append('knowledge_search')
-        if _DOCUMENT not in state['deployment']['operations']:
-            missing.append('document_revision')
+        # Fallback depends on deployment support, never on a caller's lack
+        # of owner permissions. It only stages an independently reviewed note.
+        missing = [label for label, operation in [('knowledge_search', _SEARCH), ('document_revision', _DOCUMENT)]
+                   if not _capability(state['deployment'], operation, owner=True)]
         if not missing or proposals._actor(session) != state['actor']:
             raise ValueError
         link = deepcopy(authority.linked_source(state['actor'], bank))

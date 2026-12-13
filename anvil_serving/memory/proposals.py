@@ -158,7 +158,7 @@ class ProposalService:
             def authorize_locked():
                 if self._check(record, session) != revision:
                     return False
-                return precommit is None or callable(precommit) and precommit() is True
+                return precommit is None or (callable(precommit) and precommit() is True)
             self.store.create(record["id"], record, precommit=authorize_locked)
             return {"id": record["id"], "status": "pending"}
         except ProposalError:

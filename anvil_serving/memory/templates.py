@@ -85,23 +85,31 @@ def _review(store, snapshot, template_id, writer):
                                          (record['target_bank'], 'publish'))]
     if not all(item['allowed'] for item in decisions):
         raise ValueError
-    try:
-        definition = _definition(record['reviewed_text'])
-    except (ValueError, TypeError, KeyError):
-        raise _ReviewRequired from None
-    if writer.review_current(deepcopy(record), reviewer, snapshot) is not True:
-        raise ValueError
-    if writer.screen(deepcopy(definition)) is not True:
-        raise _ReviewRequired
     deadline = writer.deadline()
     if not _utc(deadline):
         raise ValueError
     for item in decisions:
         if item['valid_until'] is not None:
             deadline = min(deadline, datetime.fromisoformat(item['valid_until']))
-    end = writer.now()
-    if not _utc(end) or not now <= end < deadline:
-        raise ValueError
+
+    def check_review():
+        if writer.review_current(deepcopy(record), reviewer, snapshot) is not True:
+            raise ValueError
+        current = writer.deadline()
+        end = writer.now()
+        if not _utc(current) or not _utc(end) or not now <= end < min(current, deadline):
+            raise ValueError
+
+    check_review()
+    try:
+        definition = _definition(record['reviewed_text'])
+    except (ValueError, TypeError, KeyError):
+        check_review()
+        raise _ReviewRequired from None
+    safe = writer.screen(deepcopy(definition))
+    check_review()
+    if safe is not True:
+        raise _ReviewRequired
     return definition, record['digest'], reviewer.subject, deadline
 
 

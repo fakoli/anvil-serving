@@ -336,6 +336,8 @@ def serve(receipt, session, authority, receipts, records):
         record = publication._checked(records, receipt)
         deadline = authority.deadline_for_serve(session, deepcopy(record))
         if (not recipes._id(generation) or not isinstance(actor, Principal) or actor.authenticated is not True
+                or (actor.kind == 'human' and (authority.interactive(session) is not True
+                    or authority.is_assistant(session) is not False))
                 or actor.subject not in record['audience'] or record['status'] != 'approved'
                 or type(record.get('context')) is not dict or record['context'].get('kind') != 'handbook/v1'
                 or not _utc(now) or not _utc(deadline) or now >= deadline
@@ -345,7 +347,9 @@ def serve(receipt, session, authority, receipts, records):
         receipts.require_applied(receipt, publication._scope(record))
         if (authority.can_serve(session, deepcopy(record)) is not True
                 or authority.deadline_for_serve(session, deepcopy(record)) != deadline
-                or authority.authenticate(session) != actor or publication._checked(records, receipt) != record):
+                or authority.authenticate(session) != actor or publication._checked(records, receipt) != record
+                or (actor.kind == 'human' and (authority.interactive(session) is not True
+                    or authority.is_assistant(session) is not False))):
             raise ValueError
         final_generation = authority.generation()
         end = authority.now()

@@ -237,3 +237,25 @@ def test_writer_ignoring_negative_guard_cannot_install_policy(setup):
         owner.run('bank create', confirm=True, receipt=view['receipt'])
     assert store.snapshot() == before
     assert store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'unknown'
+
+
+@pytest.mark.parametrize('drift', ['sensitive', 'expired', 'withdrawn_during_screen'])
+def test_unauthorized_review_never_discloses_template_classification(setup, drift):
+    _, writer, _ = setup
+    template = approval(setup, {'history': ['hidden']} if drift == 'sensitive' else None)
+    screened = []
+
+    def screen(definition):
+        screened.append(True)
+        writer.allowed = False
+        return False
+
+    writer.screen = screen
+    if drift == 'sensitive':
+        writer.allowed = False
+    elif drift == 'expired':
+        writer.clock = writer.deadline()
+    with pytest.raises(StoreError):
+        owner.run('bank create', template=template)
+    assert bool(screened) is (drift == 'withdrawn_during_screen')
+    assert not writer.calls

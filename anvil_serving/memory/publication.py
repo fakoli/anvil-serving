@@ -95,6 +95,7 @@ def _fence(authority, session, record, *, settling=False):
             or authority.authorize(session, deepcopy(record)) is not True
             or authority.generation() != generation or authority.deadline(actor, recipe) != deadline):
         raise ValueError
+    # The authorization callbacks above can withdraw access to handbook material.
     if record.get('context') is not None and authority.approved_context(session, deepcopy(record)) is not True:
         raise ValueError
     final_generation = authority.generation()
