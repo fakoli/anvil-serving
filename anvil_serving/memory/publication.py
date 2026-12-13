@@ -4,6 +4,7 @@ The adapter is trusted infrastructure, not caller input. It must implement an
 atomic, create-only retain fenced by the supplied generation and deadline, and
 must read the exact destination revision from the authoritative backend.
 """
+from contextlib import closing
 from copy import deepcopy
 import secrets
 
@@ -166,12 +167,30 @@ def publish(receipt_id, session, authority, receipts, records):
     return reconcile(receipt_id, session, authority, receipts, records)
 
 
+
+def _require_unknown(receipts, receipt_id, scope):
+    """Match all scope fields when the receipt API only exposes unknown status."""
+    with closing(receipts._connect()) as connection:
+        receipts._checked_transaction(connection, write=False)
+        row = connection.execute(
+            """SELECT 1 FROM receipts WHERE id = ? AND actor = ? AND action = ?
+            AND target = ? AND policy_revision = ? AND target_revision = ?
+            AND selection_digest = ? AND status = 'unknown'""",
+            (receipt_id, scope.actor, scope.action, scope.target, scope.policy_revision,
+             scope.target_revision, scope.selection_digest),
+        ).fetchone()
+        if row is None:
+            raise ValueError
+
 def impact(source_bank, source_id, session, authority, receipts, records):
     """List authorized managed copies after a change, including withdrawal.
 
     The protected index supplied by the adapter must be complete for the
     selected source and must change generation on updates; no unmanaged copies
-    are inferred. Each receipt is independently checked before disclosure.
+    are inferred. Dispatched receipts with unknown outcomes are reported as
+    unresolved, whether their record is pending or partially finalized; a
+    prepared-only receipt is not a downstream copy. Rows contain no content.
+    Each receipt and each copy permission are rechecked before disclosure.
     """
     try:
         generation = authority.generation()
@@ -183,19 +202,34 @@ def impact(source_bank, source_id, session, authority, receipts, records):
         if type(ids) is not list or len(ids) > 128 or len(ids) != len(set(ids)):
             raise ValueError
         items = []
+        visible_records = []
         for receipt_id in ids:
             record = _checked(records, receipt_id)
             if record['source_bank'] != source_bank or record['source_id'] != source_id:
                 raise ValueError
-            if record['status'] != 'approved':
+            state = receipts.show(receipt_id, actor=record['actor'])['status']
+            if record['status'] == 'pending' and state in {'preview', 'not_applied', 'stale'}:
                 continue
-            receipts.require_applied(receipt_id, _scope(record))
-            if (authority.impact_allowed(session, source_bank, source_id) is not True
-                    or authority.impact_visible(session, deepcopy(record)) is not True):
+            if state == 'unknown' and record['status'] in {'pending', 'approved'}:
+                _require_unknown(receipts, receipt_id, _scope(record))
+                disposition = 'unresolved'
+            elif state == 'applied' and record['status'] == 'approved':
+                receipts.require_applied(receipt_id, _scope(record))
+                disposition = 'applied'
+            else:
                 raise ValueError
+            if authority.impact_visible(session, deepcopy(record)) is not True:
+                raise ValueError
+            visible_records.append(record)
             items.append({'receipt': receipt_id, 'target_bank': record['target_bank'],
-                          'destination_id': record['destination_id'], 'decision_required': True})
+                          'destination_id': record['destination_id'], 'decision_required': True,
+                          'status': disposition})
+        # Reauthorize every row after all protected reads, so a later read cannot
+        # invalidate an earlier copy's permission before it is disclosed.
         if (authority.impact_allowed(session, source_bank, source_id) is not True
+                or any(authority.impact_visible(session, deepcopy(record)) is not True
+                       for record in visible_records)
+                or authority.impact_allowed(session, source_bank, source_id) is not True
                 or authority.generation() != generation):
             raise ValueError
         return {'items': items, 'unmanaged_copies': 'unknown'}

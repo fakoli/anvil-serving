@@ -137,3 +137,59 @@ def test_review_required_and_expiry_prevents_dispatch(setup):
     with pytest.raises(PublicationError):
         publish(receipt, 'human-session', authority, receipts, records)
     assert authority.calls == 0
+
+
+def test_lost_ack_and_withdrawal_report_unknown_alongside_applied(setup):
+    authority, receipts, records = setup
+    applied = stage(setup)
+    publish(applied, 'human-session', authority, receipts, records)
+    authority.source_value['revision'] = 'v2'
+    unknown = stage(setup)
+    authority.lost = True
+    with pytest.raises(PublicationError):
+        publish(unknown, 'human-session', authority, receipts, records)
+    authority.allowed = False
+    with pytest.raises(PublicationError):
+        reconcile(unknown, 'human-session', authority, receipts, records)
+    authority.index = [applied, unknown]
+    items = impact('source', 'one', 'human-session', authority, receipts, records)['items']
+    assert [(item['receipt'], item['status']) for item in items] == [
+        (applied, 'applied'), (unknown, 'unresolved')]
+    assert all('text' not in item and item['decision_required'] for item in items)
+    assert authority.calls == 2
+
+
+def test_partial_finalization_unknown_is_reported_after_withdrawal(setup, monkeypatch):
+    authority, receipts, records = setup
+    receipt = stage(setup)
+    def fail_reconciliation(*_args, **_kwargs):
+        raise OSError('interrupted')
+    monkeypatch.setattr(receipts, 'reconcile', fail_reconciliation)
+    with pytest.raises(PublicationError):
+        publish(receipt, 'human-session', authority, receipts, records)
+    assert records.get(receipt)['status'] == 'approved'
+    assert receipts.show(receipt, actor='human:owner')['status'] == 'unknown'
+    authority.allowed = False
+    authority.index = [receipt]
+    items = impact('source', 'one', 'human-session', authority, receipts, records)['items']
+    assert len(items) == 1 and items[0]['status'] == 'unresolved'
+    assert 'text' not in items[0]
+
+
+def test_prepared_only_not_reported_and_late_copy_authorization_rechecked(setup):
+    authority, receipts, records = setup
+    receipt = stage(setup)
+    authority.index = [receipt]
+    assert impact('source', 'one', 'human-session', authority, receipts, records)['items'] == []
+    authority.lost = True
+    with pytest.raises(PublicationError):
+        publish(receipt, 'human-session', authority, receipts, records)
+    checks = 0
+    def visible(*_args):
+        nonlocal checks
+        checks += 1
+        return checks == 1
+    authority.impact_visible = visible
+    with pytest.raises(PublicationError):
+        impact('source', 'one', 'human-session', authority, receipts, records)
+    assert checks == 2
