@@ -230,15 +230,23 @@ class ProposalStore:
 
     def pending_for_bank(self, bank):
         """Return bounded candidates for one bank without a global list cutoff."""
+        return self._for_bank(bank, terminal=False)
+
+    def decisions_for_bank(self, bank):
+        """Return bounded terminal candidates for one bank, before authorization."""
+        return self._for_bank(bank, terminal=True)
+
+    def _for_bank(self, bank, *, terminal):
         if type(bank) is not str or not _ID.fullmatch(bank):
             raise ProposalStoreError("invalid bank")
         try:
             with closing(self._connect()) as connection:
                 identity = self._begin(connection, write=False)
-                rows = connection.execute("""SELECT id FROM proposals WHERE status = 'pending'
+                statuses = ("approved", "rejected") if terminal else ("pending", "pending")
+                rows = connection.execute("""SELECT id FROM proposals WHERE status IN (?, ?)
                     AND json_extract(CAST(record AS TEXT), '$.source_bank') = ?
                     AND json_extract(CAST(record AS TEXT), '$.target_bank') = ?
-                    ORDER BY id LIMIT ?""", (bank, bank, _MAX_RECORDS + 1)).fetchall()
+                    ORDER BY id LIMIT ?""", (*statuses, bank, bank, _MAX_RECORDS + 1)).fetchall()
                 if len(rows) > _MAX_RECORDS or self._witness() != identity:
                     raise ProposalStoreError("proposal state changed")
                 return [row[0] for row in rows]

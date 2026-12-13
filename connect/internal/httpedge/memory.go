@@ -39,16 +39,30 @@ type memorySummary struct {
 	Digest string `json:"digest"`
 	Action string `json:"action"`
 }
-type memoryReview struct {
-	ID             string   `json:"id"`
-	Digest         string   `json:"digest"`
-	Action         string   `json:"action"`
-	SourceID       string   `json:"source_id"`
-	SourceRevision string   `json:"source_revision"`
-	SourceDigest   string   `json:"source_digest"`
-	Audience       []string `json:"audience"`
-	ProposedText   string   `json:"proposed_text"`
+type memoryEvidence struct {
+	Before      string `json:"before"`
+	Uncertainty string `json:"uncertainty"`
+	Complete    *bool  `json:"complete"`
 }
+
+type memoryReview struct {
+	ID             string          `json:"id"`
+	Digest         string          `json:"digest"`
+	Action         string          `json:"action"`
+	SourceID       string          `json:"source_id"`
+	SourceRevision string          `json:"source_revision"`
+	SourceDigest   string          `json:"source_digest"`
+	Audience       []string        `json:"audience"`
+	ProposedText   string          `json:"proposed_text"`
+	Evidence       *memoryEvidence `json:"evidence"`
+}
+type memoryHistory struct {
+	ID             string `json:"id"`
+	Action         string `json:"action"`
+	Status         string `json:"status"`
+	SourceRevision string `json:"source_revision"`
+}
+
 type memoryDecision struct {
 	ID     string `json:"id"`
 	Status string `json:"status"`
@@ -83,6 +97,19 @@ func memoryResult(raw []byte, request memoryRequest) ([]byte, error) {
 			}
 		}
 		result = envelope
+	case "history":
+		var envelope struct {
+			Decisions []memoryHistory `json:"decisions"`
+		}
+		if config.Decode(bytes.NewReader(raw), &envelope) != nil || envelope.Decisions == nil || len(envelope.Decisions) > 50 {
+			return nil, ErrBrowserConfiguration
+		}
+		for _, item := range envelope.Decisions {
+			if !memoryID.MatchString(item.ID) || !validMemoryAction(item.Action) || !memoryID.MatchString(item.SourceRevision) || (item.Status != "approved" && item.Status != "rejected") {
+				return nil, ErrBrowserConfiguration
+			}
+		}
+		result = envelope
 	case "review":
 		var envelope struct {
 			Proposal memoryReview `json:"proposal"`
@@ -93,7 +120,11 @@ func memoryResult(raw []byte, request memoryRequest) ([]byte, error) {
 		item := envelope.Proposal
 		if item.ID != request.ProposalID || !memoryDigest.MatchString(item.Digest) || !validMemoryAction(item.Action) ||
 			!memoryID.MatchString(item.SourceID) || !memoryID.MatchString(item.SourceRevision) || !memoryDigest.MatchString(item.SourceDigest) ||
-			!validMemoryText(item.ProposedText) || len(item.Audience) < 1 || len(item.Audience) > 32 {
+			!validMemoryText(item.ProposedText) || len(item.Audience) < 1 || len(item.Audience) > 32 ||
+			item.Evidence == nil || item.Evidence.Complete == nil ||
+			(*item.Evidence.Complete && item.Evidence.Before == "") ||
+			(item.Evidence.Before != "" && (!validMemoryText(item.Evidence.Before) || len(item.Evidence.Before) > 8192)) ||
+			(item.Evidence.Uncertainty != "" && (!validMemoryText(item.Evidence.Uncertainty) || len(item.Evidence.Uncertainty) > 1024)) {
 			return nil, ErrBrowserConfiguration
 		}
 		seen := map[string]bool{}
@@ -150,10 +181,11 @@ func (h *Home) memory(w http.ResponseWriter, r *http.Request, cookies browserCoo
 		_ = controller.SetReadDeadline(time.Now().Add(5 * time.Second))
 		defer controller.SetReadDeadline(time.Time{})
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMemoryBody))
-		if err != nil || config.Decode(bytes.NewReader(body), &operation) != nil || !memoryID.MatchString(operation.ProposalID) ||
-			!(operation.Operation == "review" && exactMutationFields(body, "operation", "proposal_id") ||
-				operation.Operation == "decide" && exactMutationFields(body, "operation", "proposal_id", "decision", "expected_digest", "reviewed_text") &&
-					(operation.Decision == "approve" || operation.Decision == "reject") && memoryDigest.MatchString(operation.ExpectedDigest) && validMemoryText(operation.ReviewedText)) {
+		if err != nil || config.Decode(bytes.NewReader(body), &operation) != nil ||
+			!(operation.Operation == "history" && exactMutationFields(body, "operation") ||
+				memoryID.MatchString(operation.ProposalID) && (operation.Operation == "review" && exactMutationFields(body, "operation", "proposal_id") ||
+					operation.Operation == "decide" && exactMutationFields(body, "operation", "proposal_id", "decision", "expected_digest", "reviewed_text") &&
+						(operation.Decision == "approve" || operation.Decision == "reject") && memoryDigest.MatchString(operation.ExpectedDigest) && validMemoryText(operation.ReviewedText))) {
 			browserFailure(w, http.StatusBadRequest)
 			return
 		}

@@ -200,3 +200,69 @@ def test_expiry_in_final_generation_callback_blocks_context(fixture, expired):
     authority.generation = generation
     with pytest.raises(ValueError): review._context(assertion)
     assert current['calls'] == 2
+
+
+def test_review_screened_current_evidence_and_incomplete_fallback(fixture):
+    review, assertion, proposal_id, authority, _ = fixture
+    request = {'operation':'review', 'proposal_id':proposal_id}
+    assert review.dispatch(assertion, request)['proposal']['evidence'] == {
+        'before':'', 'uncertainty':'', 'complete':False}
+    authority.review_evidence = lambda *_: {'revision':'revision-1', 'digest':'a'*64,
+        'before':'old value', 'uncertainty':'may be outdated', 'complete':True}
+    authority.screen_evidence = lambda *_: True
+    result = review.dispatch(assertion, request)['proposal']
+    assert result['evidence'] == {'before':'old value', 'uncertainty':'may be outdated', 'complete':True}
+    assert result['proposed_text'] == 'private note' and result['audience'] == ['owner']
+    authority.screen_evidence = lambda *_: False
+    with pytest.raises(ReviewError): review.dispatch(assertion, request)
+    authority.screen_evidence = lambda *_: True
+    authority.source_revision = 'revision-2'
+    with pytest.raises(ReviewError): review.dispatch(assertion, request)
+
+
+def test_history_requires_current_authority_and_applied_receipt(fixture):
+    review, assertion, proposal_id, authority, _ = fixture
+    proposal = review.dispatch(assertion, {'operation':'review', 'proposal_id':proposal_id})['proposal']
+    review.dispatch(assertion, {'operation':'decide', 'proposal_id':proposal_id, 'decision':'reject',
+        'expected_digest':proposal['digest'], 'reviewed_text':'redacted'})
+    history = review.dispatch(assertion, {'operation':'history'})['decisions']
+    assert history == [{'id':proposal_id, 'action':'correction', 'status':'rejected', 'source_revision':'revision-1'}]
+    assert 'private note' not in str(history) and 'redacted' not in str(history)
+    authority.source_revision = 'revision-2'
+    assert review.dispatch(assertion, {'operation':'history'}) == {'decisions': []}
+
+
+def test_evidence_source_mismatch_and_late_revocation_are_held(fixture):
+    review, assertion, proposal_id, authority, live = fixture
+    evidence = {'revision':'revision-1', 'digest':'b'*64, 'before':'hidden', 'uncertainty':None, 'complete':True}
+    authority.review_evidence = lambda *_: evidence
+    authority.screen_evidence = lambda *_: True
+    with pytest.raises(ReviewError):
+        review.dispatch(assertion, {'operation':'review', 'proposal_id':proposal_id})
+    evidence['digest'] = 'a'*64
+    def screen(*_args):
+        live['value'] = False
+        return True
+    authority.screen_evidence = screen
+    with pytest.raises(ReviewError):
+        review.dispatch(assertion, {'operation':'review', 'proposal_id':proposal_id})
+
+
+def test_evidence_mutation_and_generation_drift_suppress_result(fixture):
+    review, assertion, proposal_id, authority, _ = fixture
+    value = {'revision':'revision-1', 'digest':'a'*64, 'before':'safe', 'uncertainty':None, 'complete':True}
+    authority.review_evidence = lambda *_args: value
+    def mutate(*args):
+        args[-1]['before'] = 'other'
+        return True
+    authority.screen_evidence = mutate
+    with pytest.raises(ReviewError):
+        review.dispatch(assertion, {'operation':'review', 'proposal_id':proposal_id})
+    epoch = {'value':'generation-1'}
+    authority.generation = lambda: epoch['value']
+    def change(*_args):
+        epoch['value'] = 'generation-2'
+        return True
+    authority.screen_evidence = change
+    with pytest.raises(ReviewError):
+        review.dispatch(assertion, {'operation':'review', 'proposal_id':proposal_id})

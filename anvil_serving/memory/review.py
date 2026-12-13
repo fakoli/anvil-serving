@@ -104,12 +104,32 @@ class ReviewService:
                         raise ValueError
                 self._check(assertion, context)
                 return {'proposals': result}
+            if operation == 'history' and set(request) == {'operation'}:
+                ids = self.proposals.store.decisions_for_bank(context[2])
+                visible = []
+                for proposal_id in ids:
+                    try:
+                        record = self.proposals._get(proposal_id)
+                        self._check(assertion, context, record)
+                        item = self.proposals.history(session, proposal_id)
+                    except (ProposalError, ValueError):
+                        continue
+                    visible.append((record, item))
+                    if len(visible) == 50:
+                        break
+                for record, item in visible:
+                    self._check(assertion, context, record)
+                    if self.proposals.history(session, record['id']) != item:
+                        raise ValueError
+                self._check(assertion, context)
+                return {'decisions': [item for _, item in visible]}
             if operation == 'review' and set(request) == {'operation', 'proposal_id'}:
                 if type(request['proposal_id']) is not str or not _ID.fullmatch(request['proposal_id']):
                     raise ValueError
                 record = self.proposals.review(session, request['proposal_id'])
                 self._check(assertion, context, record)
                 result = self._project(record)
+                result["evidence"] = self.proposals.evidence(session, request["proposal_id"])
                 if self.proposals.review(session, request['proposal_id']) != record:
                     raise ValueError
                 self._check(assertion, context, record)

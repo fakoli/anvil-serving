@@ -108,11 +108,13 @@ func TestMemoryHomeBindsHumanDecisionAndRechecks(t *testing.T) {
 				w.WriteHeader(403)
 				return
 			}
-			value := map[string]any{"id": id, "digest": revision, "action": "publish", "source_id": "source", "source_revision": "r1", "source_digest": revision, "audience": []string{"personal"}, "proposed_text": "reviewable"}
+			value := map[string]any{"id": id, "digest": revision, "action": "publish", "source_id": "source", "source_revision": "r1", "source_digest": revision, "audience": []string{"personal"}, "proposed_text": "reviewable", "evidence": map[string]any{"before": "prior", "uncertainty": "", "complete": true}}
 			if inject {
 				value["private_bank"] = "hidden"
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"proposal": value})
+		case "history":
+			_ = json.NewEncoder(w).Encode(map[string]any{"decisions": []any{map[string]string{"id": id, "action": "correction", "status": "approved", "source_revision": "r1"}}})
 		case "decide":
 			if op.ReviewedText != "redacted" {
 				t.Error("reviewed text was not preserved")
@@ -165,6 +167,9 @@ func TestMemoryHomeBindsHumanDecisionAndRechecks(t *testing.T) {
 	if got := request("POST", review, csrf, "https://home.example.test", "opaque-session"); got.Code != 200 || !strings.Contains(got.Body.String(), "reviewable") {
 		t.Fatalf("review: %d", got.Code)
 	}
+	if got := request("POST", `{"operation":"history"}`, csrf, "https://home.example.test", "opaque-session"); got.Code != 200 || !strings.Contains(got.Body.String(), "approved") {
+		t.Fatalf("history: %d", got.Code)
+	}
 	if got := request("POST", `{"operation":"review","proposal_id":"foreign"}`, csrf, "https://home.example.test", "opaque-session"); got.Code != 403 {
 		t.Fatalf("foreign proposal: %d", got.Code)
 	}
@@ -197,5 +202,32 @@ func TestMemoryHomeBindsHumanDecisionAndRechecks(t *testing.T) {
 	inject, revoke = false, true
 	if got := request("POST", review, csrf, "https://home.example.test", "opaque-session"); got.Code != 401 || strings.Contains(got.Body.String(), "reviewable") {
 		t.Fatalf("late account change: %d", got.Code)
+	}
+}
+
+func TestMemoryResultRejectsUnsafeEvidenceAndHistory(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	review := memoryRequest{Operation: "review", ProposalID: "proposal"}
+	prefix := `{"proposal":{"id":"proposal","digest":"` + digest + `","action":"correction","source_id":"doc","source_revision":"r1","source_digest":"` + digest + `","audience":["owner"],"proposed_text":"new","evidence":`
+	for _, evidence := range []string{
+		`{"before":"","uncertainty":"","complete":true}`,
+		`{"before":"safe","uncertainty":"","complete":true,"secret":"hidden"}`,
+		`{"before":null,"uncertainty":"","complete":false}`,
+	} {
+		if _, err := memoryResult([]byte(prefix+evidence+`}}`), review); err == nil {
+			t.Fatalf("accepted unsafe evidence %s", evidence)
+		}
+	}
+	if _, err := memoryResult([]byte(prefix+`{"before":"","uncertainty":"","complete":false}}}`), review); err != nil {
+		t.Fatal("rejected explicit incomplete evidence")
+	}
+	history := memoryRequest{Operation: "history"}
+	for _, body := range []string{
+		`{"decisions":[{"id":"p","action":"correction","status":"approved","source_revision":"r1","reviewed_text":"secret"}]}`,
+		`{"decisions":[{"id":"p","action":"correction","status":"pending","source_revision":"r1"}]}`,
+	} {
+		if _, err := memoryResult([]byte(body), history); err == nil {
+			t.Fatal("accepted unsafe history")
+		}
 	}
 }

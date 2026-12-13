@@ -5,6 +5,7 @@ values are opaque credentials, never principal claims supplied by the client.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import asdict
 from datetime import datetime
 import hashlib
@@ -161,6 +162,65 @@ class ProposalService:
             raise ProposalError("proposal unavailable")
         self._check(record, session, reviewer)
         return record.copy()
+
+    def evidence(self, session, proposal_id):
+        """Read only screened evidence tied to the current authorized revision.
+
+        The adapter must screen the returned excerpt independently. Unavailable
+        evidence is explicitly incomplete; raw source reads are never projected.
+        """
+        reviewer, record = self._actor(session, human=True), self._get(proposal_id)
+        try:
+            if record["status"] != "pending":
+                raise ValueError
+            revision = self._check(record, session, reviewer)
+            reader = getattr(self.authority, "review_evidence", None)
+            if reader is None:
+                value = None
+            else:
+                value = deepcopy(reader(reviewer, record["source_bank"], record["source_id"], record["source_revision"]))
+            if value is None:
+                result = {"before": "", "uncertainty": "", "complete": False}
+            else:
+                screened = deepcopy(value)
+                if (type(value) is not dict or set(value) != {"revision", "digest", "before", "uncertainty", "complete"}
+                        or value["revision"] != record["source_revision"] or value["digest"] != record["source_digest"]
+                        or type(value["complete"]) is not bool
+                        or any(item is not None and (type(item) is not str or not item.strip()
+                            or len(item.encode("utf-8")) > limit)
+                            for item, limit in ((value["before"], 8192), (value["uncertainty"], 1024)))
+                        or (value["complete"] and value["before"] is None)
+                        or self.authority.screen_evidence(reviewer, record["source_bank"], record["source_id"], value) is not True
+                        or value != screened):
+                    raise ValueError
+                result = {"before": value["before"] or "", "uncertainty": value["uncertainty"] or "",
+                          "complete": value["complete"]}
+            if self._check(record, session, reviewer) != revision or self._get(proposal_id) != record:
+                raise ValueError
+            return result
+        except Exception:
+            raise ProposalError("proposal evidence unavailable") from None
+
+    def history(self, session, proposal_id):
+        """Return minimal terminal metadata only with a current applied receipt."""
+        reviewer, record = self._actor(session, human=True), self._get(proposal_id)
+        try:
+            if record.get("status") not in {"approved", "rejected"} or record.get("reviewer") != reviewer.subject:
+                raise ValueError
+            scope = Scope(**record["receipt_scope"])
+            original = {key: value for key, value in record.items()
+                        if key not in {"reviewer", "reviewed_text", "receipt", "receipt_scope", "digest"}}
+            original["status"] = "pending"
+            original = _seal(original)
+            revision = self._check(record, session, reviewer)
+            if scope != self._scope(original, reviewer, record["status"], record["reviewed_text"], revision):
+                raise ValueError
+            self.receipts.require_applied(record["receipt"], scope)
+            if self._check(record, session, reviewer) != revision or self._get(proposal_id) != record:
+                raise ValueError
+            return {key: record[key] for key in ("id", "action", "status", "source_revision")}
+        except Exception:
+            raise ProposalError("proposal history unavailable") from None
 
     def _scope(self, record, reviewer, decision, reviewed_text, revision):
         if decision not in {"approved", "rejected"} or not _text(reviewed_text):
