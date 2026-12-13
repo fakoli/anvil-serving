@@ -256,3 +256,30 @@ def test_decision_committed_before_authority_changes_is_not_retryable(service, m
     assert store.get(proposal_id)["status"] == "approved"
     with pytest.raises(ProposalError):
         manager.use("human", proposal_id)
+
+
+def test_unrepresentable_policy_revision_is_a_safe_refusal(service):
+    manager, store, _, auth = service
+    proposal_id = submit(manager)["id"]
+    plan = manager.preview("human", proposal_id, decision="approved", reviewed_text="safe", expires_at=110)
+    auth.policy = replace(auth.policy, revision="unsupported version")
+    with pytest.raises(ProposalError, match="receipt scope"):
+        manager.preview("human", proposal_id, decision="approved", reviewed_text="safe", expires_at=110)
+    with pytest.raises(ProposalError, match="receipt scope"):
+        manager.decide("human", proposal_id, decision="approved", reviewed_text="safe",
+                       receipt=plan["receipt"], expected_digest=plan["proposal_digest"])
+    assert store.get(proposal_id)["status"] == "pending"
+
+
+@pytest.mark.parametrize("action", ["correction", "invalidate", "restore"])
+def test_curation_does_not_require_a_publication_reference(service, action):
+    manager, _, _, auth = service
+    principal = replace(auth.policy.grants[0], operations=frozenset({"source", "retain", "invalidate", "restore"}))
+    auth.policy = replace(auth.policy, grants=(principal,))
+    def reference(actor, bank, operation):
+        assert operation != "publish"
+        return None
+    auth.grant_reference = reference
+    proposal_id = submit(manager, action=action, target="source")["id"]
+    approve(manager, proposal_id)
+    assert manager.use("human", proposal_id)["action"] == action

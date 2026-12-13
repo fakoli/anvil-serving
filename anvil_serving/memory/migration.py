@@ -12,7 +12,7 @@ import json
 from collections.abc import Mapping, Sequence
 
 from .. import memory_access
-from ..router.config import MemoryRoute
+from ..router.config import MemoryRoute, normalize_model_alias
 from .policy import OPERATIONS, Policy, Principal, _utc, _valid_policy, decide
 
 SCHEMA = "anvil-memory-migration-comparison/v1"
@@ -96,12 +96,16 @@ def compare(legacy_policy: dict, fixed_routes: Sequence[MemoryRoute], *,
         routes[identifier] = route
     def valid_binding(value):
         return (type(value) is tuple and len(value) == 3
-                and all(type(part) is str and part.strip() for part in value))
+                and all(type(part) is str and part and part.strip() == part for part in value)
+                and value[0] == normalize_model_alias(value[0]))
     if (any(not valid_binding(key) or type(value) is not bool for key, value in fixed_route_activity.items())
             or any(not valid_binding(key) for key in proposed_fixed_routes)
             or any(not valid_binding(key) for key in routes)
             or set(fixed_route_activity) - set(routes)):
         raise ValueError("invalid route activity or binding")
+    for inventory in (routes, proposed_fixed_routes):
+        if len({(alias, key) for alias, key, _ in inventory}) != len(inventory):
+            raise ValueError("duplicate fixed route")
     if not inventory_complete:
         unresolved.append("bank_inventory_incomplete")
     if not revocations_complete:

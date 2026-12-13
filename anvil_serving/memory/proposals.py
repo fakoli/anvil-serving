@@ -14,7 +14,7 @@ import secrets
 
 from .policy import Principal, _utc, decide
 from .proposal_store import record_digest
-from .receipts import Scope
+from .receipts import ReceiptError, Scope
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
 _HASH = re.compile(r"[0-9a-f]{64}\Z")
@@ -166,7 +166,10 @@ class ProposalService:
         if decision not in {"approved", "rejected"} or not _text(reviewed_text):
             raise ProposalError("invalid decision")
         selection = _digest({"proposal_digest": record["digest"], "decision": decision, "reviewed_text": reviewed_text})
-        return Scope(reviewer.subject, "proposal-" + decision, record["id"], revision, record["digest"], selection)
+        try:
+            return Scope(reviewer.subject, "proposal-" + decision, record["id"], revision, record["digest"], selection)
+        except ReceiptError:
+            raise ProposalError("invalid proposal receipt scope") from None
 
     def preview(self, session, proposal_id, *, decision, reviewed_text, expires_at):
         reviewer, record = self._actor(session, human=True), self._get(proposal_id)
