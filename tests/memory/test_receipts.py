@@ -78,37 +78,23 @@ def test_applied_reconciliation_invalidates_other_previews_for_same_revision(tmp
     store.begin(newer, other_revision)
 
 
-def test_confirmation_samples_clock_after_waiting_for_transaction(tmp_path, scope):
-    now = [100]
-    sampled = threading.Event()
-
+def test_confirmation_samples_clock_under_write_lock(tmp_path, scope):
     def clock():
-        sampled.set()
-        return now[0]
+        # A second writer must already be excluded when confirmation checks
+        # its deadline. This also fails if the check moves ahead of BEGIN.
+        rival = sqlite3.connect(store.path, isolation_level=None, timeout=0)
+        try:
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                rival.execute("BEGIN IMMEDIATE")
+        finally:
+            rival.close()
+        return 110
 
-    store = ReceiptStore(tmp_path, initialize=True, clock=clock)
+    store = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
     receipt = store.create(scope, expires_at=110)
-    sampled.clear()
-    lock = sqlite3.connect(store.path, isolation_level=None)
-    lock.execute("BEGIN IMMEDIATE")
-    started = threading.Event()
-
-    def confirm():
-        started.set()
-        with pytest.raises(ReceiptError, match="expired"):
-            store.begin(receipt, scope)
-
-    try:
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(confirm)
-            assert started.wait(2)
-            assert not sampled.wait(0.1)
-            now[0] = 110
-            lock.commit()
-            future.result(timeout=3)
-    finally:
-        lock.close()
-    assert sampled.is_set()
+    store.clock = clock
+    with pytest.raises(ReceiptError, match="expired"):
+        store.begin(receipt, scope)
     assert store.show(receipt, actor=scope.actor)["status"] == "preview"
 
 
@@ -206,3 +192,33 @@ def test_restart_refuses_missing_or_unrelated_database_after_interruption(tmp_pa
         ReceiptStore(tmp_path)
     original.replace(store.path)
     assert ReceiptStore(tmp_path).show(receipt, actor=scope.actor)["status"] == "unknown"
+
+
+def test_restoring_an_older_copy_of_same_database_cannot_replay_dispatch(tmp_path, scope):
+    import shutil
+
+    store = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
+    receipt = store.create(scope, expires_at=110)
+    old_copy = tmp_path / "pre-dispatch"
+    shutil.copy2(store.path, old_copy)
+    store.begin(receipt, scope)
+    assert ReceiptStore(tmp_path).show(receipt, actor=scope.actor)["status"] == "unknown"
+    shutil.copyfile(old_copy, store.path)
+    with pytest.raises(ReceiptError, match="identity"):
+        ReceiptStore(tmp_path)
+    with pytest.raises(ReceiptError, match="identity"):
+        store.begin(receipt, scope)
+
+
+def test_interrupted_dispatch_commit_requires_reconciliation(tmp_path, scope, monkeypatch):
+    store = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
+    receipt = store.create(scope, expires_at=110)
+
+    def interrupt():
+        raise OSError("interrupted between witness replacement and database commit")
+
+    monkeypatch.setattr(store, "_sync_directory", interrupt)
+    with pytest.raises(ReceiptError, match="identity update failed"):
+        store.begin(receipt, scope)
+    with pytest.raises(ReceiptError, match="identity"):
+        ReceiptStore(tmp_path)
