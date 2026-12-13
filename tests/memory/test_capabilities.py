@@ -1,6 +1,8 @@
 """The capability survey is inventory, never an authorization source."""
 
 from collections import Counter
+import hashlib
+import json
 
 import pytest
 
@@ -23,6 +25,10 @@ def decision(identifier, *, deployed=(), authorized=True, recovery_ready=False, 
 
 def test_survey_accounts_for_each_distinct_operation_and_disposition():
     assert len(OPERATIONS) == len({row[:2] for row in OPERATIONS}) == 150
+    # Independent v1 survey export, sorted by method and path with disposition
+    # and OSS, Cloud and deprecated booleans. Update only on a new survey.
+    encoded = json.dumps(sorted(OPERATIONS), separators=(",", ":")).encode()
+    assert hashlib.sha256(encoded).hexdigest() == "af0e1da5f507316cf71fb697541cb20a9f75ef013427fde1a4283f26a2c2412f"
     assert Counter(row[2] for row in OPERATIONS) == {
         "Read candidate": 46, "Recovery blocks": 43, "Absent": 41,
         "Legacy": 15, "Query": 2, "Bound creation only": 1,
