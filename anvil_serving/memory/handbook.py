@@ -258,7 +258,15 @@ class _HandbookAuthority:
         now = self.authority.now()
         if current != generation or not _utc(now) or now >= deadline:
             raise ValueError
-        return self.authority.retain(session, record, generation, deadline)
+        result = self.authority.retain(session, record, generation, deadline)
+        # A backend may record the new exact destination pointer atomically.
+        # Only this receipt's pinned successor may replace the reviewed view.
+        updated = preview(self.handbook_id, self.session, self.authority)
+        if updated != self.view:
+            if updated['published_pointer_digest'] is None or not _matches(record, updated):
+                raise ValueError
+            self.view = updated
+        return result
 
     def readback(self, *args):
         if preview(self.handbook_id, self.session, self.authority) != self.view:

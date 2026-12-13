@@ -318,6 +318,10 @@ class ReceiptStore:
             raise ReceiptError("receipt unavailable")
         return dict(row)
 
+    def require_preview(self, receipt_id: str, scope: Scope) -> None:
+        """Check scope and preview state. Only begin can authorize dispatch."""
+        self._require_status(receipt_id, scope, "preview")
+
     def require_applied(self, receipt_id: str, scope: Scope) -> None:
         """Require a durable applied receipt matching the entire reviewed scope."""
         self._require_status(receipt_id, scope, "applied")

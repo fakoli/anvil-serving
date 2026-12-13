@@ -200,7 +200,7 @@ def create(store, actor, snapshot, now, backend, *, template=None, confirm=False
                     'instructions':definition['instructions'], 'questions':definition['questions'],
                     'grants':[], 'keys':[], 'starter_content':False, 'expires_at':expires}
         scope = _scope(actor, plan)
-        store.receipts._require_status(receipt, scope, 'preview')
+        store.receipts.require_preview(receipt, scope)
         generation, deadline, definition = _fence(store, actor, snapshot, plan, writer)
         expiry = store.receipts.show(receipt, actor=actor.subject)['expires_at']
         deadline = min(deadline, datetime.fromtimestamp(expiry, timezone.utc))
@@ -214,11 +214,12 @@ def create(store, actor, snapshot, now, backend, *, template=None, confirm=False
         # identity, current policy, no inherited data and deadline at commit.
         guard_calls = []
         def precommit():
-            guard_calls.append(True)
-            return _guard(store, snapshot, plan, writer, generation, deadline, definition, require_absent=True)
+            allowed = _guard(store, snapshot, plan, writer, generation, deadline, definition, require_absent=True)
+            guard_calls.append(allowed)
+            return allowed
         dispatched = True
         writer.create(deepcopy(plan), deepcopy(definition), generation, deadline, precommit=precommit)
-        if len(guard_calls) != 1:
+        if guard_calls != [True]:
             raise ValueError
         observed = deepcopy(writer.readback(plan['bank']))
         if observed != {'bank':plan['bank'], 'instructions':definition['instructions'],

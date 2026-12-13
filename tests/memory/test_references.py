@@ -297,3 +297,10 @@ def test_original_unsupported_does_not_override_revocation():
     authority.allowed = revoke_on_second
     with pytest.raises(ReferenceError): original('human', authority, 'source', 'manual', 'revision-1')
     assert authority.calls == []
+
+
+def test_original_identifies_missing_revision_capability():
+    authority = Authority()
+    authority.operations.remove(_DOCUMENT)
+    assert original('human', authority, 'source', 'manual', 'revision-1')['missing'] == ['document_revision']
+    assert 'original' not in authority.calls

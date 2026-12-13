@@ -333,3 +333,21 @@ def test_receipt_expires_during_last_handbook_preview(setup, monkeypatch):
         publish('guide', receipt, 'human-session', authority, receipts, records)
     assert authority.clock == expiry
     assert authority.calls == 0
+
+
+def test_inline_settlement_accepts_own_exact_atomic_pointer_only(setup):
+    authority, receipts, records = setup
+    receipt = prepare('guide', 'human-session', authority, receipts, records,
+                      expires_at=int(NOW.timestamp()) + 60)['receipt']
+    retain = authority.retain
+
+    def record_pointer(session, record, generation, deadline):
+        retain(session, record, generation, deadline)
+        authority.destination_digest = record['output_digest']
+        authority.record = {key: record[key] for key in ('scope_digest', 'source_digest', 'output_digest', 'destination_id')}
+        authority.record['destination_digest'] = authority.destination_digest
+
+    authority.retain = record_pointer
+    assert publish('guide', receipt, 'human-session', authority, receipts, records)['status'] == 'applied'
+    assert receipts.show(receipt, actor='human:owner')['status'] == 'applied'
+    assert authority.calls == 1

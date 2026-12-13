@@ -189,10 +189,12 @@ def original(session, authority, bank, document_id, revision):
         _object(authority, state['actor'], 'original', bank, document_id, revision)
         if state['owner'] is not True:
             raise ValueError
-        if not all(_capability(state['deployment'], op, state['owner']) for op in (_DOCUMENT, _FILE)):
+        missing = [label for label, operation in [('document_revision', _DOCUMENT), ('original_file', _FILE)]
+                   if not _capability(state['deployment'], operation, state['owner'])]
+        if missing:
             _object(authority, state['actor'], 'original', bank, document_id, revision)
             _guard(session, authority, bank, state)
-            return {'status': 'held', 'missing': ['original_file']}
+            return {'status': 'held', 'missing': missing}
         _guard(session, authority, bank, state)
         if authority.document_revision(state['actor'], bank, document_id, state['generation'], state['deadline']) != revision:
             raise ValueError

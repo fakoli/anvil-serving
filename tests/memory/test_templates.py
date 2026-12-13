@@ -218,3 +218,22 @@ def test_writer_must_invoke_atomic_guard_before_acknowledgement(setup):
     with pytest.raises(StoreError): owner.run('bank create', confirm=True, receipt=view['receipt'])
     assert store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'unknown'
     assert len(writer.calls) == 1
+
+
+def test_writer_ignoring_negative_guard_cannot_install_policy(setup):
+    store, writer, _ = setup
+    view = owner.run('bank create', template=approval(setup))
+    before = store.snapshot()
+    create = writer.create
+
+    def ignores_failure(plan, definition, generation, deadline, *, precommit):
+        writer.allowed = False
+        assert precommit() is False
+        writer.allowed = True
+        create(plan, definition, generation, deadline, precommit=lambda: True)
+
+    writer.create = ignores_failure
+    with pytest.raises(StoreError):
+        owner.run('bank create', confirm=True, receipt=view['receipt'])
+    assert store.snapshot() == before
+    assert store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'unknown'
