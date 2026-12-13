@@ -285,9 +285,10 @@ byID("dismiss-key").addEventListener("click",()=>{clearKeySecret();byID("copy-ke
 window.addEventListener("pagehide",clearKeySecret);
 
 // Memory responses are personal and are kept only while the session is active.
-let memoryCSRF = "", memoryEpoch = 0, memoryView = 0, memorySerial = Promise.resolve();
+let memoryCSRF = "", memoryEpoch = 0, memoryView = 0, memoryRefresh = 0, memorySerial = Promise.resolve();
 function clearMemory() {
-  memoryEpoch++; memoryView++; memoryCSRF="";
+  memoryEpoch++; memoryView++; memoryRefresh++; memoryCSRF="";
+  byID("memory-refresh").disabled=false;
   byID("memory-list").replaceChildren(); byID("memory-history").replaceChildren(); byID("memory-review").replaceChildren();
   byID("memory-notice").textContent=""; byID("memory").hidden=true;
 }
@@ -325,7 +326,7 @@ function memoryItem(item) {
   button.addEventListener("click",()=>openMemory(item.id)); row.append(text,button); return row;
 }
 async function loadMemory(preserveMessage=false) {
-  const epoch=memoryEpoch, view=++memoryView, button=byID("memory-refresh"); button.disabled=true;
+  const epoch=memoryEpoch, view=++memoryView, refresh=++memoryRefresh, button=byID("memory-refresh"); button.disabled=true;
   byID("memory-review").replaceChildren();
   try {
     const result=await memoryRequest(null,epoch);
@@ -339,7 +340,7 @@ async function loadMemory(preserveMessage=false) {
     if(!preserveMessage) memoryMessage(""); return true;
   } catch(error) {
     if(epoch===memoryEpoch && view===memoryView) { byID("memory-list").replaceChildren(); byID("memory-history").replaceChildren(); if(!preserveMessage) memoryMessage(error.message,true); } return false;
-  } finally { if(epoch===memoryEpoch && view===memoryView) button.disabled=false; }
+  } finally { if(epoch===memoryEpoch && refresh===memoryRefresh) button.disabled=false; }
 }
 async function openMemory(id) {
   const epoch=memoryEpoch, view=++memoryView, panel=byID("memory-review"); panel.replaceChildren(); memoryMessage("Loading proposal…");

@@ -183,3 +183,21 @@ test('prototype names are not interpreted as known proposal actions',async({page
   state.action='constructor';await page.goto(base);
   await expect(page.locator('#memory-list strong')).toHaveText('Proposal');
 });
+
+test('refresh releases its button when a review supersedes the view',async({page})=>{
+  await page.goto(base);
+  await expect(page.getByRole('button',{name:'Review proposal-1'})).toBeVisible();
+  state.holdList=true;
+  await page.locator('#memory-refresh').click();
+  await expect.poll(()=>typeof state.releaseList).toBe('function');
+  await expect(page.locator('#memory-refresh')).toBeDisabled();
+  await page.getByRole('button',{name:'Review proposal-1'}).click();
+  state.holdList=false;state.releaseList();
+  await expect(page.getByLabel('Text to approve')).toBeVisible();
+  await expect(page.locator('#memory-refresh')).toBeEnabled();
+  await page.getByRole('button',{name:'Close review'}).click();
+  await expect(page.locator('#memory-refresh')).toBeEnabled();
+  await page.locator('#memory-refresh').click();
+  await expect(page.getByRole('button',{name:'Review proposal-1'})).toBeVisible();
+  await expect(page.locator('#memory-refresh')).toBeEnabled();
+});
