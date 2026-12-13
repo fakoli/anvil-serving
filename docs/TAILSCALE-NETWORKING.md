@@ -133,9 +133,9 @@ choose a category by sending a header.
 1. Provide a dedicated owner-only directory (0700) owned by the router UID,
    mounted writable at the declared socket directory in a container. Keep
    ancestors protected and the socket accessible only to the router and
-   root-run Tailscale Serve. The router refuses an occupied path. After an
-   unclean shutdown verify the previous owner has stopped before removing a
-   stale socket.
+   root-run Tailscale Serve. After an unclean shutdown the router replaces a
+   leftover socket only when nothing accepts connections on it. It refuses to
+   start on a socket with a live listener or on a path that is not a socket.
 2. In [Tailscale grants](https://tailscale.com/docs/reference/syntax/grants),
    scope the source to the intended device and the destination to the router
    host. Grant a unique capability with exactly one empty parameter object,

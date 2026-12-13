@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import errno
 import ipaddress
 import os
 from pathlib import Path, PurePosixPath
 import re
 import socket
 import socketserver
+import stat
 import struct
 import sys
 from types import MappingProxyType
@@ -105,14 +107,44 @@ def _root_peer(connection: socket.socket) -> bool:
         return False
 
 
-def bind_ingress(policy, router):
-    """Use the same HTTP handler, request accounting and drain as the TCP listener."""
+def ingress_path(policy, *, reclaim=False) -> Path:
+    """Refuse a Serve socket path this router cannot bind.
+
+    A killed router leaves its socket behind. ``reclaim`` removes one only
+    after a connect attempt proves that nothing listens on it.
+    """
     from .keys import _secure_directory
 
     if sys.platform != "linux" or not hasattr(socket, "SO_PEERCRED"):
         raise ValueError("Tailscale ingress requires Linux peer credentials")
     path = Path(policy.socket_path)
     _secure_directory(path.parent, create=False)
+    try:
+        found = os.lstat(path)
+    except FileNotFoundError:
+        return path
+    if not stat.S_ISSOCK(found.st_mode):
+        raise ValueError("Tailscale ingress path is occupied by a file that is not a socket")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+        probe.settimeout(1)
+        code = probe.connect_ex(str(path))
+    if code != errno.ECONNREFUSED:
+        raise ValueError("Tailscale ingress socket has a live listener" if code == 0
+                         else "Tailscale ingress socket probe failed: " + os.strerror(code))
+    if reclaim:
+        # ponytail: lockless. The managed owner lock or the TCP listener already
+        # serializes routers; add a directory lock if two can share only this path.
+        try:
+            if os.path.samestat(found, os.lstat(path)):
+                path.unlink()
+        except FileNotFoundError:
+            pass
+    return path
+
+
+def bind_ingress(policy, router):
+    """Use the same HTTP handler, request accounting and drain as the TCP listener."""
+    path = ingress_path(policy, reclaim=True)
     listener = socketserver.UnixStreamServer(str(path), router.RequestHandlerClass, bind_and_activate=False)
     identity = None
 
