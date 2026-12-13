@@ -526,33 +526,57 @@ def _human_set(data: dict, manifest: str, username: str, subject: str, grants: d
 def _prepare_user_memory(data, username, subject, account, grants):
     from . import user_memory
     # Deny first while native authority rotates the account generation.
-    if "policy" in data["memory"]:
+    governed = "policy" in data["memory"]
+    principal = _principal(data["gateway"]["oidc"]["issuer"], subject) if governed else None
+    if governed:
         enrolled, revision = user_memory.governed_enrollment(data, subject)
-        user_memory.quarantine_projection(data, _principal(data["gateway"]["oidc"]["issuer"], subject))
-        if not enrolled:
-            return None
-    else:
-        user_memory.quarantine(data, subject)
-    prepared = user_memory.provision(data, username, subject, publish=False,
-        admin=("admins" in account["groups"] or (grants or {}).get("hindsight-ui") == "admin"))
-    if "policy" in data["memory"]:
-        prepared["expected_revision"] = revision
-    return prepared
+    try:
+        if governed:
+            user_memory.quarantine_projection(data, principal)
+            if not enrolled:
+                return None
+        else:
+            user_memory.quarantine(data, subject)
+        prepared = user_memory.provision(data, username, subject, publish=False,
+            admin=("admins" in account["groups"] or (grants or {}).get("hindsight-ui") == "admin"))
+        if governed:
+            prepared["expected_revision"] = revision
+        return prepared
+    except Exception:
+        if not governed:
+            raise
+        raise _partial("Memory preparation may have changed bank access; inspect policy and receipts "
+                       "and the compatibility view before retrying.", {"username": username}) from None
 
 
 def _set_user_access(data, manifest, username, subject, account, grants, runner, result, reenroll=False):
     prepared = _prepare_user_memory(data, username, subject, account, grants) if "memory" in data else None
     if prepared is None and "policy" in data.get("memory", {}):
         if reenroll:
-            raise manage.ManageError("Personal memory is not enrolled; use the owner memory bank create command.")
+            raise _partial("Personal memory is not enrolled. The compatibility view may have changed; inspect policy and receipts before using the owner memory bank create command.", result)
         result["memory"] = {"enrolled": False}
     if grants is not None or "router" in data.get("memory", {}) or "policy" in data.get("memory", {}):
-        _human_set(data, manifest, username, subject, grants or {}, runner)
+        try:
+            _human_set(data, manifest, username, subject, grants or {}, runner)
+        except Exception:
+            if "policy" not in data.get("memory", {}):
+                raise
+            raise _partial("Account or memory access may have changed; inspect native access, policy and "
+                           "receipts before retrying.", result) from None
     if prepared is not None:
         from . import user_memory
-        fence = _memory_identity_fence(data, manifest, username, prepared["principal"], runner) if "policy" in data["memory"] else None
-        result["memory"] = user_memory.publish_grant(data, prepared, fence=fence,
-                                                     expected_revision=prepared.get("expected_revision"), reenroll=reenroll)
+        # Projection quarantine and native account changes precede publication.
+        # A pre-dispatch refusal here does not undo those earlier writes.
+        try:
+            fence = (_memory_identity_fence(data, manifest, username, prepared["principal"], runner)
+                     if "policy" in data["memory"] else None)
+            result["memory"] = user_memory.publish_grant(data, prepared, fence=fence,
+                expected_revision=prepared.get("expected_revision"), reenroll=reenroll)
+        except Exception:
+            if "policy" not in data["memory"]:
+                raise
+            raise _partial("Account access may have changed. If the identity changed or memory publication failed, "
+                           "inspect native access, policy and receipts before retrying.", result) from None
         if "router" in data["memory"]:
             from .user_memory_key import provision
             try:

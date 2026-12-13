@@ -90,6 +90,19 @@ class MemoryError(Exception):
         self.message = message
 
 
+@contextmanager
+def _policy_errors(denied_message):
+    """Redact policy failures while preserving denial and contention status."""
+    try:
+        yield
+    except memory_governance.OwnerCheckBusy:
+        raise MemoryError(503, "account_check_busy", "Connect account check busy") from None
+    except PermissionError:
+        raise MemoryError(403, "memory_forbidden", denied_message) from None
+    except Exception:
+        raise MemoryError(503, "memory_unavailable", "memory access policy is unavailable") from None
+
+
 class MemoryRouter:
     """Dispatch bounded memory operations to their configured bank.
 
@@ -202,12 +215,10 @@ class MemoryRouter:
         bot_imported = (self._policy_reader is not None and alias == "memory.imported"
                         and isinstance(principal, Principal) and principal.category == "bot")
         if bot_imported:
-            try:
+            with _policy_errors("memory identity is unavailable"):
                 self._check_bot_identity(principal)
-            except Exception:
-                raise MemoryError(403, "memory_forbidden", "memory identity is unavailable") from None
         if route.access_file:
-            try:
+            with _policy_errors("memory bank is not available to this user"):
                 if not isinstance(principal, Principal) or principal.owner is None:
                     raise PermissionError()
                 if governed:
@@ -220,21 +231,11 @@ class MemoryRouter:
                 else:
                     bank, grant = memory_access.resolve(route.access_file, principal.owner[0],
                         operation, body.get("bank"))
-            except memory_governance.OwnerCheckBusy:
-                raise MemoryError(503, "account_check_busy", "Connect account check busy") from None
-            except PermissionError:
-                raise MemoryError(403, "memory_forbidden", "memory bank is not available to this user") from None
-            except Exception:
-                raise MemoryError(503, "memory_unavailable", "memory access policy is unavailable") from None
         elif "bank" in body:
             raise MemoryError(422, "invalid_request", "fixed memory routes do not accept bank selection")
         elif governed:
-            try:
+            with _policy_errors("memory bank is unavailable"):
                 self._owned_check(principal, bank, operation)
-            except memory_governance.OwnerCheckBusy:
-                raise MemoryError(503, "account_check_busy", "Connect account check busy") from None
-            except Exception:
-                raise MemoryError(403, "memory_forbidden", "memory bank is unavailable") from None
         if route.backend == "hermes":
             raise MemoryError(501, "unsupported_backend", "selected memory backend is not available")
         if route.backend != "hindsight" or token is None:
@@ -331,7 +332,7 @@ class MemoryRouter:
         except PermissionError:
             raise MemoryError(403, "memory_forbidden", "memory bank is not available to this user") from None
         except BackendClientError as exc:
-            try:
+            with _policy_errors("memory bank is not available to this user"):
                 if bot_imported:
                     self._check_bot_identity(principal)
                 if governed:
@@ -342,12 +343,6 @@ class MemoryRouter:
                         self._owned_check(principal, bank, operation)
                         if operation in {"invalidate", "restore"}:
                             self._owned_check(principal, bank, "detail")
-            except memory_governance.OwnerCheckBusy:
-                raise MemoryError(503, "account_check_busy", "Connect account check busy") from None
-            except PermissionError:
-                raise MemoryError(403, "memory_forbidden", "memory bank is not available to this user") from None
-            except Exception:
-                raise MemoryError(503, "memory_unavailable", "memory access policy is unavailable") from None
             if native_path and exc.status == 404:
                 raise MemoryError(404, "memory_not_found", "memory record is not available in this bank") from None
             if exc.status in {400, 413, 422}:
@@ -411,10 +406,7 @@ class MemoryRouter:
             raise PermissionError("memory bank unavailable")
 
     def _check_bot_identity(self, principal):
-        try:
-            memory_governance.actor(self._policy_reader.snapshot(), principal)
-        except Exception:
-            raise PermissionError("memory identity unavailable") from None
+        memory_governance.actor(self._policy_reader.snapshot(), principal)
 
     def _owned_inventory(self, principal):
         self._verify_authority()
@@ -534,13 +526,9 @@ class MemoryRouter:
         if type(grant_id) is not str or not 1 <= len(grant_id) <= 256 or not isinstance(operation, str) or operation not in _PATHS:
             raise MemoryError(422, "invalid_request", "invalid memory grant request")
         payload = _payload(operation, body["arguments"])
-        try:
+        with _policy_errors("memory grant is unavailable"):
             route, token = self._governed_transport(principal)
             bank = self._grant(principal, grant_id, operation)
-        except memory_governance.OwnerCheckBusy:
-            raise MemoryError(503, "account_check_busy", "Connect account check busy") from None
-        except Exception:
-            raise MemoryError(403, "memory_forbidden", "memory grant is unavailable") from None
         if not self._limit.acquire(blocking=False):
             raise MemoryError(503, "memory_busy", "selected memory route is busy")
         try:
@@ -582,13 +570,9 @@ class MemoryRouter:
         except (RequestControlError, RelayTimeoutError, TimeoutError):
             raise MemoryError(504, "memory_timeout", "selected memory route timed out") from None
         except BackendClientError as exc:
-            try:
+            with _policy_errors("memory grant is unavailable"):
                 if self._grant(principal, grant_id, operation) != bank:
                     raise PermissionError()
-            except memory_governance.OwnerCheckBusy:
-                raise MemoryError(503, "account_check_busy", "Connect account check busy") from None
-            except Exception:
-                raise MemoryError(403, "memory_forbidden", "memory grant is unavailable") from None
             if exc.status in {400, 413, 422}:
                 raise MemoryError(exc.status, "memory_rejected", "selected memory route rejected the request") from None
             raise MemoryError(503, "memory_unavailable", "selected memory route is unavailable") from None
@@ -608,7 +592,7 @@ class MemoryRouter:
                 if alias == "memory.imported":
                     try:
                         self._check_bot_identity(principal)
-                    except PermissionError:
+                    except Exception:
                         aliases.discard(alias)
                     continue
                 route, _ = self._routes[(alias, key_id)]

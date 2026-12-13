@@ -684,3 +684,44 @@ def test_personal_key_receipt_recovers_lost_response_and_renews(tmp_path, monkey
     assert receipt['previous']['retired']
     assert store.authenticate(receipt['secret']).owner[1] == '4'
     assert all(k['revoked_at'] is not None for k in store.list_keys() if k['key_id'] != receipt['key_id'])
+
+
+@pytest.mark.parametrize("failure", ["fence", "publish"])
+def test_governed_access_after_native_change_reports_partial(monkeypatch, failure):
+    calls = []
+    monkeypatch.setattr(users, "_prepare_user_memory", lambda *_: {"principal": "member", "expected_revision": "7"})
+    monkeypatch.setattr(users, "_human_set", lambda *_: calls.append("native"))
+
+    def unavailable(*_args, **_kwargs):
+        raise manage.ManageError("private rejection detail")
+
+    monkeypatch.setattr(users, "_memory_identity_fence", unavailable if failure == "fence" else lambda *_: "fence")
+    monkeypatch.setattr(user_memory, "publish_grant", unavailable)
+    with pytest.raises(manage.ManageError) as failed:
+        users._set_user_access({"memory": {"policy": {}}}, "unused", "member", "subject", {}, {}, None,
+                               {"operation": "access", "private": "hidden"})
+    assert calls == ["native"]
+    assert failed.value.may_have_executed is True
+    assert failed.value.recovery["operation"] == "access"
+    assert "private" not in str(failed.value.recovery) + str(failed.value)
+    assert "inspect" in failed.value.recovery["recovery_hint"]
+
+
+@connect_native
+@pytest.mark.parametrize("phase", ["prepare", "native"])
+def test_governed_quarantine_before_failure_is_a_partial_change(personal_memory, monkeypatch, phase):
+    fixture = personal_memory
+    fixture.data["memory"].update(policy={}, router={})
+    monkeypatch.setattr(user_memory, "governed_enrollment", lambda *_: (True, "7"))
+    def unavailable(*_args, **_kwargs):
+        raise manage.ManageError("private cause")
+    if phase == "prepare":
+        monkeypatch.setattr(user_memory, "provision", unavailable)
+    else:
+        monkeypatch.setattr(users, "_human_set", unavailable)
+    with pytest.raises(manage.ManageError) as failed:
+        users._set_user_access(fixture.data, "unused", "owner", fixture.subject, {"groups": []}, {}, None, {})
+    assert fixture.principal not in memory_access.read(fixture.data["memory"]["access_file"])["users"]
+    assert failed.value.may_have_executed is True
+    assert "inspect" in failed.value.recovery["recovery_hint"]
+    assert "private cause" not in str(failed.value)
