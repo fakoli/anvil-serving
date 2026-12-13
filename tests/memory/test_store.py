@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
 import os
 import shutil
+import threading
+import json
 
 import pytest
 
@@ -74,6 +76,8 @@ def test_emergency_requires_committed_record_and_correct_owner(storage):
     with pytest.raises(StoreError):
         storage.emergency("audit-1", actor=OWNER)
     change(storage, "emergency", event)
+    assert not hasattr(PolicyReader(storage.directory, storage.witness_directory, reader_gid=os.getgid()), "emergency")
+    assert b"investigation" not in (storage.directory / "policy.json").read_bytes()
     proof = storage.emergency("audit-1", actor=OWNER)
     assert decide(storage.snapshot(), OWNER, "personal", "recall", now=NOW, emergency=proof)["allowed"]
     assert not decide(storage.snapshot(), OWNER, "personal", "recall", now=event["expires_at"], emergency=proof)["allowed"]
@@ -127,3 +131,108 @@ def test_empty_expiry_does_not_become_permanent():
            "bots": [], "emergencies": [], "withdrawn": []}
     with pytest.raises(StoreError):
         module._policy(doc)
+
+
+def emergency_request(storage):
+    event = {"audit_id": "audit-1", "actor_subject": "owner", "bank_id": "personal", "reason": "incident",
+             "starts_at": NOW, "expires_at": NOW + timedelta(minutes=10)}
+    receipt, scope = storage.preview(OWNER, "emergency", event, expected_revision=storage.snapshot().revision, expires_at=110)
+    return event, receipt, scope
+
+
+def test_failed_after_policy_rename_cannot_open_audit_after_restart(storage, monkeypatch):
+    change(storage, "add-bank", Bank("personal", USER.subject, "human"))
+    event, receipt, scope = emergency_request(storage)
+    real_replace = os.replace
+
+    def fail_after_rename(source, destination):
+        real_replace(source, destination)
+        if destination.name == "policy.json":
+            raise OSError("interrupted before directory fsync")
+
+    monkeypatch.setattr(os, "replace", fail_after_rename)
+    with pytest.raises(OSError, match="directory fsync"):
+        storage.apply(OWNER, "emergency", event, receipt=receipt, scope=scope, now=NOW)
+    assert storage.receipts.show(receipt, actor="owner")["status"] == "unknown"
+    restarted = PolicyStore(storage.directory, storage.witness_directory, reader_gid=os.getgid(),
+                            receipts=ReceiptStore(storage.receipts.directory, clock=lambda: 100))
+    with pytest.raises(StoreError):
+        restarted.emergency("audit-1", actor=OWNER)
+
+
+def test_emergency_read_denied_while_reconciliation_is_pending(storage, monkeypatch):
+    change(storage, "add-bank", Bank("personal", USER.subject, "human"))
+    event, receipt, scope = emergency_request(storage)
+    entered, release = threading.Event(), threading.Event()
+    original = storage.receipts.reconcile
+    errors = []
+
+    def pause(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(storage.receipts, "reconcile", pause)
+    def apply():
+        try:
+            storage.apply(OWNER, "emergency", event, receipt=receipt, scope=scope, now=NOW)
+        except Exception as exc:
+            errors.append(exc)
+    thread = threading.Thread(target=apply)
+    thread.start()
+    try:
+        assert entered.wait(5)
+        with pytest.raises(StoreError):
+            storage.emergency("audit-1", actor=OWNER)
+    finally:
+        release.set()
+        thread.join(5)
+    assert not thread.is_alive() and not errors
+    assert storage.emergency("audit-1", actor=OWNER).audit_committed
+
+
+def test_reconciliation_failure_keeps_audit_closed_after_restart(storage, monkeypatch):
+    change(storage, "add-bank", Bank("personal", USER.subject, "human"))
+    event, receipt, scope = emergency_request(storage)
+    def fail_reconcile(*_args, **_kwargs):
+        raise OSError("injected reconcile failure")
+    monkeypatch.setattr(storage.receipts, "reconcile", fail_reconcile)
+    with pytest.raises(OSError, match="reconcile"):
+        storage.apply(OWNER, "emergency", event, receipt=receipt, scope=scope, now=NOW)
+    restarted = PolicyStore(storage.directory, storage.witness_directory, reader_gid=os.getgid(),
+                            receipts=ReceiptStore(storage.receipts.directory, clock=lambda: 100))
+    with pytest.raises(StoreError):
+        restarted.emergency("audit-1", actor=OWNER)
+
+
+def test_duplicate_emergency_id_refused_without_starting_receipt(storage):
+    change(storage, "add-bank", Bank("personal", USER.subject, "human"))
+    event, receipt, scope = emergency_request(storage)
+    _, competing, competing_scope = emergency_request(storage)
+    storage.apply(OWNER, "emergency", event, receipt=receipt, scope=scope, now=NOW)
+    with pytest.raises(StoreError, match="already used"):
+        storage.preview(OWNER, "emergency", event, expected_revision=storage.snapshot().revision, expires_at=110)
+    with pytest.raises(StoreError):
+        storage.apply(OWNER, "emergency", event, receipt=competing, scope=competing_scope, now=NOW)
+    assert storage.receipts.show(competing, actor="owner")["status"] == "stale"
+
+
+def test_duplicate_audit_discovered_after_preview_leaves_receipt_unstarted(storage):
+    change(storage, "add-bank", Bank("personal", USER.subject, "human"))
+    event, receipt, scope = emergency_request(storage)
+    storage._audit_path("audit-1").touch(mode=0o600)
+    with pytest.raises(StoreError, match="already used"):
+        storage.apply(OWNER, "emergency", event, receipt=receipt, scope=scope, now=NOW)
+    assert storage.receipts.show(receipt, actor="owner")["status"] == "preview"
+
+
+def test_emergency_receipt_binds_exact_audit_record(storage):
+    change(storage, "add-bank", Bank("personal", USER.subject, "human"))
+    event, receipt, scope = emergency_request(storage)
+    storage.apply(OWNER, "emergency", event, receipt=receipt, scope=scope, now=NOW)
+    path = storage._audit_path("audit-1")
+    record = json.loads(path.read_bytes())
+    record["event"]["reason"] = "different scope"
+    path.write_text(json.dumps(record))
+    with pytest.raises(StoreError):
+        storage.emergency("audit-1", actor=OWNER)

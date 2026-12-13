@@ -22,7 +22,7 @@ except ImportError:  # Read-only imports remain available on non-POSIX clients.
     fcntl = None
 
 from .policy import Bank, BotBinding, EmergencyRead, Grant, Policy, Principal, _utc, _valid_policy
-from .receipts import ReceiptStore, Scope
+from .receipts import ReceiptError, ReceiptStore, Scope
 
 SCHEMA = "anvil-memory-policy-store/v1"
 _OWNER_UID = 0
@@ -201,21 +201,12 @@ class PolicyReader:
             raise StoreError("policy witness mismatch")
         document = _decode(raw)
         _policy(document)
+        if document["emergencies"]:
+            raise StoreError("emergency records must remain owner-only")
         return document
 
     def snapshot(self):
         return _policy(self._document())
-
-    def emergency(self, audit_id, *, actor):
-        document = self._document()
-        if not isinstance(actor, Principal) or actor.authenticated is not True or actor.kind != "management" or actor.subject != document["owner"]:
-            raise StoreError("emergency actor is not the serving owner")
-        for item in document["emergencies"]:
-            if item["audit_id"] == audit_id and item["actor_subject"] == actor.subject:
-                return EmergencyRead(item["audit_id"], item["actor_subject"], item["bank_id"], item["reason"],
-                                     datetime.fromisoformat(item["starts_at"]), datetime.fromisoformat(item["expires_at"]), True)
-        raise StoreError("emergency record unavailable")
-
 
 class PolicyStore(PolicyReader):
     """Root-only CAS writer; caller verifies management identity before entry."""
@@ -247,11 +238,70 @@ class PolicyStore(PolicyReader):
                 or actor.subject != document["owner"]):
             raise StoreError("verified serving owner required")
 
+    def _audit_path(self, audit_id):
+        if not _text(audit_id):
+            raise StoreError("invalid emergency record")
+        return self.receipts.directory / ("emergency-" + hashlib.sha256(audit_id.encode()).hexdigest() + ".json")
+
+    def _write_audit(self, payload, receipt, scope):
+        record = {"event": _canonical(payload), "receipt": receipt, "revision": scope.policy_revision}
+        raw = _bytes(record)
+        path = self._audit_path(payload["audit_id"])
+        # An interrupted or uncertain write is never silently adopted on retry.
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as out:
+                fd = -1
+                out.write(raw)
+                out.flush()
+                os.fsync(out.fileno())
+            self.receipts._sync_directory()
+        finally:
+            if fd != -1:
+                os.close(fd)
+
+    def _require_new_audit(self, action, payload):
+        if action == "emergency" and os.path.lexists(self._audit_path(payload["audit_id"])):
+            raise StoreError("emergency audit ID already used")
+
+    def emergency(self, audit_id, *, actor):
+        """Read a record only after its exact owner-scoped receipt is applied."""
+        self._root()
+        document = self._document()
+        self._actor(actor, document)
+        try:
+            fd = os.open(self._audit_path(audit_id), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != _OWNER_UID
+                        or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
+                    raise StoreError("invalid emergency record custody")
+                raw = stream.read(_MAX_BYTES + 1)
+            if len(raw) > _MAX_BYTES:
+                raise StoreError("emergency record too large")
+            record = _decode(raw)
+            if type(record) is not dict or set(record) != {"event", "receipt", "revision"}:
+                raise StoreError("invalid emergency record")
+            event = record["event"]
+            if (type(event) is not dict or set(event) != {"audit_id", "actor_subject", "bank_id", "reason", "starts_at", "expires_at"}
+                    or event["audit_id"] != audit_id or event["actor_subject"] != actor.subject):
+                raise StoreError("emergency record does not match actor")
+            scope = Scope(actor.subject, "emergency", "memory-policy", record["revision"], record["revision"], _hash(event))
+            self.receipts.require_applied(record["receipt"], scope)
+            start, end = datetime.fromisoformat(event["starts_at"]), datetime.fromisoformat(event["expires_at"])
+            if (not all(_text(event[key]) for key in ("bank_id", "reason")) or not _utc(start) or not _utc(end)
+                    or start >= end or event["bank_id"] not in {bank.bank_id for bank in _policy(document).banks}):
+                raise StoreError("invalid emergency record")
+            return EmergencyRead(audit_id, actor.subject, event["bank_id"], event["reason"], start, end, True)
+        except (OSError, KeyError, TypeError, ValueError, ReceiptError) as exc:
+            raise StoreError("emergency record unavailable") from exc
+
     def preview(self, actor, action, payload, *, expected_revision, expires_at):
         self._root()
         doc = self._document()
         self._actor(actor, doc)
         candidate = self._transition(doc, action, payload)
+        self._require_new_audit(action, payload)
         candidate["revision"] += 1
         _bytes(candidate)
         revision = str(doc["revision"])
@@ -279,10 +329,15 @@ class PolicyStore(PolicyReader):
             if scope != expected:
                 raise StoreError("stale or mismatched policy preview")
             next_doc = self._transition(doc, action, payload)
+            self._require_new_audit(action, payload)
+            if action == "emergency":
+                next_doc["emergencies"].pop()
             next_doc["revision"] += 1
             _policy(next_doc)
             raw = _bytes(next_doc)
             self.receipts.begin(receipt, scope)
+            if action == "emergency":
+                self._write_audit(payload, receipt, scope)
             # Publish the witness first. A crash or partial write denies all reads.
             _atomic(self.witness_directory / "policy.witness", hashlib.sha256(raw).hexdigest().encode(), self.gid)
             _atomic(self.directory / "policy.json", raw, self.gid)
