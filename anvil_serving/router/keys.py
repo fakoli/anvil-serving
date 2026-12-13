@@ -1373,7 +1373,7 @@ class KeyStore:
                  and principal.caller_snapshot.grant.kind == "connect" and principal.allows_model("memory.user"))
         bot = (principal.is_bot and principal.owner is None and principal.key_id.startswith("key_ts_")
                and principal.caller_snapshot.grant.kind == "key_policy"
-               and any(model.startswith("memory.") and model != "memory.imported" for model in principal.models))
+               and any(model.lower().startswith("memory.") and model.lower() != "memory.imported" for model in principal.models))
         if not (human or bot):
             raise KeyStoreError("workflow credential unavailable")
         return principal

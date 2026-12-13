@@ -30,6 +30,7 @@ test.beforeAll(async()=>{
       const chunks=[];for await(const chunk of req)chunks.push(chunk);const op=JSON.parse(Buffer.concat(chunks));state.operations.push(op);
       if(op.operation==='history'){res.end(JSON.stringify({decisions:state.history}));return;}
       if(op.operation==='reconcile_publication'){
+        if(state.holdPublication) await new Promise(resolve=>{state.releasePublication=resolve;});
         const item=state.history.find(item=>item.id===op.proposal_id&&item.publication_status==='unknown');
         if(!item){res.writeHead(409);res.end();return;}
         item.publication_status='applied';
@@ -334,4 +335,29 @@ test('checking an unknown publication sends only its proposal and refreshes hist
   expect(state.operations.filter(operation=>operation.operation!=='history')).toEqual([
     {operation:'reconcile_publication',proposal_id:'publication-1'}
   ]);
+});
+
+test('opening review during a publication check preserves the panel and updates the result',async({page})=>{
+  state.history=[{id:'publication-1',action:'publish',status:'approved',publication_status:'unknown'}];
+  state.holdPublication=true;
+  await page.goto(base);
+  const check=page.getByRole('button',{name:'Check publication publication-1'});
+  await check.click();
+  await expect.poll(()=>Boolean(state.releasePublication)).toBe(true);
+  await page.getByRole('button',{name:'Review proposal-1'}).click();
+  state.releasePublication();
+  await expect(page.getByRole('button',{name:'Approve proposal'})).toBeVisible();
+  await expect(page.locator('#memory-history')).toContainText('approved · Published · publication-1');
+  await expect(check).toHaveCount(0);
+});
+
+test('publication check reports a failed list refresh separately',async({page})=>{
+  state.history=[{id:'publication-1',action:'publish',status:'approved',publication_status:'unknown'}];
+  await page.goto(base);
+  const check=page.getByRole('button',{name:'Check publication publication-1'});
+  await expect(check).toBeVisible();
+  state.listStatus=503;
+  await check.click();
+  await expect(page.locator('#memory-notice')).toContainText('Publication confirmed. The review list could not be refreshed.');
+  await expect(page.locator('#memory-refresh')).toBeEnabled();
 });

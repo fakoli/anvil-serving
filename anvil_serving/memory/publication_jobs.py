@@ -17,11 +17,17 @@ def dispatch(store, actor, backend, owner_receipt):
     profile = refresh_owner._profile(plan["name"], store.snapshot())
     recipe, decision = profile["recipe"], profile["decision"]
     writer = getattr(backend, "publication_writer", None)
+
+    def admit_writer():
+        return getattr(backend, "publication_writer", None) is writer
+
     with admission(store, actor, recipe, decision, owner_receipt):
         if not recipe["unattended"]:
             return {"status": "batch_review_required"}
         if writer is None or writer.recovered("retain") is not True:
             return {"status": "held_for_recovery", "missing": ["conditional_retain"]}
+        if not admit_writer():
+            raise StoreError("publication writer changed")
     records = ProposalStore(store.receipts)
     receipts = store.receipts
     deadline = min(int(receipts._now()) + 60, profile["expires_at"])
@@ -30,10 +36,12 @@ def dispatch(store, actor, backend, owner_receipt):
     try:
         for source in recipe["source_ids"]:
             with admission(store, actor, recipe, decision, owner_receipt):
-                if receipts._now() >= deadline:
+                if not admit_writer() or receipts._now() >= deadline:
                     raise StoreError("refresh batch expired")
                 previous = writer.latest_publication("pub-" + _digest(
                     [recipe["id"], recipe["source_bank"], source, recipe["target_bank"]]))
+                if not admit_writer():
+                    raise StoreError("publication writer changed")
                 if previous is None:
                     counts["needs_review"] += 1
                     continue
@@ -41,7 +49,8 @@ def dispatch(store, actor, backend, owner_receipt):
                     raise StoreError("refresh predecessor mismatch")
             try:
                 result = refresh.run(previous, writer, receipts, records, expires_at=deadline, owner_store=store,
-                                     management_actor=actor, recipe=recipe, decision=decision, owner_receipt=owner_receipt)
+                                     management_actor=actor, recipe=recipe, decision=decision, owner_receipt=owner_receipt,
+                                     admit_writer=admit_writer)
             except refresh.RefreshError as error:
                 result = {"status": "unresolved", **counts, "receipts": completed_receipts}
                 if error.receipt is not None:
@@ -54,12 +63,12 @@ def dispatch(store, actor, backend, owner_receipt):
             counts[result["status"]] += 1
             completed_receipts.append(result["receipt"])
         with admission(store, actor, recipe, decision, owner_receipt):
+            if not admit_writer():
+                raise StoreError("publication writer changed")
             return {"status": "review_required" if counts["needs_review"] else "checked", **counts,
                     "receipts": completed_receipts}
     except Exception:
         return {"status": "unresolved", **counts, "receipts": completed_receipts}
-
-
 
 def settle(store, actor, backend, receipt):
     """Settle an exact owned refresh receipt through native readback only."""

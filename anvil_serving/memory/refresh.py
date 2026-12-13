@@ -142,7 +142,7 @@ def _fence(authority, previous, recipe_pin, decision, *, check_destination):
 
 
 def run(previous_receipt, authority, receipts, records, *, expires_at, owner_store, management_actor,
-        recipe, decision, owner_receipt):
+        recipe, decision, owner_receipt, admit_writer=None):
     """Refresh one existing copy; a changed in-scope source is required.
 
     The destination adapter's refresh_retain(new, prior, generation, deadline)
@@ -161,6 +161,8 @@ def run(previous_receipt, authority, receipts, records, *, expires_at, owner_sto
         receipt_expiry = datetime.fromtimestamp(expires_at, timezone.utc)
         recipe = deepcopy(recipe)
         with admission(owner_store, management_actor, recipe, decision, owner_receipt) as owner_expiry:
+            if admit_writer is not None and admit_writer() is not True:
+                raise ValueError
             previous = _prior(previous_receipt, receipts, records)
             generation, deadline, source, text = _fence(authority, previous, recipe, decision, check_destination=True)
             deadline = min(deadline, datetime.fromtimestamp(owner_expiry, timezone.utc), receipt_expiry)
@@ -184,6 +186,8 @@ def run(previous_receipt, authority, receipts, records, *, expires_at, owner_sto
             record.update(id=receipt, status='pending')
             record['digest'] = record_digest(record)
             records.create(receipt, record)
+            if admit_writer is not None and admit_writer() is not True:
+                raise ValueError
             checked = _fence(authority, previous, recipe, decision, check_destination=True)
             if (checked[0] != generation or checked[2:] != (source, text)
                     or min(checked[1], datetime.fromtimestamp(owner_expiry, timezone.utc), receipt_expiry) != deadline):
@@ -193,7 +197,8 @@ def run(previous_receipt, authority, receipts, records, *, expires_at, owner_sto
                 checked = _fence(authority, previous, recipe, decision, check_destination=True)
                 if (checked[0] != generation or checked[2:] != (source, text)
                         or min(checked[1], datetime.fromtimestamp(owner_expiry, timezone.utc), receipt_expiry) != deadline
-                        or not _current(authority, deadline, generation) or receipts._now() >= expires_at):
+                        or not _current(authority, deadline, generation) or receipts._now() >= expires_at
+                        or (admit_writer is not None and admit_writer() is not True)):
                     raise ValueError
             except Exception:
                 receipts.reconcile(receipt, _scope(record), outcome='not_applied')
@@ -202,7 +207,8 @@ def run(previous_receipt, authority, receipts, records, *, expires_at, owner_sto
     except Exception:
         raise RefreshError('refresh unavailable, stale, or unresolved', receipt=receipt) from None
     try:
-        return reconcile(receipt, authority, receipts, records, owner_store=owner_store, management_actor=management_actor)
+        return reconcile(receipt, authority, receipts, records, owner_store=owner_store, management_actor=management_actor,
+                         admit_writer=admit_writer)
     except RefreshError:
         raise RefreshError('refresh unavailable, stale, or unresolved', receipt=receipt) from None
 

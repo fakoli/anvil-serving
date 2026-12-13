@@ -362,7 +362,7 @@ async function loadMemory(preserveMessage=false) {
       if(item.action==="publish" && item.status==="approved" && item.publication_status==="unknown"){
         const check=element("button","Check publication");
         check.type="button"; check.setAttribute("aria-label","Check publication "+item.id);
-        check.addEventListener("click",()=>checkPublication(item.id,check));
+        check.addEventListener("click",()=>checkPublication(item.id,check,row));
         row.append(check);
       }
       return row;
@@ -377,19 +377,28 @@ async function loadMemory(preserveMessage=false) {
     return false;
   } finally { if(epoch===memoryEpoch && refresh===memoryRefresh) button.disabled=false; }
 }
-async function checkPublication(id, button){
+async function checkPublication(id, button, row){
   const epoch=memoryEpoch, view=memoryView;
   button.disabled=true;
   try {
     const {publication}=await memoryRequest({operation:"reconcile_publication",proposal_id:id},epoch);
-    if(epoch!==memoryEpoch || view!==memoryView) return;
+    if(epoch!==memoryEpoch || !row.isConnected) return;
     if(publication?.id!==id || publication?.status!=="applied") throw new Error("Publication could not be confirmed.");
+    if(view!==memoryView){
+      // A different proposal is open. Update this row without replacing the editor.
+      row.querySelector("span").textContent="approved · Published · "+id;
+      button.remove();
+      return;
+    }
     memoryMessage("Publication confirmed.");
-    await loadMemory(true);
+    const refresh=loadMemory(true), refreshView=memoryView;
+    const refreshed=await refresh;
+    if(epoch===memoryEpoch && refreshView===memoryView && !refreshed)
+      memoryMessage("Publication confirmed. The review list could not be refreshed.",true);
   } catch {
     if(epoch===memoryEpoch && view===memoryView) memoryMessage("Publication could not be confirmed. Refresh to check its status.",true);
   } finally {
-    if(epoch===memoryEpoch && view===memoryView) button.disabled=false;
+    if(epoch===memoryEpoch && button.isConnected) button.disabled=false;
   }
 }
 async function openMemory(id) {

@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 
 from . import plans
-from .policy import _utc
+from .policy import Principal, _utc
 from .receipts import Scope
 from .recipes import _digest, _id
 from .store import StoreError, _atomic, _decode, _read
@@ -71,7 +71,7 @@ def _locked(receipts, name):
         else:
             previous = _decode(_read(path, None, mode=0o600))
             if (type(previous) is not dict or set(previous) != {"receipt", "plan"}
-                    or previous["plan"]["name"] != name):
+                    or type(previous["plan"]) is not dict or previous["plan"].get("name") != name):
                 raise StoreError("invalid publication custody")
         yield path, previous
     finally:
@@ -84,7 +84,7 @@ def _scope(actor, plan):
 
 
 def run_owner(store, actor, snapshot, now, *, recipe=None, disable=False, receipt=None, confirm=False):
-    if (actor.kind != "management" or actor.authenticated is not True or not _utc(now)
+    if (not isinstance(actor, Principal) or actor.kind != "management" or actor.authenticated is not True or not _utc(now)
             or type(disable) is not bool or type(confirm) is not bool):
         raise StoreError("publication authority unavailable")
     receipts = store.receipts
@@ -100,6 +100,21 @@ def run_owner(store, actor, snapshot, now, *, recipe=None, disable=False, receip
     with _locked(receipts, recipe) as (path, previous):
         if store.snapshot() != snapshot:
             raise StoreError("publication policy changed")
+        if confirm and receipts.show(receipt, actor=actor.subject)["status"] == "unknown":
+            # Under the same exclusive lock the current file can prove the
+            # exact replacement or its unchanged predecessor. Never dispatch.
+            scope = _scope(actor, saved)
+            receipts.require_unknown(receipt, scope)
+            if previous == {"plan": saved, "receipt": receipt}:
+                outcome = "applied"
+            elif (previous["receipt"] if previous else "initial") == saved["previous"]:
+                if previous:
+                    receipts.require_applied(previous["receipt"], _scope(actor, previous["plan"]))
+                outcome = "not_applied"
+            else:
+                raise StoreError("publication setting has diverged")
+            receipts.reconcile(receipt, scope, outcome=outcome)
+            return {"status": outcome, "receipt": receipt, "content_written": False}
         profile = None if disable else _profile(recipe, snapshot)
         plan = {"action": "publication-control", "name": recipe, "disable": disable,
                 "policy": snapshot.revision, "profile_digest": _digest(profile),
@@ -129,6 +144,8 @@ def run_owner(store, actor, snapshot, now, *, recipe=None, disable=False, receip
 @contextmanager
 def admission(store, actor, recipe, decision, receipt):
     """Hold the owner fence until synchronous, independently authorized admission."""
+    if not isinstance(actor, Principal) or actor.kind != "management" or actor.authenticated is not True:
+        raise StoreError("publication authority unavailable")
     name = recipe["id"]
     with _locked(store.receipts, name) as (_, current):
         if not current or current["receipt"] != receipt:

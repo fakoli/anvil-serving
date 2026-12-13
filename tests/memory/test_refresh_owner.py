@@ -96,3 +96,46 @@ def test_profile_rejects_malformed_types_as_store_error(installed, bad):
     module._private_file = lambda _path: json.dumps(value).encode()
     with pytest.raises(StoreError):
         _profile('guide', store.snapshot())
+
+
+@pytest.mark.parametrize("kind,authenticated", [("human", True), ("management", False)])
+def test_admission_requires_authenticated_manager(installed, kind, authenticated):
+    from dataclasses import replace
+    store, profile, _ = installed
+    receipt = owner.run("notes publish", recipe="guide")["receipt"]
+    owner.run("notes publish", confirm=True, receipt=receipt)
+    actor = replace(MANAGER, kind=kind, authenticated=authenticated)
+    with pytest.raises(StoreError):
+        with admission(store, actor, profile["recipe"], profile["decision"], receipt):
+            pytest.fail("wrong authority admitted")
+
+
+@pytest.mark.parametrize("written", [False, True])
+@pytest.mark.parametrize("disable", [False, True])
+def test_recover_control_without_repeating_publication(installed, monkeypatch, written, disable):
+    from anvil_serving.memory import publication_jobs, refresh_owner
+    store, _, module = installed
+    if disable:
+        first = owner.run("notes publish", recipe="guide")["receipt"]
+        owner.run("notes publish", confirm=True, receipt=first)
+    receipt = owner.run("notes publish", recipe="guide", disable=disable)["receipt"]
+    write = refresh_owner._atomic
+
+    def interrupt(*args):
+        if written:
+            write(*args)
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(refresh_owner, "_atomic", interrupt)
+        with pytest.raises(OSError):
+            owner.run("notes publish", confirm=True, receipt=receipt)
+    assert store.receipts.show(receipt, actor=MANAGER.subject)["status"] == "unknown"
+    del module._private_file
+    monkeypatch.setattr(publication_jobs, "dispatch", lambda *_: pytest.fail("no dispatch during recovery"))
+    result = owner.run("notes publish", confirm=True, receipt=receipt)
+    assert result["status"] == ("applied" if written else "not_applied")
+    assert not result["content_written"]
+    assert store.receipts.show(receipt, actor=MANAGER.subject)["status"] == result["status"]
+    stop = owner.run("notes publish", recipe="guide", disable=True)
+    assert owner.run("notes publish", confirm=True, receipt=stop["receipt"])["status"] == "disabled"
