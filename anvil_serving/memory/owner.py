@@ -146,13 +146,39 @@ def _confirmation(store, actor, command, receipt, now):
 
 def run(command, **options):
     """Run a scoped owner journey; mutations require a persisted preview receipt."""
-    if command not in {"bank create", "bank check", "bank show", "access show", "access grant", "access revoke", "notes transfer"}:
+    if command not in {"bank create", "bank check", "bank show", "access show", "access grant", "access revoke", "notes transfer", "notes publish"}:
         raise StoreError("unsupported owner command")
     store, actor, backend, document = _environment()
     snapshot = store.snapshot()
     if snapshot.revision != str(document["revision"]):
         raise StoreError("policy changed during inspection")
     now = _now()
+    if command == "notes publish":
+        from . import publication_jobs
+        from .refresh_owner import run_owner
+        if set(options) == {"confirm", "receipt"} and options["confirm"] is True:
+            try:
+                plans.load(store.receipts, options["receipt"])
+            except StoreError:
+                # A refresh job receipt is separate from the enablement
+                # preview. This path has no dispatch operation.
+                return publication_jobs.settle(store, actor, backend, options["receipt"])
+        result = run_owner(store, actor, snapshot, now, **options)
+        if result["status"] == "owner_authorized":
+            try:
+                jobs = publication_jobs.dispatch(store, actor, backend, result["receipt"])
+            except Exception as error:
+                # Consent is durable even if the worker lost its acknowledgment.
+                jobs = {"status": "unresolved"}
+                from .refresh import RefreshError, inspect_owner
+                if isinstance(error, RefreshError) and error.receipt is not None:
+                    try:
+                        jobs["unresolved_receipt"] = inspect_owner(error.receipt, store, actor)["id"]
+                    except RefreshError:
+                        pass
+            result["jobs"] = jobs
+            result["content_written"] = (None if jobs["status"] == "unresolved" else bool(jobs.get("applied")))
+        return result
     if command == "bank check":
         from .quality_owner import check
         if set(options) != {"set"}:
@@ -189,13 +215,19 @@ def run(command, **options):
             items[0]["health"] = bank_health(backend, bank_id)
         result = {"revision": snapshot.revision, "banks": items, "truncated": len(banks) > _LIMIT}
         if receipt is not None:
-            result["receipt"] = store.receipts.show(receipt, actor=actor.subject)
-            if result["receipt"]["status"] in {"unknown", "applied"}:
-                from .transfer import status
-                transfer = status(store, actor, receipt)
-                if transfer is not None:
-                    result["transfer"] = transfer
-                    result["receipt"] = store.receipts.show(receipt, actor=actor.subject)
+            from .receipts import ReceiptError
+            try:
+                result["receipt"] = store.receipts.show(receipt, actor=actor.subject)
+            except ReceiptError:
+                from .refresh import inspect_owner
+                result["receipt"] = inspect_owner(receipt, store, actor)
+            else:
+                if result["receipt"]["status"] in {"unknown", "applied"}:
+                    from .transfer import status
+                    transfer = status(store, actor, receipt)
+                    if transfer is not None:
+                        result["transfer"] = transfer
+                        result["receipt"] = store.receipts.show(receipt, actor=actor.subject)
         return result
     if command == "access show":
         if set(options) - {"bank", "principal"}:

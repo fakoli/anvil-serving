@@ -179,7 +179,7 @@ _REALTIME_ROUTE_KEYS = frozenset({"id", "base_url", "auth_env", "health_path", "
 _MEMORY_ROUTE_KEYS = frozenset({
     "alias", "principal", "backend", "bank", "base_url", "auth_env", "timeout", "access_file",
 })
-_MEMORY_POLICY_KEYS = frozenset({"directory", "witness_directory", "reader_gid"})
+_MEMORY_POLICY_KEYS = frozenset({"directory", "witness_directory", "reader_gid", "workflow_directory", "bot_workflows"})
 _MEMORY_ALIAS_RE = re.compile(r"^[a-z][a-z0-9._-]{0,127}$")
 
 
@@ -462,12 +462,24 @@ class MemoryRoute:
 
 
 @dataclass(frozen=True)
+class BotWorkflowBinding:
+    """Explicitly opt one enrolled bot into one human-reviewed workflow."""
+
+    bot_subject: str
+    source_bank: str
+    reviewer_subject: str
+    target_bank: str
+
+
+@dataclass(frozen=True)
 class MemoryPolicyConfig:
     """Operator-provisioned policy and independently mounted witness directories."""
 
     directory: str
     witness_directory: str
     reader_gid: int
+    workflow_directory: Optional[str] = None
+    bot_workflows: tuple[BotWorkflowBinding, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1992,19 +2004,39 @@ def _parse_memory_policy(raw: object) -> MemoryPolicyConfig:
         raise ConfigError("[router.memory_policy] must be a table")
     _reject_unknown_keys(raw, _MEMORY_POLICY_KEYS, "[router.memory_policy]")
     paths = []
-    for name in ("directory", "witness_directory"):
+    for name in ("directory", "witness_directory", "workflow_directory"):
+        if name == "workflow_directory" and name not in raw:
+            continue
         value = raw.get(name)
         if (not isinstance(value, str) or not posixpath.isabs(value) or value.startswith("//")
                 or any(character in value for character in "\x00\r\n") or ".." in PurePosixPath(value).parts):
             raise ConfigError(f"[router.memory_policy].{name} must be an absolute POSIX path without traversal")
         paths.append(PurePosixPath(value))
-    directory, witness = paths
-    if directory == witness or directory in witness.parents or witness in directory.parents:
-        raise ConfigError("[router.memory_policy] requires distinct, non-overlapping policy and witness directories")
+    directory, witness = paths[:2]
+    if any(left == right or left in right.parents or right in left.parents
+           for index, left in enumerate(paths) for right in paths[index + 1:]):
+        raise ConfigError("[router.memory_policy] requires distinct, non-overlapping policy, witness and workflow directories")
     gid = raw.get("reader_gid")
     if type(gid) is not int or gid < 0:
         raise ConfigError("[router.memory_policy].reader_gid must be a nonnegative integer")
-    return MemoryPolicyConfig(str(directory), str(witness), gid)
+    raw_bindings = raw.get("bot_workflows", [])
+    if type(raw_bindings) is not list or len(raw_bindings) > 32:
+        raise ConfigError("[router.memory_policy].bot_workflows must be a bounded array")
+    bindings = []
+    for entry in raw_bindings:
+        if (type(entry) is not dict or set(entry) != {"bot_subject", "source_bank", "reviewer_subject", "target_bank"}
+                or type(entry["bot_subject"]) is not str or not re.fullmatch(r"bot:[A-Za-z0-9_.:-]{1,124}", entry["bot_subject"])
+                or type(entry["reviewer_subject"]) is not str or not re.fullmatch(r"human:[0-9a-f]{64}", entry["reviewer_subject"])
+                or any(type(entry[name]) is not str or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", entry[name])
+                       for name in ("source_bank", "target_bank"))
+                or entry["source_bank"] == entry["target_bank"]):
+            raise ConfigError("invalid bot workflow binding")
+        bindings.append(BotWorkflowBinding(**entry))
+    if (bindings and "workflow_directory" not in raw
+            or len({binding.bot_subject for binding in bindings}) != len(bindings)):
+        raise ConfigError("bot workflows require a workflow directory and unique bot subjects")
+    return MemoryPolicyConfig(str(directory), str(witness), gid, str(paths[2]) if len(paths) > 2 else None,
+                              tuple(bindings))
 
 
 def _parse_router_config(
@@ -2322,6 +2354,8 @@ def _parse_router_config(
     memory_policy = (
         _parse_memory_policy(router["memory_policy"]) if "memory_policy" in router else None
     )
+    if memory_policy is not None and memory_policy.workflow_directory is not None and not memory_routes:
+        raise ConfigError("[router.memory_policy].workflow_directory requires memory routes")
 
     availability_probe_interval = _positive_seconds(
         "availability_probe_interval", 5.0

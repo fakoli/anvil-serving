@@ -73,7 +73,7 @@ class Backend(Authority):
 
 @pytest.fixture
 def setup(tmp_path):
-    receipts = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
+    receipts = ReceiptStore(tmp_path, initialize=True, clock=lambda: NOW.timestamp())
     records = ProposalStore(receipts, initialize=True)
     authority = Backend()
     return ProposalService(records, receipts, authority), authority
@@ -83,14 +83,14 @@ def approved(service, authority, action, *, decision='approved', text='corrected
     proposal = service.submit('assistant', action=action, source_bank='source', source_id='document-1',
         source_revision=authority.source_revision, source_digest=authority.source_digest, source_grant_id=None,
         target_bank='source', audience=['owner'], proposed_text='proposed fact')['id']
-    plan = service.preview('human', proposal, decision=decision, reviewed_text=text, expires_at=110)
+    plan = service.preview('human', proposal, decision=decision, reviewed_text=text, expires_at=int(NOW.timestamp()) + 10)
     service.decide('human', proposal, decision=decision, reviewed_text=text, receipt=plan['receipt'],
                    expected_digest=plan['proposal_digest'])
     return proposal
 
 
 def staged(service, proposal):
-    return prepare(service, 'human', proposal, expires_at=110)['receipt']
+    return prepare(service, 'human', proposal, expires_at=int(NOW.timestamp()) + 10)['receipt']
 
 
 def add_publication(service):
@@ -101,7 +101,7 @@ def add_publication(service):
     record['digest'] = record_digest(record)
     scope = Scope(record['actor'], 'publish', record['target_key'], record['policy_revision'],
                   record['source_revision'], record['selection_digest'])
-    receipt = service.receipts.create(scope, expires_at=110)
+    receipt = service.receipts.create(scope, expires_at=int(NOW.timestamp()) + 10)
     record['id'] = receipt
     record['digest'] = record_digest(record)
     service.store.create(receipt, record)
@@ -294,3 +294,91 @@ def test_source_expires_in_final_impact_generation_check(setup):
         apply(service, 'human', proposal, receipt)
     assert len(authority.writes) == 1
     assert service.receipts.show(receipt, actor='human:alice')['status'] == 'applied'
+
+
+
+def test_expired_receipt_after_begin_is_settled_without_dispatch(setup, monkeypatch):
+    service, authority = setup
+    proposal = approved(service, authority, 'correction')
+    receipt = staged(service, proposal)
+    begin = service.receipts.begin
+
+    def expire(*args):
+        begin(*args)
+        service.receipts.clock = lambda: NOW.timestamp() + 10
+
+    monkeypatch.setattr(service.receipts, 'begin', expire)
+    with pytest.raises(CurationError, match="withheld before dispatch"):
+        apply(service, 'human', proposal, receipt)
+    assert authority.writes == []
+    assert service.receipts.show(receipt, actor='human:alice')['status'] == 'not_applied'
+
+
+def test_atomic_curation_deadline_includes_receipt_expiry(setup, monkeypatch):
+    service, authority = setup
+    proposal = approved(service, authority, 'correction')
+    receipt = staged(service, proposal)
+    write = authority.apply_curation
+
+    def checked(*args, generation, deadline):
+        assert deadline == NOW + timedelta(seconds=10)
+        return write(*args, generation=generation, deadline=deadline)
+
+    monkeypatch.setattr(authority, 'apply_curation', checked)
+    assert apply(service, 'human', proposal, receipt)['status'] == 'verified'
+    assert len(authority.writes) == 1
+
+
+@pytest.mark.parametrize('drift', ['privilege', 'expiry', 'generation'])
+def test_curation_rechecks_under_receipt_write_lock(setup, monkeypatch, drift):
+    service, authority = setup
+    proposal = approved(service, authority, 'correction')
+    receipt = staged(service, proposal)
+    authority.lost_ack = True
+    with pytest.raises(CurationError):
+        apply(service, 'human', proposal, receipt)
+    reconcile_receipt = service.receipts.reconcile
+
+    def delayed(receipt, scope, *, outcome, precommit):
+        def guard():
+            if drift == 'privilege':
+                authority.allowed = False
+            elif drift == 'expiry':
+                authority.clock = NOW + timedelta(minutes=5)
+            else:
+                authority.epoch = 'generation-drifted'
+            return precommit()
+        return reconcile_receipt(receipt, scope, outcome=outcome, precommit=guard)
+
+    monkeypatch.setattr(service.receipts, 'reconcile', delayed)
+    with pytest.raises(CurationError):
+        reconcile(service, 'human', proposal, receipt)
+    assert service.receipts.show(receipt, actor='human:alice')['status'] == 'unknown'
+    assert len(authority.writes) == 1
+
+
+def test_preview_bindings_do_not_enter_proposal_queue(setup):
+    from anvil_serving.memory import plans
+
+    service, authority = setup
+    proposal = approved(service, authority, 'correction')
+    receipts = [staged(service, proposal) for _ in range(52)]
+    assert service.store.pending() == []
+    for receipt in receipts:
+        assert set(plans.load(service.receipts, receipt)) == {'generation', 'deadline'}
+    assert apply(service, 'human', proposal, receipts[-1])['status'] == 'verified'
+    assert len(authority.writes) == 1
+
+
+def test_legacy_preview_binding_remains_usable_without_a_new_row(setup):
+    from anvil_serving.memory import curation
+    from anvil_serving.memory.proposals import _seal
+
+    service, authority = setup
+    proposal = approved(service, authority, 'correction')
+    record, scope = curation._approval(service, 'human', proposal)
+    binding = curation._binding(curation._fence(service, 'human', record, writing=True))
+    receipt = service.receipts.create(curation._bound(scope, binding), expires_at=int(NOW.timestamp()) + 10)
+    service.store.create(receipt, _seal({'id': receipt, 'status': 'pending', 'curation_binding': binding}))
+    assert apply(service, 'human', proposal, receipt)['status'] == 'verified'
+    assert len(authority.writes) == 1

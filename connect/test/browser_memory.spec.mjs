@@ -29,6 +29,12 @@ test.beforeAll(async()=>{
       if(req.headers['x-csrf-token']!=='fixture-csrf'){res.writeHead(403);res.end();return;}
       const chunks=[];for await(const chunk of req)chunks.push(chunk);const op=JSON.parse(Buffer.concat(chunks));state.operations.push(op);
       if(op.operation==='history'){res.end(JSON.stringify({decisions:state.history}));return;}
+      if(op.operation==='reconcile_publication'){
+        const item=state.history.find(item=>item.id===op.proposal_id&&item.publication_status==='unknown');
+        if(!item){res.writeHead(409);res.end();return;}
+        item.publication_status='applied';
+        res.end(JSON.stringify({publication:{id:item.id,status:'applied'}}));return;
+      }
       if(op.operation==='review'){if(state.holdReview) await new Promise(resolve=>{state.releaseReview=resolve;});res.end(JSON.stringify({proposal:{id:'proposal-1',digest,action:'correction',source_id:'source-1',source_revision:'r1',source_digest:digest,audience:['personal'],proposed_text:'Updated personal fact',evidence:{...state.evidence,raw:'HIDDEN_RAW_EVIDENCE_SENTINEL'}}}));return;}
       if(op.operation==='decide'){
         if(state.stale){res.writeHead(409);res.end();return;}
@@ -281,4 +287,51 @@ test('an old 401 cannot cancel a fresh visibility re-admission',async({page})=>{
   state.holdList=false;state.releaseList();await response;
   await expect(page.getByRole('button',{name:'Review proposal-1'})).toBeVisible();
   await expect(page.locator('#memory-refresh')).toBeEnabled();
+});
+
+for(const history of [null, {}, [null]]) {
+  test(`malformed history ${JSON.stringify(history)} gives a safe error`,async({page})=>{
+    state.history=history;const errors=[];page.on('pageerror',error=>errors.push(error.message));
+    await page.goto(base);await expect(page.locator('#memory-notice')).toContainText('Memory review is unavailable. Refresh and try again.');
+    await expect(page.locator('#memory-list')).toBeEmpty();await expect(page.locator('#memory-history')).toBeEmpty();
+    expect(errors).toEqual([]);
+  });
+}
+
+
+test('Home shows bounded publication status only for approved publication',async({page})=>{
+  state.pending=false;
+  state.history=[
+    {id:'published',action:'publish',status:'approved',publication_status:'applied',job_receipt:'PRIVATE_RECEIPT'},
+    {id:'held',action:'publish',status:'approved',publication_status:'held_for_recovery'},
+    {id:'unknown',action:'publish',status:'approved',publication_status:'unknown'},
+    {id:'correction',action:'correction',status:'approved',publication_status:'applied'},
+    {id:'rejected',action:'publish',status:'rejected',publication_status:'applied'},
+    {id:'malformed',action:'publish',status:'approved',publication_status:'PRIVATE_NATIVE_VALUE'},
+  ];
+  await page.goto(base);
+  const history=page.locator('#memory-history');
+  await expect(history).toContainText('approved · Published · published');
+  await expect(history).toContainText('approved · Publication held for recovery · held');
+  await expect(history).toContainText('approved · Publication outcome unknown · unknown');
+  await expect(history).toContainText('approved · correction');
+  await expect(history).toContainText('rejected · rejected');
+  await expect(history).toContainText('approved · malformed');
+  await expect(history).not.toContainText('PRIVATE_');
+});
+
+
+test('checking an unknown publication sends only its proposal and refreshes history',async({page})=>{
+  state.pending=false;
+  state.history=[{id:'publication-1',action:'publish',status:'approved',publication_status:'unknown'}];
+  await page.goto(base);
+  const check=page.getByRole('button',{name:'Check publication publication-1'});
+  await expect(check).toBeVisible();
+  expect(state.operations.every(operation=>operation.operation==='history')).toBe(true);
+  await check.click();
+  await expect(page.locator('#memory-history')).toContainText('approved · Published · publication-1');
+  await expect(check).toHaveCount(0);
+  expect(state.operations.filter(operation=>operation.operation!=='history')).toEqual([
+    {operation:'reconcile_publication',proposal_id:'publication-1'}
+  ]);
 });

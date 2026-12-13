@@ -28,12 +28,6 @@ def commands():
                        _option("--rehearsal", summary="Installed synthetic rehearsal fixture identifier.", value_name="ID"),
                        _RECEIPT, _CONFIRM), mutate=True),
             )),
-            _node("notes", "Transfer a reviewed selection between trusted banks.", children=(
-                _leaf("notes", "transfer", "Preview or confirm a reviewed transfer plan.", (
-                    _option("--retire-copy", summary="Preview reversible source retirement for a verified copy receipt.", value_name="ID"),
-                    _option("--plan", summary="Installed owner-approved transfer plan identifier.", value_name="ID"),
-                    _RECEIPT, _CONFIRM), mutate=True),
-            )),
             _node("access", "Inspect or change scoped memory access.", children=(
                 _leaf("access", "show", "Show access or explain effective access.", (_BANK, _PRINCIPAL)),
                 _leaf("access", "grant", "Preview or confirm a scoped grant.", (
@@ -43,5 +37,15 @@ def commands():
                     _RECEIPT, _CONFIRM), mutate=True),
                 _leaf("access", "revoke", "Preview or confirm a grant revocation.", (
                     _option("--grant", summary="Exact grant identifier.", value_name="ID"), _RECEIPT, _CONFIRM), mutate=True),
+            )),
+            _node("notes", "Publish or transfer a reviewed selection.", children=(
+                _leaf("notes", "transfer", "Preview or confirm a reviewed transfer plan.", (
+                    _option("--retire-copy", summary="Preview reversible source retirement for a verified copy receipt.", value_name="ID"),
+                    _option("--plan", summary="Installed owner-approved transfer plan identifier.", value_name="ID"),
+                    _RECEIPT, _CONFIRM), mutate=True),
+                _leaf("notes", "publish", "Review or authorize a pinned publication recipe.", (
+                    _option("--recipe", summary="Name of an installed recipe.", value_name="ID"),
+                    _option("--disable", summary="Withdraw the owner authorization."),
+                    _RECEIPT, _CONFIRM), mutate=True),
             )),
         ))
