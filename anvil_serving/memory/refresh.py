@@ -30,8 +30,8 @@ def _stores(receipts, records):
         raise ValueError
 
 
-def inspect_owner(receipt, store, management_actor):
-    """Acknowledge historical custody without projecting native settlement."""
+def _owner_receipt_status(receipt, store, management_actor):
+    """Read the exact receipt state within verified historical owner custody."""
     try:
         if (not isinstance(management_actor, Principal) or management_actor.kind != 'management'
                 or management_actor.authenticated is not True):
@@ -48,9 +48,15 @@ def inspect_owner(receipt, store, management_actor):
         store.receipts.require_applied(owner_receipt, refresh_owner._scope(management_actor, plan))
         projected = store.receipts.show(receipt, actor=record['actor'])
         store.receipts._require_status(receipt, _scope(record), projected['status'])
-        return {'id': receipt, 'custody': 'historical', 'settlement': 'withheld'}
+        return projected['status']
     except Exception:
         raise RefreshError('refresh receipt unavailable') from None
+
+
+def inspect_owner(receipt, store, management_actor):
+    """Acknowledge historical custody without projecting native settlement."""
+    _owner_receipt_status(receipt, store, management_actor)
+    return {'id': receipt, 'custody': 'historical', 'settlement': 'withheld'}
 
 
 def _prior(receipt, receipts, records):

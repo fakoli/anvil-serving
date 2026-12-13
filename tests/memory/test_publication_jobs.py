@@ -126,6 +126,66 @@ def test_owner_reports_refresh_refused_before_dispatch(setup, monkeypatch, state
     assert result['content_written'] is earlier_write
 
 
+@pytest.mark.parametrize(('transition', 'committed', 'state'), [
+    ('begin', False, 'preview'),
+    ('begin', True, 'unknown'),
+    ('not_applied', False, 'unknown'),
+    ('not_applied', True, 'not_applied'),
+])
+def test_owner_reports_durable_receipt_after_transition_failure(setup, monkeypatch, transition, committed, state):
+    authority, receipts, records, prior = setup
+    store, actor = authority.owner_options['owner_store'], authority.owner_options['management_actor']
+    backend = SimpleNamespace(publication_writer=authority)
+    monkeypatch.setattr(owner, '_environment', lambda: (store, actor, backend, {'revision': store.snapshot().revision}))
+    monkeypatch.setattr(owner, '_now', lambda: NOW)
+    authority.latest_publication = lambda key: prior if key == records.get(prior)['target_key'] else None
+    preview = owner.run('notes publish', recipe='recipe')
+    observed = []
+    begin, reconcile = receipts.begin, receipts.reconcile
+
+    def begin_refresh(receipt, scope):
+        if scope.action != 'publish':
+            return begin(receipt, scope)
+        observed.append(receipt)
+        if transition == 'begin':
+            if committed:
+                begin(receipt, scope)
+            raise OSError('synthetic begin interruption')
+        begin(receipt, scope)
+        authority.epoch = 'withdrawn-generation'
+
+    def abort_refresh(receipt, scope, *, outcome, **kwargs):
+        if outcome == 'not_applied' and receipt in observed:
+            if committed:
+                reconcile(receipt, scope, outcome=outcome, **kwargs)
+            raise OSError('synthetic not_applied interruption')
+        return reconcile(receipt, scope, outcome=outcome, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(receipts, 'begin', begin_refresh)
+        patch.setattr(receipts, 'reconcile', abort_refresh)
+        result = owner.run('notes publish', receipt=preview['receipt'], confirm=True)
+    receipt, = observed
+    assert receipts.show(receipt, actor='human:owner')['status'] == state
+    assert records.get(receipt)['status'] == 'pending'
+    assert authority.calls == 1 and result['jobs']['applied'] == 0
+    if state == 'unknown':
+        assert result['jobs']['status'] == 'unresolved'
+        assert result['jobs']['unresolved_receipt'] == receipt
+        assert result['content_written'] is None
+        assert owner.run('bank show', receipt=receipt)['receipt'] == {
+            'id': receipt, 'custody': 'historical', 'settlement': 'withheld',
+        }
+        with pytest.raises(publication_jobs.refresh.RefreshError):
+            owner.run('notes publish', receipt=receipt, confirm=True)
+        assert receipts.show(receipt, actor='human:owner')['status'] == 'unknown'
+        assert authority.calls == 1
+    else:
+        assert result['jobs']['status'] == 'not_dispatched'
+        assert 'unresolved_receipt' not in result['jobs']
+        assert result['content_written'] is False
+
+
 def test_completed_batch_reports_receipts(setup, monkeypatch):
     authority, _, records, prior = setup
     store, actor = authority.owner_options['owner_store'], authority.owner_options['management_actor']

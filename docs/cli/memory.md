@@ -298,6 +298,9 @@ A batch that reports `jobs.status: not_dispatched` stopped before the writer
 was called for the failed item. Earlier applied receipts stay in
 `jobs.receipts` and count toward `content_written`.
 
+A receipt-store interruption can leave an unresolved job receipt before the
+writer is called. The receipt stays unresolved until its outcome can be verified.
+
 If a batch reports an unresolved job receipt, run
 `sudo anvil-serving memory notes publish --confirm --receipt JOB_RECEIPT`
 to read back that exact job under the current authorization and installed

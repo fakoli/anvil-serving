@@ -123,6 +123,7 @@ def search(session, authority, bank, query, *, decision_id=None):
                                         state['generation'], state['deadline']))
         if type(raw) is not list or len(raw) > _MAX_RESULTS:
             raise ValueError
+        _guard(session, authority, bank, state)
         if decision_id is not None:
             _object(authority, state['actor'], 'decision', bank, decision_id, None)
             _guard(session, authority, bank, state)

@@ -161,7 +161,8 @@ def _fence(store, actor, snapshot, plan, writer, *, confirmation_guard=lambda: N
             or writer.recovered('role_create') is not True or writer.available() is not True
             or store.snapshot() != snapshot or snapshot.revision != plan['policy']
             or any(bank.bank_id == plan['bank'] for bank in snapshot.banks)
-            or any(grant.bank_id == plan['bank'] for grant in snapshot.grants)):
+            or any(grant.bank_id == plan['bank'] for grant in snapshot.grants)
+            or writer.inspect(plan['bank']) is not None):
         raise ValueError
     definition, digest, reviewer, review_deadline = _review(
         store, snapshot, plan['template'], writer, confirmation_guard=confirmation_guard)

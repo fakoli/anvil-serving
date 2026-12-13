@@ -394,3 +394,28 @@ def test_original_checks_expiry_before_object_lookup_and_after_file_read():
             assert not objects
         else:
             assert authority.calls.count('revision') == 1
+
+
+@pytest.mark.parametrize('decision_id', [None, 'decision-1'])
+def test_search_guard_rejects_drift_before_object_permission_checks(decision_id):
+    authority = Authority()
+    original_search = authority.search
+    original_allowed = authority.allowed
+    queried_objects = []
+
+    def search_then_expire(*args):
+        result = original_search(*args)
+        authority.clock = authority.until
+        return result
+
+    def track_object_checks(actor, operation, bank, identity, revision):
+        if authority.calls and operation in {'passage', 'decision'}:
+            queried_objects.append((operation, identity))
+        return original_allowed(actor, operation, bank, identity, revision)
+
+    authority.search = search_then_expire
+    authority.allowed = track_object_checks
+    with pytest.raises(ReferenceError):
+        search('human', authority, 'source', 'query', decision_id=decision_id)
+    assert not queried_objects
+    assert authority.calls == ['search']

@@ -527,3 +527,22 @@ def test_template_commit_rechecks_writer_state_after_screening(setup, monkeypatc
     if drift == 'collision':
         assert writer.banks[preview['bank']] == collision
     assert store.receipts.show(preview['receipt'], actor=MANAGER.subject)['status'] == 'unknown'
+
+
+def test_existing_backend_bank_refuses_before_template_screening(setup, monkeypatch):
+    store, writer, _ = setup
+    preview = owner.run('bank create', template=approval(setup))
+    existing = {'bank':preview['bank'], 'instructions':'Independently created role'}
+    writer.banks[preview['bank']] = existing
+    screened = []
+
+    def screen(_definition):
+        screened.append(True)
+        return False
+
+    monkeypatch.setattr(writer, 'screen', screen)
+    with pytest.raises(StoreError):
+        owner.run('bank create', confirm=True, receipt=preview['receipt'])
+    assert not screened and not writer.calls
+    assert writer.banks[preview['bank']] == existing
+    assert store.receipts.show(preview['receipt'], actor=MANAGER.subject)['status'] == 'preview'
