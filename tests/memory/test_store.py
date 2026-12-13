@@ -340,3 +340,25 @@ def test_first_install_can_only_resume_same_empty_policy(storage, monkeypatch):
     with pytest.raises(StoreError, match="witness"):
         storage.initialize("owner")
     assert not policy.exists()
+
+
+def test_initial_install_retry_syncs_witness_before_exposing_policy(storage, monkeypatch):
+    policy = storage.directory / "policy.json"
+    witness = storage.witness_directory / "policy.witness"
+    policy.unlink()
+    witness.unlink()
+    original = os.fsync
+
+    def fail_witness_sync(fd):
+        if os.path.samestat(storage.witness_directory.stat(), os.fstat(fd)):
+            raise OSError("injected witness sync failure")
+        original(fd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", fail_witness_sync)
+        for _ in range(2):
+            with pytest.raises(OSError, match="witness sync"):
+                storage.initialize("owner")
+            assert witness.exists() and not policy.exists()
+    storage.initialize("owner")
+    assert storage.snapshot().revision == "1"
