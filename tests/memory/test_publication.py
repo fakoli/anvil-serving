@@ -262,3 +262,19 @@ def test_same_document_identity_is_independent_between_publication_scopes(setup,
     assert records.get(first)["target_key"] != records.get(second)["target_key"]
     publish(second, "human-session", authority, receipts, records)
     assert authority.calls == 2
+
+
+def test_revised_recipe_cannot_bypass_unresolved_write(setup):
+    authority, receipts, records = setup
+    first = stage(setup)
+    authority.lost = True
+    with pytest.raises(PublicationError):
+        publish(first, "human-session", authority, receipts, records)
+    assert authority.calls == 1
+    authority.lost = False
+    authority.saved["revision"] = "r2"
+    new_preview = stage(setup)
+    with pytest.raises(PublicationError):
+        publish(new_preview, "human-session", authority, receipts, records)
+    assert authority.calls == 1 and len(authority.data) == 1
+    assert receipts.show(first, actor="human:owner")["status"] == "unknown"

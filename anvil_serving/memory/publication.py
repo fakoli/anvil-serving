@@ -93,7 +93,9 @@ def prepare(recipe_id, source_id, session, authority, receipts, records, *, expi
         selection = _digest({'preview': view, 'source_id': source_id})
         if authority.reviewed(session, selection) is not True:
             raise ValueError
-        target_key = 'pub-' + row['scope_digest']
+        # Keep unresolved writes exclusive across edits to this recipe.
+        # The versioned scope and selection still bind the exact approval.
+        target_key = 'pub-' + _digest([recipe_id, recipe['source_bank'], source_id, recipe['target_bank']])
         record = {'actor': actor.subject, 'action': 'publish', 'recipe_id': recipe_id,
                   'source_id': source_id, 'source_bank': recipe['source_bank'],
                   'source_revision': row['source_revision'], 'source_digest': row['source_digest'],
