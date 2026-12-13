@@ -13,7 +13,7 @@ from ..memory.proposal_store import ProposalStore
 from ..memory.proposals import ProposalService
 from ..memory.receipts import ReceiptStore
 from ..memory.review import ReviewError, ReviewService
-from ..memory_access import personal_view
+from ..memory_access import BANK
 from ..observability.dashboard.access import ConnectAssertion
 from .connect_keys import identity
 from .keys import Principal
@@ -69,7 +69,7 @@ class AssistantWorkflows:
         except Exception:
             return ()
 
-    def check_projection(self, principal, name, projected, policy):
+    def check_projection(self, principal, name, projected, policy, *, action=None):
         authority = _Authority(self, principal)
         authority.authenticate(principal)
         required = {"source"}
@@ -77,6 +77,11 @@ class AssistantWorkflows:
             required = {"detail"}
             if projected.get("source") is not None:
                 required.add("source")
+        if name == "memory_propose":
+            operation = {"publish": "publish", "correction": "retain"}.get(action)
+            if operation is None:
+                raise PermissionError
+            required.add(operation)
         if not required <= authority.current_rights(policy):
             raise PermissionError
 
@@ -128,7 +133,11 @@ class _Authority:
             raise PermissionError
         self.actor = Actor(human_subject(self.owner[0], self.owner[2]), "human", True)
         self.revision = self.memory._policy_reader.snapshot().revision
-        self.bank = personal_view(self.snapshot(), self.actor, self.now())["default_bank"]
+        banks = [bank.bank_id for bank in self.snapshot().banks
+                 if bank.owner_kind == "human" and bank.owner_subject == self.actor.subject]
+        if len(banks) != 1 or BANK.fullmatch(banks[0]) is None:
+            raise PermissionError
+        self.bank = banks[0]
         self.service = ProposalService(workflows.store, workflows.receipts, self)
         if self.assistant:
             self.binding = self.keys.workflow_binding(session)

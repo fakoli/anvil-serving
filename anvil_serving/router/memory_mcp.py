@@ -68,11 +68,11 @@ class MemoryMCP:
                 or not callable(getattr(workflows, "operations", None))
                 or not callable(getattr(workflows, "invoke", None))):
             return ()
-        if aliases is None:
-            if isinstance(self.memory, MemoryRouter) and self.memory.governed:
-                aliases, _ = self.memory.discovery(principal)
-            else:
-                aliases = self.memory.aliases(principal)
+        if isinstance(self.memory, MemoryRouter) and self.memory.governed:
+            # Workflow-only rights do not advertise legacy memory operations.
+            aliases = self.memory.configured_aliases(principal, include_connect=True)
+        elif aliases is None:
+            aliases = self.memory.aliases(principal)
         if "memory.user" not in aliases or principal.memory_owner_recheck() is not True:
             return ()
         allowed = workflows.operations(principal)
@@ -284,7 +284,8 @@ class MemoryMCP:
                 # Source rights can expire without withdrawing detail access.
                 if reader.snapshot() != policy:
                     raise PermissionError
-                self.memory.workflows.check_projection(self.principal, name, projected, policy)
+                self.memory.workflows.check_projection(self.principal, name, projected, policy,
+                                                       action=arguments.get("action"))
             return {"ok": True, **projected}
         except OwnerCheckBusy:
             return {"ok": False, "code": "account_check_busy", "message": "Connect account check busy"}
