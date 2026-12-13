@@ -111,10 +111,24 @@ def test_owner_journeys_check_help_without_executing_sudo(monkeypatch) -> None:
     monkeypatch.setattr(smoke, "_run", run)
     rows = smoke._journeys("gateway", {})
     owner = [row for row in rows if row["family"] == "anvil-memory"]
-    assert len(owner) == 5
+    commands = {
+        "inspect": "bank show",
+        "check": "bank check",
+        "enroll": "bank create",
+        "access": "access show",
+        "grant": "access grant",
+        "revoke": "access revoke",
+    }
+    assert sorted(row["stage"] for row in owner) == sorted(commands)
     assert all(row["status"] == "owner_only" and row["documented"].startswith("sudo ") for row in owner)
+    for row in owner:
+        assert row["command"] == f"anvil-serving memory {commands[row['stage']]} --help"
+    quality_step = next(row for row in owner if row["stage"] == "check")
+    assert quality_step["documented"] == "sudo anvil-serving memory bank check --set <ID>"
     owner_calls = [argv for argv in calls if argv[:2] == ["anvil-serving", "memory"]]
-    assert len(owner_calls) == 5 and all(argv[-1] == "--help" and len(argv) == 5 for argv in owner_calls)
+    assert sorted(owner_calls) == sorted(
+        ["anvil-serving", "memory", *command.split(), "--help"] for command in commands.values()
+    )
     assert all(argv[0] != "sudo" for argv in calls)
 
 

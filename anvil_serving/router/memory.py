@@ -158,7 +158,7 @@ class MemoryRouter:
         if isinstance(body, Mapping) and "grant_id" in body:
             return self._dispatch_granted(body, principal)
         if (not isinstance(body, Mapping) or not {"alias", "operation", "arguments"} <= set(body)
-                or set(body) - {"alias", "operation", "arguments", "bank"}):
+                or set(body) - {"alias", "operation", "arguments", "bank", "require_governed"}):
             raise MemoryError(422, "invalid_request", "memory request must contain alias, operation, and arguments")
         alias_value = body["alias"]
         if not isinstance(alias_value, str) or not alias_value.strip():
@@ -179,6 +179,16 @@ class MemoryRouter:
         operation = body["operation"]
         if not isinstance(operation, str) or operation not in {*_PATHS, "banks", *memory_browser.OPERATIONS}:
             raise MemoryError(422, "invalid_request", "unsupported memory operation")
+        if "require_governed" in body:
+            if (body["require_governed"] is not True or alias_value != "memory.user"
+                    or operation not in {"recall", "reflect"} or "bank" not in body):
+                raise MemoryError(422, "invalid_request", "governed checks require a personal bank and a read operation")
+            if (not isinstance(principal, Principal) or principal.category != "human"
+                    or not principal.allows_path("POST", "/v1/memory")
+                    or route.principal != "connect" or not route.access_file or route.backend != "hindsight"):
+                raise MemoryError(403, "memory_forbidden", "governed personal memory is not available to this caller")
+            if self._policy_reader is None:
+                raise MemoryError(503, "memory_unavailable", "governed memory policy is unavailable")
         arguments = body["arguments"]
         native_path = native_method = None
         native_inventory = False

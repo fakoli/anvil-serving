@@ -427,6 +427,8 @@ PRODUCT_FAMILIES = (
         journey=(
             JourneyStep("inspect", "Inspect banks and recovery state.", "sudo anvil-serving memory bank show",
                         "The owner receives bounded bank and receipt metadata."),
+            JourneyStep("check", "Check a named set through its governed client.", "sudo anvil-serving memory bank check --set <ID>",
+                        "The check uses a separate device credential and does not read content as owner."),
             JourneyStep("enroll", "Preview protected enrollment.", "sudo anvil-serving memory bank create --principal <ID>",
                         "The owner verifies identity, bank, readers and protection before confirming."),
             JourneyStep("access", "Inspect effective grants.", "sudo anvil-serving memory access show",
