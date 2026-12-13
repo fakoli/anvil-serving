@@ -1,5 +1,60 @@
 # Anvil Memory commands
 
+## Rehearse extraction rules offline
+
+Run an owner-installed synthetic fixture without sending data to a model or
+backend:
+
+```sh
+sudo anvil-serving memory bank create --rehearsal FIXTURE_ID
+```
+
+The owner installs `/etc/anvil-serving/memory-rehearsals/FIXTURE_ID.json` as
+a root-owned 0600 file under root-owned, non-writable directories. The closed
+`anvil-extraction-rehearsal/v1` fixture names its `id`, `revision`,
+`data_kind: "synthetic"`, bounded `before` and `after` rule lists and `samples`.
+Each rule supplies `contains`, `fact` and `observation`; each sample supplies
+`id`, synthetic `text`, `expected_facts`, `expected_observations`, and
+`questions` with an `id`, expected `fact` and boolean `expected`. These are
+fixed independent expectations, not model grading. Only the built-in substring
+rules run: the fixture cannot supply code, endpoints or external-delivery settings.
+
+The report compares missing and unexpected facts and observations, correct
+question answers, changed sample counts, measured elapsed and CPU time, and
+external calls and model tokens. It does not return sample text. A regression
+is detected for each fact, observation and question on each sample, even when
+an improvement elsewhere offsets aggregate totals. A regression holds for
+quality; otherwise recovery remains unverified and production work
+is held. This offline rule test does not benchmark a Hindsight deployment or
+inspect production inventory.
+
+## Create a clean role bank
+
+Preview a human-approved role template proposal using the existing bank creation
+command:
+
+```sh
+sudo anvil-serving memory bank create --template PROPOSAL_ID
+```
+
+The reviewed text must be a role template containing only instructions and
+saved question definitions. The preview shows those fields, the reviewer,
+fresh bank identity and template digest. Confirm the exact receipt with
+`sudo anvil-serving memory bank create --confirm --receipt RECEIPT`. A
+sensitive or malformed template is held for review. A missing qualified
+create and recovery adapter returns a recovery hold; the current metadata-only
+owner transport does not create role banks. A verified result means the bank
+was independently checked empty of documents, facts, grants, keys, history and
+webhooks. The author's original source grant and the reviewer's permissions
+must remain current through creation. Starter content is a separate reviewed
+publication.
+
+If confirmation returns an uncertain outcome, inspect the original receipt
+with `sudo anvil-serving memory bank show --receipt RECEIPT`. A bank may
+already exist. An unresolved receipt blocks further use of that template
+even after expiry. Require independent recovery of both the backend bank
+and policy before settling it. Never repeat creation to resolve uncertainty.
+
 ## Check a governed client
 
 Run `sudo anvil-serving memory bank check --set ID` from the serving owner's
@@ -242,6 +297,11 @@ receipt cannot replace either check. A lesson needs its own human decision.
 A batch that reports `jobs.status: not_dispatched` stopped before the writer
 was called for the failed item. Earlier applied receipts stay in
 `jobs.receipts` and count toward `content_written`.
+
+A receipt-store interruption can leave an unresolved job receipt before the
+writer is called. The receipt stays unresolved until its outcome can be verified.
+When receipt custody is unreadable, the batch reports `unresolved` and withholds
+the receipt ID.
 
 If a batch reports an unresolved job receipt, run
 `sudo anvil-serving memory notes publish --confirm --receipt JOB_RECEIPT`

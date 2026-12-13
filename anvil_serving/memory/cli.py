@@ -21,6 +21,8 @@ def _parser(command):
         parser.add_argument("--set", required=True)
     elif command == "bank create":
         parser.add_argument("--principal")
+        parser.add_argument("--template")
+        parser.add_argument("--rehearsal")
         parser.add_argument("--receipt")
         parser.add_argument("--confirm", action="store_true")
     elif command == "notes transfer":
@@ -83,7 +85,7 @@ def dispatch(argv=None):
             elif command == "access grant":
                 if not parsed["bank"] or not parsed["principal"] or bool(parsed["duration"]) == parsed["permanent"]:
                     raise ValueError
-            elif command == "bank create" and not parsed["principal"]:
+            elif command == "bank create" and sum(bool(parsed[key]) for key in ("principal", "template", "rehearsal")) != 1:
                 raise ValueError
             elif command == "access revoke" and not parsed["grant"]:
                 raise ValueError

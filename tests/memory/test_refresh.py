@@ -129,11 +129,49 @@ def test_disable_at_atomic_dispatch_leaves_unknown_without_write(setup):
     with pytest.raises(RefreshError): reconcile(caught.value.receipt, authority, receipts, records, owner_store=authority.owner_options['owner_store'], management_actor=authority.owner_options['management_actor'])
 
 
+@pytest.mark.parametrize('failure', ['missing', 'not_callable', 'copy_failed', 'expired_during_lookup'])
+def test_failed_writer_preparation_settles_without_dispatch_and_allows_retry(setup, monkeypatch, failure):
+    from anvil_serving.memory import refresh
+
+    authority, receipts, records, prior = setup
+    with monkeypatch.context() as patch:
+        if failure == 'missing':
+            patch.delattr(type(authority), 'refresh_retain')
+        elif failure == 'not_callable':
+            patch.setattr(authority, 'refresh_retain', None)
+        elif failure == 'copy_failed':
+            def copy_payload(value):
+                if isinstance(value, dict) and value.get('previous_receipt') == prior:
+                    raise ValueError('synthetic dispatch payload copy failure')
+                return deepcopy(value)
+
+            patch.setattr(refresh, 'deepcopy', copy_payload)
+        else:
+            retain = authority.refresh_retain
+
+            def lookup(_writer):
+                authority.clock = NOW + timedelta(seconds=60)
+                return retain
+
+            patch.setattr(type(authority), 'refresh_retain', property(lookup))
+        with pytest.raises(RefreshError) as caught:
+            execute(setup)
+    receipt = caught.value.receipt
+    assert caught.value.dispatch_attempted is False
+    assert receipts.show(receipt, actor='human:owner')['status'] == 'not_applied'
+    assert records.get(receipt)['status'] == 'pending'
+    assert authority.calls == 1
+    authority.clock = NOW
+    assert execute(setup)['status'] == 'applied'
+    assert authority.calls == 2
+
+
 def test_lost_ack_reconciles_once_and_unknown_blocks_new_dispatch(setup):
     authority, receipts, records, prior = setup
     authority.lost = True
     with pytest.raises(RefreshError) as caught: execute(setup)
     receipt = caught.value.receipt
+    assert caught.value.dispatch_attempted is True
     assert receipt and authority.calls == 2
     with pytest.raises(RefreshError): execute(setup)
     assert authority.calls == 2

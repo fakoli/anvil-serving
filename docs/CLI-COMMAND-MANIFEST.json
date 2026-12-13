@@ -48735,6 +48735,24 @@
         },
         {
           "flags": [
+            "--template"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Approved role template proposal identifier.",
+          "value_name": "ID"
+        },
+        {
+          "flags": [
+            "--rehearsal"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Installed synthetic rehearsal fixture identifier.",
+          "value_name": "ID"
+        },
+        {
+          "flags": [
             "--receipt"
           ],
           "output_policy": null,
@@ -48758,7 +48776,7 @@
       "recovery_capable": false,
       "remote_operation": null,
       "resource_role": null,
-      "summary": "Preview or confirm a personal bank creation.",
+      "summary": "Create a bank or run an isolated rehearsal.",
       "transports": [],
       "visible": true
     },

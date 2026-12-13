@@ -379,3 +379,14 @@ def test_reconciliation_precommit_runs_under_lock_and_preserves_unknown_on_refus
     assert store.show(receipt, actor=scope.actor)['status'] == 'unknown'
     store.reconcile(receipt, scope, outcome='applied', precommit=lambda: True)
     assert store.show(receipt, actor=scope.actor)['status'] == 'applied'
+
+
+def test_target_clear_only_fails_for_unresolved_work(tmp_path, scope):
+    store = ReceiptStore(tmp_path, initialize=True, clock=lambda:100)
+    receipt = store.create(scope, expires_at=110)
+    store.require_target_clear(scope.target)
+    store.begin(receipt, scope)
+    with pytest.raises(ReceiptError, match='unresolved'):
+        store.require_target_clear(scope.target)
+    store.reconcile(receipt, scope, outcome='not_applied')
+    store.require_target_clear(scope.target)

@@ -318,6 +318,10 @@ class ReceiptStore:
             raise ReceiptError("receipt unavailable")
         return dict(row)
 
+    def require_preview(self, receipt_id: str, scope: Scope) -> None:
+        """Check scope and preview state. Only begin can authorize dispatch."""
+        self._require_status(receipt_id, scope, "preview")
+
     def require_applied(self, receipt_id: str, scope: Scope) -> None:
         """Require a durable applied receipt matching the entire reviewed scope."""
         self._require_status(receipt_id, scope, "applied")
@@ -325,6 +329,20 @@ class ReceiptStore:
     def require_unknown(self, receipt_id: str, scope: Scope) -> None:
         """Require a dispatched, unresolved receipt for exactly this review."""
         self._require_status(receipt_id, scope, "unknown")
+
+    def require_target_clear(self, target: str) -> None:
+        """Fail closed if the stable target has an unresolved dispatch."""
+        if type(target) is not str or not _IDENTIFIER.fullmatch(target):
+            raise ReceiptError("invalid receipt target")
+        try:
+            with closing(self._connect()) as connection:
+                self._checked_transaction(connection, write=False)
+                row = connection.execute("SELECT 1 FROM receipts WHERE target = ? AND status = 'unknown' LIMIT 1",
+                                         (target,)).fetchone()
+        except sqlite3.Error as exc:
+            raise ReceiptError("receipt storage unavailable") from exc
+        if row is not None:
+            raise ReceiptError("target has unresolved work")
 
     def _require_status(self, receipt_id: str, scope: Scope, status: str) -> None:
         if type(receipt_id) is not str or not re.fullmatch(r"[0-9a-f]{32}", receipt_id) or type(scope) is not Scope:

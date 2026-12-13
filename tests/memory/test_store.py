@@ -404,3 +404,13 @@ def test_initial_install_retry_syncs_witness_before_exposing_policy(storage, mon
             assert witness.exists() and not policy.exists()
     storage.initialize("owner")
     assert storage.snapshot().revision == "1"
+
+
+def test_policy_precommit_refusal_preserves_snapshot_and_reconciles(storage):
+    bank = Bank('new-bank', 'service:new', 'service')
+    receipt, scope = storage.preview(OWNER, 'add-bank', bank, expected_revision='1', expires_at=110)
+    before = storage.snapshot()
+    with pytest.raises(StoreError, match='authorization changed'):
+        storage.apply(OWNER, 'add-bank', bank, receipt=receipt, scope=scope, now=NOW, precommit=lambda:False)
+    assert storage.snapshot() == before
+    assert storage.receipts.show(receipt, actor=OWNER.subject)['status'] == 'not_applied'

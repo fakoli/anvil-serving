@@ -366,7 +366,7 @@ class PolicyStore(PolicyReader):
         receipt = self.receipts.create(scope, expires_at=expires_at)
         return receipt, scope
 
-    def apply(self, actor, action, payload, *, receipt, scope, now):
+    def apply(self, actor, action, payload, *, receipt, scope, now, precommit=None):
         self._root()
         if not _utc(now):
             raise StoreError("trusted UTC time required")
@@ -391,6 +391,13 @@ class PolicyStore(PolicyReader):
             _policy(next_doc)
             raw = _bytes(next_doc)
             self.receipts.begin(receipt, scope)
+            if precommit is not None:
+                try:
+                    if not callable(precommit) or precommit() is not True:
+                        raise ValueError
+                except Exception:
+                    self.receipts.reconcile(receipt, scope, outcome="not_applied")
+                    raise StoreError("policy authorization changed before write") from None
             if action == "emergency":
                 self._write_audit(payload, receipt, scope)
             # Publish the witness first. A crash or partial write denies all reads.

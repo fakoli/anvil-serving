@@ -191,7 +191,7 @@ def run(command, **options):
         return run_owner(store, actor, snapshot, **options)
     if command == "bank create":
         from .enrollment import create
-        return create(store, actor, snapshot, now, **options)
+        return create(store, actor, snapshot, now, backend=backend, **options)
     if command == "bank show":
         if set(options) - {"bank", "receipt"}:
             raise StoreError("invalid bank inspection")

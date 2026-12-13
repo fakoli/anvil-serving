@@ -137,7 +137,7 @@ class ProposalService:
             raise ProposalError("proposal unavailable or stale") from None
 
     def submit(self, session, *, action, source_bank, source_id, source_revision, source_digest,
-               source_grant_id, target_bank, audience, proposed_text):
+               source_grant_id, target_bank, audience, proposed_text, precommit=None):
         author = self._actor(session)
         try:
             author_binding = self.authority.author_binding(session)
@@ -149,7 +149,7 @@ class ProposalService:
                     or type(audience) is not list or not 1 <= len(audience) <= 32
                     or any(not _identifier(item) for item in audience) or len(set(audience)) != len(audience)
                     or not _text(proposed_text) or not _identifier(author_binding)
-                    or type(author_assistant) is not bool):
+                    or type(author_assistant) is not bool or precommit is not None and not callable(precommit)):
                 raise ValueError
             if action != "publish" and source_bank != target_bank:
                 raise ValueError
@@ -159,8 +159,13 @@ class ProposalService:
                 "source_revision": source_revision, "source_digest": source_digest, "source_grant_id": source_grant_id,
                 "target_bank": target_bank, "audience": sorted(audience), "proposed_text": proposed_text})
             revision = self._check(record, session)
-            self.store.create(record["id"], record,
-                              precommit=lambda: self._check(record, session) == revision)
+            def authorize_locked():
+                if self._check(record, session) != revision:
+                    return False
+                if precommit is None:
+                    return True
+                return precommit() is True and self._check(record, session) == revision
+            self.store.create(record["id"], record, precommit=authorize_locked)
             return {"id": record["id"], "status": "pending"}
         except ProposalError:
             raise

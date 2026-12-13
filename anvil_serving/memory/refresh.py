@@ -30,8 +30,8 @@ def _stores(receipts, records):
         raise ValueError
 
 
-def inspect_owner(receipt, store, management_actor):
-    """Acknowledge historical custody without projecting native settlement."""
+def _owner_receipt_status(receipt, store, management_actor):
+    """Read the exact receipt state within verified historical owner custody."""
     try:
         if (not isinstance(management_actor, Principal) or management_actor.kind != 'management'
                 or management_actor.authenticated is not True):
@@ -48,9 +48,15 @@ def inspect_owner(receipt, store, management_actor):
         store.receipts.require_applied(owner_receipt, refresh_owner._scope(management_actor, plan))
         projected = store.receipts.show(receipt, actor=record['actor'])
         store.receipts._require_status(receipt, _scope(record), projected['status'])
-        return {'id': receipt, 'custody': 'historical', 'settlement': 'withheld'}
+        return projected['status']
     except Exception:
         raise RefreshError('refresh receipt unavailable') from None
+
+
+def inspect_owner(receipt, store, management_actor):
+    """Acknowledge historical custody without projecting native settlement."""
+    _owner_receipt_status(receipt, store, management_actor)
+    return {'id': receipt, 'custody': 'historical', 'settlement': 'withheld'}
 
 
 def _prior(receipt, receipts, records):
@@ -202,6 +208,10 @@ def run(previous_receipt, authority, receipts, records, *, expires_at, owner_sto
                 raise ValueError
             receipts.begin(receipt, _scope(record))
             try:
+                retain = authority.refresh_retain
+                if not callable(retain):
+                    raise ValueError
+                next_record, prior_record = deepcopy(record), deepcopy(previous)
                 checked = _fence(authority, previous, recipe, decision, check_destination=True)
                 if (checked[0] != generation or checked[2:] != (source, text)
                         or min(checked[1], datetime.fromtimestamp(owner_expiry, timezone.utc), receipt_expiry) != deadline
@@ -211,8 +221,6 @@ def run(previous_receipt, authority, receipts, records, *, expires_at, owner_sto
             except Exception:
                 receipts.reconcile(receipt, _scope(record), outcome='not_applied')
                 raise
-            retain = authority.refresh_retain
-            next_record, prior_record = deepcopy(record), deepcopy(previous)
             dispatch_attempted = True
             retain(next_record, prior_record, generation, deadline)
         return reconcile(receipt, authority, receipts, records, owner_store=owner_store, management_actor=management_actor,

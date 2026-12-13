@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from anvil_serving.memory import owner, publication_jobs
+from anvil_serving.memory.receipts import ReceiptError
 from anvil_serving.memory.store import StoreError
 from tests.memory.test_refresh import setup as setup
 from tests.memory.test_recipes import NOW
@@ -124,6 +125,79 @@ def test_owner_reports_refresh_refused_before_dispatch(setup, monkeypatch, state
         'receipts': [authority.last_record['id']] if earlier_write else [],
     }
     assert result['content_written'] is earlier_write
+
+
+@pytest.mark.parametrize(('transition', 'committed', 'state', 'readable'), [
+    ('begin', False, 'preview', True),
+    ('begin', True, 'unknown', True),
+    ('not_applied', False, 'unknown', True),
+    ('not_applied', True, 'not_applied', True),
+    ('begin', True, 'unknown', False),
+])
+def test_owner_reports_durable_receipt_after_transition_failure(setup, monkeypatch, transition, committed, state, readable):
+    authority, receipts, records, prior = setup
+    store, actor = authority.owner_options['owner_store'], authority.owner_options['management_actor']
+    backend = SimpleNamespace(publication_writer=authority)
+    monkeypatch.setattr(owner, '_environment', lambda: (store, actor, backend, {'revision': store.snapshot().revision}))
+    monkeypatch.setattr(owner, '_now', lambda: NOW)
+    authority.latest_publication = lambda key: prior if key == records.get(prior)['target_key'] else None
+    preview = owner.run('notes publish', recipe='recipe')
+    observed = []
+    begin, reconcile = receipts.begin, receipts.reconcile
+    show = receipts.show
+
+    def begin_refresh(receipt, scope):
+        if scope.action != 'publish':
+            return begin(receipt, scope)
+        observed.append(receipt)
+        if transition == 'begin':
+            if committed:
+                begin(receipt, scope)
+            raise OSError('synthetic begin interruption')
+        begin(receipt, scope)
+        authority.epoch = 'withdrawn-generation'
+
+    def abort_refresh(receipt, scope, *, outcome, **kwargs):
+        if outcome == 'not_applied' and receipt in observed:
+            if committed:
+                reconcile(receipt, scope, outcome=outcome, **kwargs)
+            raise OSError('synthetic not_applied interruption')
+        return reconcile(receipt, scope, outcome=outcome, **kwargs)
+
+    def read_status(receipt, *, actor):
+        if not readable and receipt in observed:
+            raise ReceiptError('synthetic custody outage')
+        return show(receipt, actor=actor)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(receipts, 'begin', begin_refresh)
+        patch.setattr(receipts, 'reconcile', abort_refresh)
+        patch.setattr(receipts, 'show', read_status)
+        result = owner.run('notes publish', receipt=preview['receipt'], confirm=True)
+    receipt, = observed
+    assert receipts.show(receipt, actor='human:owner')['status'] == state
+    assert records.get(receipt)['status'] == 'pending'
+    assert authority.calls == 1 and result['jobs']['applied'] == 0
+    if not readable:
+        assert result['jobs']['status'] == 'unresolved'
+        assert receipt not in str(result)
+        assert 'unresolved_receipt' not in result['jobs']
+        assert result['content_written'] is None
+    elif state == 'unknown':
+        assert result['jobs']['status'] == 'unresolved'
+        assert result['jobs']['unresolved_receipt'] == receipt
+        assert result['content_written'] is None
+        assert owner.run('bank show', receipt=receipt)['receipt'] == {
+            'id': receipt, 'custody': 'historical', 'settlement': 'withheld',
+        }
+        with pytest.raises(publication_jobs.refresh.RefreshError):
+            owner.run('notes publish', receipt=receipt, confirm=True)
+        assert receipts.show(receipt, actor='human:owner')['status'] == 'unknown'
+        assert authority.calls == 1
+    else:
+        assert result['jobs']['status'] == 'not_dispatched'
+        assert 'unresolved_receipt' not in result['jobs']
+        assert result['content_written'] is False
 
 
 def test_completed_batch_reports_receipts(setup, monkeypatch):
