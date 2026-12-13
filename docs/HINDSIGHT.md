@@ -191,6 +191,10 @@ on each request. A stale `access.json` cannot add rights. The file is a
 compatibility view for provisioning. Suspension and deletion withdraw access
 without deleting bank data. Approved re-enrollment cannot restore borrowed
 access. A new identity or restored account cannot claim an older binding.
+If Connect reports that withdrawal may have changed policy or that the
+compatibility view could not be cleared, inspect the witnessed revision and
+operation receipts before retrying. Verify the current account and its access
+separately.
 
 Creating a Connect account or changing its application grants can proceed
 without a personal bank. Until enrollment succeeds, the account receives no
@@ -230,12 +234,14 @@ timeout = 120
 ```
 
 Mount the root-owned policy **directory** read-only so atomic replacements become
-visible. Connect writes the host policy; the router and browser read it for every
-operation. The dedicated directory uses mode `0750` and the configured reader
+visible. On legacy deployments the router and browser read the host policy
+that Connect writes. Governed routers use the witnessed policy instead.
+The dedicated directory uses mode `0750` and the configured reader
 group; `access.json` uses mode `0640`. Keep bank creation receipts root-only.
 Policy subjects are verified Connect `human:` principal hashes. Each entry has
 `default_bank`, an `admin` boolean, and explicit `banks` operation grants. Members
-can access only their granted banks; administrators can select and list all banks.
+can access only their granted banks. Only legacy administrators can select
+and list all banks.
 
 REST accepts optional top-level `bank`; omission selects the user's default.
 `operation: "banks"` returns the authorized inventory and default bank. It accepts
@@ -251,9 +257,10 @@ never from model input or a display name.
 
 Declare optional `memory` settings in the private Connect deployment:
 `base_url`, protected root-only `auth_file`, absolute `access_file`, numeric
-`reader_gid`, `default_banks` and `shared_banks`. The last two map local usernames
-to existing shared defaults and explicit shared operation grants. Every shared
-default needs a matching grant. No shared bank is created, modified or adopted.
+`reader_gid`, `default_banks` and `shared_banks`. On legacy deployments the last two
+map local usernames to shared defaults and explicit grants. Each shared
+default needs a matching grant. Governed deployments require an empty
+`default_banks` and restrict `shared_banks` to the personal opt-ins below.
 
 Personal banks keep the legacy `retain`, `recall` and `reflect` grant. To opt an
 existing personal bank into native browsing or mutation, include its exact bank
@@ -262,11 +269,14 @@ ID under that user's `shared_banks` entry with the desired additional operations
 name, an entry matching the user's protected creation receipt is a personal
 operation opt-in, not a shared bank. Provisioning requires that receipt and a
 matching live ownership marker; it will not create or adopt a bank for this
-opt-in. Other entries retain their exact shared grants. Removing the personal
+opt-in. Only legacy deployments permit other shared entries. Removing the personal
 entry and running `users memory USER --confirm` restores only the legacy grant.
 This uses the existing declaration format, so older account-deletion managers
 can still withdraw every mapping for the deleted username.
 
+#### Legacy shared defaults and automatic provisioning
+
+The following setup applies only to deployments without `memory.policy`.
 Use `users configure-memory` with protected outside-Git installation JSON containing
 `memory` and `user_defaults`. Optional defaults use
 `{"email":"owner@example.test","bank":"shared-bank","operations":["recall"]}`;
@@ -287,6 +297,8 @@ from the private declaration before removing identity records, so a reused usern
 receives a fresh personal bank. Resume through `users access`; retry incomplete memory
 setup with `users memory`. Package installation and managed router/browser
 activation are separate steps and require their own authenticated readback.
+
+#### Infrastructure ownership
 
 Infrastructure provisions the digest-pinned upstream service, storage, bank
 defense, extraction credentials and backups. Adopt that external Compose
@@ -375,8 +387,8 @@ managed router and protected credential directory:
 Install it with the other `memory` fields through `users configure-memory`.
 The directory must be dedicated, root-owned, mode `0700`, and outside Git;
 provisioning creates it when absent. Credentials use only `memory.user` and the
-REST/MCP memory paths. They contain no fixed bank ID: the principal's current
-bank policy owns the default, shared grants, and administrator all-bank view.
+REST/MCP memory paths. The principal's current policy selects the default
+bank. Only legacy deployments provide an administrator all-bank view.
 The router and native Connect package must both support `users memory-key`.
 Open WebUI enrollment belongs to the infrastructure provisioner, using its
 native encrypted personal settings after the person's first sign-in.

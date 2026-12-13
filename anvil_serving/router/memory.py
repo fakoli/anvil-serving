@@ -621,14 +621,20 @@ class MemoryRouter:
                 except Exception:
                     aliases.discard(alias)
         if isinstance(principal, Principal) and principal.category == "human":
-            for (alias, _), (route, _) in self._routes.items():
-                if route.access_file:
+            dynamic = [(alias, route) for (alias, _), (route, _) in self._routes.items() if route.access_file]
+            if self._policy_reader is not None and dynamic:
+                try:
+                    self._owned_inventory(principal)
+                except memory_governance.OwnerCheckBusy:
+                    raise
+                except Exception:
+                    return tuple(sorted(aliases))
+                aliases.update(alias for alias, _ in dynamic)
+            else:
+                for alias, route in dynamic:
                     try:
-                        if self._policy_reader is not None:
-                            self._owned_inventory(principal)
-                        elif principal.owner[0] not in memory_access.read(route.access_file)["users"]:
-                            continue
-                        aliases.add(alias)
+                        if principal.owner[0] in memory_access.read(route.access_file)["users"]:
+                            aliases.add(alias)
                     except Exception:
                         pass  # Invalid or missing policy grants nothing.
         return tuple(sorted(aliases))
