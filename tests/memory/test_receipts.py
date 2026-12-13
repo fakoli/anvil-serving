@@ -222,3 +222,67 @@ def test_interrupted_dispatch_commit_requires_reconciliation(tmp_path, scope, mo
         store.begin(receipt, scope)
     with pytest.raises(ReceiptError, match="identity"):
         ReceiptStore(tmp_path)
+
+
+def test_failed_first_initialization_cleans_its_files_and_can_retry(tmp_path, monkeypatch):
+    original = ReceiptStore._connect
+
+    def fail_connect(_self):
+        raise sqlite3.OperationalError("injected initialization failure")
+
+    monkeypatch.setattr(ReceiptStore, "_connect", fail_connect)
+    with pytest.raises(ReceiptError):
+        ReceiptStore(tmp_path, initialize=True)
+    assert not (tmp_path / "receipts.identity").exists()
+    assert not (tmp_path / "receipts.sqlite3").exists()
+    monkeypatch.setattr(ReceiptStore, "_connect", original)
+    ReceiptStore(tmp_path, initialize=True)
+
+
+def test_first_initialization_keeps_preexisting_database(tmp_path):
+    database = tmp_path / "receipts.sqlite3"
+    database.write_bytes(b"existing")
+    with pytest.raises(ReceiptError):
+        ReceiptStore(tmp_path, initialize=True)
+    assert database.read_bytes() == b"existing"
+    assert not (tmp_path / "receipts.identity").exists()
+
+
+def test_failed_witness_write_removes_only_new_file(tmp_path, monkeypatch):
+    original = os.fsync
+
+    def fail_fsync(_fd):
+        raise OSError("injected witness failure")
+
+    monkeypatch.setattr(os, "fsync", fail_fsync)
+    with pytest.raises(ReceiptError):
+        ReceiptStore(tmp_path, initialize=True)
+    assert not (tmp_path / "receipts.identity").exists()
+    monkeypatch.setattr(os, "fsync", original)
+    ReceiptStore(tmp_path, initialize=True)
+
+
+def test_failed_witness_replace_cleans_temporary_and_keeps_preview(tmp_path, scope, monkeypatch):
+    store = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
+    receipt = store.create(scope, expires_at=110)
+
+    def fail_replace(_source, _destination):
+        raise OSError("injected replace failure")
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+    with pytest.raises(ReceiptError, match="identity update failed"):
+        store.begin(receipt, scope)
+    assert not list(tmp_path.glob(".witness-*"))
+    assert ReceiptStore(tmp_path).show(receipt, actor=scope.actor)["status"] == "preview"
+
+
+def test_failed_initialization_does_not_unlink_replaced_file(tmp_path, monkeypatch):
+    def replace_then_fail(self):
+        self.path.rename(tmp_path / "initial-file")
+        self.path.write_bytes(b"replacement")
+        raise sqlite3.OperationalError("injected concurrent replacement")
+
+    monkeypatch.setattr(ReceiptStore, "_connect", replace_then_fail)
+    with pytest.raises(ReceiptError):
+        ReceiptStore(tmp_path, initialize=True)
+    assert (tmp_path / "receipts.sqlite3").read_bytes() == b"replacement"

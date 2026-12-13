@@ -58,6 +58,8 @@ class ReceiptStore:
         self.clock = clock
         if not self.directory.is_absolute() or os.name != "posix":
             raise ReceiptError("protected receipt storage is unavailable")
+        created = []
+        initialized = False
         try:
             self._check_ancestry()
             info = self.directory.lstat()
@@ -70,8 +72,11 @@ class ReceiptStore:
             flags = os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
             if initialize is True:
                 identity = secrets.token_hex(32)
-                self._write_witness(self._marker, identity)
+                marker_identity = self._write_witness(self._marker, identity)
+                created.append((self._marker, marker_identity))
                 fd = os.open(self.path, flags | os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+                db_info = os.fstat(fd)
+                created.append((self.path, (db_info.st_dev, db_info.st_ino)))
             else:
                 fd = os.open(self.path, flags | os.O_RDWR)
             try:
@@ -99,9 +104,17 @@ class ReceiptStore:
                 connection.execute("CREATE UNIQUE INDEX one_unknown_per_target "
                                    "ON receipts(target) WHERE status = 'unknown'")
                 connection.commit()
+                initialized = True
             self._sync_directory()
-        except (OSError, sqlite3.Error) as exc:
-            raise ReceiptError("receipt storage unavailable") from exc
+        except Exception as exc:
+            # After commit another process may already have opened the store.
+            # Leave that usable store in place if directory syncing fails.
+            if not initialized:
+                for path, file_identity in reversed(created):
+                    self._remove_owned(path, file_identity)
+            if isinstance(exc, (OSError, sqlite3.Error)):
+                raise ReceiptError("receipt storage unavailable") from exc
+            raise
 
     def _check_ancestry(self):
         # As in the native custody checks, only the owner and root may
@@ -122,12 +135,29 @@ class ReceiptStore:
             os.close(directory_fd)
 
     @staticmethod
+    def _remove_owned(path, identity):
+        try:
+            info = path.lstat()
+            if (info.st_dev, info.st_ino) == identity:
+                path.unlink()
+        except FileNotFoundError:
+            pass
+
+    @staticmethod
     def _write_witness(path, identity):
         flags = os.O_WRONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_CREAT | os.O_EXCL
-        with os.fdopen(os.open(path, flags, 0o600), "wb") as stream:
-            stream.write(identity.encode())
-            stream.flush()
-            os.fsync(stream.fileno())
+        fd = os.open(path, flags, 0o600)
+        info = os.fstat(fd)
+        file_identity = (info.st_dev, info.st_ino)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(identity.encode())
+                stream.flush()
+                os.fsync(stream.fileno())
+        except Exception:
+            ReceiptStore._remove_owned(path, file_identity)
+            raise
+        return file_identity
 
     def _checked_transaction(self, connection, *, write=True):
         # Take the SQLite lock first so another writer cannot change the
@@ -156,12 +186,16 @@ class ReceiptStore:
         identity = secrets.token_hex(32)
         connection.execute("UPDATE store_identity SET id = ?", (identity,))
         temporary = self.directory / (".witness-" + secrets.token_hex(12))
+        temporary_identity = None
         try:
-            self._write_witness(temporary, identity)
+            temporary_identity = self._write_witness(temporary, identity)
             os.replace(temporary, self._marker)
             self._sync_directory()
         except OSError as exc:
             raise ReceiptError("receipt identity update failed") from exc
+        finally:
+            if temporary_identity is not None:
+                self._remove_owned(temporary, temporary_identity)
         connection.commit()
 
     def _connect(self):
