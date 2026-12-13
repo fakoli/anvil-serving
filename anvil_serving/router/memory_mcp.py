@@ -53,6 +53,10 @@ class MemoryMCP:
             return {}
 
     def _current_tools(self):
+        if isinstance(self.memory, MemoryRouter) and self.memory.governed:
+            aliases, grants = self.memory.discovery(self.principal)
+            return _tools(tuple(alias for alias in aliases if alias in self.aliases),
+                          user_banks=getattr(self.principal, "owner", None) is not None, grants=grants)
         try:
             available = self.memory.aliases(self.principal)
             aliases = tuple(alias for alias in self.aliases if alias in available and (
@@ -74,7 +78,13 @@ class MemoryMCP:
             return protocol.jsonrpc_error(None, -32600, "invalid JSON-RPC request")
         if "id" not in request:
             return None
-        self.tools = self._current_tools()
+        if request["method"] == "tools/list":
+            try:
+                self.tools = self._current_tools()
+            except OwnerCheckBusy:
+                return protocol.jsonrpc_error(request_id, -32000, "Connect account check busy", {"code": "account_check_busy"})
+            except MemoryError as error:
+                return protocol.jsonrpc_error(request_id, -32000, error.message, {"code": error.code})
         version = headers.get("MCP-Protocol-Version")
         if version == _LEGACY or (version is None and self._legacy_request(request)):
             response = self._legacy(request)
@@ -153,11 +163,12 @@ class MemoryMCP:
                 return {"ok": False, "code": "invalid_request", "message": "grant cannot be combined with alias or bank"}
             if type(grant_id) is not str or operation not in {"recall", "reflect", "retain"}:
                 return {"ok": False, "code": "memory_forbidden", "message": "memory grant is not available"}
-            try:
-                if grant_id not in self._grants(raise_busy=True).get(operation, []):
-                    return {"ok": False, "code": "memory_forbidden", "message": "memory grant is not available"}
-            except OwnerCheckBusy:
-                return {"ok": False, "code": "account_check_busy", "message": "Connect account check busy"}
+            if not isinstance(self.memory, MemoryRouter):
+                try:
+                    if grant_id not in self._grants(raise_busy=True).get(operation, []):
+                        return {"ok": False, "code": "memory_forbidden", "message": "memory grant is not available"}
+                except OwnerCheckBusy:
+                    return {"ok": False, "code": "account_check_busy", "message": "Connect account check busy"}
             try:
                 result = self.memory.dispatch({"grant_id": grant_id, "operation": operation,
                     "arguments": {key: value for key, value in arguments.items() if key != "grant_id"}},
@@ -168,7 +179,7 @@ class MemoryMCP:
         alias = arguments.get("alias")
         if isinstance(alias, str):
             alias = normalize_model_alias(alias)
-        configured = self.memory.aliases(self.principal)
+        configured = () if isinstance(self.memory, MemoryRouter) else self.memory.aliases(self.principal)
         if isinstance(alias, str) and alias in configured and alias not in self.aliases:
             return {"ok": False, "code": "key_access_denied", "message": "API key does not grant this model"}
         if not isinstance(alias, str):

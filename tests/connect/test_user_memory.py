@@ -226,13 +226,48 @@ def test_governed_withdraw_happens_before_projection_removal_and_fails_redacted(
         assert fixture.principal in memory_access.read(fixture.data["memory"]["access_file"])["users"]
         raise RuntimeError("secret backend detail")
     monkeypatch.setattr(lifecycle, "withdraw_personal", fail)
-    with pytest.raises(manage.ManageError, match="withdrawal failed") as error:
+    with pytest.raises(manage.ManageError, match="inspect policy and receipts") as error:
         user_memory.quarantine_principal(fixture.data, fixture.principal)
+    assert error.value.may_have_executed
     assert "secret backend detail" not in str(error.value)
     assert fixture.principal in memory_access.read(fixture.data["memory"]["access_file"])["users"]
     monkeypatch.setattr(lifecycle, "withdraw_personal", lambda *_args, **_kwargs: {})
     user_memory.quarantine_principal(fixture.data, fixture.principal)
     assert fixture.principal not in memory_access.read(fixture.data["memory"]["access_file"])["users"]
+
+
+@connect_native
+@pytest.mark.parametrize("failure_phase", ["preflight", "projection"])
+def test_governed_withdrawal_reports_failure_phase_redacted(personal_memory, monkeypatch, failure_phase):
+    from anvil_serving.memory import lifecycle
+
+    fixture = personal_memory
+    fixture.data["memory"]["policy"] = {}
+    calls = []
+
+    def revision(_memory):
+        calls.append("preflight")
+        if failure_phase == "preflight":
+            raise RuntimeError("private revision failure")
+        return "9"
+
+    def withdraw(_memory, principal, *, expected_revision, allow_unenrolled):
+        calls.append("withdrawal")
+        assert (principal, expected_revision, allow_unenrolled) == (fixture.principal, "9", True)
+
+    def fail_projection(*_args):
+        calls.append("projection")
+        raise OSError("private projection failure")
+
+    monkeypatch.setattr(lifecycle, "current_revision", revision)
+    monkeypatch.setattr(lifecycle, "withdraw_personal", withdraw)
+    monkeypatch.setattr(user_memory, "_publish", fail_projection)
+    with pytest.raises(manage.ManageError) as error:
+        user_memory.quarantine_principal(fixture.data, fixture.principal, allow_unenrolled=True)
+    assert error.value.may_have_executed is (failure_phase == "projection")
+    assert "private" not in str(error.value)
+    assert calls == (["preflight", "withdrawal", "projection"] if failure_phase == "projection" else ["preflight"])
+    assert fixture.principal in memory_access.read(fixture.data["memory"]["access_file"])["users"]
 
 
 @connect_native
@@ -419,7 +454,8 @@ def test_governed_publication_marks_uncertainty_only_after_dispatch(personal_mem
 
 
 @connect_native
-def test_governed_publication_after_witness_failure_reports_unknown(tmp_path, monkeypatch):
+@pytest.mark.parametrize("policy_change", ["publication", "withdrawal"])
+def test_governed_policy_change_after_witness_failure_reports_unknown(tmp_path, monkeypatch, policy_change):
     from anvil_serving.memory import store as policy_module
     from anvil_serving.memory.lifecycle import current_revision
     from anvil_serving.memory.receipts import ReceiptStore
@@ -440,6 +476,10 @@ def test_governed_publication_after_witness_failure_reports_unknown(tmp_path, mo
     principal = "human:" + "a" * 64
     prepared = {"principal": principal, "bank": "personal", "default_bank": "personal", "shared": False, "ready": True,
                 "grant": {"default_bank": "personal", "admin": False, "banks": {"personal": ["recall"]}}}
+    data = {"memory": memory}
+    if policy_change == "withdrawal":
+        monkeypatch.setattr(manage, "_safe_root_ancestors", lambda *_: None)
+        user_memory.publish_grant(data, prepared, fence="a" * 64, expected_revision=current_revision(memory))
     revision = current_revision(memory)
     original = policy_module._atomic
     def fail_policy(path, *args, **kwargs):
@@ -448,7 +488,10 @@ def test_governed_publication_after_witness_failure_reports_unknown(tmp_path, mo
         return original(path, *args, **kwargs)
     monkeypatch.setattr(policy_module, "_atomic", fail_policy)
     with pytest.raises(manage.ManageError, match="inspect policy and receipts") as error:
-        user_memory.publish_grant({"memory": memory}, prepared, fence="a" * 64, expected_revision=revision)
+        if policy_change == "withdrawal":
+            user_memory.quarantine_principal(data, principal, expected_revision=revision)
+        else:
+            user_memory.publish_grant(data, prepared, fence="a" * 64, expected_revision=revision)
     assert error.value.may_have_executed and "private failure detail" not in str(error.value)
     with pytest.raises(StoreError, match="witness"):
         writer.snapshot()

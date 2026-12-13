@@ -64,7 +64,7 @@ from .audio import (
     TRANSCRIPTIONS_PATH,
     audio_purpose_for_path,
 )
-from .config import PURPOSE_EMBEDDING, PURPOSE_RERANK, normalize_model_alias
+from .config import PURPOSE_EMBEDDING, PURPOSE_RERANK
 from .front_door_runtime import ClientAdmission, DeliveryWorker
 from .model_metadata import device_model_capabilities, device_router_status
 from .request_control import RequestControl, RequestControlError, RequestDeadlineExceeded
@@ -929,7 +929,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 self._error(400, "invalid_request", "memory route overrides are not allowed")
                 return
             if path == MEMORY_MCP_PATH:
-                result = MemoryMCP(memory, self._anvil_device, self._memory_aliases()).handle(
+                result = MemoryMCP(memory, self._anvil_device, self._anvil_device.models).handle(
                     body, self.headers
                 )
                 if result is None:
@@ -940,13 +940,6 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                     if self._anvil_usage is not None and ("error" in result or result.get("result", {}).get("isError")):
                         self._anvil_usage.capture(None, "rejected" if self._anvil_usage.dispatched is False else "error")
                     self._json(200, result, extra_headers={"Cache-Control": "no-store"})
-                return
-            alias = body.get("alias")
-            if isinstance(alias, str):
-                alias = normalize_model_alias(alias)
-            configured = memory.aliases(self._anvil_device)
-            if isinstance(alias, str) and alias in configured and not self._anvil_device.allows_model(alias):
-                self._error(403, "key_access_denied", "API key does not grant this model")
                 return
             try:
                 self._json(200, memory.dispatch(body, principal=self._anvil_device),
