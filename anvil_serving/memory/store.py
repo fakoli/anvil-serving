@@ -232,13 +232,26 @@ class PolicyStore(PolicyReader):
 
     def initialize(self, owner):
         self._root()
-        if not _text(owner):
-            raise StoreError("invalid serving owner")
+        try:
+            Scope(owner, "initialize", "memory-policy", "1", "1", "0" * 64)
+        except ReceiptError as exc:
+            raise StoreError("invalid serving owner") from exc
         document = {"schema": SCHEMA, "revision": 1, "owner": owner, "banks": [], "grants": [], "bots": [], "emergencies": [], "withdrawn": []}
         # Exclusive creation is explicit and cannot replace an existing store.
         raw = _bytes(document)
-        _atomic(self.witness_directory / "policy.witness", hashlib.sha256(raw).hexdigest().encode(), self.gid, create=True)
-        _atomic(self.directory / "policy.json", raw, self.gid, create=True)
+        policy = self.directory / "policy.json"
+        if os.path.lexists(policy):
+            raise FileExistsError("policy already exists")
+        witness = self.witness_directory / "policy.witness"
+        initial_digest = hashlib.sha256(raw).hexdigest().encode()
+        try:
+            _atomic(witness, initial_digest, self.gid, create=True)
+        except FileExistsError:
+            # Resume an interrupted first install only for the identical empty
+            # document. Never replace a witness for a later policy revision.
+            if _read(witness, self.gid) != initial_digest:
+                raise StoreError("existing policy witness differs") from None
+        _atomic(policy, raw, self.gid, create=True)
 
     def _actor(self, actor, document):
         if (not isinstance(actor, Principal) or actor.kind != "management" or actor.authenticated is not True
