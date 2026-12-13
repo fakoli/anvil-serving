@@ -8,7 +8,7 @@ files on each request; any uncertain publication or rollback fails closed.
 from __future__ import annotations
 
 from contextlib import suppress
-from dataclasses import asdict, is_dataclass
+from dataclasses import asdict, is_dataclass, replace
 from datetime import datetime
 import hashlib
 import json
@@ -233,7 +233,13 @@ class PolicyReader:
         return document
 
     def snapshot(self):
-        return _policy(self._document())
+        document = self._document()
+        policy = _policy(document)
+        subjects = {binding["subject"] for binding in document.get("humans", [])}
+        # Unbound human-shaped records are inert at the actual application
+        # boundary. Pure Policy/decide fixtures remain usable independently.
+        return replace(policy, grants=tuple(grant for grant in policy.grants
+                                            if grant.subject_kind != "human" or grant.subject in subjects))
 
 
 class PolicyStore(PolicyReader):
@@ -411,6 +417,9 @@ class PolicyStore(PolicyReader):
             if binding is None:
                 if payload["reenroll"]:
                     raise StoreError("personal identity binding unavailable")
+                if (any(grant["subject"] == subject for grant in value["grants"])
+                        or any(item["owner_subject"] == subject for item in value["banks"])):
+                    raise StoreError("unbound historical identity requires reconciliation")
                 if any(item["bank_id"] == bank for item in value["banks"]):
                     raise StoreError("refusing to adopt existing bank")
                 value["banks"].append(asdict(Bank(bank, subject, "human")))
@@ -439,10 +448,15 @@ class PolicyStore(PolicyReader):
                 binding["resume_operations"] = []
             value["grants"].append(_canonical(asdict(Grant(payload["grant_id"], subject, "human", bank,
                 datetime.fromisoformat(payload["starts_at"]), frozenset(selected), permanent=True))))
-        elif action == "personal-withdraw" and type(payload) is dict and set(payload) == {"principal"}:
+        elif action == "personal-withdraw" and type(payload) is dict and set(payload) == {"principal", "allow_unenrolled"}:
+            if type(payload["allow_unenrolled"]) is not bool:
+                raise StoreError("invalid unenrolled policy")
             binding = next((item for item in value["humans"] if item["principal"] == payload["principal"]), None)
             if binding is None:
-                raise StoreError("personal identity binding unavailable")
+                if not payload["allow_unenrolled"]:
+                    raise StoreError("personal identity binding unavailable")
+                _policy(value)
+                return value
             subject = binding["subject"]
             if subject not in value["withdrawn"]:
                 personal = next(g for g in value["grants"] if g["grant_id"] == binding["home_grant"])

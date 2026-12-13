@@ -72,16 +72,22 @@ def publish_personal(memory, principal, fence, bank, operations, *, expected_rev
             "revision": receipt["revision"]}
 
 
-def withdraw_personal(memory, principal, *, expected_revision):
-    """Suspend all grants for a previously bound Connect principal."""
+def withdraw_personal(memory, principal, *, expected_revision, allow_unenrolled=False):
+    """Suspend a bound principal, or accept verified absence when explicitly requested."""
     if type(principal) is not str or not re.fullmatch(r"human:[0-9a-f]{64}", principal):
         raise StoreError("invalid Connect principal")
+    if type(allow_unenrolled) is not bool:
+        raise StoreError("invalid unenrolled policy")
     store, actor = _store(memory)
-    receipt = _execute(store, actor, "personal-withdraw", {"principal": principal}, expected_revision)
+    receipt = _execute(store, actor, "personal-withdraw", {"principal": principal, "allow_unenrolled": allow_unenrolled}, expected_revision)
     doc = store._document()
     if str(doc["revision"]) != receipt["revision"]:
         raise StoreError("personal access changed during readback")
-    binding = next(item for item in doc["humans"] if item["principal"] == principal)
+    binding = next((item for item in doc["humans"] if item["principal"] == principal), None)
+    if binding is None:
+        if not allow_unenrolled:
+            raise StoreError("personal identity binding unavailable")
+        return {"applied": True, "subject": None, "bank": None, "operations": [], "revision": receipt["revision"]}
     if binding["subject"] not in doc["withdrawn"]:
         raise StoreError("personal withdrawal did not persist")
     return {"applied": True, "subject": binding["subject"], "bank": binding["bank"], "operations": [],

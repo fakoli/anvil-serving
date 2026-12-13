@@ -582,7 +582,25 @@ def _memory_identity_fence(data, manifest, username, principal, runner):
 def _human_admin(data: dict, manifest: str, payload: dict, runner) -> dict:
     if "memory" in data and payload.get("operation") == "human-suspend":
         from .user_memory import quarantine
-        quarantine(data, payload["subject"])
+        if "policy" in data["memory"]:
+            from ..memory.lifecycle import current_revision
+            try:
+                revision = current_revision(data["memory"])
+                principal = _principal(data["gateway"]["oidc"]["issuer"], payload["subject"])
+                inspected = _human_admin_read(data, manifest,
+                    {"operation": "human-inspect", "principal": principal}, runner)
+                if (type(inspected) is not dict or inspected.get("operation") != "human-inspect"
+                        or type(inspected.get("found")) is not bool
+                        or (inspected["found"] and (type(inspected.get("human")) is not dict
+                            or inspected["human"].get("id") != principal
+                            or type(inspected["human"].get("generation")) is not int
+                            or inspected["human"]["generation"] < 1))):
+                    raise ValueError("invalid native identity")
+            except Exception:
+                raise manage.ManageError("Native account identity is unavailable; suspension is held.") from None
+            quarantine(data, payload["subject"], allow_unenrolled=True, expected_revision=revision)
+        else:
+            quarantine(data, payload["subject"])
     state = Path(data["gateway"]["state_directory"])
     uid, gid = role_identity(data, "gateway")
     manage._safe_private_runtime_directory(state, uid, gid)
@@ -598,6 +616,11 @@ def _human_admin_read(data: dict, manifest: str, payload: dict, runner) -> dict:
     """Read one closed native human response through a gateway-owned output file."""
     if "memory" in data and payload.get("operation") in {"human-delete-prepare", "human-delete-prepare-absent"}:
         if "policy" in data["memory"]:
+            from ..memory.lifecycle import current_revision
+            try:
+                revision = current_revision(data["memory"])
+            except Exception:
+                raise manage.ManageError("Memory access is unavailable; deletion is held.") from None
             inspected = _human_admin_read(data, manifest,
                 {"operation": "human-inspect", "principal": payload["principal"]}, runner)
             if payload["operation"] == "human-delete-prepare":
@@ -610,7 +633,10 @@ def _human_admin_read(data: dict, manifest: str, payload: dict, runner) -> dict:
             elif inspected.get("operation") != "human-inspect" or inspected.get("found") is not False:
                 raise manage.ManageError("Native account identity changed; deletion is held.")
         from .user_memory import quarantine_principal
-        quarantine_principal(data, payload["principal"])
+        if "policy" in data["memory"]:
+            quarantine_principal(data, payload["principal"], allow_unenrolled=True, expected_revision=revision)
+        else:
+            quarantine_principal(data, payload["principal"])
     state = Path(data["gateway"]["state_directory"])
     uid, gid = role_identity(data, "gateway")
     manage._safe_private_runtime_directory(state, uid, gid)

@@ -11,7 +11,8 @@ from anvil_serving.memory import store as module
 from anvil_serving.memory.lifecycle import current_revision, publish_personal, withdraw_personal
 from anvil_serving.memory.policy import Bank, Grant, Principal, decide
 from anvil_serving.memory.receipts import ReceiptStore
-from anvil_serving.memory.store import PolicyStore, StoreError
+from anvil_serving.memory.store import PolicyReader, PolicyStore, StoreError
+from anvil_serving.memory.identity import human_subject
 
 from anvil_serving import memory_access
 from anvil_serving.router.memory import MemoryError
@@ -176,3 +177,51 @@ def test_managed_key_readiness_uses_authority_and_current_fence(environment):
     direct(store, "revoke", store._document()["humans"][0]["home_grant"])
     with pytest.raises(PermissionError):
         read(FENCE)
+
+
+def test_explicit_unenrolled_withdrawal_requires_current_authority(environment):
+    config, store = environment
+    revision = current_revision(config)
+    with pytest.raises(StoreError, match="binding unavailable"):
+        withdraw_personal(config, USER, expected_revision=revision)
+    with pytest.raises(StoreError, match="invalid Connect principal"):
+        withdraw_personal(config, "bad", expected_revision=revision, allow_unenrolled=True)
+    with pytest.raises(StoreError, match="invalid unenrolled"):
+        withdraw_personal(config, USER, expected_revision=revision, allow_unenrolled="true")
+    wrong_owner = {**config, "policy": {**config["policy"], "owner": "other"}}
+    with pytest.raises(StoreError, match="serving owner"):
+        withdraw_personal(wrong_owner, USER, expected_revision=revision, allow_unenrolled=True)
+    result = withdraw_personal(config, USER, expected_revision=revision, allow_unenrolled=True)
+    assert result["subject"] is None and result["bank"] is None and result["operations"] == []
+    with pytest.raises(StoreError, match="stale"):
+        withdraw_personal(config, USER, expected_revision=revision, allow_unenrolled=True)
+    assert result["revision"] == store.snapshot().revision
+
+
+def test_unbound_human_grants_are_inert_and_cannot_be_adopted(environment):
+    config, store = environment
+    subject = human_subject(USER, FENCE)
+    direct(store, "add-bank", Bank("other", "human:other", "human"))
+    direct(store, "grant", Grant("old", subject, "human", "other", datetime.now(timezone.utc), permanent=True))
+    reader = PolicyReader(store.directory, store.witness_directory, reader_gid=config["reader_gid"])
+    actor = Principal(subject, "human", True)
+    now = datetime.now(timezone.utc)
+    assert not decide(reader.snapshot(), actor, "other", "recall", now=now, grant_id="old")["allowed"]
+    assert decide(module._policy(store._document()), actor, "other", "recall", now=now, grant_id="old")["allowed"]
+    absent = withdraw_personal(config, USER, expected_revision=current_revision(config), allow_unenrolled=True)
+    assert absent["subject"] is None
+    with pytest.raises(StoreError, match="historical identity"):
+        publish(config)
+    assert not decide(reader.snapshot(), actor, "other", "recall", now=now, grant_id="old")["allowed"]
+
+
+def test_router_cannot_use_unbound_human_with_real_policy_reader(environment):
+    config, store = environment
+    direct(store, "add-bank", Bank("other", "human:other", "human"))
+    direct(store, "grant", Grant("orphan", SUBJECT, "human", "other", datetime.now(timezone.utc), permanent=True))
+    router, _, _, calls = setup_router()
+    router._policy_reader = PolicyReader(store.directory, store.witness_directory, reader_gid=config["reader_gid"])
+    assert router.granted_operations(PERSON) == {}
+    with pytest.raises(MemoryError):
+        router.dispatch({"grant_id": "orphan", "operation": "recall", "arguments": {"query": "x"}}, principal=PERSON)
+    assert not calls

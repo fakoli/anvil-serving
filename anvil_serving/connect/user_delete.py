@@ -420,7 +420,7 @@ def _finalize_phase(data: dict, manifest: str, path: Path, phase: dict, phase_in
     }, runner, "human-delete-finalize")
     if "policy" in data.get("memory", {}):
         from .user_memory import quarantine_principal
-        quarantine_principal(data, phase["principal"])
+        quarantine_principal(data, phase["principal"], allow_unenrolled=True)
     # Also withdraw defaults for a retained receipt from an older manager.
     _withdraw_memory_defaults(data, manifest, phase["username"])
     try:
@@ -516,9 +516,9 @@ def _run_phase(data: dict, manifest: str, path: Path, phase: dict, runner, unit_
         _phase_matches_intent(phase, intent)
     elif phase["idp_delete"]:
         raise _invalid("Permanent deletion phase is held until its native intent is available.")
-    if "policy" in data.get("memory", {}):
+    if intent is not None and "policy" in data.get("memory", {}):
         from .user_memory import quarantine_principal
-        quarantine_principal(data, phase["principal"])
+        quarantine_principal(data, phase["principal"], allow_unenrolled=True)
     if "intent_username" not in phase:
         data = _withdraw_memory_defaults(data, manifest, phase["username"])
     # A legacy Connect-only identity has no supported IdP mapping. It remains

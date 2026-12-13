@@ -41,18 +41,19 @@ def change(store, action, payload, actor=OWNER):
 
 
 def test_persisted_expiry_and_overlap_revoke(tmp_path, storage):
-    change(storage, "add-bank", Bank("personal", USER.subject, "human"))
-    temporary = Grant("temporary", USER.subject, "human", "personal", NOW, expires_at=NOW + timedelta(hours=2))
-    permanent = Grant("permanent", USER.subject, "human", "personal", NOW, permanent=True)
+    service = Principal("service:client", "service", True)
+    change(storage, "add-bank", Bank("personal", service.subject, "service"))
+    temporary = Grant("temporary", service.subject, "service", "personal", NOW, expires_at=NOW + timedelta(hours=2))
+    permanent = Grant("permanent", service.subject, "service", "personal", NOW, permanent=True)
     change(storage, "grant", temporary)
     change(storage, "grant", permanent)
     reader = PolicyReader(storage.directory, storage.witness_directory, reader_gid=storage.gid)
     snap = reader.snapshot()
-    assert decide(snap, USER, "personal", "recall", now=NOW, grant_id="temporary")["allowed"]
-    assert not decide(snap, USER, "personal", "recall", now=NOW + timedelta(hours=2), grant_id="temporary")["allowed"]
+    assert decide(snap, service, "personal", "recall", now=NOW, grant_id="temporary")["allowed"]
+    assert not decide(snap, service, "personal", "recall", now=NOW + timedelta(hours=2), grant_id="temporary")["allowed"]
     result = change(storage, "revoke", "temporary")
     assert result["residual_grant_ids"] == ["permanent"]
-    assert not decide(reader.snapshot(), USER, "personal", "recall", now=NOW, grant_id="temporary")["allowed"]
+    assert not decide(reader.snapshot(), service, "personal", "recall", now=NOW, grant_id="temporary")["allowed"]
     with pytest.raises(StoreError):
         change(storage, "grant", temporary)
 

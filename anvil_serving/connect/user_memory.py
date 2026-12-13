@@ -189,19 +189,21 @@ def publish_grant(data, prepared, *, fence=None, expected_revision=None, reenrol
     return {key: prepared[key] for key in ("bank", "default_bank", "shared", "ready")}
 
 
-def quarantine(data, subject):
+def quarantine(data, subject, *, allow_unenrolled=False, expected_revision=None):
     from .users import _principal
-    quarantine_principal(data, _principal(data["gateway"]["oidc"]["issuer"], subject))
+    quarantine_principal(data, _principal(data["gateway"]["oidc"]["issuer"], subject),
+                         allow_unenrolled=allow_unenrolled, expected_revision=expected_revision)
 
 
-def quarantine_principal(data, principal):
+def quarantine_principal(data, principal, *, allow_unenrolled=False, expected_revision=None):
     if type(principal) is not str or not memory_access.HUMAN.fullmatch(principal):
         raise ValueError("invalid memory principal")
     if "policy" in data["memory"]:
         from ..memory.lifecycle import current_revision, withdraw_personal
         try:
-            revision = current_revision(data["memory"])
-            withdraw_personal(data["memory"], principal, expected_revision=revision)
+            revision = current_revision(data["memory"]) if expected_revision is None else expected_revision
+            withdraw_personal(data["memory"], principal, expected_revision=revision,
+                              allow_unenrolled=allow_unenrolled)
         except Exception:
             raise manage.ManageError("Memory access withdrawal failed; account action is held.") from None
     quarantine_projection(data, principal)

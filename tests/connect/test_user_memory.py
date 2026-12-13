@@ -24,7 +24,7 @@ connect_native = pytest.mark.skipif(not manage.supported_platform(), reason="Con
 def personal_memory(tmp_path, monkeypatch):
     monkeypatch.setattr(manage, "_safe_root_ancestors", lambda *_: None)
     token = tmp_path / "token"; token.write_text("test-token"); token.chmod(0o600)
-    directory = tmp_path / "access"; directory.mkdir(mode=0o750)
+    directory = tmp_path / "access"; directory.mkdir(mode=0o750); directory.chmod(0o750)
     data = {"gateway": {"oidc": {"issuer": "https://auth.example.test"}}, "memory": {
         "base_url": "http://127.0.0.1:8888", "auth_file": str(token),
         "access_file": str(directory / "access.json"), "default_banks": {},
@@ -165,7 +165,7 @@ def test_governed_withdraw_happens_before_projection_removal_and_fails_redacted(
     fixture = personal_memory
     fixture.data["memory"]["policy"] = {}
     monkeypatch.setattr(lifecycle, "current_revision", lambda _: "9")
-    def fail(_memory, _principal, *, expected_revision):
+    def fail(_memory, _principal, *, expected_revision, allow_unenrolled):
         assert expected_revision == "9"
         assert fixture.principal in memory_access.read(fixture.data["memory"]["access_file"])["users"]
         raise RuntimeError("secret backend detail")
@@ -186,6 +186,7 @@ def test_governed_delete_rejects_stale_generation_before_withdrawal(personal_mem
     fixture = personal_memory
     fixture.data["memory"]["policy"] = {}
     fixture.data["gateway"]["state_directory"] = str(tmp_path)
+    monkeypatch.setattr(lifecycle, "current_revision", lambda _: "9")
     monkeypatch.setattr(users, "role_identity", lambda *_: (os.geteuid(), os.getegid()))
     monkeypatch.setattr(manage, "_safe_private_runtime_directory", lambda *_: None)
     monkeypatch.setattr(lifecycle, "withdraw_personal", lambda *_args, **_kwargs: pytest.fail("stale withdrawal"))
@@ -200,6 +201,49 @@ def test_governed_delete_rejects_stale_generation_before_withdrawal(personal_mem
         users._human_admin_read(fixture.data, "unused", {"operation": "human-delete-prepare",
             "principal": fixture.principal, "expected_generation": 3}, None)
     assert fixture.principal in memory_access.read(fixture.data["memory"]["access_file"])["users"]
+
+
+@connect_native
+@pytest.mark.parametrize("operation,found", [("human-suspend", True), ("human-suspend", False),
+    ("human-delete-prepare", True), ("human-delete-prepare-absent", False)])
+@pytest.mark.parametrize("enrolled", [False, True])
+def test_unenrolled_verified_account_does_not_block_suspend_or_delete(personal_memory, tmp_path, monkeypatch,
+                                                                   operation, found, enrolled):
+    from anvil_serving.memory import lifecycle
+
+    fixture = personal_memory
+    fixture.data["memory"]["policy"] = {}
+    fixture.data["gateway"]["state_directory"] = str(tmp_path)
+    monkeypatch.setattr(users, "role_identity", lambda *_: (os.geteuid(), os.getegid()))
+    monkeypatch.setattr(manage, "_safe_private_runtime_directory", lambda *_: None)
+    events = []
+    monkeypatch.setattr(lifecycle, "current_revision", lambda _: events.append("revision") or "9")
+    def withdraw(_memory, principal, *, expected_revision, allow_unenrolled):
+        assert (principal, expected_revision, allow_unenrolled) == (fixture.principal, "9", True)
+        events.append("withdraw")
+        return {"operations": [], "applied": enrolled}
+    monkeypatch.setattr(lifecycle, "withdraw_personal", withdraw)
+    def admin(_manifest, *, request_path, output_path=None, **_kwargs):
+        request = json.loads(request_path.read_text())
+        events.append(request["operation"])
+        if output_path is not None:
+            value = {"operation": request["operation"]}
+            if request["operation"] == "human-inspect":
+                value.update(found=found, human={"id": fixture.principal, "generation": 3} if found else {})
+            output_path.write_text(json.dumps(value))
+            output_path.chmod(0o600)
+            return {}
+        return {"applied": True}
+    monkeypatch.setattr(manage, "admin", admin)
+    if operation == "human-suspend":
+        assert users._human_admin(fixture.data, "unused", {"operation": operation, "subject": fixture.subject}, None)["applied"]
+    else:
+        request = {"operation": operation, "principal": fixture.principal}
+        if found:
+            request["expected_generation"] = 3
+        assert users._human_admin_read(fixture.data, "unused", request, None)["operation"] == operation
+    assert events == ["revision", "human-inspect", "withdraw", operation]
+    assert fixture.principal not in memory_access.read(fixture.data["memory"]["access_file"])["users"]
 
 
 @connect_native
