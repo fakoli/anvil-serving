@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from anvil_serving.memory.migration import compare
-from anvil_serving.memory.policy import Bank, Grant, Policy, Principal
+from anvil_serving.memory.policy import Bank, BotBinding, Grant, Policy, Principal
 from anvil_serving.router.config import MemoryRoute
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -114,6 +114,44 @@ def test_validation_rejects_bad_inputs():
         comparison(fixed_route_activity={ROUTE_KEY: "true"})
     with pytest.raises(ValueError):
         comparison(legacy_policy={"schema": "bad", "users": {}})
+
+
+@pytest.mark.parametrize("field,value", [
+    ("login_verified", False), ("login_verified", "yes"), ("key_id", "wrong"),
+    ("login", "wrong"), ("device_id", "wrong"), ("capability", "wrong"),
+])
+def test_unverified_bot_binding_cannot_hide_grant_expansion(field, value):
+    binding = BotBinding("bot:alpha", "bot-key", "login", "device", "memory", "bot-home")
+    actor = Principal("bot:alpha", "bot", True, key_id="bot-key", login="login",
+                      device_id="device", capability="memory", login_verified=True)
+    proposed = replace(POLICY, banks=POLICY.banks + (Bank("bot-home", actor.subject, "bot"),),
+                       grants=POLICY.grants + (Grant("bot-shared", actor.subject, "bot", "shared", NOW,
+                                                     frozenset({"retain"}), permanent=True),),
+                       bot_bindings=(binding,))
+    kwargs = {"principal_map": {USER: PERSON, ADMIN: ADMIN_ACTOR, KEY: FLEET_ACTOR,
+                                "bot-key": replace(actor, **{field: value})},
+              "known_banks": frozenset({"personal", "shared", "fleet-imported", "bot-home"}),
+              "proposed_policy": proposed}
+    report = comparison(**kwargs)
+    assert "bot_binding:bot-key" in report["unresolved"]
+    assert not report["comparison_complete"]
+    kwargs["principal_map"]["bot-key"] = actor
+    verified = comparison(**kwargs)
+    assert "bot_binding:bot-key" not in verified["unresolved"]
+    assert any(change.get("legacy_principal") == "bot-key" and change.get("bank") == "shared"
+               and change.get("operation") == "retain" and change["change"] == "expansion"
+               for change in verified["changes"])
+
+
+@pytest.mark.parametrize("position", range(3))
+def test_whitespace_only_fixed_route_binding_is_rejected(position):
+    binding = list(ROUTE_KEY)
+    binding[position] = "   "
+    with pytest.raises(ValueError, match="binding"):
+        comparison(proposed_fixed_routes=frozenset({tuple(binding)}))
+    route = replace(ROUTE, **{("alias", "principal", "bank")[position]: "   "})
+    with pytest.raises(ValueError, match="binding"):
+        comparison(fixed_routes=[route], fixed_route_activity={})
 
 
 def test_default_change_is_reviewable_even_with_unchanged_grants():

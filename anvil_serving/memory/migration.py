@@ -96,9 +96,10 @@ def compare(legacy_policy: dict, fixed_routes: Sequence[MemoryRoute], *,
         routes[identifier] = route
     def valid_binding(value):
         return (type(value) is tuple and len(value) == 3
-                and all(type(part) is str and part for part in value))
+                and all(type(part) is str and part.strip() for part in value))
     if (any(not valid_binding(key) or type(value) is not bool for key, value in fixed_route_activity.items())
             or any(not valid_binding(key) for key in proposed_fixed_routes)
+            or any(not valid_binding(key) for key in routes)
             or set(fixed_route_activity) - set(routes)):
         raise ValueError("invalid route activity or binding")
     if not inventory_complete:
@@ -120,7 +121,26 @@ def compare(legacy_policy: dict, fixed_routes: Sequence[MemoryRoute], *,
             unresolved.append("principal_kind:" + legacy_id)
     if any(type(key) is not str or not isinstance(value, Principal) for key, value in principal_map.items()):
         raise ValueError("invalid principal mapping")
-    mapped = {(actor.subject, actor.kind) for actor in principal_map.values() if actor.authenticated is True}
+    invalid_principals = set()
+    for legacy_id, actor in principal_map.items():
+        if (type(actor.subject) is not str or not actor.subject.strip() or len(actor.subject) > 256
+                or type(actor.kind) is not str or actor.kind not in {"human", "bot", "service", "management"}
+                or actor.authenticated is not True):
+            unresolved.append("principal:" + legacy_id)
+            invalid_principals.add(legacy_id)
+            continue
+        if actor.kind == "bot":
+            binding = next((item for item in proposed_policy.bot_bindings if item.subject == actor.subject), None)
+            if (binding is None or actor.login_verified is not True
+                    or (actor.key_id, actor.login, actor.device_id, actor.capability)
+                    != (binding.key_id, binding.login, binding.device_id, binding.capability)):
+                unresolved.append("bot_binding:" + legacy_id)
+                invalid_principals.add(legacy_id)
+        elif type(actor.login_verified) is not bool:
+            unresolved.append("principal:" + legacy_id)
+            invalid_principals.add(legacy_id)
+    mapped = {(actor.subject, actor.kind) for key, actor in principal_map.items()
+              if key not in invalid_principals}
     for grant in proposed_policy.grants:
         if (grant.subject, grant.subject_kind) not in mapped:
             unresolved.append("proposed_principal:" + grant.subject + ":" + grant.subject_kind)
@@ -154,7 +174,7 @@ def compare(legacy_policy: dict, fixed_routes: Sequence[MemoryRoute], *,
     changes, rights = [], []
     for legacy_id in sorted(required_ids | set(principal_map)):
         actor = principal_map.get(legacy_id)
-        if not isinstance(actor, Principal) or actor.authenticated is not True:
+        if not isinstance(actor, Principal) or actor.authenticated is not True or legacy_id in invalid_principals:
             continue
         old_user = legacy_policy["users"].get(legacy_id) if connect_user_activity.get(legacy_id) is True else None
         if legacy_id in legacy_policy["users"]:
