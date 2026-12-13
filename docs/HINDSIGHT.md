@@ -93,7 +93,8 @@ stops future access. It cannot retract an answer already returned.
 
 The serving owner enables this on a router with a provisioned policy. Mount
 both root-owned directories read-only and use the actual reader group ID.
-Keep the witness outside the policy restore set. The router verifies both
+Use separate non-nested paths for both mounts. Keep the witness outside
+the policy restore set. The router verifies both
 at startup and reopens them for authorization. A missing or stale witness
 prevents borrowed access. Omitting the section disables grant references.
 

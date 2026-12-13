@@ -3,6 +3,8 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -106,6 +108,61 @@ def test_rechecks_connect_account_and_fence():
         router.dispatch(request(), principal=denied)
 
 
+def test_memory_owner_rechecks_share_bounded_slots_and_release_on_error():
+    from anvil_serving.router.front_door import _bounded_memory_owner_check
+
+    slots = threading.BoundedSemaphore(4)
+    release = threading.Event()
+    all_entered = threading.Event()
+    guard = threading.Lock()
+    active = [0]
+    maximum = [0]
+    def slow(*_identity):
+        with guard:
+            active[0] += 1
+            maximum[0] = max(maximum[0], active[0])
+            if active[0] == 4:
+                all_entered.set()
+        try:
+            assert release.wait(5)
+            return True
+        finally:
+            with guard:
+                active[0] -= 1
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(_bounded_memory_owner_check, slots, slow, PERSON.owner) for _ in range(4)]
+        try:
+            assert all_entered.wait(5)
+            assert _bounded_memory_owner_check(slots, slow, PERSON.owner) is False
+            assert maximum[0] == 4
+        finally:
+            release.set()
+        assert all(future.result(timeout=5) is True for future in futures)
+    def deny(*_identity):
+        raise PermissionError("private identity detail")
+    with pytest.raises(PermissionError):
+        _bounded_memory_owner_check(slots, deny, PERSON.owner)
+    assert _bounded_memory_owner_check(slots, lambda *_: True, PERSON.owner) is True
+
+
+def test_memory_owner_recheck_permission_error_is_forbidden_not_unavailable():
+    from anvil_serving.router.front_door import _bounded_memory_owner_check
+
+    slots = threading.BoundedSemaphore(4)
+    def denied(*_identity):
+        raise PermissionError("private account state")
+    principal = replace(PERSON, memory_owner_recheck=lambda: _bounded_memory_owner_check(slots, denied, PERSON.owner))
+    router, _, _, calls = setup_router()
+    with pytest.raises(MemoryError) as error:
+        router.dispatch(request(), principal=principal)
+    assert error.value.status == 403 and error.value.code == "memory_forbidden"
+    assert "private" not in str(error.value) and not calls
+    with pytest.raises(MemoryError) as home_error:
+        router.dispatch({"alias": "memory.user", "operation": "recall", "arguments": {"query": "x"}},
+                        principal=principal)
+    assert home_error.value.status == 403 and home_error.value.code == "memory_forbidden"
+
+
 def test_bot_binding_requires_key_login_and_node_specific_capability():
     capability = "example.test/node-one"
     req = Requirement("login", capability, "bot")
@@ -139,6 +196,49 @@ def test_borrowed_reflect_and_retain_project_only_safe_fields():
     router._transport = lambda *_args, **_kwargs: b'{"success":false,"bank_id":"shared"}'
     with pytest.raises(MemoryError):
         router.dispatch({"grant_id": "borrow", "operation": "retain", "arguments": {"content": "marker"}}, principal=PERSON)
+
+
+@pytest.mark.parametrize("status,expected_code", [(400, "memory_rejected"), (413, "memory_rejected"),
+                                                   (422, "memory_rejected"), (429, "memory_unavailable")])
+@pytest.mark.parametrize("version", ["2025-11-25", "2026-07-28"])
+def test_borrowed_upstream_rejection_is_preserved_and_redacted(status, expected_code, version):
+    from anvil_serving.router.internal import BackendClientError
+
+    calls = []
+    def reject(url, **_kwargs):
+        calls.append(url)
+        raise BackendClientError(status, "private-type", "private upstream rejected content")
+    router, reader, _, _ = setup_router(transport=reject)
+    reader.policy = replace(reader.policy, grants=(GRANTS[0], replace(GRANTS[1], operations=frozenset({"retain"}))))
+    request_body = {"grant_id": "borrow", "operation": "retain", "arguments": {"content": "private content"}}
+    with pytest.raises(MemoryError) as caught:
+        router.dispatch(request_body, principal=PERSON)
+    assert caught.value.status == (status if expected_code == "memory_rejected" else 503)
+    assert caught.value.code == expected_code and "private" not in str(caught.value)
+    mcp = MemoryMCP(router, PERSON, ("memory.user",))
+    params = {"name": "memory_retain", "arguments": {"grant_id": "borrow", "content": "private content"}}
+    if version == "2026-07-28":
+        params["_meta"] = {"io.modelcontextprotocol/protocolVersion": version,
+                           "io.modelcontextprotocol/clientCapabilities": {}}
+    response = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params},
+                          {"MCP-Protocol-Version": version})
+    assert response["result"]["isError"] is True
+    assert json.loads(response["result"]["content"][0]["text"])["code"] == expected_code
+    assert "private" not in json.dumps(response)
+    assert len(calls) == 2
+
+
+def test_borrowed_rejection_after_revocation_does_not_disclose_result():
+    from anvil_serving.router.internal import BackendClientError
+
+    router, reader, _, _ = setup_router()
+    def reject(_url, **_kwargs):
+        reader.policy = replace(reader.policy, grants=(GRANTS[0], replace(GRANTS[1], revoked=True)))
+        raise BackendClientError(422, "invalid", "private content")
+    router._transport = reject
+    with pytest.raises(MemoryError) as caught:
+        router.dispatch(request(), principal=PERSON)
+    assert caught.value.status == 403 and caught.value.code == "memory_forbidden"
 
 
 def test_no_policy_means_new_grant_denied():

@@ -16,6 +16,14 @@ OWNER = Principal("owner", "management", True)
 USER = Principal("human:user", "human", True)
 
 
+def test_policy_and_witness_directories_must_be_disjoint(tmp_path):
+    root = tmp_path / "policy"
+    for policy, witness in ((root, root), (root, root / "witness"), (root / "policy", root)):
+        with pytest.raises(StoreError, match="separate witness"):
+            PolicyReader(policy, witness, reader_gid=0)
+    PolicyReader(root, tmp_path / "policy-other", reader_gid=0)
+
+
 @pytest.fixture
 def storage(tmp_path, monkeypatch):
     if os.name != "posix":

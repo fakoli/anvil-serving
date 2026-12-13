@@ -8,7 +8,7 @@ import os
 import pytest
 
 from anvil_serving.memory import store as module
-from anvil_serving.memory.lifecycle import current_revision, publish_personal, withdraw_personal
+from anvil_serving.memory.lifecycle import current_revision, personal_reenrollment_required, publish_personal, withdraw_personal
 from anvil_serving.memory.policy import Bank, Grant, Principal, decide
 from anvil_serving.memory.receipts import ReceiptStore
 from anvil_serving.memory.store import PolicyReader, PolicyStore, StoreError
@@ -98,6 +98,65 @@ def direct(store, action, value):
     receipt, scope = store.preview(OWNER, action, value, expected_revision=store.snapshot().revision,
                                    expires_at=int(time.time()) + 300)
     return store.apply(OWNER, action, value, receipt=receipt, scope=scope, now=now)
+
+
+def test_active_personal_operations_change_without_reviving_grants(environment):
+    config, store = environment
+    subject = publish(config)["subject"]
+    direct(store, "add-bank", Bank("other", "human:other", "human"))
+    direct(store, "grant", Grant("borrow", subject, "human", "other", datetime.now(timezone.utc), permanent=True))
+    direct(store, "revoke", "borrow")
+    first = store._document()["humans"][0]["home_grant"]
+    assert publish(config, operations=("recall", "invalidate", "detail"))["operations"] == ["detail", "invalidate", "recall"]
+    second = store._document()["humans"][0]["home_grant"]
+    assert first != second
+    assert publish(config, operations=("recall", "list"))["operations"] == ["list", "recall"]
+    document = store._document()
+    assert all(next(g for g in document["grants"] if g["grant_id"] == key)["revoked"] for key in (first, second, "borrow"))
+    actor = Principal(subject, "human", True)
+    now = datetime.now(timezone.utc)
+    assert not decide(store.snapshot(), actor, "personal", "invalidate", now=now)["allowed"]
+    assert decide(store.snapshot(), actor, "personal", "list", now=now)["allowed"]
+    assert not decide(store.snapshot(), actor, "other", "recall", now=now, grant_id="borrow")["allowed"]
+
+
+def test_resume_status_uses_verified_binding_and_current_revision(environment):
+    config, _ = environment
+    revision = current_revision(config)
+    assert not personal_reenrollment_required(config, USER, FENCE, expected_revision=revision)
+    publish(config)
+    assert not personal_reenrollment_required(config, USER, FENCE, expected_revision=current_revision(config))
+
+
+def test_connect_publish_retry_uses_current_withdrawal_state(environment, monkeypatch, tmp_path):
+    from anvil_serving.connect import manage, user_memory
+    from anvil_serving.memory import lifecycle
+
+    config, store = environment
+    config["access_file"] = str(tmp_path / "access.json")
+    data = {"memory": config}
+    prepared = {"principal": USER, "bank": "personal", "default_bank": "personal", "shared": False,
+                "ready": True, "grant": {"admin": False, "default_bank": "personal",
+                                         "banks": {"personal": ["recall", "retain"]}}}
+    monkeypatch.setattr(user_memory, "_publish", lambda *_: None)
+    user_memory.publish_grant(data, prepared, fence=FENCE, expected_revision=current_revision(config), reenroll=True)
+    withdraw_personal(config, USER, expected_revision=current_revision(config))
+    original = lifecycle.publish_personal
+    monkeypatch.setattr(lifecycle, "publish_personal", lambda *_args, **_kwargs: (_ for _ in ()).throw(StoreError("failed")))
+    with pytest.raises(manage.ManageError):
+        user_memory.publish_grant(data, prepared, fence=FENCE, expected_revision=current_revision(config))
+    monkeypatch.setattr(lifecycle, "publish_personal", original)
+    user_memory.publish_grant(data, prepared, fence=FENCE, expected_revision=current_revision(config))
+    assert store._document()["withdrawn"] == []
+    withdraw_personal(config, USER, expected_revision=current_revision(config))
+    revision = current_revision(config)
+    assert personal_reenrollment_required(config, USER, FENCE, expected_revision=revision)
+    with pytest.raises(StoreError, match="identity changed"):
+        personal_reenrollment_required(config, USER, "d" * 64, expected_revision=revision)
+    with pytest.raises(StoreError, match="stale"):
+        personal_reenrollment_required(config, USER, FENCE, expected_revision="1")
+    publish(config, reenroll=True)
+    assert not personal_reenrollment_required(config, USER, FENCE, expected_revision=current_revision(config))
 
 
 def test_withdraw_and_approved_reenrollment_never_restore_borrowed(environment):

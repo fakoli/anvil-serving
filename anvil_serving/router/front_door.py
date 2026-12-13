@@ -562,6 +562,16 @@ def _response_headers(request) -> dict[str, str]:
     return headers
 
 
+def _bounded_memory_owner_check(slots, check, owner_identity):
+    """Share the admission budget without waiting while holding a slot."""
+    if not slots.acquire(blocking=False):
+        return False
+    try:
+        return check(*owner_identity)
+    finally:
+        slots.release()
+
+
 def _make_handler(backend: Backend, timeout: Optional[float],
                   model_routes: Iterable[str], exhaustion_status: int = 503,
                   auth_token: Optional[str] = None,
@@ -804,7 +814,9 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                     self._device_error(401, "authentication_error", "invalid or missing API key")
                     return False
                 if principal.owner is not None and api_keys.owner_check is not None:
-                    principal = replace(principal, memory_owner_recheck=lambda: api_keys.owner_check(*principal.owner))
+                    owner_identity = principal.owner
+                    principal = replace(principal, memory_owner_recheck=lambda: _bounded_memory_owner_check(
+                        owner_check_slots, api_keys.owner_check, owner_identity))
                 self._anvil_device = principal
                 self._anvil_client_id = principal.key_id
                 self._start_request_correlation()

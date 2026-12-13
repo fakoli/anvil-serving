@@ -482,6 +482,15 @@ class MemoryRouter:
             raise MemoryError(403, "memory_forbidden", "memory grant is unavailable") from None
         except (RequestControlError, RelayTimeoutError, TimeoutError):
             raise MemoryError(504, "memory_timeout", "selected memory route timed out") from None
+        except BackendClientError as exc:
+            try:
+                if self._grant(principal, grant_id, operation) != bank:
+                    raise PermissionError()
+            except Exception:
+                raise MemoryError(403, "memory_forbidden", "memory grant is unavailable") from None
+            if exc.status in {400, 413, 422}:
+                raise MemoryError(exc.status, "memory_rejected", "selected memory route rejected the request") from None
+            raise MemoryError(503, "memory_unavailable", "selected memory route is unavailable") from None
         except Exception:
             raise MemoryError(503, "memory_unavailable", "selected memory route is unavailable") from None
         finally:

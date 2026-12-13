@@ -158,7 +158,7 @@ def _publish(data, policy):
 def publish_grant(data, prepared, *, fence=None, expected_revision=None, reenroll=False):
     governed = "policy" in data["memory"]
     if governed:
-        from ..memory.lifecycle import publish_personal
+        from ..memory.lifecycle import personal_reenrollment_required, publish_personal
         from .user_memory_key import validate_identity
         principal = prepared["principal"]
         if type(fence) is not str or type(expected_revision) is not str:
@@ -169,6 +169,8 @@ def publish_grant(data, prepared, *, fence=None, expected_revision=None, reenrol
                 or set(grant["banks"]) != {bank}):
             raise ValueError("governed projection must be personal only")
         try:
+            reenroll = personal_reenrollment_required(data["memory"], principal, fence,
+                                                       expected_revision=expected_revision)
             published = publish_personal(data["memory"], principal, fence, bank, grant["banks"][bank],
                                          expected_revision=expected_revision, reenroll=reenroll)
         except Exception:
