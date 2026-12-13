@@ -680,3 +680,12 @@ def test_declared_aliases_remain_distinct_from_live_discovery():
     router = MemoryRouter((fixed,), env={"TOKEN": "synthetic"}, policy_reader=Reader(Policy("1", (), ())), clock=lambda: NOW)
     assert router.governed and router.configured_aliases(principal) == ("memory.bot",)
     assert router.aliases(principal) == ()
+
+
+def test_direct_alias_inspection_reports_contention_and_recovers():
+    router, _, _, _ = setup_router()
+    def busy():
+        raise OwnerCheckBusy()
+    with pytest.raises(OwnerCheckBusy):
+        router.aliases(replace(PERSON, memory_owner_recheck=busy))
+    assert router.aliases(PERSON) == ("memory.user",)
