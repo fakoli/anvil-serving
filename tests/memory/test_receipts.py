@@ -1,0 +1,152 @@
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+import os
+import sqlite3
+import threading
+
+import pytest
+
+from anvil_serving.memory.receipts import ReceiptError, ReceiptStore, Scope
+
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="owner-only storage requires POSIX")
+
+
+@pytest.fixture
+def scope():
+    return Scope("owner-1", "grant", "bank-1", "policy-2", "target-4", "a" * 64)
+
+
+def test_scope_expiry_and_single_use(tmp_path, scope):
+    now = [100]
+    store = ReceiptStore(tmp_path, clock=lambda: now[0])
+    receipt = store.create(scope, expires_at=110)
+    for field, value in (("actor", "other"), ("action", "revoke"), ("target", "bank-2"),
+                         ("policy_revision", "policy-3"), ("target_revision", "target-5"),
+                         ("selection_digest", "b" * 64)):
+        with pytest.raises(ReceiptError):
+            store.begin(receipt, replace(scope, **{field: value}))
+    with pytest.raises(ReceiptError):
+        store.show(receipt, actor="other")
+    now[0] = 110
+    with pytest.raises(ReceiptError):
+        store.begin(receipt, scope)
+    with pytest.raises(ReceiptError):
+        store.create(scope, expires_at=110)
+
+
+def test_concurrent_confirmations_have_one_winner(tmp_path, scope):
+    store = ReceiptStore(tmp_path, clock=lambda: 100)
+    receipt = store.create(scope, expires_at=110)
+    barrier = threading.Barrier(2)
+
+    def confirm():
+        barrier.wait()
+        try:
+            ReceiptStore(tmp_path, clock=lambda: 100).begin(receipt, scope)
+            return "started"
+        except ReceiptError:
+            return "stale"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(lambda _: confirm(), range(2))) == ["stale", "started"]
+    assert store.show(receipt, actor=scope.actor)["status"] == "unknown"
+
+
+def test_distinct_previews_cannot_dispatch_to_same_target_concurrently(tmp_path, scope):
+    store = ReceiptStore(tmp_path, clock=lambda: 100)
+    first = store.create(scope, expires_at=110)
+    second = store.create(scope, expires_at=110)
+    store.begin(first, scope)
+    with pytest.raises(ReceiptError, match="unresolved"):
+        store.begin(second, scope)
+    assert store.show(second, actor=scope.actor)["status"] == "preview"
+    store.reconcile(first, scope, outcome="not_applied")
+    store.begin(second, scope)
+
+
+def test_applied_reconciliation_invalidates_other_previews_for_same_revision(tmp_path, scope):
+    store = ReceiptStore(tmp_path, clock=lambda: 100)
+    first = store.create(scope, expires_at=110)
+    competing = store.create(scope, expires_at=110)
+    other_revision = replace(scope, target_revision="target-5")
+    newer = store.create(other_revision, expires_at=110)
+    store.begin(first, scope)
+    store.reconcile(first, scope, outcome="applied")
+    assert store.show(competing, actor=scope.actor)["status"] == "stale"
+    with pytest.raises(ReceiptError):
+        store.begin(competing, scope)
+    store.begin(newer, other_revision)
+
+
+def test_confirmation_samples_clock_after_waiting_for_transaction(tmp_path, scope):
+    now = [100]
+    sampled = threading.Event()
+
+    def clock():
+        sampled.set()
+        return now[0]
+
+    store = ReceiptStore(tmp_path, clock=clock)
+    receipt = store.create(scope, expires_at=110)
+    sampled.clear()
+    lock = sqlite3.connect(store.path, isolation_level=None)
+    lock.execute("BEGIN IMMEDIATE")
+    started = threading.Event()
+
+    def confirm():
+        started.set()
+        with pytest.raises(ReceiptError, match="expired"):
+            store.begin(receipt, scope)
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(confirm)
+            assert started.wait(2)
+            assert not sampled.wait(0.1)
+            now[0] = 110
+            lock.commit()
+            future.result(timeout=3)
+    finally:
+        lock.close()
+    assert sampled.is_set()
+    assert store.show(receipt, actor=scope.actor)["status"] == "preview"
+
+
+@pytest.mark.parametrize("outcome", ["applied", "not_applied"])
+def test_unknown_survives_restart_and_only_reconciles_once(tmp_path, scope, outcome):
+    store = ReceiptStore(tmp_path, clock=lambda: 100)
+    receipt = store.create(scope, expires_at=110)
+    store.begin(receipt, scope)
+    restarted = ReceiptStore(tmp_path, clock=lambda: 120)
+    assert restarted.show(receipt, actor=scope.actor)["status"] == "unknown"
+    with pytest.raises(ReceiptError):
+        restarted.begin(receipt, scope)
+    with pytest.raises(ReceiptError):
+        restarted.reconcile(receipt, replace(scope, target="other"), outcome=outcome)
+    restarted.reconcile(receipt, scope, outcome=outcome)
+    assert restarted.show(receipt, actor=scope.actor)["status"] == outcome
+    with pytest.raises(ReceiptError):
+        restarted.reconcile(receipt, scope, outcome=outcome)
+    with pytest.raises(ReceiptError):
+        restarted.begin(receipt, scope)
+
+
+def test_storage_and_scope_fail_closed(tmp_path, scope):
+    with pytest.raises(ReceiptError):
+        replace(scope, target="source text with spaces")
+    with pytest.raises(ReceiptError):
+        replace(scope, selection_digest="not-a-digest")
+    os.chmod(tmp_path, 0o755)
+    with pytest.raises(ReceiptError):
+        ReceiptStore(tmp_path)
+    os.chmod(tmp_path, 0o700)
+    (tmp_path / "receipts.sqlite3").symlink_to(tmp_path / "other")
+    with pytest.raises(ReceiptError):
+        ReceiptStore(tmp_path)
+
+
+def test_receipt_projection_excludes_scope_and_content(tmp_path, scope):
+    store = ReceiptStore(tmp_path, clock=lambda: 100)
+    receipt = store.create(scope, expires_at=110)
+    assert store.show(receipt, actor=scope.actor) == {"id": receipt, "status": "preview", "expires_at": 110}
+    assert (tmp_path / "receipts.sqlite3").stat().st_mode & 0o777 == 0o600
