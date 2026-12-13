@@ -1,0 +1,221 @@
+import json
+import ssl
+import threading
+from email.message import Message
+
+import pytest
+
+from anvil_serving.memory import quality_transport as transport
+
+
+TOKEN = "ask_" + "a" * 43
+RECALL = {"results": [{"id": "fact-1", "text": "safe", "document_id": "document-1"}],
+          "truncated": False, "omitted_results": 0}
+
+
+class Response:
+    def __init__(self, raw, status=200, content_type="application/json"):
+        self.raw, self.status, self.reads = raw, status, []
+        self.headers = Message()
+        self.headers["Content-Type"] = content_type
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        pass
+
+    def read(self, limit):
+        self.reads.append(limit)
+        return self.raw[:limit]
+
+
+class Connection:
+    def __init__(self, response):
+        self.response, self.requests = response, []
+        self.sock = self
+        self.closed = threading.Event()
+        self.interrupted = threading.Event()
+
+    def connect(self):
+        pass
+
+    def settimeout(self, seconds):
+        assert seconds > 0
+
+    def request(self, method, path, **kwargs):
+        self.requests.append((method, path, kwargs))
+
+    def getresponse(self):
+        return self.response
+
+    def shutdown(self, _how):
+        self.interrupted.set()
+
+    def close(self):
+        self.closed.set()
+
+
+def wire(operation, result, **fields):
+    return json.dumps({"alias": "memory.user", "backend": "hindsight", "operation": operation,
+                       "result": result, **fields}).encode()
+
+
+@pytest.mark.parametrize("origin", ["http://127.0.0.1:9876", "https://router.example.test/"])
+def test_query_sends_only_exact_read_operations_to_fresh_connections(monkeypatch, origin):
+    ctx = object()
+    monkeypatch.setattr(transport, "_tls_context", lambda: ctx)
+    pending = [Response(wire("recall", RECALL)), Response(wire("reflect", {"text": "answer"}))]
+    opened = []
+
+    def connect(host, port, **options):
+        connection = Connection(pending.pop(0))
+        opened.append((host, port, options, connection))
+        return connection
+
+    monkeypatch.setattr(transport.http.client, "HTTPConnection", connect)
+    monkeypatch.setattr(transport.http.client, "HTTPSConnection", connect)
+    query = transport.query_factory(origin, "approved-home", TOKEN)
+    assert query("recall", "fixture query", 64, 2) == RECALL
+    assert query("reflect", "fixture query", 64, 2) == {"text": "answer"}
+    assert len(opened) == 2
+    for (host, port, options, connection), operation in zip(opened, ("recall", "reflect"), strict=True):
+        if origin.startswith("https:"):
+            assert (host, port, options["context"]) == ("router.example.test", None, ctx)
+        else:
+            assert (host, port) == ("127.0.0.1", 9876) and "context" not in options
+        assert 0 < options["timeout"] <= 2
+        [(method, path, request)] = connection.requests
+        assert (method, path) == ("POST", "/v1/memory")
+        assert request["headers"]["Authorization"] == "Bearer " + TOKEN
+        assert json.loads(request["body"]) == {
+            "alias": "memory.user", "bank": "approved-home", "require_governed": True,
+            "operation": operation, "arguments": {"query": "fixture query", "max_tokens": 64, "budget": "low"},
+        }
+        assert connection.closed.is_set()
+
+
+@pytest.mark.parametrize("origin", ["http://router.example.test", "http://[::1]", "http://127.0.0.2",
+                                    "https://name@router.example.test", "https://router.example.test/v1",
+                                    "https://router.example.test?", "https://router.example.test#",
+                                    "https://router.example.test:", "https://router.example.test\n",
+                                    "https://[fe80::1%25zone]"])
+def test_invalid_origin_cannot_start_transport(origin):
+    with pytest.raises(transport.QualityTransportError, match="configuration is invalid"):
+        transport.query_factory(origin, "bank", TOKEN)
+
+
+@pytest.mark.parametrize("token", ["operator-token", "ask_ts1_" + "a" * 43, TOKEN + "\r\nPrivate: fixture"])
+def test_factory_requires_a_human_device_key(token):
+    with pytest.raises(transport.QualityTransportError) as caught:
+        transport.query_factory("http://127.0.0.1:9876", "bank", token)
+    assert token not in str(caught.value)
+
+
+def test_tls_context_ignores_environment_overrides(monkeypatch, tmp_path):
+    system_bundle = tmp_path / "system.pem"
+    system_bundle.touch()
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "user.pem"))
+    defaults = ssl.DefaultVerifyPaths(None, None, "SSL_CERT_FILE", str(system_bundle), "SSL_CERT_DIR", "")
+    monkeypatch.setattr(transport.ssl, "get_default_verify_paths", lambda: defaults)
+    calls = []
+    monkeypatch.setattr(transport.ssl, "SSLContext", lambda protocol: type("Fixture", (), {
+        "load_verify_locations": lambda self, **kwargs: calls.append((protocol, kwargs)),
+    })())
+    transport._tls_context()
+    assert calls == [(ssl.PROTOCOL_TLS_CLIENT, {"cafile": str(system_bundle), "capath": None})]
+
+
+@pytest.mark.parametrize("status, error", [(401, PermissionError), (403, PermissionError), (504, TimeoutError),
+                                          (307, transport.QualityTransportError), (503, transport.QualityTransportError)])
+def test_refusal_never_reads_error_body_or_redirects(monkeypatch, status, error):
+    response = Response(b"private content", status=status)
+    response.headers["Location"] = "https://unapproved.example.test"
+    connection = Connection(response)
+    monkeypatch.setattr(transport.http.client, "HTTPConnection", lambda *_args, **_kwargs: connection)
+    query = transport.query_factory("http://127.0.0.1:9876", "bank", TOKEN)
+    with pytest.raises(error) as caught:
+        query("recall", "fixture query", 64, 2)
+    assert len(connection.requests) == 1 and not response.reads and connection.closed.is_set()
+    assert not any(value in str(caught.value) for value in (TOKEN, "unapproved", "private"))
+
+
+@pytest.mark.parametrize("raw", [
+    b'{"result":"private","result":{}}',
+    wire("reflect", {"text": "private"}),
+    wire("recall", {"results": [], "truncated": False}),
+    wire("recall", RECALL, backend="private"),
+    wire("recall", RECALL, leaked="private"),
+])
+def test_malformed_result_is_redacted(monkeypatch, raw):
+    connection = Connection(Response(raw))
+    monkeypatch.setattr(transport.http.client, "HTTPConnection", lambda *_args, **_kwargs: connection)
+    query = transport.query_factory("http://127.0.0.1:9876", "bank", TOKEN)
+    with pytest.raises(transport.QualityTransportError, match=r"^Approved memory result is unavailable\.$"):
+        query("recall", "fixture query", 64, 2)
+
+
+def test_response_size_and_content_type_are_checked(monkeypatch):
+    response = Response(wire("recall", RECALL))
+    connection = Connection(response)
+    monkeypatch.setattr(transport.http.client, "HTTPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(transport, "_MAX_RESPONSE", 32)
+    query = transport.query_factory("http://127.0.0.1:9876", "bank", TOKEN)
+    with pytest.raises(transport.QualityTransportError):
+        query("recall", "fixture query", 64, 2)
+    assert response.reads == [33]
+    response.headers["Content-Type"] = "application/json"
+    with pytest.raises(transport.QualityTransportError):
+        query("recall", "fixture query", 64, 2)
+    assert response.reads == [33]
+
+
+def test_expired_budget_and_unsupported_operations_never_connect(monkeypatch):
+    monkeypatch.setattr(transport.http.client, "HTTPConnection", lambda *_args, **_kwargs: pytest.fail("unexpected call"))
+    query = transport.query_factory("http://127.0.0.1:9876", "bank", TOKEN)
+    with pytest.raises(TimeoutError):
+        query("recall", "fixture query", 64, 0)
+    with pytest.raises(transport.QualityTransportError):
+        query("retain", "fixture query", 64, 2)
+    with pytest.raises(transport.QualityTransportError):
+        query("reflect", "fixture query", 8192, 2)
+
+
+def test_absolute_deadline_interrupts_a_blocked_response(monkeypatch):
+    connection = Connection(Response(wire("recall", RECALL)))
+
+    def stalled_read(_limit):
+        assert connection.interrupted.wait(2)
+        return wire("recall", RECALL)
+
+    monkeypatch.setattr(connection.response, "read", stalled_read)
+    monkeypatch.setattr(transport.http.client, "HTTPConnection", lambda *_args, **_kwargs: connection)
+    query = transport.query_factory("http://127.0.0.1:9876", "bank", TOKEN)
+    with pytest.raises(TimeoutError):
+        query("recall", "fixture query", 64, 0.1)
+    assert connection.interrupted.is_set() and connection.closed.wait(1)
+
+
+def test_late_connect_cannot_send_question_or_accumulate_workers(monkeypatch):
+    connection = Connection(Response(wire("recall", RECALL)))
+    release = threading.Event()
+    opened = []
+
+    def delayed_connect():
+        assert release.wait(2)
+
+    def connect(*_args, **_kwargs):
+        opened.append(True)
+        return connection
+
+    monkeypatch.setattr(connection, "connect", delayed_connect)
+    monkeypatch.setattr(transport.http.client, "HTTPConnection", connect)
+    query = transport.query_factory("http://127.0.0.1:9876", "bank", TOKEN)
+    try:
+        with pytest.raises(TimeoutError):
+            query("recall", "fixture query", 64, 0.1)
+        with pytest.raises(transport.QualityTransportError, match="has not stopped"):
+            query("recall", "fixture query", 64, 2)
+    finally:
+        release.set()
+    assert connection.closed.wait(1) and not connection.requests and len(opened) == 1

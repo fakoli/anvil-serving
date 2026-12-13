@@ -493,6 +493,11 @@ Use `sudo anvil-serving memory bank show --bank project` to check one bank.
 Unavailable metadata does not establish an empty queue or a successful
 recovery. Routine checks return no memory text.
 
+Use `sudo anvil-serving memory bank check --set ID` to run an installed,
+root-pinned named check set through its separate governed home device
+credential. This does not grant owner access to bank contents. Treat a hold
+or unavailable result as unverified.
+
 To give an enrolled bot two hours of recall, first inspect existing rights.
 Replace the sample IDs with exact identifiers from this installation.
 

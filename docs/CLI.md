@@ -419,6 +419,7 @@ required operands, choices, and defaults.
 | `memory` | Inspect banks and manage scoped memory access. | `read` / `bounded` | - |
 | `memory bank` | Inspect and create memory banks and inspect operation receipts. | `read` / `bounded` | - |
 | `memory bank show` | Show bank status or an operation receipt. | `read` / `bounded` | `--bank`<br>`--receipt` |
+| `memory bank check` | Check a named set through a governed client. | `read` / `bounded` | `--set` |
 | `memory bank create` | Preview or confirm a personal bank creation. | `mutate` / `bounded` | `--principal`<br>`--receipt`<br>`--confirm` |
 | `memory access` | Inspect or change scoped memory access. | `read` / `bounded` | - |
 | `memory access show` | Show access or explain effective access. | `read` / `bounded` | `--bank`<br>`--principal` |

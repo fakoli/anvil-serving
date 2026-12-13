@@ -17,6 +17,8 @@ def _parser(command):
     if command == "bank show":
         parser.add_argument("--bank")
         parser.add_argument("--receipt")
+    elif command == "bank check":
+        parser.add_argument("--set", required=True)
     elif command == "bank create":
         parser.add_argument("--principal")
         parser.add_argument("--receipt")

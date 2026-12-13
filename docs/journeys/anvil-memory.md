@@ -12,6 +12,7 @@ does not confer those permissions. Routine inspection returns no memory text.
 | Trigger | Command after `sudo anvil-serving` | Decision and output | Permission | Verification |
 | --- | --- | --- | --- | --- |
 | A write appears delayed | `memory bank show` | Check one bank's queue, failures and protections or look up a receipt | Owner inspection | Compare the operation ID and current status with the responsible service |
+| A governed client needs checking | `memory bank check` | Check an installed named set through a separate governed home device credential | Owner inspection | Treat a hold or unavailable result as unverified |
 | A person or bot needs a home | `memory bank create` | Review the verified subject, target, readers and protections | Owner confirmation and installed identity profile | Verify the binding and test the intended client |
 | Access is unclear | `memory access show` | Inspect effective operations, overlaps and withdrawals | Owner inspection | Compare active grants with discovery and an authorized call |
 | A collaborator needs temporary access | `memory access grant` | Review the entire bank, operations, UTC deadline and residual rights | Owner confirmation | Verify scoped access and refusal at expiry |
