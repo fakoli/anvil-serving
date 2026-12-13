@@ -706,9 +706,13 @@ def test_workflow_source_requires_service_ownership_and_safe_ancestry(monkeypatc
         bootstrap._protected_workflow_source('/protected/workflows', 1000, 1000)
 
 
-def test_workflow_delta_is_bound_by_stopped_successor_snapshot(successor, monkeypatch, ordinary_policy_mountinfo):
+@pytest.mark.parametrize('workflow_directory', [None, '/run/anvil-workflows/', '/run/./anvil-workflows'])
+def test_workflow_delta_is_bound_by_successor_snapshot(successor, monkeypatch, ordinary_policy_mountinfo,
+                                                      workflow_directory):
     f = workflow_delta_fixture(successor, monkeypatch)
-    monkeypatch.setattr(bootstrap, '_workflow_writer_roster', lambda *_a, **_k: {'containers': ()})
+    if workflow_directory is not None:
+        f.config.write_text(f.config.read_text().replace('workflow_directory="/run/anvil-workflows"',
+                                                          f'workflow_directory="{workflow_directory}"'))
     f.candidate['services']['router']['image'] = f.old['services']['router']['image']
     old_revision = hashlib.sha256(f.router_config.read_bytes()).hexdigest()
     successor_revision = hashlib.sha256(f.config.read_bytes()).hexdigest()
@@ -730,6 +734,27 @@ def test_workflow_delta_is_bound_by_stopped_successor_snapshot(successor, monkey
     f.receipt['preview']['successor'] = deepcopy(auth['successor'])
     auth['preview_sha256'] = maintenance.digest(f.receipt['preview'])
     f.protected(f.path, f.receipt)
+    if workflow_directory is not None:
+        original_storage_scope = router_manage._owner_storage_scope
+        running, _ = prepare_running_successor(f, monkeypatch, phases=('live',))
+        monkeypatch.setattr(router_manage, '_owner_storage_scope', original_storage_scope)
+        run_successor = f.run
+
+        def run(argv, **kwargs):
+            if argv[:2] == ['docker', 'ps']:
+                return SimpleNamespace(returncode=0, stdout=running['container_id'] + '\n')
+            if argv[:2] == ['docker', 'inspect']:
+                row = {'id':running['container_id'], 'status':'running', 'mounts':[
+                    {'Type':'bind', 'Source':'/protected/workflows', 'Destination':'/run/anvil-workflows', 'RW':True}]}
+                return SimpleNamespace(returncode=0, stdout=json.dumps(row) + '\n')
+            return run_successor(argv, **kwargs)
+
+        proof = bootstrap.require_running_successor(str(f.path), str(f.compose), 'router', 'anvil-router',
+                                                    _run=run, require_live_anchor=True)
+        assert proof['incarnation'] == running and proof['phase'] == 'live'
+        return
+
+    monkeypatch.setattr(bootstrap, '_workflow_writer_roster', lambda *_a, **_k: {'containers': ()})
     receipt, _, rendered, scope = bootstrap._snapshot(str(f.path), str(f.compose), 'router', 'anvil-router',
         f.stopped, _run=f.run, env_file=None, execution_env=None)
     assert rendered == f.candidate and receipt['authorization']['successor']['configuration_revision'] == successor_revision

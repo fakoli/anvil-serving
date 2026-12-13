@@ -400,11 +400,12 @@ def _snapshot(path, compose, service, container, stopped, *, _run, env_file, exe
         if old_policy is not None and new_policy is not None:
             # Workflow changes are a distinct stopped configuration migration;
             # the image must already have been rolled out separately.
+            from .router.config import _parse_memory_policy
             require(target['image_id'] == stopped['image_id'])
             added, policy_mounts, policy_custody = _workflow_mount_delta(old['rendered'], candidate, service)
             workflow_source = policy_custody[0][-1][0][0]
             allowed_id = running_incarnation['container_id'] if running_incarnation is not None else None
-            allowed_target = new_policy.get('workflow_directory') if allowed_id is not None else None
+            allowed_target = _parse_memory_policy(new_policy).workflow_directory if allowed_id is not None else None
             roster = _workflow_writer_roster(workflow_source, _run=_run, execution_env=execution_env,
                                              allowed_id=allowed_id, allowed_target=allowed_target)
             policy_custody = (*policy_custody, roster)
