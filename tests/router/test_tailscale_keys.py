@@ -1,6 +1,7 @@
 """Tailscale-bound keys and Connect credentials share a single front door."""
 from dataclasses import replace
 import http.client
+import ipaddress
 import json
 from pathlib import Path
 import secrets
@@ -21,6 +22,7 @@ from tests.router.test_connect_keys import OWNER, FENCE
 from tests.router.test_memory import ROUTE
 from tests.router.test_memory_http import current_request
 
+TEST_IPV6_RANGE = ipaddress.IPv6Network("fd7a:115c:a1e0::/48")
 LOGIN = "member@example.test"
 CAP = "example.test/cap/notes"
 HEADERS = {"Tailscale-User-Login": LOGIN, "Tailscale-App-Capabilities": json.dumps({CAP: [{}]})}
@@ -132,7 +134,7 @@ capability = "{CAP}"
 @pytest.mark.skipif(sys.platform != "linux", reason="Serve uses Linux Unix peer credentials")
 @pytest.mark.parametrize(("version", "node_address", "other_node"), [
     ("2025-11-25", "100.64.0.10", "100.64.0.11"),
-    ("2026-07-28", "fd7a:115c:a1e0::10", "fd7a:115c:a1e0::11"),
+    ("2026-07-28", str(TEST_IPV6_RANGE[16]), str(TEST_IPV6_RANGE[17])),
 ])
 def test_borrowed_access_binds_actual_serve_node_and_survives_home_revocation(
         tmp_path, monkeypatch, version, node_address, other_node):
@@ -196,7 +198,7 @@ login = "{LOGIN}"
             recall = {"grant_id": "borrow", "operation": "recall", "arguments": {"query": "find"}}
             assert send(server.server_address, secret, body=recall, headers=headers)[0] == 403
             for forwarded in (None, "invalid", other_node, f"{node_address}, {other_node}",
-                              "100.128.0.10", "fd7a:115c:a1e0::10%test"):
+                              "100.128.0.10", f"{TEST_IPV6_RANGE[16]}%test"):
                 bad = dict(HEADERS)
                 if forwarded is not None:
                     bad["X-Forwarded-For"] = forwarded
