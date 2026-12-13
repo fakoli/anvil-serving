@@ -84,6 +84,7 @@ def dated_handoff(explainer, *, since, until, candidate_ids, provenance_reader: 
     if len(set(identities)) != len(identities):
         raise ValueError("duplicate candidate selection")
     try:
+        initial_policy = explainer.policy_snapshot()
         auth_revision, auth_deadline = _authorization_state(explainer, provenance_reader)
         auth_start = explainer.clock()
         if not policy._utc(auth_start) or (auth_deadline is not None and auth_start >= auth_deadline):
@@ -102,6 +103,12 @@ def dated_handoff(explainer, *, since, until, candidate_ids, provenance_reader: 
         except ExplainError:
             inaccessible = True
             continue
+        # Even an omitted record can contribute a cutoff or coverage warning.
+        checked.append(("detail", "memory", identity, _DETAIL))
+        for fact in explanation["contributing_facts"]:
+            checked.append(("detail", "memory", fact["id"], _DETAIL))
+        if explanation["source"] is not None:
+            checked.append(("source", "document", explanation["source"]["document_id"], _SOURCE))
         memory = explanation["memory"]
         if any(any((instant := _optional_instant(fact[field])) is not None and instant > end
                    for field in ("event_date", "memory_date", "updated_at"))
@@ -142,11 +149,6 @@ def dated_handoff(explainer, *, since, until, candidate_ids, provenance_reader: 
             change = "date_unknown"
         else:
             continue
-        checked.append(("detail", "memory", identity, _DETAIL))
-        for fact in explanation["contributing_facts"]:
-            checked.append(("detail", "memory", fact["id"], _DETAIL))
-        if explanation["source"] is not None:
-            checked.append(("source", "document", explanation["source"]["document_id"], _SOURCE))
         entry = {"change": change, "memory": memory,
                         "contributing_facts": explanation["contributing_facts"],
                         "source": explanation["source"], "provenance": provenance,
@@ -176,9 +178,10 @@ def dated_handoff(explainer, *, since, until, candidate_ids, provenance_reader: 
                 raise ValueError
             for operation, kind, identity, capability in checked:
                 explainer._require(operation, kind, identity, capability)
-            if explainer.policy_snapshot().revision != snapshot.revision:
-                raise ValueError
             final_revision, final_deadline = _authorization_state(explainer, provenance_reader)
+            # Complete all content-provider calls before the witnessed policy read.
+            if snapshot != initial_policy or explainer.policy_snapshot() != initial_policy:
+                raise ValueError
             end_time = explainer.clock()
             if (not policy._utc(end_time) or end_time < now
                     or end_time < auth_start or final_revision != auth_revision

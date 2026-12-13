@@ -290,3 +290,21 @@ def test_independent_deadline_crossed_in_last_object_callback(service):
     with pytest.raises(ExplainError):
         dated_handoff(explainer, since="2026-01-01", until="2026-01-03", candidate_ids=IDS[:1])
     assert calls[0] == 4
+
+
+@pytest.mark.parametrize("omitted", [False, True])
+def test_policy_withdrawal_while_reading_final_independent_authority(service, omitted):
+    explainer, adapter, snapshot, grant = service
+    if omitted:
+        adapter.records[IDS[0]]["updated_at"] = "2026-01-04"
+    state = adapter.authorization_state
+    reads = []
+    def withdraw(*args):
+        reads.append(True)
+        if len(reads) == 2:
+            snapshot[0] = replace(snapshot[0], revision="withdrawn", grants=(replace(grant, revoked=True),))
+        return state(*args)
+    adapter.authorization_state = withdraw
+    with pytest.raises(ExplainError):
+        dated_handoff(explainer, since="2026-01-01", until="2026-01-03", candidate_ids=IDS[:1])
+    assert len(reads) == 2
