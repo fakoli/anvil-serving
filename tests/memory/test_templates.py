@@ -426,3 +426,52 @@ def test_template_preserves_specific_author_grant_expiry(setup, environment):
     with pytest.raises(StoreError):
         owner.run('bank create', confirm=True, receipt=preview['receipt'])
     assert not writer.calls
+
+
+@pytest.mark.parametrize('phase', ['preview', 'writer_commit', 'policy_commit'])
+def test_template_review_rejects_deadline_drift_during_screening(setup, monkeypatch, phase):
+    store, writer, _ = setup
+    template = approval(setup)
+    before = store.snapshot()
+    adapter_deadline = writer.deadline()
+    armed = phase == 'preview'
+
+    def screen(_definition):
+        nonlocal adapter_deadline
+        if not armed:
+            return True
+        # The shorter adapter deadline is still later than the receipt expiry.
+        adapter_deadline = NOW + timedelta(seconds=450)
+        return phase != 'preview'
+
+    monkeypatch.setattr(writer, 'deadline', lambda: adapter_deadline)
+    monkeypatch.setattr(writer, 'screen', screen)
+    if phase == 'preview':
+        with pytest.raises(StoreError):
+            owner.run('bank create', template=template)
+        assert not writer.calls
+        return
+
+    preview = owner.run('bank create', template=template)
+    original_create = writer.create
+    original_begin = store.receipts.begin
+
+    def create(*args, **kwargs):
+        nonlocal armed
+        armed = phase == 'writer_commit'
+        return original_create(*args, **kwargs)
+
+    def begin(receipt, scope):
+        nonlocal armed
+        original_begin(receipt, scope)
+        if phase == 'policy_commit' and scope.action == 'add-bank':
+            armed = True
+
+    monkeypatch.setattr(writer, 'create', create)
+    monkeypatch.setattr(store.receipts, 'begin', begin)
+    with pytest.raises(StoreError):
+        owner.run('bank create', confirm=True, receipt=preview['receipt'])
+    assert adapter_deadline == NOW + timedelta(seconds=450)
+    assert store.snapshot() == before
+    assert writer.calls == ([preview['bank']] if phase == 'policy_commit' else [])
+    assert store.receipts.show(preview['receipt'], actor=MANAGER.subject)['status'] == 'unknown'

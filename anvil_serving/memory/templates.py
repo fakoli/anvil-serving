@@ -92,9 +92,10 @@ def _review(store, snapshot, template_id, writer, *, confirmation_guard=lambda: 
                             grant_id=record['source_grant_id']))
     if not all(item['allowed'] for item in decisions):
         raise ValueError
-    deadline = writer.deadline()
-    if not _utc(deadline):
+    base_deadline = writer.deadline()
+    if not _utc(base_deadline):
         raise ValueError
+    deadline = base_deadline
     for item in decisions:
         if item['valid_until'] is not None:
             deadline = min(deadline, datetime.fromisoformat(item['valid_until']))
@@ -105,7 +106,7 @@ def _review(store, snapshot, template_id, writer, *, confirmation_guard=lambda: 
             raise ValueError
         current = writer.deadline()
         end = writer.now()
-        if not _utc(current) or not _utc(end) or not now <= end < min(current, deadline):
+        if not _utc(current) or current != base_deadline or not _utc(end) or not now <= end < deadline:
             raise ValueError
         confirmation_guard()
 
