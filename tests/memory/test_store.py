@@ -18,6 +18,8 @@ USER = Principal("human:user", "human", True)
 
 @pytest.fixture
 def storage(tmp_path, monkeypatch):
+    if os.name != "posix":
+        pytest.skip("protected policy storage requires POSIX")
     monkeypatch.setattr(module, "_OWNER_UID", os.geteuid())
     monkeypatch.setattr(PolicyStore, "_root", lambda self: None)
     state = tmp_path / "state"
@@ -28,7 +30,7 @@ def storage(tmp_path, monkeypatch):
         path.chmod(0o750)
     receipts.mkdir(mode=0o700)
     receipt_store = ReceiptStore(receipts, initialize=True, clock=lambda: 100)
-    writer = PolicyStore(state, witness, reader_gid=os.getgid(), receipts=receipt_store)
+    writer = PolicyStore(state, witness, reader_gid=state.stat().st_gid, receipts=receipt_store)
     writer.initialize(OWNER.subject)
     return writer
 
@@ -44,7 +46,7 @@ def test_persisted_expiry_and_overlap_revoke(tmp_path, storage):
     permanent = Grant("permanent", USER.subject, "human", "personal", NOW, permanent=True)
     change(storage, "grant", temporary)
     change(storage, "grant", permanent)
-    reader = PolicyReader(storage.directory, storage.witness_directory, reader_gid=os.getgid())
+    reader = PolicyReader(storage.directory, storage.witness_directory, reader_gid=storage.gid)
     snap = reader.snapshot()
     assert decide(snap, USER, "personal", "recall", now=NOW, grant_id="temporary")["allowed"]
     assert not decide(snap, USER, "personal", "recall", now=NOW + timedelta(hours=2), grant_id="temporary")["allowed"]
@@ -76,7 +78,7 @@ def test_emergency_requires_committed_record_and_correct_owner(storage):
     with pytest.raises(StoreError):
         storage.emergency("audit-1", actor=OWNER)
     change(storage, "emergency", event)
-    assert not hasattr(PolicyReader(storage.directory, storage.witness_directory, reader_gid=os.getgid()), "emergency")
+    assert not hasattr(PolicyReader(storage.directory, storage.witness_directory, reader_gid=storage.gid), "emergency")
     assert b"investigation" not in (storage.directory / "policy.json").read_bytes()
     proof = storage.emergency("audit-1", actor=OWNER)
     assert decide(storage.snapshot(), OWNER, "personal", "recall", now=NOW, emergency=proof)["allowed"]
@@ -154,7 +156,7 @@ def test_failed_after_policy_rename_cannot_open_audit_after_restart(storage, mon
     with pytest.raises(OSError, match="directory fsync"):
         storage.apply(OWNER, "emergency", event, receipt=receipt, scope=scope, now=NOW)
     assert storage.receipts.show(receipt, actor="owner")["status"] == "unknown"
-    restarted = PolicyStore(storage.directory, storage.witness_directory, reader_gid=os.getgid(),
+    restarted = PolicyStore(storage.directory, storage.witness_directory, reader_gid=storage.gid,
                             receipts=ReceiptStore(storage.receipts.directory, clock=lambda: 100))
     with pytest.raises(StoreError):
         restarted.emergency("audit-1", actor=OWNER)
@@ -199,7 +201,7 @@ def test_reconciliation_failure_keeps_audit_closed_after_restart(storage, monkey
     monkeypatch.setattr(storage.receipts, "reconcile", fail_reconcile)
     with pytest.raises(OSError, match="reconcile"):
         storage.apply(OWNER, "emergency", event, receipt=receipt, scope=scope, now=NOW)
-    restarted = PolicyStore(storage.directory, storage.witness_directory, reader_gid=os.getgid(),
+    restarted = PolicyStore(storage.directory, storage.witness_directory, reader_gid=storage.gid,
                             receipts=ReceiptStore(storage.receipts.directory, clock=lambda: 100))
     with pytest.raises(StoreError):
         restarted.emergency("audit-1", actor=OWNER)
@@ -236,3 +238,63 @@ def test_emergency_receipt_binds_exact_audit_record(storage):
     path.write_text(json.dumps(record))
     with pytest.raises(StoreError):
         storage.emergency("audit-1", actor=OWNER)
+
+
+@pytest.mark.parametrize("emergency", [False, True])
+def test_read_closes_descriptor_if_stream_creation_fails(storage, monkeypatch, emergency):
+    if emergency:
+        change(storage, "add-bank", Bank("personal", USER.subject, "human"))
+        event, receipt, scope = emergency_request(storage)
+        storage.apply(OWNER, "emergency", event, receipt=receipt, scope=scope, now=NOW)
+    target = storage._audit_path("audit-1") if emergency else storage.directory / "policy.json"
+    expected = target.stat()
+    opened = []
+    original = os.fdopen
+
+    def fail_stream(fd, *args, **kwargs):
+        if os.path.samestat(expected, os.fstat(fd)):
+            opened.append(fd)
+            raise OSError("injected stream failure")
+        return original(fd, *args, **kwargs)
+
+    monkeypatch.setattr(os, "fdopen", fail_stream)
+    with pytest.raises(StoreError, match="unavailable"):
+        if emergency:
+            storage.emergency("audit-1", actor=OWNER)
+        else:
+            storage.snapshot()
+    assert len(opened) == 1
+    with pytest.raises(OSError):
+        os.fstat(opened[0])
+
+
+def test_exclusive_publication_removes_temporary_link_before_sync(storage, monkeypatch):
+    path = storage.directory / "fresh.json"
+    synced = []
+    original = os.fsync
+
+    def inspect_sync(fd):
+        if os.path.samestat(storage.directory.stat(), os.fstat(fd)):
+            synced.append(path.stat().st_nlink)
+        original(fd)
+
+    monkeypatch.setattr(os, "fsync", inspect_sync)
+    module._atomic(path, b"{}", storage.gid, create=True)
+    assert synced == [1]
+    with pytest.raises(FileExistsError):
+        module._atomic(path, b"changed", storage.gid, create=True)
+    assert path.read_bytes() == b"{}"
+
+
+def test_cleanup_failure_does_not_mask_publication_failure(storage, monkeypatch):
+    def fail_replace(*_args):
+        raise OSError("original publication failure")
+
+    def fail_cleanup(*_args):
+        raise OSError("cleanup failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", fail_replace)
+        patch.setattr(module.Path, "unlink", fail_cleanup)
+        with pytest.raises(OSError, match="original publication"):
+            module._atomic(storage.directory / "fresh.json", b"{}", storage.gid)

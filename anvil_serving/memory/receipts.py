@@ -176,12 +176,15 @@ class ReceiptStore:
         rows = connection.execute("SELECT id FROM store_identity LIMIT 2").fetchall()
         try:
             flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-            with os.fdopen(os.open(self._marker, flags), "rb") as stream:
-                meta = os.fstat(stream.fileno())
+            fd = os.open(self._marker, flags)
+            try:
+                meta = os.fstat(fd)
                 if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid()
                         or meta.st_mode & 0o077 or meta.st_nlink != 1):
                     raise ReceiptError("invalid receipt identity")
-                raw = stream.read(65)
+                raw = os.read(fd, 65)
+            finally:
+                os.close(fd)
         except OSError as exc:
             raise ReceiptError("receipt identity unavailable") from exc
         if (len(rows) != 1 or not re.fullmatch(rb"[0-9a-f]{64}", raw)
