@@ -713,6 +713,7 @@ did at bind time. A replaced or copied key store or gate has another inode
 and refuses. So does a re-created one, unless the filesystem hands out the
 same inode number again. The record is written once and never rewritten;
 custody records carry its digest, so any edit to it refuses recovery.
+
 The default `server.router_owner_backend="native-process"` requires the same
 verified boot, PID/user namespaces and unrestricted procfs view. A replacement
 namespace remains UNKNOWN in that mode. The opt-in `managed-container` mode uses
@@ -1096,8 +1097,12 @@ device numbers that `stat -c %d` prints.
 For a host that is refusing for this reason, upgrade the host tool and use the
 fixed router image as the pinned successor, then follow the reboot recovery
 above. The host tool and the image both read the binding, so both need the
-fix. Do not edit, delete or re-create the binding record, and do not reboot to
-roll the number back. A refusal that remains after the upgrade means an inode,
+fix. Plain `recovery-status` and `reboot-stop` accept the binding as soon as the
+host tool is upgraded. `recovery-status --ledger` reads the ledger with the code
+inside the running router's image, so it keeps refusing while that image is
+3.4.0 or older, until the fixed image has replaced it. Do not edit, delete or
+re-create the binding record, and do not reboot to roll the number back. A
+refusal that remains once both the host tool and the image carry the fix means an inode,
 the owner, the state path or a custody digest differs. Treat that as a
 replaced or copied store, not as a renumbered device.
 
