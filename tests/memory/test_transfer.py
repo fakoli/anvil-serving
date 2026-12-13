@@ -306,17 +306,28 @@ def test_independent_destination_export_requires_its_own_permission(service):
 @pytest.mark.parametrize('state', ['unknown', 'applied', 'not_applied', 'stale'])
 def test_consumed_receipt_is_rejected_before_inventory_or_hold(service, monkeypatch, state):
     from anvil_serving.memory import plans
+    monkeypatch.setattr(service.receipts, 'clock', lambda: service.adapter.now().timestamp())
     receipt = service.preview('selected')['receipt']
     record = plans.load(service.receipts, receipt)
     scope = service._scope(record)
     if state == 'stale':
+        service.adapter.current += timedelta(seconds=1)
         sibling = service.preview('selected')['receipt']
-        service.receipts.begin(sibling, scope)
-        service.receipts.reconcile(sibling, scope, outcome='applied')
+        sibling_record = plans.load(service.receipts, sibling)
+        assert sibling_record['cleanup_by'] == record['cleanup_by'] + 1
+        sibling_scope = service._scope(sibling_record)
+        assert sibling_scope.target == scope.target
+        assert sibling_scope.target_revision == scope.target_revision
+        assert sibling_scope.selection_digest != scope.selection_digest
+        service.receipts.begin(sibling, sibling_scope)
+        service.receipts.reconcile(sibling, sibling_scope, outcome='applied')
     else:
         service.receipts.begin(receipt, scope)
         if state != 'unknown':
             service.receipts.reconcile(receipt, scope, outcome=state)
+    observed = service.receipts.show(receipt, actor=OWNER.subject)
+    assert observed['status'] == state
+    assert observed['expires_at'] > service.adapter.now().timestamp()
     service.adapter.inventory = lambda *_: pytest.fail('consumed receipt must not inspect backend')
     with pytest.raises(TransferError): service.confirm(receipt)
     if state != 'unknown':
