@@ -10,6 +10,7 @@ from anvil_serving.memory import bot, owner
 from anvil_serving.memory.policy import Bank
 from anvil_serving.memory.receipts import ReceiptError
 from anvil_serving.memory.store import StoreError
+from tests.connect.test_user_memory import connect_native
 from .test_owner import environment as environment, SUBJECT
 from tests.router.key_fixtures import tmp_path as tmp_path
 
@@ -104,7 +105,7 @@ def test_owner_rejects_cross_command_and_stale_access_receipts(staged):
         owner.run("bank create", principal="/etc/runtime")
 
 
-@pytest.mark.usefixtures("personal_memory")
+@connect_native
 def test_human_confirmation_uses_native_identity_and_scoped_policy(enrollment, monkeypatch):
     from anvil_serving.memory import owner_config
 

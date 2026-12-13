@@ -39,6 +39,9 @@ def personal_memory(tmp_path, monkeypatch):
             offset, limit = int(query["offset"][0]), int(query["limit"][0])
             result = {"banks": list(banks.values())[offset:offset + limit], "total": len(banks),
                       "offset": offset, "limit": limit}
+        elif target.startswith("/anvil/protected-banks/") and method == "GET":
+            bank = target.rsplit("/", 1)[1]
+            result = {"name": banks[bank]["name"], **configs[bank]}
         elif target.startswith("/anvil/protected-banks/") and method == "PUT":
             bank = target.rsplit("/", 1)[1]
             assert bank not in banks
@@ -374,6 +377,7 @@ def test_governed_publication_marks_uncertainty_only_after_dispatch(personal_mem
     assert "private failure detail" not in str(error.value)
 
 
+@connect_native
 def test_governed_publication_after_witness_failure_reports_unknown(tmp_path, monkeypatch):
     from anvil_serving.memory import store as policy_module
     from anvil_serving.memory.lifecycle import current_revision
@@ -383,6 +387,7 @@ def test_governed_publication_after_witness_failure_reports_unknown(tmp_path, mo
     state, witness, receipts = (tmp_path / name for name in ("state", "witness", "receipts"))
     for directory in (state, witness):
         directory.mkdir(mode=0o750)
+        directory.chmod(0o750)
     receipts.mkdir(mode=0o700)
     monkeypatch.setattr(policy_module, "_OWNER_UID", os.geteuid())
     monkeypatch.setattr(PolicyStore, "_root", lambda self: None)

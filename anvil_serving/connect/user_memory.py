@@ -159,6 +159,13 @@ def _provision(data: dict, username: str, subject: str, *, admin: bool, publish:
     if not governed:
         request(target + "/config", "PATCH", {"updates": {"memory_defense": DEFENSE}})
     if found is not None or not preview:
+        if creation_fence is not None:
+            # A v2 intent can outlive a crash between the native write and
+            # durable journal completion. Native presence alone is insufficient.
+            applied = request("/anvil/protected-banks/" + bank)
+            if (applied != {"name": marker, "memory_defense": DEFENSE}
+                    or applied["memory_defense"]["enabled"] is not True):
+                raise ValueError("protected creation outcome is not verified")
         state = request(target + "/config")
         effective = state.get("config", {}).get("memory_defense")
         stored = state.get("overrides", {}).get("memory_defense")

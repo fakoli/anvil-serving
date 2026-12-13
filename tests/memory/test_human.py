@@ -12,6 +12,7 @@ from anvil_serving.memory import human, store as storage
 from anvil_serving.memory.identity import human_subject
 from anvil_serving.memory.policy import Principal
 from anvil_serving.memory.receipts import ReceiptStore
+from tests.connect.test_user_memory import connect_native
 from tests.connect.test_user_memory import personal_memory as personal_memory
 from tests.router.key_fixtures import tmp_path as tmp_path
 
@@ -21,12 +22,11 @@ MANAGER = Principal("manager", "management", True)
 OIDC_SUBJECT = "active-member"
 FENCE = "d" * 64
 NOW = datetime.now(timezone.utc)
+pytestmark = connect_native
 
 
 @pytest.fixture
 def enrollment(personal_memory, tmp_path, monkeypatch):
-    if not manage.supported_platform():
-        pytest.skip("Connect native operations require Linux amd64")
     monkeypatch.setattr(storage, "_OWNER_UID", os.geteuid())
     monkeypatch.setattr(storage.PolicyStore, "_root", lambda _self: None)
     directory, witness, receipts = (tmp_path / name for name in ("policy", "witness", "receipts"))
@@ -218,3 +218,24 @@ def test_router_change_after_creation_holds_grant_and_key(enrollment, monkeypatc
         human.activate(PROFILE, prepared, store, MANAGER, NOW, store.snapshot().revision)
     assert identity["network"] == "bridge"
     assert not keys and not store.snapshot().banks
+
+
+def test_unsettled_creation_cannot_be_adopted_on_retry(enrollment, personal_memory, monkeypatch):
+    store, principal, _, issued = enrollment
+    request = user_memory.memory_backend.request
+    prepared = human.prepare(PROFILE, store, MANAGER, NOW)
+
+    def unsettled(url, *args, **kwargs):
+        if "/anvil/protected-banks/" in url and kwargs["method"] == "GET":
+            raise TimeoutError
+        return request(url, *args, **kwargs)
+
+    monkeypatch.setattr(user_memory.memory_backend, "request", unsettled)
+    with pytest.raises(manage.ManageError):
+        human.activate(PROFILE, prepared, store, MANAGER, NOW, store.snapshot().revision)
+    assert PROFILE["bank"] in personal_memory.banks
+    with pytest.raises(manage.ManageError):
+        human.prepare(PROFILE, store, MANAGER, NOW)
+    assert not issued and not store.snapshot().banks
+    assert principal not in memory_access.read(personal_memory.data["memory"]["access_file"])["users"]
+    assert personal_memory.calls.count(("/anvil/protected-banks/" + PROFILE["bank"], "PUT")) == 1

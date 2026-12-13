@@ -14,6 +14,7 @@ from anvil_serving.memory.store import PolicyStore, StoreError
 def setup(tmp_path, monkeypatch):
     if os.name != "posix":
         pytest.skip("protected policy store requires POSIX")
+    tmp_path = tmp_path.resolve()
     monkeypatch.setattr(module, "_OWNER_UID", os.geteuid())
     monkeypatch.setattr(PolicyStore, "_root", lambda self: None)
     state, witness, receipts = (tmp_path / name for name in ("state", "witness", "receipts"))
@@ -21,7 +22,7 @@ def setup(tmp_path, monkeypatch):
         path.mkdir(mode=0o750)
         path.chmod(0o750)
     receipts.mkdir(mode=0o700)
-    store = PolicyStore(state, witness, reader_gid=os.getegid(), receipts=ReceiptStore(receipts, initialize=True))
+    store = PolicyStore(state, witness, reader_gid=state.stat().st_gid, receipts=ReceiptStore(receipts, initialize=True))
     store.initialize("owner")
     key = tmp_path / "key"
     key.write_text("synthetic")

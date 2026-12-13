@@ -45,7 +45,11 @@ unique `principal` per entry. Keep credentials out of this file.
   read-only from their declared host locations. Bridged routers and the
   Docker host alias cannot establish this shared origin for enrollment.
   Existing consumer routes retain their own network requirements.
-  The backend must support the protected creation endpoint and marker.
+  The backend must support protected creation and readback at
+  `/anvil/protected-banks/{bank}`. A GET for a new personal bank must
+  verify the committed creation journal entry, owner marker and protection
+  before returning the original acknowledgment. An uncertain outcome holds
+  access even if the bank already appears in the native inventory.
 - For `kind` set to `bot`, set a `bot:` subject, `bank`, approved node
   address in `device_id`, allowed `operations`, and protected absolute paths
   for `key_file` and the bank owner's `program`. Prepare the key and deploy
