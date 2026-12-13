@@ -347,3 +347,21 @@ def test_source_and_publish_only_support_proposal_and_human_review(workflow):
     detail = workflows.dispatch(assertion, {'operation': 'review', 'proposal_id': proposal_id})['proposal']
     assert workflows.dispatch(assertion, {'operation': 'decide', 'proposal_id': proposal_id,
         'decision': 'approve', 'expected_digest': detail['digest'], 'reviewed_text': 'approved'})['proposal']['status'] == 'approved'
+
+
+def test_missing_workflow_directory_has_clean_error(workflow, tmp_path):
+    memory = workflow['workflows'].memory
+    with pytest.raises(ValueError, match='^workflow directory unavailable$') as error:
+        AssistantWorkflows(memory, tmp_path / 'missing')
+    assert error.value.__suppress_context__
+
+
+def test_workflow_directory_inode_alias_is_rejected(workflow, tmp_path):
+    memory = workflow['workflows'].memory
+    alias = tmp_path / 'policy-alias'
+    try:
+        alias.symlink_to(workflow['reader'].directory, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip('directory symlinks unavailable')
+    with pytest.raises(ValueError, match='^separate workflow directory required$'):
+        AssistantWorkflows(memory, alias)

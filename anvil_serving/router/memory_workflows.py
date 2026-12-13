@@ -36,10 +36,13 @@ class AssistantWorkflows:
     def __init__(self, memory, directory):
         reader = memory._policy_reader
         path = Path(directory)
-        for protected in (reader.directory, reader.witness_directory):
-            if (path.is_relative_to(protected) or protected.is_relative_to(path)
-                    or path.samefile(protected)):
-                raise ValueError("separate workflow directory required")
+        try:
+            for protected in (reader.directory, reader.witness_directory):
+                if (path.is_relative_to(protected) or protected.is_relative_to(path)
+                        or path.samefile(protected)):
+                    raise ValueError("separate workflow directory required")
+        except OSError:
+            raise ValueError("workflow directory unavailable") from None
         self.memory = memory
         self.receipts = ReceiptStore(path)
         self.store = ProposalStore(self.receipts)
