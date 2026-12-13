@@ -57,10 +57,12 @@ class ReceiptStore:
         if not self.directory.is_absolute() or os.name != "posix":
             raise ReceiptError("protected receipt storage is unavailable")
         try:
+            self._check_ancestry()
             info = self.directory.lstat()
             if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
                     or info.st_mode & 0o077):
                 raise ReceiptError("receipt directory must be owner-only")
+            self._directory_identity = (info.st_dev, info.st_ino)
             self.path = self.directory / "receipts.sqlite3"
             flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
             try:
@@ -72,6 +74,7 @@ class ReceiptStore:
                 if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
                         or info.st_mode & 0o077 or info.st_nlink != 1):
                     raise ReceiptError("receipt file must be owner-only")
+                self._file_identity = (info.st_dev, info.st_ino)
             finally:
                 os.close(fd)
             with closing(self._connect()) as connection:
@@ -86,8 +89,28 @@ class ReceiptStore:
         except (OSError, sqlite3.Error) as exc:
             raise ReceiptError("receipt storage unavailable") from exc
 
+    def _check_ancestry(self):
+        # As in the native custody checks, only the owner and root may
+        # replace a path component. A sticky temp parent protects owned entries.
+        if ".." in self.directory.parts:
+            raise ReceiptError("unsafe receipt directory")
+        for parent in reversed(self.directory.parents):
+            entry = parent.lstat()
+            if (not stat.S_ISDIR(entry.st_mode) or entry.st_uid not in {0, os.geteuid()}
+                    or (entry.st_mode & 0o022 and not entry.st_mode & stat.S_ISVTX)):
+                raise ReceiptError("unsafe receipt ancestor")
+
     def _connect(self):
-        connection = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        try:
+            self._check_ancestry()
+            for path, identity in ((self.directory, self._directory_identity), (self.path, self._file_identity)):
+                info = path.lstat()
+                if ((info.st_dev, info.st_ino) != identity or info.st_uid != os.geteuid()
+                        or info.st_mode & 0o077 or (path == self.path and info.st_nlink != 1)):
+                    raise ReceiptError("receipt storage identity changed")
+        except OSError as exc:
+            raise ReceiptError("receipt storage unavailable") from exc
+        connection = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=10, isolation_level=None)
         connection.row_factory = sqlite3.Row
         return connection
 
@@ -99,13 +122,19 @@ class ReceiptStore:
 
     def create(self, scope: Scope, *, expires_at: int) -> str:
         """Record a preview with an absolute UTC epoch deadline."""
-        if type(scope) is not Scope or type(expires_at) is not int or expires_at <= self._now():
+        if type(scope) is not Scope or type(expires_at) is not int or not self._now() < expires_at < 2**53:
             raise ReceiptError("invalid receipt or deadline")
         receipt_id = secrets.token_hex(16)
         try:
             with closing(self._connect()) as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                if connection.execute("""SELECT 1 FROM receipts
+                        WHERE target = ? AND target_revision = ? AND status = 'applied' LIMIT 1""",
+                        (scope.target, scope.target_revision)).fetchone():
+                    raise ReceiptError("target revision is stale")
                 connection.execute("INSERT INTO receipts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (receipt_id, *(getattr(scope, name) for name in _FIELDS), expires_at, "preview"))
+                connection.commit()
         except sqlite3.Error as exc:
             raise ReceiptError("receipt storage unavailable") from exc
         return receipt_id
