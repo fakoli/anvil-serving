@@ -200,15 +200,69 @@ def preview(handbook_id, session, authority):
                 or read(authority.previous_page, handbook_id) != old
                 or read(recipes.preview, spec['recipe_id'], session, authority) != view):
             raise ValueError
+        pointer = None
+        if row[0].get('status') == 'unchanged' and row[0].get('text') == markdown:
+            pointer = read(authority.publication, spec['recipe_id'], spec['source_id'])
         guard()
+        review_digest = recipes._digest({'spec': spec, 'questions': questions, 'refreshes': refreshes,
+                                          'history': history, 'previous_page': old})
+        context = {'kind': 'handbook/v1', 'handbook_id': handbook_id,
+                   'handbook_revision': spec['revision'], 'digest': review_digest}
+        selection_digest = publication._selection(view, spec['source_id'], context)
         return {'schema': 'anvil-memory-handbook-preview/v1', 'handbook_id': handbook_id,
-                'handbook_revision': spec['revision'], 'recipe_id': spec['recipe_id'], 'source_id': spec['source_id'],
+                'handbook_revision': spec['revision'], 'review_digest': review_digest,
+                'selection_digest': selection_digest, 'recipe_id': spec['recipe_id'], 'source_id': spec['source_id'],
                 'audience': sorted(spec['audience']), 'statuses': statuses, 'markdown': markdown, 'diff': diff,
                 'publishable': (all(item['status'] == 'current' for item in statuses)
                                 and row[0].get('status') in {'new', 'changed'} and row[0].get('text') == markdown),
-                'requires_review': True}
+                'requires_review': True, 'published_pointer_digest': recipes._digest(pointer) if pointer else None}
     except Exception:
         raise HandbookError('handbook unavailable or stale') from None
+
+
+def _context(view):
+    return {'kind': 'handbook/v1', 'handbook_id': view['handbook_id'],
+            'handbook_revision': view['handbook_revision'], 'digest': view['review_digest']}
+
+
+def _matches(record, view):
+    same_selection = record['selection_digest'] == view['selection_digest']
+    if not same_selection and view['published_pointer_digest'] is not None:
+        expected = {key: record[key] for key in ('source_digest', 'output_digest', 'scope_digest', 'destination_id')}
+        expected['destination_digest'] = recipes._digest(record['text'])
+        same_selection = (record.get('published_selection') == view['selection_digest']
+                          and view['published_pointer_digest'] == recipes._digest(expected)
+                          and all(item['status'] == 'current' for item in view['statuses']))
+    return (record.get('context') == _context(view) and same_selection
+            and record['recipe_id'] == view['recipe_id'] and record['source_id'] == view['source_id']
+            and record['text'] == view['markdown'] and record['audience'] == view['audience'])
+
+
+class _HandbookAuthority:
+    """Recheck the entire reviewed handbook around every publication read/write."""
+
+    def __init__(self, handbook_id, session, authority, view):
+        self.handbook_id, self.session, self.authority, self.view = handbook_id, session, authority, view
+
+    def __getattr__(self, name):
+        return getattr(self.authority, name)
+
+    def approved_context(self, session, record):
+        return (session == self.session and _matches(record, self.view)
+                and preview(self.handbook_id, self.session, self.authority) == self.view)
+
+    def retain(self, *args):
+        if preview(self.handbook_id, self.session, self.authority) != self.view:
+            raise ValueError
+        return self.authority.retain(*args)
+
+    def readback(self, *args):
+        if preview(self.handbook_id, self.session, self.authority) != self.view:
+            raise ValueError
+        result = self.authority.readback(*args)
+        if preview(self.handbook_id, self.session, self.authority) != self.view:
+            raise ValueError
+        return result
 
 
 def prepare(handbook_id, session, authority, receipts, records, *, expires_at):
@@ -217,12 +271,11 @@ def prepare(handbook_id, session, authority, receipts, records, *, expires_at):
         view = preview(handbook_id, session, authority)
         if not view['publishable']:
             raise ValueError
-        result = publication.prepare(view['recipe_id'], view['source_id'], session, authority, receipts, records,
-                                     expires_at=expires_at)
-        if preview(handbook_id, session, authority) != view:
-            raise ValueError
+        guarded = _HandbookAuthority(handbook_id, session, authority, view)
+        result = publication.prepare(view['recipe_id'], view['source_id'], session, guarded, receipts, records,
+                                     expires_at=expires_at, context=_context(view))
         record = records.get(result['receipt'])
-        if (record['text'] != view['markdown'] or record['audience'] != view['audience']
+        if (result['selection_digest'] != view['selection_digest'] or not _matches(record, view)
                 or preview(handbook_id, session, authority) != view):
             raise ValueError
         return result
@@ -235,20 +288,10 @@ def publish(handbook_id, receipt, session, authority, receipts, records):
     try:
         view = preview(handbook_id, session, authority)
         record = records.get(receipt)
-        if (not view['publishable'] or record['recipe_id'] != view['recipe_id']
-                or record['source_id'] != view['source_id'] or record['text'] != view['markdown']
-                or record['audience'] != view['audience']):
+        if not view['publishable'] or not _matches(record, view):
             raise ValueError
-        class GuardedAuthority:
-            def __getattr__(self, name):
-                return getattr(authority, name)
-
-            def retain(self, *args):
-                if preview(handbook_id, session, authority) != view:
-                    raise ValueError
-                return authority.retain(*args)
-
-        return publication.publish(receipt, session, GuardedAuthority(), receipts, records)
+        return publication.publish(receipt, session, _HandbookAuthority(handbook_id, session, authority, view),
+                                   receipts, records)
     except Exception:
         raise HandbookError('handbook publication unavailable or unresolved') from None
 
@@ -258,24 +301,10 @@ def reconcile(handbook_id, receipt, session, authority, receipts, records):
     try:
         view = preview(handbook_id, session, authority)
         record = records.get(receipt)
-        if (not view['publishable'] or record['recipe_id'] != view['recipe_id']
-                or record['source_id'] != view['source_id'] or record['text'] != view['markdown']
-                or record['audience'] != view['audience']):
+        if not _matches(record, view):
             raise ValueError
-
-        class GuardedAuthority:
-            def __getattr__(self, name):
-                return getattr(authority, name)
-
-            def readback(self, *args):
-                if preview(handbook_id, session, authority) != view:
-                    raise ValueError
-                result = authority.readback(*args)
-                if preview(handbook_id, session, authority) != view:
-                    raise ValueError
-                return result
-
-        return publication.reconcile(receipt, session, GuardedAuthority(), receipts, records)
+        return publication.reconcile(receipt, session, _HandbookAuthority(handbook_id, session, authority, view),
+                                     receipts, records)
     except Exception:
         raise HandbookError('handbook publication unavailable or unresolved') from None
 
@@ -296,6 +325,7 @@ def serve(receipt, session, authority, receipts, records):
         deadline = authority.deadline_for_serve(session, deepcopy(record))
         if (not recipes._id(generation) or not isinstance(actor, Principal) or actor.authenticated is not True
                 or actor.subject not in record['audience'] or record['status'] != 'approved'
+                or type(record.get('context')) is not dict or record['context'].get('kind') != 'handbook/v1'
                 or not _utc(now) or not _utc(deadline) or now >= deadline
                 or authority.can_serve(session, deepcopy(record)) is not True
                 or authority.screen_markdown(record['text']) is not True):

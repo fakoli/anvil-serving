@@ -615,3 +615,11 @@ verified capabilities, per-object authorization, current revisions, reviewed
 conflict relationships and bounded backend reads. Synthetic tests exercise the
 contract; they do not establish that Knowledge Banks or this adapter are enabled
 in a deployment.
+
+The reviewed handbook selection includes the handbook identity and revision,
+question and refresh revisions, visible history and prior page evidence. Even
+when the rendered page is unchanged, a different reviewed context needs a new
+approval. Its receipt is rechecked around destination readback; a withdrawal
+during readback leaves the outcome unresolved for later reconciliation.
+The linked-note proposal checks its source, session and capability state again
+under the protected proposal write lock before creating a pending record.

@@ -182,6 +182,7 @@ def test_revocation_immediately_before_retain_is_held(setup):
     authority.authorize = withdraw_on_authorization
     with pytest.raises(HandbookError): publish('guide', receipt, 'human-session', authority, receipts, records)
     assert authority.calls == 0
+    assert receipts.show(receipt, actor='human:owner')['status'] == 'preview'
 
 
 def test_changed_approved_question_makes_prior_refresh_stale(setup):
@@ -190,3 +191,83 @@ def test_changed_approved_question_makes_prior_refresh_stale(setup):
     view = preview('guide', 'human-session', authority)
     assert view['statuses'] == [{'question': 'q1', 'status': 'stale'}]
     assert view['publishable'] is False
+
+
+def test_same_rendered_text_cannot_reuse_receipt_for_changed_handbook_or_history(setup):
+    authority, receipts, records = setup
+    authority.previous_page = lambda _id: {'revision': 'old1', 'markdown': 'Prior reviewed page'}
+    initial = preview('guide', 'human-session', authority)
+    receipt = prepare('guide', 'human-session', authority, receipts, records,
+                      expires_at=int(NOW.timestamp()) + 60)['receipt']
+    record = records.get(receipt)
+    assert record['context'] == {'kind': 'handbook/v1', 'handbook_id': 'guide',
+        'handbook_revision': 'h1', 'digest': initial['review_digest']}
+    assert record['selection_digest'] == initial['selection_digest']
+    authority.previous_page = lambda _id: {'revision': 'old2', 'markdown': 'Prior reviewed page'}
+    changed = preview('guide', 'human-session', authority)
+    assert changed['markdown'] == initial['markdown'] and changed['diff'] == initial['diff']
+    assert changed['review_digest'] != initial['review_digest']
+    with pytest.raises(HandbookError): publish('guide', receipt, 'human-session', authority, receipts, records)
+    authority.previous_page = lambda _id: {'revision': 'old1', 'markdown': 'Prior reviewed page'}
+    authority.page['id'] = 'another-guide'
+    same = preview('another-guide', 'human-session', authority)
+    assert same['markdown'] == initial['markdown']
+    with pytest.raises(HandbookError): publish('another-guide', receipt, 'human-session', authority, receipts, records)
+    assert authority.calls == 0
+
+
+def test_withdrawal_during_automatic_publish_readback_leaves_receipt_unknown(setup):
+    from anvil_serving.memory.publication import PublicationError, reconcile as generic_reconcile
+
+    authority, receipts, records = setup
+    receipt = prepare('guide', 'human-session', authority, receipts, records,
+                      expires_at=int(NOW.timestamp()) + 60)['receipt']
+    readback = authority.readback
+    def withdraw(*args):
+        result = readback(*args)
+        authority.readable = False
+        return result
+    authority.readback = withdraw
+    with pytest.raises(HandbookError): publish('guide', receipt, 'human-session', authority, receipts, records)
+    assert authority.calls == 1 and receipts.show(receipt, actor='human:owner')['status'] == 'unknown'
+    # The generic reconciliation path cannot bypass the handbook context guard.
+    authority.readable = True
+    with pytest.raises(PublicationError): generic_reconcile(receipt, 'human-session', authority, receipts, records)
+    assert receipts.show(receipt, actor='human:owner')['status'] == 'unknown'
+
+
+def test_review_approval_binds_handbook_selection_and_evidence(setup):
+    authority, receipts, records = setup
+    view = preview('guide', 'human-session', authority)
+    authority.reviewed = lambda _session, digest: digest == view['selection_digest']
+    prepared = prepare('guide', 'human-session', authority, receipts, records,
+                       expires_at=int(NOW.timestamp()) + 60)
+    assert prepared['selection_digest'] == view['selection_digest']
+    authority.question_value['revision'] = 'qv2'
+    authority.refresh_value['question_revision'] = 'qv2'
+    changed = preview('guide', 'human-session', authority)
+    assert changed['markdown'] == view['markdown'] and changed['review_digest'] != view['review_digest']
+    with pytest.raises(HandbookError):
+        prepare('guide', 'human-session', authority, receipts, records, expires_at=int(NOW.timestamp()) + 60)
+
+
+def test_reconcile_matches_only_exact_persisted_pointer_after_lost_ack(setup):
+    from anvil_serving.memory.handbook import reconcile
+
+    authority, receipts, records = setup
+    receipt = prepare('guide', 'human-session', authority, receipts, records,
+                      expires_at=int(NOW.timestamp()) + 60)['receipt']
+    authority.lost = True
+    with pytest.raises(HandbookError):
+        publish('guide', receipt, 'human-session', authority, receipts, records)
+    record = records.get(receipt)
+    authority.destination_digest = record['output_digest']
+    authority.record = {key: record[key] for key in ('scope_digest', 'source_digest', 'output_digest')}
+    authority.record.update(destination_id='other', destination_digest=authority.destination_digest)
+    with pytest.raises(HandbookError):
+        reconcile('guide', receipt, 'human-session', authority, receipts, records)
+    authority.record['destination_id'] = record['destination_id']
+    assert not preview('guide', 'human-session', authority)['publishable']
+    for _ in range(2):
+        assert reconcile('guide', receipt, 'human-session', authority, receipts, records)['status'] == 'applied'
+    assert authority.calls == 1

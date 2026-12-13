@@ -5,6 +5,7 @@ atomic, create-only retain fenced by the supplied generation and deadline, and
 must read the exact destination revision from the authoritative backend.
 """
 from copy import deepcopy
+import re
 import secrets
 
 from .policy import Principal, _utc
@@ -15,6 +16,30 @@ from .recipes import _digest, _id, preview, publication_scope
 
 class PublicationError(ValueError):
     """A publication is unavailable, stale, or has an unresolved outcome."""
+
+
+def _selection(view, source_id, context=None):
+    value = {'preview': view, 'source_id': source_id}
+    if context is not None:
+        if (type(context) is not dict or set(context) != {'kind', 'handbook_id', 'handbook_revision', 'digest'}
+                or context['kind'] != 'handbook/v1' or not _id(context['handbook_id'])
+                or not _id(context['handbook_revision']) or type(context['digest']) is not str
+                or re.fullmatch(r'[0-9a-f]{64}', context['digest']) is None):
+            raise ValueError
+        value['context'] = deepcopy(context)
+    return _digest(value)
+
+
+def _published_selection(view, source_id, context, unattended):
+    """Pin the one preview transition caused by recording this exact copy."""
+    updated = deepcopy(view)
+    row, = (item for item in updated['items'] if item['source_id'] == source_id)
+    row['status'] = 'unchanged'
+    if not any(item['status'] == 'new' for item in updated['items']):
+        reasons = [reason for reason in updated['review_reasons'] if reason != 'new_source']
+        updated.update(review_reasons=reasons, requires_review=bool(reasons) or not unattended,
+                       automatic_refresh_eligible=unattended and not reasons)
+    return _selection(updated, source_id, context)
 
 
 def _scope(record):
@@ -29,7 +54,7 @@ def _checked(store, receipt_id):
     return record
 
 
-def _fence(authority, session, record):
+def _fence(authority, session, record, *, settling=False):
     """Check coherent state and all current permissions before and after reads.
 
     `authorize` must independently verify the interactive reviewer, the exact
@@ -53,7 +78,9 @@ def _fence(authority, session, record):
             or current['policy_revision'] != record['policy_revision']
             or current['audience'] != record['audience']
             or (record.get('status') != 'approved'
-                and _digest({'preview': current, 'source_id': record['source_id']}) != record['selection_digest'])):
+                and _selection(current, record['source_id'], record.get('context')) != record['selection_digest']
+                and not (settling and record.get('context') is not None and matching[0]['status'] == 'unchanged'
+                         and _selection(current, record['source_id'], record['context']) == record['published_selection']))):
         raise ValueError
     if (not _id(generation) or not _utc(deadline) or not _utc(now) or now >= deadline
             or not isinstance(actor, Principal) or actor.kind != 'human' or actor.authenticated is not True
@@ -61,9 +88,13 @@ def _fence(authority, session, record):
             or authority.is_assistant(session) is not False
             or publication_scope(recipe, record['source_id']) != record['scope_digest']
             or deepcopy(authority.lineage(actor, record['source_bank'], record['source_id'])) + [record['source_bank']] != record['lineage']
+            or (record.get('context') is not None
+                and authority.approved_context(session, deepcopy(record)) is not True)
             or authority.reviewed(session, record['selection_digest']) is not True
             or authority.authorize(session, deepcopy(record)) is not True
             or authority.generation() != generation or authority.deadline(actor, recipe) != deadline):
+        raise ValueError
+    if record.get('context') is not None and authority.approved_context(session, deepcopy(record)) is not True:
         raise ValueError
     final_generation = authority.generation()
     end = authority.now()
@@ -72,7 +103,7 @@ def _fence(authority, session, record):
     return generation, deadline
 
 
-def prepare(recipe_id, source_id, session, authority, receipts, records, *, expires_at):
+def prepare(recipe_id, source_id, session, authority, receipts, records, *, expires_at, context=None):
     """Protect one human-reviewed exact preview and return its single-use receipt."""
     try:
         if not isinstance(receipts, ReceiptStore) or not isinstance(records, ProposalStore) or records.receipts is not receipts:
@@ -90,7 +121,7 @@ def prepare(recipe_id, source_id, session, authority, receipts, records, *, expi
                 or any(not _id(bank) for bank in lineage) or len(lineage) != len(set(lineage))
                 or recipe['target_bank'] in lineage or recipe['target_bank'] == recipe['source_bank']):
             raise ValueError
-        selection = _digest({'preview': view, 'source_id': source_id})
+        selection = _selection(view, source_id, context)
         if authority.reviewed(session, selection) is not True:
             raise ValueError
         # Keep unresolved writes exclusive across edits to this recipe.
@@ -104,6 +135,9 @@ def prepare(recipe_id, source_id, session, authority, receipts, records, *, expi
                   'output_digest': row['output_digest'], 'scope_digest': row['scope_digest'],
                   'policy_revision': view['policy_revision'], 'audience': view['audience'],
                   'lineage': lineage + [recipe['source_bank']], 'selection_digest': selection}
+        if context is not None:
+            record['context'] = deepcopy(context)
+            record['published_selection'] = _published_selection(view, source_id, context, recipe['unattended'])
         if len(record['lineage']) != len(set(record['lineage'])):
             raise ValueError
         _fence(authority, session, record)
@@ -124,14 +158,14 @@ def reconcile(receipt_id, session, authority, receipts, records):
         state = receipts.show(receipt_id, actor=record['actor'])['status']
         if state not in {'unknown', 'applied'}:
             raise ValueError
-        generation, deadline = _fence(authority, session, record)
+        generation, deadline = _fence(authority, session, record, settling=True)
         observed = deepcopy(authority.readback(session, deepcopy(record), generation, deadline))
         if (type(observed) is not dict or set(observed) != {'id', 'revision', 'text', 'source_id', 'scope_digest'}
                 or observed['id'] != record['destination_id'] or not _id(observed['revision'])
                 or observed['text'] != record['text'] or observed['source_id'] != record['source_id']
                 or observed['scope_digest'] != record['scope_digest']):
             raise ValueError
-        if _fence(authority, session, record) != (generation, deadline):
+        if _fence(authority, session, record, settling=True) != (generation, deadline):
             raise ValueError
         if record['status'] == 'pending':
             final = dict(record, status='approved', destination_revision=observed['revision'],
@@ -145,7 +179,7 @@ def reconcile(receipt_id, session, authority, receipts, records):
         if state == 'unknown':
             receipts.reconcile(receipt_id, scope, outcome='applied')
         receipts.require_applied(receipt_id, scope)
-        if _fence(authority, session, record) != (generation, deadline):
+        if _fence(authority, session, record, settling=True) != (generation, deadline):
             raise ValueError
         return {'receipt': receipt_id, 'status': 'applied', 'destination_id': record['destination_id'],
                 'destination_revision': record['destination_revision'], 'unmanaged_copies': 'unknown'}
