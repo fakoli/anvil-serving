@@ -20,6 +20,8 @@ from .router.maintenance import authorization, _current_observation, _current_su
 
 
 _MAX_MOUNTINFO_BYTES = 4 * 1024**2
+_OBSERVER_PSEUDO_SOURCES = {'/proc', '/sys'}
+_OBSERVER_PSEUDO_FILESYSTEMS = {b'proc', b'sysfs'}
 
 
 def _mountinfo():
@@ -28,8 +30,7 @@ def _mountinfo():
         return stream.read(_MAX_MOUNTINFO_BYTES + 1)
 
 
-def _ordinary_bind_sources(sources):
-    """Prove path ancestry is meaningful across the policy rebase's host binds."""
+def _host_mount_table():
     def unescape(match):
         require(match[1] is not None)
         return bytes((int(match[1], 8),))
@@ -57,20 +58,37 @@ def _ordinary_bind_sources(sources):
         require(target.is_absolute() and str(target) == target_name and '..' not in target.parts
                 and '\x00' not in target_name and len(target.parts) <= 256)
         mount_id, parent_id, device = (field.decode('ascii') for field in fields[:3])
-        mounts.setdefault(target, []).append((mount_id, parent_id, device, root, target_name))
+        mounts.setdefault(target, []).append((mount_id, parent_id, device, root, target_name, filesystem[0]))
 
     require(PurePosixPath('/') in mounts)
-    targets = sorted(str(target) for target in mounts)
+    return mounts, sorted(str(target) for target in mounts)
+
+
+def _ordinary_bind_proof(source, mounts, targets):
+    path = PurePosixPath(source)
+    require(path.is_absolute())
+    prefix = source + '/'
+    index = bisect_left(targets, prefix)
+    covering = [mounts[parent] for parent in path.parents if parent in mounts]
+    if (path in mounts or (index < len(targets) and targets[index].startswith(prefix))
+            or not covering or not all(len(rows) == 1 and rows[0][3] == '/' for rows in covering)):
+        return None
+    return tuple(rows[0] for rows in covering)
+
+
+def _bind_receipt(ancestry):
+    # Preserve the original five-field receipt. Filesystem type is local proof only.
+    return tuple(entry[:5] for entry in ancestry)
+
+
+def _ordinary_bind_sources(sources):
+    """Prove path ancestry is meaningful across the policy rebase's host binds."""
+    mounts, targets = _host_mount_table()
     proof = []
     for source in sorted(set(sources)):
-        path = PurePosixPath(source)
-        require(path.is_absolute() and path not in mounts)
-        prefix = source + '/'
-        index = bisect_left(targets, prefix)
-        require(index == len(targets) or not targets[index].startswith(prefix))
-        covering = [mounts[parent] for parent in path.parents if parent in mounts]
-        require(covering and all(len(rows) == 1 and rows[0][3] == '/' for rows in covering))
-        proof.append((source, tuple(rows[0] for rows in covering)))
+        ancestry = _ordinary_bind_proof(source, mounts, targets)
+        require(ancestry is not None)
+        proof.append((source, _bind_receipt(ancestry)))
     return tuple(proof)
 
 
@@ -164,6 +182,14 @@ def _protected_workflow_source(source, uid, gid):
     return tuple(lineage)
 
 
+def _workflow_service_identity(user):
+    # Require a fixed non-root numeric identity before inspecting host paths.
+    require(type(user) is str and re.fullmatch(r'[1-9][0-9]{0,9}:[1-9][0-9]{0,9}', user) is not None)
+    uid, gid = map(int, user.split(':'))
+    require(max(uid, gid) < 2**32 - 1)
+    return uid, gid
+
+
 def _workflow_mount_delta(old, new, service):
     """Bind one workflow-only settings delta to exact protected host mounts."""
     from .router.config import _parse_memory_policy
@@ -180,9 +206,8 @@ def _workflow_mount_delta(old, new, service):
     require(old_path is None or new_path is None or old_path == new_path)
     old_service, new_service = old['services'][service], new['services'][service]
     user = old_service.get('user')
-    require(type(user) is str and re.fullmatch(r'[1-9][0-9]*:[1-9][0-9]*', user) is not None
-            and new_service.get('user') == user)
-    uid, gid = map(int, user.split(':'))
+    uid, gid = _workflow_service_identity(user)
+    require(new_service.get('user') == user)
     old_mounts, new_mounts = old_service['volumes'], new_service['volumes']
 
     def mount(volumes, target, *, readonly):
@@ -239,8 +264,34 @@ def _workflow_mount_delta(old, new, service):
     return old_path is None, changed_mounts, (tuple(custody), proof)
 
 
-def _workflow_writer_roster(source, *, _run, execution_env, allowed_id=None, allowed_target=None):
-    """Reject other active containers sharing a private workflow directory."""
+def _disjoint_workflow_mount_proof(source, lineage, workflow_lineage, workflow_mounts, mounts, targets):
+    """Prove the covering filesystem and all nested mounts cannot alias workflow storage."""
+    def device(entry):
+        return tuple(map(int, entry[2].split(':')))
+
+    def stat_device(entries):
+        return os.major(entries[0][0]), os.minor(entries[0][0])
+
+    workflow_device = stat_device(workflow_lineage)
+    require(device(workflow_mounts[0]) == workflow_device)
+    path = PurePosixPath(source)
+    covering = next((mounts[parent] for parent in (path, *path.parents) if parent in mounts), None)
+    require(bool(covering))
+    require(stat_device(lineage) in {device(entry) for entry in covering})
+    intersecting = list(covering)
+    prefix = source + '/'
+    for index in range(bisect_left(targets, prefix), len(targets)):
+        target = targets[index]
+        if not target.startswith(prefix):
+            break
+        intersecting.extend(mounts[PurePosixPath(target)])
+    require(all(device(entry) != workflow_device for entry in intersecting))
+    return tuple(intersecting)
+
+
+def _workflow_writer_roster(source, *, _run, execution_env, allowed_id=None, allowed_target=None,
+                            service_uid=None):
+    """Reject other active writers or unproven access to a private workflow directory."""
     def read(argv):
         result = _run(argv, capture_output=True, text=True, encoding='utf-8', timeout=10, env=execution_env)
         require(result.returncode == 0 and len(result.stdout or '') <= lifecycle.MAX_COMPOSE_FILE_BYTES)
@@ -252,48 +303,112 @@ def _workflow_writer_roster(source, *, _run, execution_env, allowed_id=None, all
                 and all(re.fullmatch('[a-f0-9]{64}', item) for item in result))
         return sorted(result)
 
+    projection = ('{"id":{{json .Id}},"status":{{json .State.Status}},'
+                  '"mounts":{{json .Mounts}},"pid":{{json .State.Pid}},'
+                  '"privileged":{{json .HostConfig.Privileged}},'
+                  '"readonly":{{json .HostConfig.ReadonlyRootfs}},'
+                  '"cap_drop":{{json .HostConfig.CapDrop}},"cap_add":{{json .HostConfig.CapAdd}},'
+                  '"security_opt":{{json .HostConfig.SecurityOpt}},'
+                  '"user":{{json .Config.User}}}')
+
+    def inspect(ids):
+        result = read(['docker', 'inspect', '--format', projection, *ids]) if ids else ''
+        return [strict_json(line.encode()) for line in result.splitlines()]
+
     ids = container_ids()
-    rows = []
-    if ids:
-        projection = ('{"id":{{json .Id}},"status":{{json .State.Status}},'
-                      '"mounts":{{json .Mounts}}}')
-        rows = [strict_json(line.encode()) for line in read(['docker', 'inspect', '--format', projection, *ids]).splitlines()]
-        require(len(rows) == len(ids) and all(type(row) is dict for row in rows)
-                and {row.get('id') for row in rows} == set(ids))
+    rows = inspect(ids)
+    require(len(rows) == len(ids) and all(type(row) is dict for row in rows)
+            and {row.get('id') for row in rows} == set(ids))
     resolved, protected = lifecycle._storage_lineage(source)
     observed = {}
+    observers = []
     allowed_count = 0
-    for row in rows:
+    for row_index, row in enumerate(rows):
         status = row.get('status')
         require(status in {'created', 'exited', 'dead', 'running', 'paused', 'restarting', 'removing'}
                 and type(row.get('mounts')) is list)
         if status in {'created', 'exited', 'dead'}:
             continue
-        for mount in row['mounts']:
+        root_bind_index = None
+        has_pseudo_bind = False
+        for mount_index, mount in enumerate(row['mounts']):
             require(type(mount) is dict and type(mount.get('RW')) is bool)
             if mount.get('Type') == 'tmpfs':
                 continue
             physical = mount.get('Source')
             require(type(physical) is str and Path(physical).is_absolute() and '..' not in Path(physical).parts)
+            readonly_bind = mount.get('Type') == 'bind' and mount['RW'] is False
+            if physical == '/' and readonly_bind:
+                require(root_bind_index is None)
+                root_bind_index = mount_index
+                continue
+            if physical in _OBSERVER_PSEUDO_SOURCES:
+                require(readonly_bind)
+                has_pseudo_bind = True
+                continue
             candidate, lineage = lifecycle._storage_lineage(physical)
+            require(physical not in observed or observed[physical] == (candidate, lineage))
             observed[physical] = (candidate, lineage)
             overlap = (Path(candidate).is_relative_to(resolved) or Path(resolved).is_relative_to(candidate)
                        or lineage[0] in protected or protected[0] in lineage)
             if overlap:
                 require(row['id'] == allowed_id and allowed_target is not None
-                        and candidate == resolved and mount.get('Destination') == allowed_target and mount['RW'] is True)
+                        and mount.get('Type') == 'bind' and physical == candidate == resolved
+                        and mount.get('Destination') == allowed_target and mount['RW'] is True)
                 allowed_count += 1
+        require(root_bind_index is not None or not has_pseudo_bind)
+        if root_bind_index is not None:
+            observers.append((row_index, root_bind_index))
     if allowed_id is not None and allowed_target is not None:
         require(allowed_count == 1)
+
+    def observer_proofs(containers):
+        if not observers:
+            return ()
+        from .router.workflow_observer import verify_root_observer
+
+        path = Path(resolved)
+        uid = service_uid
+        if uid is None or allowed_id is not None:
+            actual_uid = path.stat().st_uid
+            require(uid is None or uid == actual_uid)
+            uid = actual_uid
+        require(type(uid) is int and uid > 0)
+        return tuple(verify_root_observer(containers[i], containers[i]['mounts'][j], path, uid)
+                     for i, j in observers)
+
+    def mount_proofs():
+        mounts, targets = _host_mount_table()
+        workflow_mounts = _ordinary_bind_proof(resolved, mounts, targets)
+        require(workflow_mounts is not None)
+        checked = []
+        for physical, (candidate, lineage) in observed.items():
+            ancestry = _ordinary_bind_proof(candidate, mounts, targets)
+            if ancestry is None:
+                ancestry = _disjoint_workflow_mount_proof(candidate, lineage, protected, workflow_mounts, mounts, targets)
+            # Check the original spelling too: proc links can resolve onto an ordinary filesystem.
+            original = PurePosixPath('/', *PurePosixPath(physical).parts[1:])
+            original_mounts = ()
+            if original != PurePosixPath(candidate):
+                original_mounts = tuple(entry for target in (original, *original.parents)
+                                        for entry in mounts.get(target, ()))
+            require(all(entry[5] not in _OBSERVER_PSEUDO_FILESYSTEMS for entry in (*ancestry, *original_mounts)))
+            checked.append((ancestry, original_mounts))
+        return workflow_mounts, tuple(checked)
+
+    observer_proof = observer_proofs(rows)
+    mount_proof = mount_proofs()
     require(container_ids() == ids)
-    if ids:
-        after = [strict_json(line.encode()) for line in read(['docker', 'inspect', '--format', projection, *ids]).splitlines()]
-        require(after == rows)
+    after = inspect(ids)
+    require(after == rows and observer_proofs(after) == observer_proof)
     require(lifecycle._storage_lineage(source) == (resolved, protected)
             and all(lifecycle._storage_lineage(path) == value for path, value in observed.items()))
-    mount_proof = _ordinary_bind_sources([resolved] + [item[0] for item in observed.values()])
-    return {'writer': allowed_id, 'lineage': (resolved, protected),
-            'mount_proof': tuple(item for item in mount_proof if item[0] == resolved)}
+    require(mount_proofs() == mount_proof)
+    proof = {'writer': allowed_id, 'lineage': (resolved, protected),
+             'mount_proof': ((resolved, _bind_receipt(mount_proof[0])),)}
+    if observer_proof:
+        proof['observers'] = observer_proof
+    return proof
 
 
 def completed_receipt(path, stopped=None):
@@ -407,7 +522,8 @@ def _snapshot(path, compose, service, container, stopped, *, _run, env_file, exe
             allowed_id = running_incarnation['container_id'] if running_incarnation is not None else None
             allowed_target = _parse_memory_policy(new_policy).workflow_directory if allowed_id is not None else None
             roster = _workflow_writer_roster(workflow_source, _run=_run, execution_env=execution_env,
-                                             allowed_id=allowed_id, allowed_target=allowed_target)
+                                             allowed_id=allowed_id, allowed_target=allowed_target,
+                                             service_uid=_workflow_service_identity(selected.get('user'))[0])
             policy_custody = (*policy_custody, roster)
         else:
             added, policy_mounts, policy_custody = _policy_mount_delta(old['rendered'], candidate, service)

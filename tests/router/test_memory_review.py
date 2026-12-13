@@ -137,8 +137,11 @@ def test_http_review_rejects_framing_and_large_signed_bodies(request, monkeypatc
     with running(review_portal, monkeypatch, memory=memory) as (address, secret, _check, _master):
         for body, content_type, expected in [(b'{}', 'text/plain', 400), (b'x' * (128*1024+1), 'application/json', 413)]:
             target = '/v1/connect/memory?body_sha256=' + hashlib.sha256(body).hexdigest()
-            status, headers, _ = send_http(address, target, body, {'Content-Type':content_type,
-                'X-Anvil-Connect-Identity':assertion(secret, target=target)})
+            # Both rejections must happen before reading a body. Sending it
+            # can race the server closing the connection after its response.
+            status, headers, _ = send_http(address, target, b'', {
+                'Content-Type': content_type, 'Content-Length': str(len(body)),
+                'X-Anvil-Connect-Identity': assertion(secret, target=target)})
             assert status == expected and headers['Cache-Control'] == 'no-store'
 
 
