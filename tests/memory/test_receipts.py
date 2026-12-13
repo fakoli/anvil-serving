@@ -150,3 +150,35 @@ def test_receipt_projection_excludes_scope_and_content(tmp_path, scope):
     receipt = store.create(scope, expires_at=110)
     assert store.show(receipt, actor=scope.actor) == {"id": receipt, "status": "preview", "expires_at": 110}
     assert (tmp_path / "receipts.sqlite3").stat().st_mode & 0o777 == 0o600
+
+
+def test_delayed_preview_cannot_reuse_applied_revision(tmp_path, scope):
+    store = ReceiptStore(tmp_path, clock=lambda: 100)
+    receipt = store.create(scope, expires_at=110)
+    store.begin(receipt, scope)
+    store.reconcile(receipt, scope, outcome="applied")
+    with pytest.raises(ReceiptError, match="stale"):
+        ReceiptStore(tmp_path, clock=lambda: 100).create(replace(scope, action="revoke"), expires_at=110)
+
+
+def test_storage_rejects_unsafe_ancestry_and_substitution(tmp_path, scope):
+    parent = tmp_path / "parent"
+    directory = parent / "private"
+    parent.mkdir(mode=0o700)
+    directory.mkdir(mode=0o700)
+    parent.chmod(0o777)
+    with pytest.raises(ReceiptError, match="ancestor"):
+        ReceiptStore(directory)
+    parent.chmod(0o700)
+    store = ReceiptStore(directory, clock=lambda: 100)
+    moved = tmp_path / "moved"
+    parent.rename(moved)
+    parent.symlink_to(moved, target_is_directory=True)
+    with pytest.raises(ReceiptError, match="ancestor"):
+        store.create(scope, expires_at=110)
+    parent.unlink()
+    moved.rename(parent)
+    store.path.rename(directory / "original")
+    ReceiptStore(directory)
+    with pytest.raises(ReceiptError, match="identity"):
+        store.create(scope, expires_at=110)
