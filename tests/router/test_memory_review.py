@@ -1,5 +1,6 @@
 """Body binding and strict Connect review transport."""
 import hashlib
+import sys
 
 import pytest
 
@@ -141,6 +142,7 @@ def test_http_review_rejects_framing_and_large_signed_bodies(request, monkeypatc
             assert status == expected and headers['Cache-Control'] == 'no-store'
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Tailscale Unix ingress requires Linux")
 def test_review_is_denied_on_tailscale_unix_ingress(request, monkeypatch):
     import secrets
     import tempfile
@@ -213,3 +215,43 @@ def test_single_token_router_authenticates_before_disabled_review_route():
 
     with running_server(auth=True) as address:
         assert send_http(address, "/v1/connect/memory", b"{}", {})[0] == 401
+
+
+def test_replayed_assertion_is_rejected_before_waiting_for_body(request, monkeypatch):
+    import socket
+
+    review_portal = request.getfixturevalue('portal')
+    class Workflows:
+        def review_service(self, _store, _checker):
+            return self
+        def dispatch(self, _signed, _request):
+            return {'proposals': []}
+    memory = MemoryRouter([])
+    memory.workflows = Workflows()
+    body = b'{"operation":"list"}'
+    target = '/v1/connect/memory?body_sha256=' + hashlib.sha256(body).hexdigest()
+    with running(review_portal, monkeypatch, memory=memory) as (address, secret, _check, _master):
+        signed = assertion(secret, target=target)
+        assert send_http(address, target, body, {'X-Anvil-Connect-Identity': signed})[0] == 200
+        with socket.create_connection(address, timeout=1) as client:
+            client.settimeout(1)
+            client.sendall((f'POST {target} HTTP/1.1\r\nHost: home.example.test\r\n'
+                            f'Content-Type: application/json\r\nContent-Length: {len(body)}\r\n'
+                            f'X-Anvil-Connect-Identity: {signed}\r\n\r\n').encode())
+            assert b' 401 ' in client.recv(4096).split(b'\r\n', 1)[0]
+
+
+def test_invalid_framing_does_not_consume_signed_assertion(request, monkeypatch):
+    review_portal = request.getfixturevalue('portal')
+    class Workflows:
+        def review_service(self, _store, _checker): return self
+        def dispatch(self, _signed, _request): return {'proposals': []}
+    memory = MemoryRouter([])
+    memory.workflows = Workflows()
+    body = b'{"operation":"list"}'
+    target = '/v1/connect/memory?body_sha256=' + hashlib.sha256(body).hexdigest()
+    with running(review_portal, monkeypatch, memory=memory) as (address, secret, _check, _master):
+        signed = assertion(secret, target=target)
+        assert send_http(address, target, body, {'Content-Type': 'text/plain',
+                          'X-Anvil-Connect-Identity': signed})[0] == 400
+        assert send_http(address, target, body, {'X-Anvil-Connect-Identity': signed})[0] == 200

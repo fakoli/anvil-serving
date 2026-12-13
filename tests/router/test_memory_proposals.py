@@ -11,15 +11,16 @@ from tests.router.test_memory_mcp import request
 
 
 class Workflows:
-    def __init__(self):
+    def __init__(self, reader=None):
+        self.reader = reader
         self.allowed = ('memory_explain', 'memory_propose')
         self.calls = []
         self.on_call = lambda: None
 
     def operations(self, principal):
-        return self.allowed
+        return () if self.reader is not None and self.reader.policy.grants[0].revoked else self.allowed
 
-    def check_projection(self, principal, name, projected, policy):
+    def check_projection(self, principal, name, projected, policy, *, action=None):
         assert name in self.allowed
 
     def invoke(self, principal, name, arguments):
@@ -62,7 +63,7 @@ def test_personal_explain_and_proposal_discovery_and_dispatch(version):
 @pytest.mark.parametrize('version', ['2025-11-25', protocol.PROTOCOL_VERSION])
 def test_revocation_and_stale_catalog_never_invoke_workflow(version):
     router, reader, _, _ = setup_router()
-    router.workflows = Workflows()
+    router.workflows = Workflows(reader)
     mcp = MemoryMCP(router, PERSON, ('memory.user',))
     request(mcp, version, 'tools/list', {})
     router.workflows.allowed = ()

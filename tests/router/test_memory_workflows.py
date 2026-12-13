@@ -3,6 +3,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
+import os
 import secrets
 import time
 
@@ -22,6 +23,8 @@ from anvil_serving.router.memory_workflows import AssistantWorkflows
 from tests.router.key_fixtures import tmp_path as tmp_path
 from tests.router.test_memory_assistant import MEMORY, DOCUMENT, RECORD
 from tests.router.test_memory_governance import Reader
+
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="protected storage requires POSIX")
 
 OWNER = "human:" + "a" * 64
 OTHER = "human:" + "b" * 64
@@ -478,3 +481,64 @@ def test_signed_http_publication_guard_and_history(workflow, monkeypatch, withdr
     receipt = plans.load(workflows.receipts, decision['receipt'])['job_receipt']
     assert workflows.receipts.show(receipt, actor=workflow['subject'])['status'] == ('unknown' if withdraw else 'applied')
     assert receipt.encode() not in raw and b'redacted lesson' not in raw
+
+
+@pytest.mark.parametrize('action,required,other', [('publish', 'publish', 'retain'),
+                                                   ('correction', 'retain', 'publish')])
+@pytest.mark.parametrize('expire_at', ['source_read', 'write_lock'])
+def test_proposal_action_expiry_never_stages(workflow, monkeypatch, action, required, other, expire_at):
+    from datetime import timedelta
+    from anvil_serving.router.memory_mcp import MemoryMCP
+
+    workflows = workflow['workflows']
+    memory, reader = workflows.memory, workflow['reader']
+    source = workflows.invoke(workflow['principal'], 'memory_explain', {'memory_id': MEMORY})['source']
+    original = reader.policy.grants[0]
+    deadline = original.starts_at + timedelta(minutes=2)
+    reader.policy = replace(reader.policy, grants=(
+        replace(original, operations=frozenset({'source', other})),
+        replace(original, grant_id='temporary', operations=frozenset({required}),
+                permanent=False, expires_at=deadline)))
+    if expire_at == 'source_read':
+        transport = memory._transport
+        def expire_during_source(url, **kwargs):
+            result = transport(url, **kwargs)
+            if '/documents/' in url:
+                memory._clock = lambda: deadline
+            return result
+        memory._transport = expire_during_source
+    else:
+        begin = workflows.store._begin
+        def expire_after_lock(connection, *, write):
+            result = begin(connection, write=write)
+            if write:
+                memory._clock = lambda: deadline
+            return result
+        monkeypatch.setattr(workflows.store, '_begin', expire_after_lock)
+    memory.workflows = workflows
+    adapter = MemoryMCP(memory, workflow['principal'], ('memory.user',))
+    result = adapter._call_workflow('memory_propose', {'action': action, 'source_id': source['document_id'],
+        'source_revision': source['current_revision'], 'source_digest': source['digest'], 'proposed_text': 'draft'})
+    assert result['ok'] is False
+    assert workflows.store.pending() == []
+
+
+def test_source_and_publish_only_support_proposal_and_human_review(workflow):
+    from anvil_serving.router.memory_mcp import MemoryMCP
+
+    workflows, reader = workflow['workflows'], workflow['reader']
+    source = workflows.invoke(workflow['principal'], 'memory_explain', {'memory_id': MEMORY})['source']
+    grant = reader.policy.grants[0]
+    reader.policy = replace(reader.policy, grants=(replace(grant, operations=frozenset({'source', 'publish'})),))
+    workflows.memory.workflows = workflows
+    adapter = MemoryMCP(workflows.memory, workflow['principal'], ('memory.user',))
+    assert {item['name'] for item in adapter._list_tools()} == {'memory_propose'}
+    result = adapter._call_workflow('memory_propose', {'action': 'publish', 'source_id': source['document_id'],
+        'source_revision': source['current_revision'], 'source_digest': source['digest'], 'proposed_text': 'draft'})
+    assert result['ok'] is True
+    proposal_id = result['id']
+    assertion = workflow['assertion']
+    assert workflows.dispatch(assertion, {'operation': 'list'})['proposals'][0]['id'] == proposal_id
+    detail = workflows.dispatch(assertion, {'operation': 'review', 'proposal_id': proposal_id})['proposal']
+    assert workflows.dispatch(assertion, {'operation': 'decide', 'proposal_id': proposal_id,
+        'decision': 'approve', 'expected_digest': detail['digest'], 'reviewed_text': 'approved'})['proposal']['status'] == 'approved'

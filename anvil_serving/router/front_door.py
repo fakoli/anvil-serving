@@ -3049,13 +3049,29 @@ def _make_handler(backend: Backend, timeout: Optional[float],
             if length > 128 * 1024:
                 self._device_error(413, "payload_too_large", "review request too large")
                 return
+            # Consume the signed nonce only after framing is valid, but before
+            # waiting for the body. Replays cannot occupy a body-read slot.
+            try:
+                with self._anvil_key_permit.bind():
+                    consumed = connect_verifier.verify(self.headers, method="POST", target=self.path, consume_replay=True)
+            except ObservatoryError:
+                self._device_error(401, "authentication_error", "invalid Connect assertion")
+                return
+
+            class ConsumedAssertion:
+                def verify(_self, headers, *, method, target, consume_replay):
+                    if (headers is not self.headers or method != "POST" or target != self.path
+                            or consume_replay is not True):
+                        raise ValueError
+                    return consumed
+
             self.connection.settimeout(5)
             try:
                 body = self.rfile.read(length)
                 if len(body) != length:
                     raise ValueError
                 with self._anvil_key_permit.bind():
-                    result = dispatch(connect_verifier, self.headers, self.path, body, memory_review_service)
+                    result = dispatch(ConsumedAssertion(), self.headers, self.path, body, memory_review_service)
                 if type(result) is not dict:
                     raise ValueError
                 # Ensure serialization cannot fail after beginning the response.
