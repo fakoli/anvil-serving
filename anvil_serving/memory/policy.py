@@ -156,6 +156,7 @@ def decide(policy: Policy | None, principal: Principal, bank_id: str, operation:
         result["reason"] = "unauthenticated"
         return result
     result["subject"] = principal.subject
+    bot_binding = None
     if principal.kind == "bot":
         bindings = [binding for binding in policy.bot_bindings if binding.subject == principal.subject]
         if (len(bindings) != 1 or principal.login_verified is not True
@@ -163,6 +164,7 @@ def decide(policy: Policy | None, principal: Principal, bank_id: str, operation:
                 != (bindings[0].key_id, bindings[0].login, bindings[0].device_id, bindings[0].capability)):
             result["reason"] = "bot_binding_unverified"
             return result
+        bot_binding = bindings[0]
     if not _text(bank_id) or not isinstance(operation, str) or operation not in OPERATIONS:
         result["reason"] = "invalid_request"
         return result
@@ -193,7 +195,7 @@ def decide(policy: Policy | None, principal: Principal, bank_id: str, operation:
         result["reason"] = "invalid_request"
         return result
     if grant_id is None and (bank.owner_subject != principal.subject or bank.owner_kind != principal.kind
-                             or (principal.kind == "bot" and bindings[0].home_bank != bank_id)):
+                             or (bot_binding is not None and bot_binding.home_bank != bank_id)):
         result["reason"] = "grant_reference_required"
         return result
     matches = (grant for grant in policy.grants if grant.subject == principal.subject and grant.subject_kind == principal.kind and grant.bank_id == bank_id
