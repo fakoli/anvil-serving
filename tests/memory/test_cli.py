@@ -22,18 +22,21 @@ def owner(monkeypatch):
     return calls
 
 
-def test_memory_family_has_six_owner_leaves():
+def test_memory_family_has_seven_owner_leaves():
     family = family_for_id("memory")
     assert family.id == "anvil-memory" and family.commands == ("memory",)
     root = next(node for node in COMMAND_TREE.nodes if node.name == "memory")
     assert {group.name: {leaf.name for leaf in group.children} for group in root.children} == {
-        "bank": {"show", "check", "create"}, "access": {"show", "grant", "revoke"}}
+        "bank": {"show", "check", "create"}, "access": {"show", "grant", "revoke"}, "notes": {"transfer"}}
     assert all(leaf.docs_anchor == "docs/HINDSIGHT.md#owner-commands"
                for group in root.children for leaf in group.children)
 
 
 @pytest.mark.parametrize("argv,expected", [
     (["bank", "show"], ("bank show", {})),
+    (["notes", "transfer", "--plan", "plan-a"], ("notes transfer", {"plan": "plan-a"})),
+    (["notes", "transfer", "--confirm", "--receipt", "receipt-a"],
+     ("notes transfer", {"confirm": True, "receipt": "receipt-a"})),
     (["bank", "check", "--set", "set-a"], ("bank check", {"set": "set-a"})),
     (["bank", "create", "--principal", "user-a"], ("bank create", {"principal": "user-a"})),
     (["bank", "create", "--confirm", "--receipt", "receipt-a"],
@@ -62,6 +65,13 @@ def test_dispatch_and_json_envelope(owner, capsys, argv, expected):
 
 
 @pytest.mark.parametrize("argv", [
+    ["notes", "transfer"],
+    ["notes", "transfer", "--plan", "secret-plan", "--receipt", "secret-receipt"],
+    ["notes", "transfer", "--confirm", "--receipt", "receipt-a", "--plan", "sensitive"],
+    ["notes", "transfer", "--confirm"],
+    ["notes", "transfer", "--receipt", "receipt-a"],
+    ["notes", "transfer", "--plan", ""],
+    ["notes", "transfer", "--plan", "secret-a", "--plan", "secret-b"],
     ["bank", "create"],
     ["bank", "check"],
     ["bank", "check", "--set", ""],
@@ -113,3 +123,28 @@ def test_resolution_options_keep_typed_error_in_json_mode(owner, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["error"]["code"] == "memory_invalid_arguments"
     assert result["data"] is None and not owner
+
+
+def test_transfer_owner_uses_verified_environment_and_exact_options(monkeypatch):
+    from types import SimpleNamespace
+    from anvil_serving.memory import owner as owner_module
+    from anvil_serving.memory.store import StoreError
+
+    snapshot = SimpleNamespace(revision='7')
+    store = SimpleNamespace(snapshot=lambda: snapshot)
+    actor = object()
+    calls = []
+    monkeypatch.setattr(owner_module, '_environment', lambda: (store, actor, None, {'revision':7}))
+    module = ModuleType('anvil_serving.memory.transfer')
+    module.run_owner = lambda *args, **kwargs: calls.append((args, kwargs)) or {'status':'held', 'applied':False}
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    assert owner_module.run('notes transfer', plan='plan-a')['status'] == 'held'
+    assert calls[-1] == ((store, actor, snapshot), {'plan':'plan-a'})
+    assert owner_module.run('notes transfer', receipt='receipt-a', confirm=True)['applied'] is False
+    assert calls[-1] == ((store, actor, snapshot), {'receipt':'receipt-a', 'confirm':True})
+    for options in ({}, {'plan':'a','confirm':True,'receipt':'r'}, {'plan':'  '}, {'receipt':'r'}, {'confirm':True}):
+        with pytest.raises(StoreError): owner_module.run('notes transfer', **options)
+    monkeypatch.setattr(owner_module, '_environment', lambda: (store, actor, None, {'revision':6}))
+    with pytest.raises(StoreError, match='policy changed'):
+        owner_module.run('notes transfer', plan='plan-a')
+    assert len(calls) == 2

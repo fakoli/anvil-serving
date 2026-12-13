@@ -122,3 +122,23 @@ A fact ID cannot satisfy it. When documents are specified, only their
 returned facts count toward the expected fact markers. Disclosure checks
 also inspect metadata and citations. A truncated response cannot establish
 clean retrieval or the absence of a forbidden marker.
+
+## Preview a same-trust transfer
+
+Run `sudo anvil-serving memory notes transfer --plan ID` to preview an
+installed, owner-approved transfer plan. Review the selected documents,
+source and destination, existing destination collisions and the recovery
+requirements before confirming. A preview does not authorize overwriting
+existing content or retiring the source.
+
+```sh
+sudo anvil-serving memory notes transfer --receipt RECEIPT --confirm
+```
+
+Confirmation accepts only the receipt and `--confirm`. The installed backend
+holds this operation before export or archive creation until transfer recovery
+has been qualified. Treat a hold as unavailable, not as a completed transfer.
+After an interruption, inspect the receipt with
+`sudo anvil-serving memory bank show --receipt RECEIPT` and reconcile its
+outcome before attempting another transfer. Keep archives in protected storage;
+a verified copy does not by itself authorize deleting the source.

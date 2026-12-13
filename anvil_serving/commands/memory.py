@@ -26,6 +26,11 @@ def commands():
                 _leaf("bank", "create", "Preview or confirm a personal bank creation.",
                       (_PRINCIPAL, _RECEIPT, _CONFIRM), mutate=True),
             )),
+            _node("notes", "Transfer a reviewed selection between trusted banks.", children=(
+                _leaf("notes", "transfer", "Preview or confirm a reviewed transfer plan.", (
+                    _option("--plan", summary="Installed owner-approved transfer plan identifier.", value_name="ID"),
+                    _RECEIPT, _CONFIRM), mutate=True),
+            )),
             _node("access", "Inspect or change scoped memory access.", children=(
                 _leaf("access", "show", "Show access or explain effective access.", (_BANK, _PRINCIPAL)),
                 _leaf("access", "grant", "Preview or confirm a scoped grant.", (

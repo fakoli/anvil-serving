@@ -498,6 +498,12 @@ root-pinned named check set through its separate governed home device
 credential. This does not grant owner access to bank contents. Treat a hold
 or unavailable result as unverified.
 
+To review an installed same-trust transfer plan, use
+`sudo anvil-serving memory notes transfer --plan ID`. Review the selection,
+collisions and recovery status before confirming with only the receipt and
+`--confirm`. The installed backend holds before export or archive creation
+until recovery is qualified. See [transfer guidance](cli/memory.md#preview-a-same-trust-transfer).
+
 To give an enrolled bot two hours of recall, first inspect existing rights.
 Replace the sample IDs with exact identifiers from this installation.
 
