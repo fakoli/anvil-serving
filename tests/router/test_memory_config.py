@@ -75,6 +75,20 @@ def test_optional_memory_policy_roundtrips_with_fixed_route(tmp_path):
     assert legacy.memory_policy is None
 
 
+@pytest.mark.parametrize("directory,witness", [
+    ("/run/memory/policy", "/run/memory/policy/witness"),
+    ("/run/memory/witness/policy", "/run/memory/witness"),
+    ("/run/memory/policy/../witness", "/run/memory/witness"),
+    ("/run/memory/policy", "/run/memory/witness/../policy"),
+    ("/", "/run/memory/witness"),
+])
+def test_memory_policy_rejects_overlapping_or_traversal_paths(tmp_path, directory, witness):
+    policy = _POLICY.replace("/run/memory-governance/policy", directory).replace(
+        "/run/memory-governance/witness", witness)
+    with pytest.raises(ConfigError):
+        load(_config(tmp_path, _ROUTE + policy))
+
+
 @pytest.mark.parametrize(("replacement", "error"), [
     (('directory = "/run/memory-governance/policy"', ""), r"\.directory"),
     (('directory = "/run/memory-governance/policy"', 'directory = "policy"'), r"\.directory"),

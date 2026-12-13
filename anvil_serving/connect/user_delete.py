@@ -413,12 +413,12 @@ def _withdraw_memory_defaults(data: dict, manifest: str, username: str) -> dict:
     return updated
 
 
-def _finalize_phase(data: dict, manifest: str, path: Path, phase: dict, phase_info: os.stat_result, runner) -> dict:
+def _finalize_phase(data: dict, manifest: str, path: Path, phase: dict, phase_info: os.stat_result, runner, *, memory_withdrawn=False) -> dict:
     _human_response(data, manifest, {
         "operation": "human-delete-finalize", "principal": phase["principal"],
         "expected_generation": phase["generation"], "request_id": phase["request_id"],
     }, runner, "human-delete-finalize")
-    if "policy" in data.get("memory", {}):
+    if not memory_withdrawn and "policy" in data.get("memory", {}):
         from .user_memory import quarantine_principal
         quarantine_principal(data, phase["principal"], allow_unenrolled=True)
     # Also withdraw defaults for a retained receipt from an older manager.
@@ -524,7 +524,7 @@ def _run_phase(data: dict, manifest: str, path: Path, phase: dict, runner, unit_
     # A legacy Connect-only identity has no supported IdP mapping. It remains
     # disabled at native prepare and can be finalized without touching IdP data.
     if not phase["idp_delete"]:
-        return _finalize_phase(data, manifest, path, phase, phase_info, runner)
+        return _finalize_phase(data, manifest, path, phase, phase_info, runner, memory_withdrawn=intent is not None)
     _config, active = _preflight(data, manifest, runner)
     source = manage._read_unit(Path(data["config_root"]) / "systemd" / users._UNIT)
     if source is None or manage._unit_exec_path(source) != Path(data["components"]["authelia"]):
@@ -571,7 +571,7 @@ def _run_phase(data: dict, manifest: str, path: Path, phase: dict, runner, unit_
                                validate_only=False, uid=uid, gid=gid)
         if not result["expected_subject_found"] and not prior_removed and not removed:
             raise _invalid("Authelia permanent deletion could not be verified; native intent remains held.")
-        return _finalize_phase(data, manifest, path, phase, phase_info, runner)
+        return _finalize_phase(data, manifest, path, phase, phase_info, runner, memory_withdrawn=intent is not None)
     except BaseException as exc:
         error = manage.ManageError("Permanent deletion remains pending for forward recovery.", may_have_executed=removed or stopped)
         raise error from exc

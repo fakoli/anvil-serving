@@ -1999,8 +1999,8 @@ def _parse_memory_policy(raw: object) -> MemoryPolicyConfig:
             raise ConfigError(f"[router.memory_policy].{name} must be an absolute POSIX path without traversal")
         paths.append(PurePosixPath(value))
     directory, witness = paths
-    if directory == witness:
-        raise ConfigError("[router.memory_policy] requires distinct policy and witness directories")
+    if directory == witness or directory in witness.parents or witness in directory.parents:
+        raise ConfigError("[router.memory_policy] requires distinct, non-overlapping policy and witness directories")
     gid = raw.get("reader_gid")
     if type(gid) is not int or gid < 0:
         raise ConfigError("[router.memory_policy].reader_gid must be a nonnegative integer")

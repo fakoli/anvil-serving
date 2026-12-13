@@ -46,6 +46,23 @@ def current_revision(memory):
     return store.snapshot().revision
 
 
+def personal_reenrollment_required(memory, principal, fence, *, expected_revision):
+    """Inspect a verified binding at the revision preceding native identity verification."""
+    subject = human_subject(principal, fence)
+    store, actor = _store(memory)
+    store._root()
+    document = store._document()
+    store._actor(actor, document)
+    if str(document["revision"]) != expected_revision:
+        raise StoreError("stale policy revision")
+    binding = next((item for item in document.get("humans", []) if item["principal"] == principal), None)
+    if binding is None:
+        return False
+    if (binding["subject"], binding["fence"]) != (subject, fence):
+        raise StoreError("personal identity changed")
+    return subject in document["withdrawn"]
+
+
 def publish_personal(memory, principal, fence, bank, operations, *, expected_revision, reenroll=False):
     """Publish the verified personal bank, without restoring borrowed access."""
     subject = human_subject(principal, fence)

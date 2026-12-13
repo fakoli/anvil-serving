@@ -121,6 +121,7 @@ def test_governed_reprovision_uses_verified_identity_and_keeps_borrowed_grants(p
 
     monkeypatch.setattr(users, "_human_admin_read", read)
     monkeypatch.setattr(lifecycle, "publish_personal", publish)
+    monkeypatch.setattr(lifecycle, "personal_reenrollment_required", lambda *_args, **_kwargs: False)
     monkeypatch.setattr(lifecycle, "withdraw_personal", lambda *_args, **_kwargs: pytest.fail("rotation withdrew grants"))
     monkeypatch.setattr(user_memory_key, "provision", lambda *_args, **_kwargs: {"ready": True})
     result = {}
@@ -207,12 +208,15 @@ def test_governed_delete_rejects_stale_generation_before_withdrawal(personal_mem
 @pytest.mark.parametrize("operation,found", [("human-suspend", True), ("human-suspend", False),
     ("human-delete-prepare", True), ("human-delete-prepare-absent", False)])
 @pytest.mark.parametrize("enrolled", [False, True])
+@pytest.mark.parametrize("operator", [False, True])
 def test_unenrolled_verified_account_does_not_block_suspend_or_delete(personal_memory, tmp_path, monkeypatch,
-                                                                   operation, found, enrolled):
+                                                                   operation, found, enrolled, operator):
     from anvil_serving.memory import lifecycle
 
     fixture = personal_memory
     fixture.data["memory"]["policy"] = {}
+    fixture.data["gateway"]["gateway"] = {"browser_administration": {
+        "operators": [fixture.principal] if operator else []}}
     fixture.data["gateway"]["state_directory"] = str(tmp_path)
     monkeypatch.setattr(users, "role_identity", lambda *_: (os.geteuid(), os.getegid()))
     monkeypatch.setattr(manage, "_safe_private_runtime_directory", lambda *_: None)
@@ -228,7 +232,7 @@ def test_unenrolled_verified_account_does_not_block_suspend_or_delete(personal_m
         events.append(request["operation"])
         if output_path is not None:
             value = {"operation": request["operation"]}
-            if request["operation"] == "human-inspect":
+            if request["operation"] in {"human-inspect", "operator-inspect"}:
                 value.update(found=found, human={"id": fixture.principal, "generation": 3} if found else {})
             output_path.write_text(json.dumps(value))
             output_path.chmod(0o600)
@@ -242,8 +246,28 @@ def test_unenrolled_verified_account_does_not_block_suspend_or_delete(personal_m
         if found:
             request["expected_generation"] = 3
         assert users._human_admin_read(fixture.data, "unused", request, None)["operation"] == operation
-    assert events == ["revision", "human-inspect", "withdraw", operation]
+    inspection = "operator-inspect" if operator and operation == "human-suspend" else "human-inspect"
+    assert events == ["revision", inspection, "withdraw", operation]
     assert fixture.principal not in memory_access.read(fixture.data["memory"]["access_file"])["users"]
+
+
+@connect_native
+@pytest.mark.parametrize("wrong_operation", [False, True])
+def test_operator_suspend_rejects_unverified_native_identity(personal_memory, monkeypatch, wrong_operation):
+    from anvil_serving.memory import lifecycle
+
+    fixture = personal_memory
+    fixture.data["memory"]["policy"] = {}
+    fixture.data["gateway"]["gateway"] = {"browser_administration": {"operators": [fixture.principal]}}
+    monkeypatch.setattr(lifecycle, "current_revision", lambda _: "9")
+    def inspect(_data, _manifest, request, _runner):
+        assert request == {"operation": "operator-inspect", "principal": fixture.principal}
+        return {"operation": "human-inspect" if wrong_operation else "operator-inspect", "found": True,
+                "human": {"id": fixture.principal if wrong_operation else "human:" + "f" * 64, "generation": 3}}
+    monkeypatch.setattr(users, "_human_admin_read", inspect)
+    monkeypatch.setattr(lifecycle, "withdraw_personal", lambda *_args, **_kwargs: pytest.fail("unverified withdrawal"))
+    with pytest.raises(manage.ManageError, match="identity is unavailable"):
+        users._human_admin(fixture.data, "unused", {"operation": "human-suspend", "subject": fixture.subject}, None)
 
 
 @connect_native
@@ -284,6 +308,7 @@ def test_governed_projection_failure_reports_possible_committed_change(personal_
         writes.append("policy committed")
         return {"operations": operations}
     monkeypatch.setattr(lifecycle, "publish_personal", publish)
+    monkeypatch.setattr(lifecycle, "personal_reenrollment_required", lambda *_args, **_kwargs: False)
     def fail(*_args):
         raise OSError("private sensitive detail")
     monkeypatch.setattr(user_memory, "_publish", fail)

@@ -217,7 +217,11 @@ class PolicyReader:
 
     def __init__(self, directory, witness_directory, *, reader_gid):
         self.directory, self.witness_directory = Path(directory), Path(witness_directory)
-        if self.directory == self.witness_directory or type(reader_gid) is not int or reader_gid < 0:
+        if (not self.directory.is_absolute() or not self.witness_directory.is_absolute()
+                or '..' in self.directory.parts or '..' in self.witness_directory.parts
+                or self.directory.is_relative_to(self.witness_directory)
+                or self.witness_directory.is_relative_to(self.directory)
+                or type(reader_gid) is not int or reader_gid < 0):
             raise StoreError("separate witness directory is required")
         self.gid = reader_gid
 
@@ -446,14 +450,18 @@ class PolicyStore(PolicyReader):
                         raise StoreError("personal identity is not withdrawn")
                     if existing["revoked"]:
                         raise StoreError("personal grant was revoked")
-                    _policy(value)
-                    return value
-                if not payload["reenroll"]:
-                    raise StoreError("explicit re-enrollment is required")
-                selected = sorted(set(operations) & set(binding["resume_operations"]))
-                if not selected:
-                    raise StoreError("no previously authorized personal operations")
-                value["withdrawn"].remove(subject)
+                    if set(existing["operations"]) == set(operations):
+                        _policy(value)
+                        return value
+                    existing["revoked"] = True
+                    selected = operations
+                else:
+                    if not payload["reenroll"]:
+                        raise StoreError("explicit re-enrollment is required")
+                    selected = sorted(set(operations) & set(binding["resume_operations"]))
+                    if not selected:
+                        raise StoreError("no previously authorized personal operations")
+                    value["withdrawn"].remove(subject)
                 binding["home_grant"] = payload["grant_id"]
                 binding["resume_operations"] = []
             value["grants"].append(_canonical(asdict(Grant(payload["grant_id"], subject, "human", bank,

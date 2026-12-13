@@ -587,9 +587,11 @@ def _human_admin(data: dict, manifest: str, payload: dict, runner) -> dict:
             try:
                 revision = current_revision(data["memory"])
                 principal = _principal(data["gateway"]["oidc"]["issuer"], payload["subject"])
+                operators = data["gateway"].get("gateway", {}).get("browser_administration", {}).get("operators", [])
+                operation = "operator-inspect" if principal in operators else "human-inspect"
                 inspected = _human_admin_read(data, manifest,
-                    {"operation": "human-inspect", "principal": principal}, runner)
-                if (type(inspected) is not dict or inspected.get("operation") != "human-inspect"
+                    {"operation": operation, "principal": principal}, runner)
+                if (type(inspected) is not dict or inspected.get("operation") != operation
                         or type(inspected.get("found")) is not bool
                         or (inspected["found"] and (type(inspected.get("human")) is not dict
                             or inspected["human"].get("id") != principal
@@ -1009,7 +1011,6 @@ def operate(manifest: str, operation: str, username: str | None, *, email: str |
             return {**result, "applied": True, "handoff_kind": kind}
         resume_memory = None
         resume_subject = None
-        resume_was_disabled = operation == "access" and users[username].get("disabled", False)
         if operation == "access" and "memory" in data:
             # Bank I/O must finish before the global identity-provider stop.
             resume_subject = _oidc_subject(data, config, username, runner)
@@ -1142,8 +1143,7 @@ def operate(manifest: str, operation: str, username: str | None, *, email: str |
                 from . import user_memory
                 fence = _memory_identity_fence(data, manifest, username, resume_memory["principal"], runner) if "policy" in data["memory"] else None
                 result["memory"] = user_memory.publish_grant(data, resume_memory, fence=fence,
-                    expected_revision=resume_memory.get("expected_revision"),
-                    reenroll="policy" in data["memory"] and resume_was_disabled)
+                    expected_revision=resume_memory.get("expected_revision"))
                 if "router" in data["memory"]:
                     from .user_memory_key import provision
                     result["memory"]["api_key"] = provision(data, manifest, username, resume_subject, apply=True, runner=runner)
