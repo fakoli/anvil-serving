@@ -432,6 +432,84 @@ def test_failed_socket_setup_only_unlinks_verified_path(monkeypatch, fail_before
         assert listener.fileno() == -1 and ingress.is_socket() == fail_before_identity
 
 
+def _listening(path):
+    with socket.socket(socket.AF_UNIX) as client:
+        return client.connect_ex(str(path)) == 0
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Serve uses Linux Unix peer credentials")
+def test_ingress_replaces_only_a_socket_without_a_listener():
+    from types import SimpleNamespace
+    from anvil_serving.router import tailscale
+
+    router = SimpleNamespace(RequestHandlerClass=None, process_request=None)
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        ingress = Path(directory) / "serve.sock"
+        policy = SimpleNamespace(socket_path=str(ingress))
+        killed, _never_closed = tailscale.bind_ingress(policy, router)
+        try:
+            inode = ingress.lstat().st_ino
+            with pytest.raises(ValueError, match="live listener"):
+                tailscale.bind_ingress(policy, router)
+            assert ingress.lstat().st_ino == inode and _listening(ingress)
+        finally:
+            killed.server_close()  # An unclean exit leaves the socket file behind.
+        assert ingress.is_socket() and not _listening(ingress)
+        _listener, close = tailscale.bind_ingress(policy, router)
+        try:
+            assert _listening(ingress)
+        finally:
+            close()
+        assert not ingress.exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Serve uses Linux Unix peer credentials")
+@pytest.mark.parametrize("occupant", ["file", "symlink"])
+def test_ingress_refuses_and_keeps_a_path_that_is_not_a_socket(occupant):
+    from types import SimpleNamespace
+    from anvil_serving.router import tailscale
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        ingress, stale = Path(directory) / "serve.sock", Path(directory) / "other.sock"
+        with socket.socket(socket.AF_UNIX) as abandoned:
+            abandoned.bind(str(stale))
+        if occupant == "file":
+            ingress.write_text("kept")
+        else:
+            ingress.symlink_to(stale)  # Never reclaim another path through a link.
+        inode = ingress.lstat().st_ino
+        router = SimpleNamespace(RequestHandlerClass=None, process_request=None)
+        with pytest.raises(ValueError, match="not a socket"):
+            tailscale.bind_ingress(SimpleNamespace(socket_path=str(ingress)), router)
+        assert ingress.lstat().st_ino == inode and stale.is_socket()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Serve uses Linux Unix peer credentials")
+def test_unusable_ingress_is_refused_before_router_ownership(tmp_path, monkeypatch):
+    from anvil_serving.router import serve
+    from tests.router.test_durable_state import _CONFIG_TEMPLATE
+
+    store = KeyStore.initialize(tmp_path / "keys.sqlite3")
+    monkeypatch.setattr(serve, "managed_router_admission",
+                        lambda *args: pytest.fail("the owner registered before the socket was checked"))
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        ingress = Path(directory) / "serve.sock"
+        ingress.write_text("kept")
+        settings = tmp_path / "router.toml"
+        settings.write_text(_CONFIG_TEMPLATE.format(server_keys=f'''
+auth_env = "ROUTER_TOKEN"
+api_keys_path = "{store.path}"
+[server.tailscale]
+socket = "{ingress}"
+[server.tailscale.keys.key_ts_0123456789abcdef]
+login = "{LOGIN}"
+'''))
+        with pytest.raises(ValueError, match="not a socket"):
+            serve.build_server(str(settings), port=0, backends={"primary": StaticBackend(["ok"])},
+                               env={"ROUTER_TOKEN": secrets.token_urlsafe()})
+        assert ingress.read_text() == "kept"
+
+
 def test_preparation_and_enrollment_require_the_new_key_type(tmp_path, capsys, monkeypatch):
     import hashlib
     import io
