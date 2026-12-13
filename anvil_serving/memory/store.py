@@ -100,6 +100,14 @@ def _read(path, gid, *, mode=0o640):
         raise StoreError("policy file unavailable") from exc
 
 
+def _sync_parent(path):
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def _atomic(path, payload, gid, *, create=False):
     temporary = path.parent / (".memory-" + secrets.token_hex(16))
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
@@ -116,11 +124,7 @@ def _atomic(path, payload, gid, *, create=False):
             temporary.unlink()
         else:
             os.replace(temporary, path)
-        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        _sync_parent(path)
     except BaseException:
         if fd != -1:
             with suppress(OSError):
@@ -251,6 +255,8 @@ class PolicyStore(PolicyReader):
             # document. Never replace a witness for a later policy revision.
             if _read(witness, self.gid) != initial_digest:
                 raise StoreError("existing policy witness differs") from None
+            # The previous attempt may have stopped just before the directory sync.
+            _sync_parent(witness)
         _atomic(policy, raw, self.gid, create=True)
 
     def _actor(self, actor, document):
