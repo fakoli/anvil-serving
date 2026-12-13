@@ -578,7 +578,8 @@ refresh evidence and visible, reviewed history. The handbook preview identifies
 stale and failed refreshes separately and shows a bounded Markdown diff. It
 checks that every intended reader may see each cited revision; inaccessible
 current evidence holds the preview, and hidden history is omitted. The entire
-rendered bundle and diff are screened before review. A candidate can proceed
+rendered bundle and diff are screened before review. The bundle must fit the
+16 KiB recipe preview limit. A candidate can proceed
 only when the approved publication recipe produces that exact bundle and the
 human reviews the recipe selection.
 
@@ -588,6 +589,12 @@ assistant publishing authority. Serving a published bundle requires a current
 receipt, audience membership and independent authorization for every included
 revision and history entry. Access expiry or a changed source holds the result.
 An uncertain write must be reconciled rather than repeated.
+
+The reviewed handbook selection includes the handbook identity and revision,
+question and refresh revisions, visible history and prior page evidence. Even
+when the rendered page is unchanged, a different reviewed context needs a new
+approval. The adapter rechecks the receipt and evidence around destination
+readback. Withdrawal during readback leaves the outcome unresolved.
 
 This source-level workflow requires an installed trusted handbook adapter for
 approved questions, refreshes, history, screening and reader authorization.
@@ -623,10 +630,5 @@ conflict relationships and bounded backend reads. Synthetic tests exercise the
 contract; they do not establish that Knowledge Banks or this adapter are enabled
 in a deployment.
 
-The reviewed handbook selection includes the handbook identity and revision,
-question and refresh revisions, visible history and prior page evidence. Even
-when the rendered page is unchanged, a different reviewed context needs a new
-approval. Its receipt is rechecked around destination readback; a withdrawal
-during readback leaves the outcome unresolved for later reconciliation.
 The linked-note proposal checks its source, session and capability state again
 under the protected proposal write lock before creating a pending record.

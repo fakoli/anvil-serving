@@ -278,3 +278,14 @@ def test_revised_recipe_cannot_bypass_unresolved_write(setup):
         publish(new_preview, "human-session", authority, receipts, records)
     assert authority.calls == 1 and len(authority.data) == 1
     assert receipts.show(first, actor="human:owner")["status"] == "unknown"
+
+
+def test_authority_at_receipt_expiry_does_not_begin_dispatch(setup):
+    authority, receipts, records = setup
+    receipt = stage(setup)
+    # The receipt store clock lags the authoritative writer clock.
+    authority.clock = NOW + timedelta(seconds=60)
+    with pytest.raises(PublicationError):
+        publish(receipt, 'human-session', authority, receipts, records)
+    assert receipts.show(receipt, actor='human:owner')['status'] == 'preview'
+    assert authority.calls == 0

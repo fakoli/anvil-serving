@@ -205,6 +205,9 @@ def publish(receipt_id, session, authority, receipts, records):
         generation, deadline = _fence(authority, session, record)
         expires = receipts.show(receipt_id, actor=record['actor'])['expires_at']
         deadline = min(deadline, datetime.fromtimestamp(expires, tz=timezone.utc))
+        now = authority.now()
+        if not _utc(now) or now >= deadline:
+            raise ValueError
         receipts.begin(receipt_id, _scope(record))
         # The backend must reject an existing id and atomically enforce the
         # generation/deadline alongside this write. Exceptions mean unknown.
