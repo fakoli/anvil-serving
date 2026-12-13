@@ -218,10 +218,12 @@ class AssistantWorkflows:
                     # A historical hold produced no job and cannot be settled.
                     link["status"] = "not_applied"
             check_writer()
+            review_deadline = authority.review_deadline(session, authority.bank)
 
             def current():
                 writer, generation, now, receipt_now, native_now, failed = sample()
-                if failed or writer is not current_writer or writer is not self.publication_writer:
+                if (failed or writer is not current_writer or writer is not self.publication_writer
+                        or native_now >= review_deadline):
                     return False
                 if writer is None:
                     return True
@@ -535,9 +537,12 @@ class _Authority:
             raise PermissionError
         now = self.now()
         deadline = datetime.fromtimestamp(session.session_exp, timezone.utc)
-        relevant = {bank} | {item.source_bank for item in self.review_bindings(session, bank)}
+        relations = self.review_bindings(session, bank)
+        relevant = {bank} | {item.source_bank for item in relations}
+        bot_sources = {(item.bot_subject, item.source_bank) for item in relations}
         for grant in self.snapshot().grants:
-            if (grant.subject == self.actor.subject and grant.bank_id in relevant and not grant.revoked
+            if (((grant.subject == self.actor.subject and grant.subject_kind == 'human' and grant.bank_id in relevant)
+                 or (grant.subject_kind == 'bot' and (grant.subject, grant.bank_id) in bot_sources)) and not grant.revoked
                     and not grant.permanent and grant.starts_at <= now < grant.expires_at):
                 deadline = min(deadline, grant.expires_at)
         return deadline
