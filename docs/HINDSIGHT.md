@@ -153,6 +153,39 @@ membership grants access to the router memory endpoint.
 
 ## Deployment and recovery
 
+### Governed Connect accounts
+
+On the Connect management host, provision the same policy store that the
+router reads. The optional `memory.policy` object in the protected Connect
+declaration contains these fields.
+
+```json
+{
+  "directory": "/var/lib/anvil-memory/policy",
+  "witness_directory": "/var/lib/anvil-memory-witness",
+  "receipt_directory": "/var/lib/anvil-memory-receipts",
+  "owner": "serving-owner"
+}
+```
+
+Map the first two directories to the read-only router paths above. Set
+`memory.reader_gid` consistently and keep the receipt directory owner-only.
+Include `memory.router`. Preserve the protected personal-bank creation
+receipts. Clear shared defaults and migrate shared grants separately.
+Only native operation opt-ins for a verified personal bank can remain in
+`shared_banks`. Compare effective permissions before activating the change.
+
+Connect verifies an enabled account and its current native identity before
+publishing personal access. The governed router reads the witnessed policy
+on each request. A stale `access.json` cannot add rights. The file is a
+compatibility view for provisioning. Suspension and deletion withdraw access
+without deleting bank data. Approved re-enrollment cannot restore borrowed
+access. A new identity or restored account cannot claim an older binding.
+
+Verify the browser deployment separately. Keep any legacy UI that grants
+administrator-wide access or contacts storage directly off the Connect path
+until its requests are bound to the same account policy.
+
 ### Per-user banks
 
 The administrator-wide behavior below describes legacy deployments without

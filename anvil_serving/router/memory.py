@@ -202,11 +202,10 @@ class MemoryRouter:
                 if not isinstance(principal, Principal) or principal.owner is None:
                     raise PermissionError()
                 if governed:
-                    legacy = memory_access.read(route.access_file)["users"].get(principal.owner[0])
-                    if legacy is None:
+                    grant = self._owned_inventory(principal)
+                    bank = body.get("bank", grant["default_bank"])
+                    if bank != grant["default_bank"]:
                         raise PermissionError()
-                    bank = body.get("bank", legacy["default_bank"])
-                    grant = self._owned_inventory(principal, bank)
                     if operation != "banks":
                         self._owned_check(principal, bank, operation)
                 else:
@@ -233,7 +232,9 @@ class MemoryRouter:
             # Re-read the protected grants at the dispatch boundary, including MCP.
             if governed:
                 if operation == "banks":
-                    grant = self._owned_inventory(principal, bank)
+                    grant = self._owned_inventory(principal)
+                    if grant["default_bank"] != bank:
+                        raise PermissionError()
                 else:
                     self._owned_check(principal, bank, operation)
             elif route.access_file:
@@ -340,19 +341,9 @@ class MemoryRouter:
         if not decide(snapshot, actor, bank, operation, now=self._clock())["allowed"]:
             raise PermissionError("memory bank unavailable")
 
-    def _owned_inventory(self, principal, default_bank):
+    def _owned_inventory(self, principal):
         snapshot = self._policy_reader.snapshot()
-        actor = memory_governance.actor(snapshot, principal)
-        now = self._clock()
-        banks = {}
-        for bank in snapshot.banks:
-            operations = [operation for operation in sorted(memory_access.OPERATIONS)
-                          if decide(snapshot, actor, bank.bank_id, operation, now=now)["allowed"]]
-            if operations:
-                banks[bank.bank_id] = operations
-        if default_bank not in banks:
-            raise PermissionError("default bank unavailable")
-        return {"admin": False, "default_bank": default_bank, "banks": banks}
+        return memory_access.personal_view(snapshot, memory_governance.actor(snapshot, principal), self._clock())
 
     def _grant(self, principal, grant_id, operation):
         if self._policy_reader is None:
@@ -466,10 +457,11 @@ class MemoryRouter:
             for (alias, _), (route, _) in self._routes.items():
                 if route.access_file:
                     try:
-                        legacy = memory_access.read(route.access_file)["users"].get(principal.owner[0])
-                        if legacy is not None and (self._policy_reader is None or
-                                                   self._owned_inventory(principal, legacy["default_bank"])):
-                            aliases.add(alias)
+                        if self._policy_reader is not None:
+                            self._owned_inventory(principal)
+                        elif principal.owner[0] not in memory_access.read(route.access_file)["users"]:
+                            continue
+                        aliases.add(alias)
                     except Exception:
                         pass  # Invalid or missing policy grants nothing.
         return tuple(sorted(aliases))

@@ -1,0 +1,178 @@
+"""Connect memory decisions across stale projections and account replacement."""
+from dataclasses import replace
+import json
+
+from datetime import datetime, timezone
+import os
+
+import pytest
+
+from anvil_serving.memory import store as module
+from anvil_serving.memory.lifecycle import current_revision, publish_personal, withdraw_personal
+from anvil_serving.memory.policy import Bank, Grant, Principal, decide
+from anvil_serving.memory.receipts import ReceiptStore
+from anvil_serving.memory.store import PolicyStore, StoreError
+
+from anvil_serving import memory_access
+from anvil_serving.router.memory import MemoryError
+from tests.router.test_memory_governance import NOW, OWNER as ACCOUNT, PERSON, SUBJECT, setup_router
+
+
+def invoke(router, op, arguments, principal=PERSON, **fields):
+    return router.dispatch({"alias": "memory.user", "operation": op, "arguments": arguments, **fields},
+                           principal=principal)["result"]
+
+
+def test_role_and_stale_access_file_do_not_widen_governed_router(monkeypatch):
+    router, reader, _, calls = setup_router()
+    legacy = {"admin": True, "default_bank": "shared", "banks": {"shared": ["recall", "detail"]}}
+    monkeypatch.setattr(memory_access, "read", lambda _: {"users": {ACCOUNT: legacy}})
+    assert router.aliases(PERSON) == ("memory.user",)
+    assert invoke(router, "banks", {}) == {"default_bank": "home", "total": 1,
+        "banks": [{"bank_id": "home", "operations": ["recall"]}]}
+    assert invoke(router, "banks", {"native": True})["banks"] == []
+    with pytest.raises(MemoryError) as denied:
+        invoke(router, "recall", {"query": "facts"}, bank="shared")
+    assert denied.value.status == 403
+    assert not calls
+    invoke(router, "recall", {"query": "facts"})
+    assert len(calls) == 1 and "/banks/home/" in calls[0][0]
+    original = reader.policy
+    reader.policy = replace(original, grants=tuple(replace(g, revoked=True) for g in original.grants))
+    assert router.aliases(PERSON) == () and not router.granted_operations(PERSON)
+    with pytest.raises(MemoryError):
+        invoke(router, "recall", {"query": "facts"})
+    assert len(calls) == 1
+
+
+def test_native_inventory_rechecks_account_and_authorized_operations():
+    router, reader, _, calls = setup_router()
+    native = Grant("native", SUBJECT, "human", "home", NOW,
+                   operations=frozenset({"list", "detail"}), permanent=True)
+    reader.policy = replace(reader.policy, grants=reader.policy.grants + (native,))
+    inventory = invoke(router, "banks", {"native": True, "expected_principal": ACCOUNT})
+    assert inventory["banks"] == [{"bank_id": "home", "operations": ["detail", "list", "recall"]}]
+    assert "shared" not in json.dumps(inventory)
+    for other in (replace(PERSON, memory_owner_recheck=lambda: False),
+                  replace(PERSON, owner=(ACCOUNT, "1", "d" * 64))):
+        assert router.aliases(other) == ()
+        with pytest.raises(MemoryError):
+            invoke(router, "banks", {"native": True}, principal=other)
+    assert not calls
+
+
+USER = "human:" + "a" * 64
+OTHER = "human:" + "b" * 64
+FENCE = "c" * 64
+OWNER = Principal("owner", "management", True)
+
+
+@pytest.fixture
+def environment(tmp_path, monkeypatch):
+    if os.name != "posix":
+        pytest.skip("protected lifecycle requires POSIX")
+    monkeypatch.setattr(module, "_OWNER_UID", os.geteuid())
+    monkeypatch.setattr(PolicyStore, "_root", lambda self: None)
+    state, witness, receipts = (tmp_path / name for name in ("state", "witness", "receipts"))
+    for path in (state, witness):
+        path.mkdir(mode=0o750)
+        path.chmod(0o750)
+    receipts.mkdir(mode=0o700)
+    receipt_store = ReceiptStore(receipts, initialize=True)
+    store = PolicyStore(state, witness, reader_gid=state.stat().st_gid, receipts=receipt_store)
+    store.initialize("owner")
+    config = {"reader_gid": state.stat().st_gid, "policy": {"directory": str(state), "witness_directory": str(witness),
+              "receipt_directory": str(receipts), "owner": "owner"}}
+    return config, store
+
+
+def publish(config, principal=USER, fence=FENCE, bank="personal", operations=("recall", "retain"), **kwargs):
+    return publish_personal(config, principal, fence, bank, operations,
+                            expected_revision=kwargs.pop("revision", current_revision(config)), **kwargs)
+
+
+def direct(store, action, value):
+    import time
+    now = datetime.now(timezone.utc)
+    receipt, scope = store.preview(OWNER, action, value, expected_revision=store.snapshot().revision,
+                                   expires_at=int(time.time()) + 300)
+    return store.apply(OWNER, action, value, receipt=receipt, scope=scope, now=now)
+
+
+def test_withdraw_and_approved_reenrollment_never_restore_borrowed(environment):
+    config, store = environment
+    first = publish(config)
+    subject = first["subject"]
+    direct(store, "add-bank", Bank("other", "human:other", "human"))
+    direct(store, "grant", Grant("borrow", subject, "human", "other", datetime.now(timezone.utc), permanent=True))
+    stale_revision = current_revision(config)
+    result = withdraw_personal(config, USER, expected_revision=stale_revision)
+    policy = store.snapshot()
+    actor = Principal(subject, "human", True)
+    now = datetime.now(timezone.utc)
+    assert not decide(policy, actor, "other", "recall", now=now, grant_id="borrow")["allowed"]
+    with pytest.raises(StoreError, match="stale"):
+        publish(config, revision=stale_revision)
+    with pytest.raises(StoreError, match="explicit"):
+        publish(config)
+    resumed = publish(config, operations=("recall", "reflect"), reenroll=True)
+    assert resumed["operations"] == ["recall"]
+    assert result["operations"] == []
+    now = datetime.now(timezone.utc)
+    assert not decide(store.snapshot(), actor, "other", "recall", now=now, grant_id="borrow")["allowed"]
+    assert decide(store.snapshot(), actor, "personal", "recall", now=now)["allowed"]
+    assert not decide(store.snapshot(), actor, "personal", "reflect", now=now)["allowed"]
+
+
+def test_manual_revoke_is_not_revived_by_repeat_or_suspend_resume(environment):
+    config, store = environment
+    publish(config)
+    grant_id = store._document()["humans"][0]["home_grant"]
+    direct(store, "revoke", grant_id)
+    with pytest.raises(StoreError, match="revoked"):
+        publish(config)
+    withdraw_personal(config, USER, expected_revision=current_revision(config))
+    with pytest.raises(StoreError, match="previously authorized"):
+        publish(config, reenroll=True)
+
+
+def test_identity_fence_and_bank_cannot_be_reused(environment):
+    config, store = environment
+    first = publish(config)
+    with pytest.raises(StoreError, match="identity or bank"):
+        publish(config, fence="d" * 64)
+    with pytest.raises(StoreError, match="identity or bank"):
+        publish(config, bank="other")
+    with pytest.raises(StoreError, match="existing bank"):
+        publish(config, principal=OTHER)
+    second = publish(config, principal=OTHER, bank="other")
+    withdraw_personal(config, USER, expected_revision=current_revision(config))
+    policy = store.snapshot()
+    assert decide(policy, Principal(second["subject"], "human", True), "other", "recall", now=datetime.now(timezone.utc))["allowed"]
+    assert first["subject"] != second["subject"]
+
+
+def test_withdraw_is_repeatable_without_fence_and_unknown_identity_fails(environment):
+    config, _ = environment
+    publish(config)
+    first = withdraw_personal(config, USER, expected_revision=current_revision(config))
+    second = withdraw_personal(config, USER, expected_revision=current_revision(config))
+    assert first["subject"] == second["subject"] and second["operations"] == []
+    with pytest.raises(StoreError, match="binding unavailable"):
+        withdraw_personal(config, OTHER, expected_revision=current_revision(config))
+
+
+def test_managed_key_readiness_uses_authority_and_current_fence(environment):
+    config, store = environment
+    publish(config)
+
+    def read(fence):
+        return memory_access.personal_grant(config["policy"], config["reader_gid"], USER, fence)
+
+    assert read(FENCE) == {"admin": False, "default_bank": "personal",
+                           "banks": {"personal": ["recall", "retain"]}}
+    with pytest.raises(PermissionError):
+        read("f" * 64)
+    direct(store, "revoke", store._document()["humans"][0]["home_grant"])
+    with pytest.raises(PermissionError):
+        read(FENCE)

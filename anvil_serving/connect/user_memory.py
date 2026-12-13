@@ -59,6 +59,8 @@ def _provision(data: dict, username: str, subject: str, *, admin: bool, publish:
     default = config["default_banks"].get(username, bank)
     shared_banks = dict(config["shared_banks"].get(username, {}))
     personal_operations = shared_banks.pop(bank, None)
+    if "policy" in config and (default != bank or shared_banks):
+        raise ValueError("governed memory requires a personal bank; configure shared access separately")
     if personal_operations is not None and raw_receipt is None:
         raise ValueError("personal operation opt-in requires an existing creation receipt")
     if default != bank and default not in shared_banks:
@@ -119,7 +121,8 @@ def _provision(data: dict, username: str, subject: str, *, admin: bool, publish:
     # still withdraw all username mappings. Only this exact receipt bank is a
     # personal opt-in; every other entry retains explicit shared semantics.
     personal_grant = sorted(memory_access.LEGACY_OPERATIONS | set(personal_operations or []))
-    prepared = {"principal": principal, "grant": {"default_bank": default, "admin": admin,
+    prepared = {"principal": principal, "grant": {"default_bank": default,
+                "admin": False if "policy" in config else admin,
                 "banks": {bank: personal_grant, **shared_banks}},
                 "bank": bank, "default_bank": default, "shared": default != bank, "ready": True}
     if publish:
@@ -152,11 +155,37 @@ def _publish(data, policy):
             temporary.unlink()
 
 
-def publish_grant(data, prepared):
-    path = Path(data["memory"]["access_file"])
-    policy = memory_access.read(str(path)) if path.exists() else {"schema": memory_access.SCHEMA, "users": {}}
-    policy["users"][prepared["principal"]] = prepared["grant"]
-    _publish(data, policy)
+def publish_grant(data, prepared, *, fence=None, expected_revision=None, reenroll=False):
+    governed = "policy" in data["memory"]
+    if governed:
+        from ..memory.lifecycle import publish_personal
+        from .user_memory_key import validate_identity
+        principal = prepared["principal"]
+        if type(fence) is not str or type(expected_revision) is not str:
+            raise ValueError("verified native identity is required")
+        validate_identity(principal, "1", fence)
+        bank, grant = prepared["bank"], prepared["grant"]
+        if (grant["default_bank"] != bank or grant["admin"] is not False
+                or set(grant["banks"]) != {bank}):
+            raise ValueError("governed projection must be personal only")
+        try:
+            published = publish_personal(data["memory"], principal, fence, bank, grant["banks"][bank],
+                                         expected_revision=expected_revision, reenroll=reenroll)
+        except Exception:
+            raise manage.ManageError("Governed memory publication failed; access remains held.") from None
+        operations = published["operations"]
+        grant = {"default_bank": bank, "admin": False, "banks": {bank: operations}}
+        prepared = {**prepared, "grant": grant, "default_bank": bank, "shared": False}
+    try:
+        path = Path(data["memory"]["access_file"])
+        policy = memory_access.read(str(path)) if path.exists() else {"schema": memory_access.SCHEMA, "users": {}}
+        policy["users"][prepared["principal"]] = prepared["grant"]
+        _publish(data, policy)
+    except Exception:
+        if governed:
+            raise manage.ManageError("Governed memory changed but its derived view could not be published; inspect before retrying.",
+                                     may_have_executed=True) from None
+        raise
     return {key: prepared[key] for key in ("bank", "default_bank", "shared", "ready")}
 
 
@@ -166,6 +195,19 @@ def quarantine(data, subject):
 
 
 def quarantine_principal(data, principal):
+    if type(principal) is not str or not memory_access.HUMAN.fullmatch(principal):
+        raise ValueError("invalid memory principal")
+    if "policy" in data["memory"]:
+        from ..memory.lifecycle import current_revision, withdraw_personal
+        try:
+            revision = current_revision(data["memory"])
+            withdraw_personal(data["memory"], principal, expected_revision=revision)
+        except Exception:
+            raise manage.ManageError("Memory access withdrawal failed; account action is held.") from None
+    quarantine_projection(data, principal)
+
+
+def quarantine_projection(data, principal):
     if type(principal) is not str or not memory_access.HUMAN.fullmatch(principal):
         raise ValueError("invalid memory principal")
     path = Path(data["memory"]["access_file"])
@@ -191,6 +233,10 @@ def configure(manifest: str, input_file: str, *, apply: bool = False) -> dict:
     raw, _ = _read_users(data)
     accounts = _database(raw)["users"]
     desired = validate_manifest({**data, "memory": declaration["memory"]})["memory"]
+    if "policy" in data.get("memory", {}) and desired.get("policy") != data["memory"]["policy"]:
+        raise ValueError("governed memory policy cannot be removed or replaced through configure-memory")
+    if "policy" in desired and declaration["user_defaults"]:
+        raise ValueError("governed memory requires separate explicit shared grants")
     for override in declaration["user_defaults"]:
         if type(override) is not dict or set(override) != {"email", "bank", "operations"} or type(override["email"]) is not str:
             raise ValueError("invalid memory default mapping")
