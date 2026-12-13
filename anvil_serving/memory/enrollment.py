@@ -130,7 +130,18 @@ def _confirm(store, actor, snapshot, now, receipt):
         os.close(fd)
 
 
-def create(store, actor, snapshot, now, **options):
+def create(store, actor, snapshot, now, *, backend=None, **options):
+    if set(options) == {'rehearsal'}:
+        from .rehearsal import run as run_rehearsal
+        return run_rehearsal(options['rehearsal'])
+    if set(options) == {'template'}:
+        from .templates import create as create_template
+        return create_template(store, actor, snapshot, now, backend, template=options['template'])
+    if set(options) == {'confirm', 'receipt'} and options['confirm'] is True:
+        saved = plans.load(store.receipts, options['receipt'])
+        if saved.get('action') == 'role-template':
+            from .templates import create as create_template
+            return create_template(store, actor, snapshot, now, backend, **options)
     if set(options) == {"confirm", "receipt"} and options["confirm"] is True:
         return _confirm(store, actor, snapshot, now, options["receipt"])
     principal = options.get("principal")

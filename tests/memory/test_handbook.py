@@ -1,0 +1,192 @@
+"""Synthetic handbook acceptance with real receipt and publication custody."""
+from copy import deepcopy
+import os
+
+import pytest
+
+from anvil_serving.memory.handbook import HandbookError, prepare, preview, publish, serve
+from anvil_serving.memory.proposal_store import ProposalStore
+from anvil_serving.memory.receipts import ReceiptStore
+from tests.memory.test_publication import Backend, NOW
+
+pytestmark = pytest.mark.skipif(os.name != 'posix', reason='protected storage requires POSIX')
+
+
+class Authority(Backend):
+    def __init__(self):
+        super().__init__()
+        self.current_readers = ['human:owner']
+        self.saved['audience'] = list(self.current_readers)
+        self.page = {'id': 'guide', 'revision': 'h1', 'recipe_id': 'recipe', 'source_id': 'one',
+                     'questions': ['q1'], 'audience': list(self.current_readers)}
+        self.question_value = {'id': 'q1', 'revision': 'qv1', 'question': 'Where is it?', 'approved': True}
+        self.evidence = {'bank': 'source', 'id': 'one', 'revision': 'v1'}
+        self.refresh_value = {'question_revision': 'qv1', 'status': 'success', 'text': 'Allowed answer',
+                              'evidence': [self.evidence]}
+        self.histories = {'visible': {'revision': 'visible', 'text': 'Earlier reviewed answer',
+                                     'evidence': [self.evidence]},
+                          'hidden': {'revision': 'hidden', 'text': 'HIDDEN PRIVATE SENTINEL',
+                                     'evidence': [self.evidence]}}
+        self.history_reads = []
+        self.visible = {'visible'}
+        self.readable = True
+        self.current = True
+        self.reader_allowed = True
+        self.screened = []
+
+    def handbook(self, _id): return deepcopy(self.page)
+    def question(self, _id, _question): return deepcopy(self.question_value)
+    def refresh(self, _id, _question): return deepcopy(self.refresh_value)
+    def previous_visible(self, *_args): return True
+    def previous_page(self, _id): return None
+    def history_ids(self, _id): return list(self.histories)
+    def history_visible(self, _actor, _audience, _id, revision): return revision in self.visible
+    def history(self, _id, revision):
+        self.history_reads.append(revision)
+        return deepcopy(self.histories[revision])
+    def audience_can_read(self, _actor, _audience, _evidence): return self.readable
+    def evidence_current(self, _actor, _evidence): return self.current
+    def screen_markdown(self, text):
+        self.screened.append(text)
+        return 'UNSAFE SENTINEL' not in text
+    def deadline_for_serve(self, _session, _record): return self.until
+    def can_serve(self, _session, _record): return self.reader_allowed
+
+
+@pytest.fixture
+def setup(tmp_path):
+    receipts = ReceiptStore(tmp_path, clock=lambda: NOW.timestamp(), initialize=True)
+    records = ProposalStore(receipts, initialize=True)
+    authority = Authority()
+    first = preview('guide', 'human-session', authority)
+    authority.source_value['fields']['text'] = first['markdown']
+    return authority, receipts, records
+
+
+def test_changed_page_is_reviewed_published_and_read_back_with_hidden_history_excluded(setup):
+    authority, receipts, records = setup
+    view = preview('guide', 'human-session', authority)
+    assert view['publishable'] and view['requires_review']
+    assert view['statuses'] == [{'question': 'q1', 'status': 'current'}]
+    assert 'Earlier reviewed answer' in view['markdown'] and 'HIDDEN' not in str(view)
+    assert 'hidden' not in authority.history_reads
+    assert 'source/one@v1' in view['markdown'] and 'Allowed answer' in view['diff']
+    receipt = prepare('guide', 'human-session', authority, receipts, records,
+                      expires_at=int(NOW.timestamp()) + 60)['receipt']
+    result = publish('guide', receipt, 'human-session', authority, receipts, records)
+    assert result['status'] == 'applied' and authority.calls == 1
+    exported = serve(receipt, 'human-session', authority, receipts, records)
+    assert exported['markdown'] == view['markdown'] and 'HIDDEN' not in str(exported)
+    authority.reader_allowed = False
+    with pytest.raises(HandbookError): serve(receipt, 'human-session', authority, receipts, records)
+
+
+def test_restricted_source_revision_and_unreviewed_question_are_held(setup):
+    authority, receipts, records = setup
+    authority.readable = False
+    with pytest.raises(HandbookError): preview('guide', 'human-session', authority)
+    with pytest.raises(HandbookError): prepare('guide', 'human-session', authority, receipts, records,
+                                               expires_at=int(NOW.timestamp()) + 60)
+    assert authority.calls == 0
+    authority.readable = True
+    authority.question_value['approved'] = False
+    with pytest.raises(HandbookError): preview('guide', 'human-session', authority)
+
+
+@pytest.mark.parametrize('status', ['stale', 'failed'])
+def test_stale_and_failed_refreshes_are_distinct_and_never_published(setup, status):
+    authority, receipts, records = setup
+    if status == 'stale':
+        authority.current = False
+    else:
+        authority.refresh_value.update(status='failed', text=None, evidence=[])
+    view = preview('guide', 'human-session', authority)
+    assert view['statuses'][0]['status'] == status and not view['publishable']
+    with pytest.raises(HandbookError): prepare('guide', 'human-session', authority, receipts, records,
+                                               expires_at=int(NOW.timestamp()) + 60)
+    assert authority.calls == 0
+
+
+def test_markdown_is_escaped_and_complete_bundle_is_screened(setup):
+    authority, _, _ = setup
+    authority.refresh_value['text'] = '<script>bad</script> ![image](https://example.test) `code`'
+    result = preview('guide', 'human-session', authority)
+    assert '<script>' not in result['markdown'] and '![image]' not in result['markdown']
+    assert '&lt;script&gt;' in result['markdown'] and '&#33;&#91;image&#93;' in result['markdown']
+    assert any('Reviewed history' in screened for screened in authority.screened)
+    authority.histories['visible']['text'] = 'UNSAFE SENTINEL'
+    with pytest.raises(HandbookError): preview('guide', 'human-session', authority)
+
+
+def test_expired_or_changed_evidence_holds_at_dispatch_and_serve(setup):
+    authority, receipts, records = setup
+    receipt = prepare('guide', 'human-session', authority, receipts, records,
+                      expires_at=int(NOW.timestamp()) + 60)['receipt']
+    authority.current = False
+    with pytest.raises(HandbookError): publish('guide', receipt, 'human-session', authority, receipts, records)
+    assert authority.calls == 0
+    authority.current = True
+    publish('guide', receipt, 'human-session', authority, receipts, records)
+    authority.clock = authority.until
+    with pytest.raises(HandbookError): serve(receipt, 'human-session', authority, receipts, records)
+
+
+def test_history_permission_loss_during_read_holds_all_content(setup):
+    authority, _, _ = setup
+    original = authority.history
+    def withdraw(*args):
+        result = original(*args)
+        authority.visible.clear()
+        return result
+    authority.history = withdraw
+    with pytest.raises(HandbookError): preview('guide', 'human-session', authority)
+
+
+def test_final_generation_expiry_blocks_preview(setup):
+    authority, _, _ = setup
+    original = authority.generation
+    def expire_after_screen():
+        if len(authority.screened) >= 2:
+            authority.clock = authority.until
+        return original()
+    authority.screened.clear()
+    authority.generation = expire_after_screen
+    with pytest.raises(HandbookError): preview('guide', 'human-session', authority)
+
+
+def test_unknown_publication_reconciles_without_repeating_write(setup):
+    from anvil_serving.memory.handbook import reconcile
+
+    authority, receipts, records = setup
+    receipt = prepare('guide', 'human-session', authority, receipts, records,
+                      expires_at=int(NOW.timestamp()) + 60)['receipt']
+    authority.lost = True
+    with pytest.raises(HandbookError): publish('guide', receipt, 'human-session', authority, receipts, records)
+    assert authority.calls == 1
+    authority.readable = False
+    with pytest.raises(HandbookError): reconcile('guide', receipt, 'human-session', authority, receipts, records)
+    authority.readable = True
+    assert reconcile('guide', receipt, 'human-session', authority, receipts, records)['status'] == 'applied'
+    assert authority.calls == 1
+
+
+def test_revocation_immediately_before_retain_is_held(setup):
+    authority, receipts, records = setup
+    receipt = prepare('guide', 'human-session', authority, receipts, records,
+                      expires_at=int(NOW.timestamp()) + 60)['receipt']
+    original = authority.authorize
+    def withdraw_on_authorization(*args):
+        result = original(*args)
+        authority.readable = False
+        return result
+    authority.authorize = withdraw_on_authorization
+    with pytest.raises(HandbookError): publish('guide', receipt, 'human-session', authority, receipts, records)
+    assert authority.calls == 0
+
+
+def test_changed_approved_question_makes_prior_refresh_stale(setup):
+    authority, _, _ = setup
+    authority.question_value['revision'] = 'qv2'
+    view = preview('guide', 'human-session', authority)
+    assert view['statuses'] == [{'question': 'q1', 'status': 'stale'}]
+    assert view['publishable'] is False

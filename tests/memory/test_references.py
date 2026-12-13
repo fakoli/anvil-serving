@@ -1,0 +1,207 @@
+"""Synthetic reference capability, object authorization and proposal custody."""
+from copy import deepcopy
+from datetime import timedelta
+import os
+
+import pytest
+
+from anvil_serving.memory.proposal_store import ProposalStore
+from anvil_serving.memory.proposals import ProposalError, ProposalService
+from anvil_serving.memory.receipts import ReceiptStore
+from anvil_serving.memory.references import (
+    ReferenceError, _DOCUMENT, _FILE, _SEARCH, original, propose_linked_note, search,
+)
+from tests.memory.test_proposals import Authority as ProposalAuthority, HUMAN, NOW
+
+
+class Authority:
+    def __init__(self):
+        self.epoch = 'generation-1'
+        self.clock = NOW
+        self.until = NOW + timedelta(minutes=1)
+        self.operations = {_SEARCH, _DOCUMENT, _FILE}
+        self.recovery = {_SEARCH: True}
+        self.owner = True
+        self.denied = set()
+        self.calls = []
+        self.revision = 'revision-1'
+        self.hits = [
+            {'document_id': 'manual', 'revision': 'revision-1', 'passage': 'Manual says use A.',
+             'location': {'page': 12, 'media': None}},
+            {'document_id': 'private', 'revision': 'revision-1', 'passage': 'HIDDEN SENTINEL',
+             'location': {'page': 13, 'media': None}},
+        ]
+        self.decision_value = {'id': 'decision-1', 'revision': 'd1', 'text': 'Fleet decided B.'}
+        self.conflict = True
+
+    def generation(self): return self.epoch
+    def authenticate(self, session): return HUMAN if session == 'human' else None
+    def is_owner(self, _actor): return self.owner
+    def now(self): return self.clock
+    def deadline(self, _session, _bank, _purpose): return self.until
+    def deployment(self): return {'version': 'candidate-1', 'operations': set(self.operations), 'recovery': dict(self.recovery)}
+    def allowed(self, _actor, operation, _bank, identity, _revision):
+        return (operation, identity) not in self.denied and (operation, None) not in self.denied
+    def interactive(self, session): return session == 'human'
+    def is_assistant(self, _session): return False
+    def search(self, _actor, _bank, _query, _limit, _generation, _deadline):
+        self.calls.append('search')
+        return deepcopy(self.hits)
+    def document_revision(self, _actor, _bank, _identity, _generation, _deadline):
+        self.calls.append('revision')
+        return self.revision
+    def decision(self, _actor, _bank, _identity, _generation, _deadline):
+        self.calls.append('decision')
+        return deepcopy(self.decision_value)
+    def reviewed_conflict(self, _actor, _hit, _decision): return self.conflict
+    def original(self, _actor, _bank, _identity, _revision, _maximum, _generation, _deadline):
+        self.calls.append('original')
+        return b'original synthetic manual'
+    def linked_source(self, _actor, _bank):
+        return {'document_id': 'document-1', 'revision': 'revision-1', 'digest': 'a' * 64,
+                'label': 'Approved manual section'}
+
+
+def test_supported_search_filters_hidden_passage_and_labels_reviewed_conflict():
+    authority = Authority()
+    authority.denied.add(('passage', 'private'))
+    result = search('human', authority, 'source', 'query', decision_id='decision-1')
+    assert result['status'] == 'available' and len(result['results']) == 1
+    entry = result['results'][0]
+    assert (entry['kind'], entry['revision'], entry['location']['page']) == ('manual', 'revision-1', 12)
+    assert entry['comparison']['kind'] == 'fleet_decision' and entry['comparison']['relationship'] == 'conflicts'
+    assert 'HIDDEN' not in str(result) and authority.calls.count('search') == 1
+
+
+@pytest.mark.parametrize('mode', ['absent', 'unverified', 'no_recovery'])
+def test_unsupported_is_explicit_hold_without_backend_calls(mode):
+    authority = Authority()
+    if mode == 'absent': authority.operations.clear()
+    if mode == 'unverified': authority.operations.remove(_DOCUMENT)
+    if mode == 'no_recovery': authority.recovery = {}
+    result = search('human', authority, 'source', 'query')
+    assert result['status'] == 'held' and result['missing'] and result['results'] == []
+    assert authority.calls == []
+
+
+def test_passage_access_does_not_grant_original_and_original_does_not_grant_passage():
+    authority = Authority()
+    authority.denied.add(('original', 'manual'))
+    assert search('human', authority, 'source', 'query')['status'] == 'available'
+    with pytest.raises(ReferenceError): original('human', authority, 'source', 'manual', 'revision-1')
+    assert 'original' not in authority.calls
+    authority.denied = {('passage', 'manual'), ('passage', 'private')}
+    assert search('human', authority, 'source', 'query')['results'] == []
+    assert original('human', authority, 'source', 'manual', 'revision-1')['content'] == b'original synthetic manual'
+
+
+def test_decision_requires_separate_object_authorization():
+    authority = Authority()
+    authority.denied.add(('decision', 'decision-1'))
+    with pytest.raises(ReferenceError): search('human', authority, 'source', 'query', decision_id='decision-1')
+    assert 'decision' not in authority.calls
+
+
+@pytest.mark.parametrize('change', ['generation', 'expiry', 'revision', 'permission'])
+def test_late_changes_never_disclose_results(change):
+    authority = Authority()
+    original_search = authority.search
+    def mutate(*args):
+        result = original_search(*args)
+        if change == 'generation': authority.epoch = 'generation-2'
+        elif change == 'expiry': authority.clock = authority.until
+        elif change == 'revision': authority.revision = 'revision-2'
+        else: authority.denied.add(('search', None))
+        return result
+    authority.search = mutate
+    with pytest.raises(ReferenceError): search('human', authority, 'source', 'query')
+
+
+def test_linked_note_is_a_real_pending_proposal_not_a_backend_write(tmp_path):
+    if os.name != 'posix': pytest.skip('protected receipt storage requires POSIX')
+    receipts = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
+    store = ProposalStore(receipts, initialize=True)
+    proposals = ProposalService(store, receipts, ProposalAuthority())
+    authority = Authority()
+    authority.operations.clear()
+    result = propose_linked_note('human', authority, proposals, 'source', text='Review this linked note')
+    record = store.get(result['proposal_id'])
+    assert result['status'] == 'pending_review' and record['status'] == 'pending'
+    assert record['source_id'] == 'document-1' and record['source_revision'] == 'revision-1'
+    assert 'source/document-1@revision-1 — Approved manual section' in record['proposed_text']
+    assert authority.calls == []
+    with pytest.raises(ProposalError): proposals.review('human', result['proposal_id'])
+
+
+def test_linked_note_requires_interactive_human_and_missing_capability(tmp_path):
+    if os.name != 'posix': pytest.skip('protected receipt storage requires POSIX')
+    receipts = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
+    store = ProposalStore(receipts, initialize=True)
+    proposals = ProposalService(store, receipts, ProposalAuthority())
+    authority = Authority()
+    with pytest.raises(ReferenceError): propose_linked_note('human', authority, proposals, 'source', text='note')
+    authority.operations.clear()
+    with pytest.raises(ReferenceError): propose_linked_note('assistant', authority, proposals, 'source', text='note')
+    assert store.pending() == [] and authority.calls == []
+
+
+def test_linked_note_requires_independent_granted_human_approval(tmp_path):
+    from dataclasses import replace
+    from anvil_serving.memory.policy import Grant, Principal
+
+    if os.name != 'posix': pytest.skip('protected receipt storage requires POSIX')
+    receipts = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
+    store = ProposalStore(receipts, initialize=True)
+    proposal_authority = ProposalAuthority()
+    reviewer = Principal('human:bob', 'human', True)
+    proposal_authority.policy = replace(proposal_authority.policy, grants=(*proposal_authority.policy.grants,
+        Grant('reviewer', reviewer.subject, 'human', 'source', NOW,
+              frozenset({'source', 'retain'}), permanent=True)))
+    proposal_authority.authenticate = lambda session: reviewer if session == 'reviewer' else HUMAN
+    proposal_authority.interactive = lambda session: session in {'human', 'reviewer'}
+    proposal_authority.is_assistant = lambda _session: False
+    proposal_authority.grant_reference = lambda actor, _bank, _op: 'reviewer' if actor == reviewer else None
+    proposals = ProposalService(store, receipts, proposal_authority)
+    authority = Authority()
+    authority.operations.clear()
+    proposal_id = propose_linked_note('human', authority, proposals, 'source', text='Reviewed link')['proposal_id']
+    with pytest.raises(ProposalError): proposals.review('human', proposal_id)
+    plan = proposals.preview('reviewer', proposal_id, decision='approved', reviewed_text='Redacted linked note', expires_at=110)
+    assert proposals.decide('reviewer', proposal_id, decision='approved', reviewed_text='Redacted linked note',
+                            receipt=plan['receipt'], expected_digest=plan['proposal_digest'])['status'] == 'approved'
+    assert proposals.use('reviewer', proposal_id)['reviewed_text'] == 'Redacted linked note'
+    assert authority.calls == []
+
+
+def test_supported_but_unauthorized_is_not_reported_as_a_missing_capability(tmp_path):
+    if os.name != 'posix': pytest.skip('protected receipt storage requires POSIX')
+    receipts = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
+    store = ProposalStore(receipts, initialize=True)
+    proposals = ProposalService(store, receipts, ProposalAuthority())
+    authority = Authority()
+    authority.owner = False
+    with pytest.raises(ReferenceError): search('human', authority, 'source', 'query')
+    with pytest.raises(ReferenceError): propose_linked_note('human', authority, proposals, 'source', text='note')
+    assert authority.calls == [] and store.pending() == []
+
+
+def test_permission_lost_during_revision_read_holds_original():
+    authority = Authority()
+    def revoke(*_args):
+        authority.denied.add(('original', 'manual'))
+        return 'revision-1'
+    authority.document_revision = revoke
+    with pytest.raises(ReferenceError): original('human', authority, 'source', 'manual', 'revision-1')
+    assert 'original' not in authority.calls
+
+
+def test_fallback_available_when_document_lookup_is_missing(tmp_path):
+    if os.name != 'posix': pytest.skip('protected receipt storage requires POSIX')
+    receipts = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
+    proposals = ProposalService(ProposalStore(receipts, initialize=True), receipts, ProposalAuthority())
+    authority = Authority()
+    authority.operations.remove(_DOCUMENT)
+    assert search('human', authority, 'source', 'query')['missing'] == ['document_revision']
+    fallback = propose_linked_note('human', authority, proposals, 'source', text='note')
+    assert fallback['status'] == 'pending_review' and fallback['missing'] == ['document_revision']
+    assert authority.calls == []
