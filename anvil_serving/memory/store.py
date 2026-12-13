@@ -7,6 +7,7 @@ files on each request; any uncertain publication or rollback fails closed.
 """
 from __future__ import annotations
 
+from contextlib import suppress
 from dataclasses import asdict, is_dataclass
 from datetime import datetime
 import hashlib
@@ -78,16 +79,20 @@ def _private_dir(path, gid):
         raise StoreError("policy directory unavailable") from exc
 
 
-def _read(path, gid):
+def _read(path, gid, *, mode=0o640):
     try:
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
         fd = os.open(path, flags)
-        with os.fdopen(fd, "rb") as stream:
-            info = os.fstat(stream.fileno())
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != _OWNER_UID or info.st_gid != gid
-                    or stat.S_IMODE(info.st_mode) != 0o640 or info.st_nlink != 1):
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != _OWNER_UID
+                    or (gid is not None and info.st_gid != gid)
+                    or stat.S_IMODE(info.st_mode) != mode or info.st_nlink != 1):
                 raise StoreError("invalid policy file custody")
-            raw = stream.read(_MAX_BYTES + 1)
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                raw = stream.read(_MAX_BYTES + 1)
+        finally:
+            os.close(fd)
         if len(raw) > _MAX_BYTES:
             raise StoreError("policy file too large")
         return raw
@@ -108,6 +113,7 @@ def _atomic(path, payload, gid, *, create=False):
             os.fsync(out.fileno())
         if create:
             os.link(temporary, path, follow_symlinks=False)
+            temporary.unlink()
         else:
             os.replace(temporary, path)
         directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -115,13 +121,13 @@ def _atomic(path, payload, gid, *, create=False):
             os.fsync(directory)
         finally:
             os.close(directory)
-    finally:
+    except BaseException:
         if fd != -1:
-            os.close(fd)
-        try:
+            with suppress(OSError):
+                os.close(fd)
+        with suppress(OSError):
             temporary.unlink()
-        except FileNotFoundError:
-            pass
+        raise
 
 
 def _decode(raw):
@@ -208,6 +214,7 @@ class PolicyReader:
     def snapshot(self):
         return _policy(self._document())
 
+
 class PolicyStore(PolicyReader):
     """Root-only CAS writer; caller verifies management identity before entry."""
 
@@ -270,15 +277,7 @@ class PolicyStore(PolicyReader):
         document = self._document()
         self._actor(actor, document)
         try:
-            fd = os.open(self._audit_path(audit_id), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
-            with os.fdopen(fd, "rb") as stream:
-                info = os.fstat(stream.fileno())
-                if (not stat.S_ISREG(info.st_mode) or info.st_uid != _OWNER_UID
-                        or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
-                    raise StoreError("invalid emergency record custody")
-                raw = stream.read(_MAX_BYTES + 1)
-            if len(raw) > _MAX_BYTES:
-                raise StoreError("emergency record too large")
+            raw = _read(self._audit_path(audit_id), None, mode=0o600)
             record = _decode(raw)
             if type(record) is not dict or set(record) != {"event", "receipt", "revision"}:
                 raise StoreError("invalid emergency record")
