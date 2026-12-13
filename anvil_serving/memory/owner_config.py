@@ -28,13 +28,26 @@ def _private_file(path):
     return _read(path, None, mode=0o600)
 
 
+def _verified_invoker(login_uid):
+    # Only a direct, owner-only sudo rule may launch this entry point.
+    # Neither an inherited audit login UID nor a caller-set variable suffices.
+    parent = Path("/proc") / str(os.getppid())
+    broker = Path("/usr/bin/sudo")
+    info = broker.stat()
+    if (not 0 < login_uid < 2**32 - 1 or os.environ.get("SUDO_UID") != str(login_uid)
+            or info.st_uid != 0 or info.st_mode & 0o022 or parent.stat().st_uid != 0
+            or not (parent / "exe").samefile(broker)):
+        raise StoreError("owner elevation required")
+
+
 def _management_identity():
     if sys.platform != "linux" or os.geteuid() != 0:
         raise StoreError("management host root access required")
     # The login UID is established at session entry and survives sudo.
     uid = int(Path("/proc/self/loginuid").read_text(encoding="ascii"))
     host = Path("/etc/machine-id").read_text(encoding="ascii").strip()
-    if not 0 <= uid < 2**32 - 1 or not re.fullmatch("[0-9a-f]{32}", host):
+    _verified_invoker(uid)
+    if not re.fullmatch("[0-9a-f]{32}", host):
         raise StoreError("management identity unavailable")
     return uid, sha256(host.encode("ascii")).hexdigest()
 

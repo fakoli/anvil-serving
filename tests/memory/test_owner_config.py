@@ -57,3 +57,15 @@ def test_no_raw_backend_paths_or_accidental_output(monkeypatch):
             config._metadata("http://127.0.0.1:9010", None, path, 1001)
         assert "sensitive" not in str(exc.value)
     assert calls == [("http://127.0.0.1:9010/v1/default/banks/b/stats?refresh=true", "GET")]
+
+
+@pytest.mark.skipif(config.sys.platform != "linux", reason="Linux sudo provenance")
+@pytest.mark.parametrize("elevation", [None, "1002", "1001"])
+def test_matching_login_uid_alone_is_not_trusted(monkeypatch, elevation):
+    monkeypatch.setattr(config.os, "getppid", os.getpid)
+    if elevation is None:
+        monkeypatch.delenv("SUDO_UID", raising=False)
+    else:
+        monkeypatch.setenv("SUDO_UID", elevation)
+    with pytest.raises((StoreError, OSError)):
+        config._verified_invoker(1001)

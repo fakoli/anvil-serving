@@ -177,10 +177,20 @@ def run(command, **options):
         bank_id, principal = options.get("bank"), options.get("principal")
         if bank_id is not None:
             _name(bank_id)
+        result = {"revision": snapshot.revision}
         if principal is not None:
-            principal = _subject(document, snapshot, principal).subject
+            _name(principal)
+            # Withdrawn identities stay reserved in the witnessed document
+            # but deliberately disappear from the active bot catalog.
+            subjects = [item["subject"] for item in document.get("humans", [])
+                        if principal in {item["principal"], item["subject"]}]
+            subjects.extend(item["subject"] for item in document["bots"] if item["subject"] == principal)
+            if len(subjects) != 1:
+                raise StoreError("principal is not uniquely enrolled")
+            principal = subjects[0]
+            result.update(principal=principal, withdrawn=principal in document["withdrawn"])
         rows = _rows(document, snapshot, now, bank=bank_id, principal=principal)
-        return {"revision": snapshot.revision, "grants": rows[:_LIMIT], "truncated": len(rows) > _LIMIT}
+        return {**result, "grants": rows[:_LIMIT], "truncated": len(rows) > _LIMIT}
     if options.get("confirm") is True:
         if set(options) != {"confirm", "receipt"}:
             raise StoreError("confirmation accepts only its receipt")

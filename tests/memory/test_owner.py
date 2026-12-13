@@ -140,3 +140,25 @@ def test_receipt_only_inspection_never_probes_backend(environment):
     health.bank_health = unexpected
     result = owner.run("bank show", receipt=preview["receipt"])
     assert result["receipt"]["status"] == "preview"
+
+
+@pytest.mark.parametrize("kind", ["human", "bot"])
+def test_inspection_reports_withdrawal_without_allowing_a_new_grant(environment, kind):
+    from anvil_serving.memory.policy import BotBinding
+
+    _, change, _ = environment
+    subject, selector = SUBJECT, RAW
+    if kind == "bot":
+        subject = selector = "bot:reader"
+        change("add-bank", Bank("home", subject, "bot"))
+        change("bind-bot", BotBinding(subject, "key", "member@example.test", "100.64.0.10",
+                                     "example.test/reader", "home"))
+    change("grant", Grant("borrowed", subject, kind, "shared", NOW, permanent=True))
+    assert not owner.run("access show", principal=selector)["withdrawn"]
+    change("withdraw", subject)
+    result = owner.run("access show", principal=selector, bank="shared")
+    assert result["withdrawn"] and result["principal"] == subject
+    assert len(result["grants"]) == 1 and not result["grants"][0]["policy_effective_operations"]
+    assert "member@example.test" not in str(result)
+    with pytest.raises(StoreError):
+        owner.run("access grant", bank="shared", principal=selector, duration="1h")
