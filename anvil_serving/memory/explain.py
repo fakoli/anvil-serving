@@ -7,6 +7,8 @@ native memory detail does not establish permission to read document passages.
 """
 from __future__ import annotations
 
+import re
+
 from . import capabilities, policy
 from ..router.memory_browser import project_record, record_id
 
@@ -125,11 +127,12 @@ def _fact(record):
 
 
 def _passage(raw, document_id):
-    if (type(raw) is not dict or set(raw) != {"document_id", "revision", "passage"}
+    if (type(raw) is not dict or set(raw) - {"digest"} != {"document_id", "revision", "passage"}
+            or ("digest" in raw and (type(raw["digest"]) is not str or not re.fullmatch("[a-f0-9]{64}", raw["digest"])))
             or raw["document_id"] != document_id or type(raw["revision"]) is not str
             or not 1 <= len(raw["revision"]) <= 256 or type(raw["passage"]) is not str
             or len(raw["passage"]) > 4096):
         raise ValueError("invalid source projection")
     return {"kind": "current_document_lookup", "document_id": raw["document_id"],
             "current_revision": raw["revision"], "passage": raw["passage"],
-            "historical_revision": None}
+            "historical_revision": None, **({"digest": raw["digest"]} if "digest" in raw else {})}

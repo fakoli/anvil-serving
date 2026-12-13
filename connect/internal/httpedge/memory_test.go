@@ -277,3 +277,20 @@ func TestMemoryResultAcceptsLargestEscapedEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMemoryResultRejectsUnknownDecision(t *testing.T) {
+	for _, decision := range []string{"", "unknown", "approved"} {
+		for _, status := range []string{"approved", "rejected", "unexpected"} {
+			raw := []byte(`{"proposal":{"id":"proposal","status":"` + status + `"}}`)
+			if _, err := memoryResult(raw, memoryRequest{Operation: "decide", ProposalID: "proposal", Decision: decision}); err == nil {
+				t.Fatalf("accepted unknown decision %q with status %q", decision, status)
+			}
+		}
+	}
+	for _, test := range []struct{ decision, status string }{{"approve", "approved"}, {"reject", "rejected"}} {
+		raw := []byte(`{"proposal":{"id":"proposal","status":"` + test.status + `"}}`)
+		if _, err := memoryResult(raw, memoryRequest{Operation: "decide", ProposalID: "proposal", Decision: test.decision}); err != nil {
+			t.Fatalf("valid decision %q rejected: %v", test.decision, err)
+		}
+	}
+}

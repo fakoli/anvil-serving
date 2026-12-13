@@ -36,4 +36,10 @@ def commands():
                 _leaf("access", "revoke", "Preview or confirm a grant revocation.", (
                     _option("--grant", summary="Exact grant identifier.", value_name="ID"), _RECEIPT, _CONFIRM), mutate=True),
             )),
+            _node("notes", "Publish selected notes.", children=(
+                _leaf("notes", "publish", "Review or authorize a pinned publication recipe.", (
+                    _option("--recipe", summary="Name of an installed recipe.", value_name="ID"),
+                    _option("--disable", summary="Withdraw the owner authorization."),
+                    _RECEIPT, _CONFIRM), mutate=True),
+            )),
         ))

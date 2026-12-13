@@ -33,6 +33,9 @@ result as unverified; do not substitute a privileged content read.
   This covers the whole bank. For a subset, choose a separately curated bank.
   Require specific authorization for additional operations or permanent access.
   Check existing grants and the UTC deadline.
+- For publication, use `sudo anvil-serving memory notes publish --recipe ID`.
+  Check the selected sources, readers, transformation, approval and expiry.
+  Use `--disable` to stop new jobs. Owner consent alone cannot publish a note.
 - For revocation, preview
   `sudo anvil-serving memory access revoke --grant GRANT_ID`. Check which
   rights remain through other grants. Preserve the bank and its contents.

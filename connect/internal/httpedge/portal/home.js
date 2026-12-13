@@ -340,6 +340,7 @@ async function loadMemory(preserveMessage=false) {
     memoryAvailable=true;
     const history=await memoryRequest({operation:"history"},epoch);
     if(epoch!==memoryEpoch || view!==memoryView) return;
+    if(!Array.isArray(history?.decisions) || history.decisions.some(item=>!item || typeof item!=="object" || Array.isArray(item))) throw new Error("Memory review is unavailable. Refresh and try again.");
     byID("memory-list").replaceChildren(...(result.proposals.length?result.proposals.map(memoryItem):[element("p","No proposals awaiting review.","memory-empty")]));
     const decisions=history.decisions.filter(item=>["approved","rejected"].includes(item.status) && ["correction","invalidate","restore","publish"].includes(item.action));
     byID("memory-history").replaceChildren(...(decisions.length?decisions.map(item=>{
