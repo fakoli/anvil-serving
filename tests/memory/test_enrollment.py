@@ -1,0 +1,123 @@
+"""Owner confirmations exercise protected state and scoped grant checks."""
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from anvil_serving.memory import bot, enrollment, owner
+from anvil_serving.memory.policy import Bank
+from anvil_serving.memory.receipts import ReceiptError
+from anvil_serving.memory.store import StoreError
+from .test_owner import environment as environment, SUBJECT
+
+
+@pytest.fixture
+def staged(environment, tmp_path, monkeypatch):
+    store, change, config = environment
+    key = tmp_path / "prepared"
+    key.touch(mode=0o600)
+    profile = {"kind": "bot", "principal": "bot:scribe", "bank": "scribe", "device_id": "100.64.0.10",
+               "operations": ["recall"], "program": "/opt/owner.py", "key_file": str(key)}
+    config._private_file = lambda _: json.dumps({"schema": "anvil-memory-enrollment/v1", "profiles": [profile]}).encode()
+    state = {"banks": 0, "key": False, "interrupt": False}
+    monkeypatch.setattr(bot, "_protected", lambda *a, **kw: "a" * 64)
+    monkeypatch.setattr(bot, "_prepared_verifier", lambda _: bytes(32))
+    rule = SimpleNamespace(login="member@example.test", capability="example.test/read")
+    def inspect(*_):
+        return ({"key_id": "key"}, "container", "path", bytes(32), False, state["key"]), rule
+    def provision(*_, **kwargs):
+        if kwargs.get('on_verified'):
+            kwargs['on_verified']()
+        if not state["banks"]:
+            state["banks"] += 1
+        if state["interrupt"]:
+            raise TimeoutError("private failure")
+        state["key"] = True
+        return {"status": "grant_present"}
+    monkeypatch.setattr(bot.bot_enrollment, "inspect_governed", inspect)
+    monkeypatch.setattr(bot.bot_enrollment, "_owner", lambda *_: bool(state["banks"]))
+    monkeypatch.setattr(bot.bot_enrollment, "_process", provision)
+    return store, change, profile, state
+
+
+def preview():
+    return owner.run("bank create", principal="bot:scribe")
+
+
+def apply(plan):
+    return owner.run("bank create", confirm=True, receipt=plan["receipt"])
+
+
+def test_interruption_then_fresh_confirmation_and_readback(staged):
+    store, _, profile, state = staged
+    plan = preview()
+    assert plan["potential_readers"] == ["bot:scribe"] and plan["required_protection"] == "sensitive-data:BLOCK"
+    assert not state["banks"] and not store.snapshot().bot_bindings
+    assert all(value not in str(plan) for value in [profile["program"], profile["key_file"], "member@example.test"])
+    state["interrupt"] = True
+    with pytest.raises(StoreError, match="uncertain"):
+        apply(plan)
+    assert not store.snapshot().bot_bindings and not state["key"] and state["banks"] == 1
+    assert owner.run("bank show", receipt=plan["receipt"])["receipt"]["status"] == "unknown"
+    with pytest.raises(ReceiptError):
+        apply(plan)
+    state["interrupt"] = False
+    fresh = preview()
+    result = apply(fresh)
+    assert result["policy_verified"] and not result["client_verified"]
+    assert owner.run("bank show", receipt=fresh["receipt"])["receipt"]["status"] == "applied"
+    assert apply(preview())["revision"] == result["revision"]
+    assert state["banks"] == 1 and len(store.snapshot().bot_bindings) == 1
+    assert owner.run("access show", principal="bot:scribe")["grants"][0]["policy_effective_operations"] == ["recall"]
+
+
+def test_profile_and_policy_changes_do_not_dispatch(staged):
+    _, change, profile, state = staged
+    plan = preview()
+    profile["device_id"] = "100.64.0.11"
+    with pytest.raises(ReceiptError):
+        apply(plan)
+    plan = preview()
+    change("add-bank", Bank("scribe", SUBJECT, "human"))
+    with pytest.raises((StoreError, ReceiptError)):
+        apply(plan)
+    assert preview()["status"] == "hold" and not state["banks"]
+    assert owner.run("bank create", principal="absent")["status"] == "hold"
+
+
+def test_adapter_cannot_claim_success_without_policy_readback(staged, monkeypatch):
+    monkeypatch.setattr(bot, "activate", lambda *_: None)
+    with pytest.raises(StoreError, match="uncertain"):
+        apply(preview())
+
+
+def test_owner_rejects_cross_command_and_stale_access_receipts(staged):
+    grant = owner.run("access grant", bank="shared", principal=SUBJECT, duration="2h")
+    with pytest.raises(StoreError):
+        apply(grant)
+    with pytest.raises(StoreError):
+        owner.run("bank create", receipt=preview()["receipt"], confirm=True, principal="bot:scribe")
+    with pytest.raises(StoreError):
+        owner.run("bank create", principal="/etc/runtime")
+
+
+def test_human_adapter_uses_own_subject_and_current_authority(staged, monkeypatch):
+    _, _, profile, _ = staged
+    profile.update(kind="human", principal="writer")
+    authority = SimpleNamespace(prepare=lambda *_: {"bank": "personal", "subject": SUBJECT, "operations": ["recall"],
+                                                    "identity_sha256": "f" * 64}, activate=lambda *_: None)
+    monkeypatch.setattr(enrollment, "_authority", lambda kind: authority if kind == "human" else None)
+    plan = owner.run("bank create", principal="writer")
+    assert plan["potential_readers"] == [SUBJECT]
+    assert apply(plan)["policy_verified"]
+
+
+def test_existing_backend_needs_prior_confirmed_bot_intent(staged):
+    _, _, _, state = staged
+    plan = preview()
+    state["banks"] = 1
+    assert preview()["status"] == "hold"
+    with pytest.raises(StoreError):
+        apply(plan)
+    assert not state["key"]
+    assert preview()["status"] == "hold"

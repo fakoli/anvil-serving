@@ -417,8 +417,9 @@ required operands, choices, and defaults.
 | `agent run` | Run the loopback Anvil Agent service in the foreground. | `process` / `foreground` | `--config` |
 | `agent validate` | Check the Anvil Agent config and its references offline. | `read` / `bounded` | `--config` |
 | `memory` | Inspect banks and manage scoped memory access. | `read` / `bounded` | - |
-| `memory bank` | Inspect memory banks and operation receipts. | `read` / `bounded` | - |
+| `memory bank` | Inspect and create memory banks and inspect operation receipts. | `read` / `bounded` | - |
 | `memory bank show` | Show bank status or an operation receipt. | `read` / `bounded` | `--bank`<br>`--receipt` |
+| `memory bank create` | Preview or confirm a personal bank creation. | `mutate` / `bounded` | `--principal`<br>`--receipt`<br>`--confirm` |
 | `memory access` | Inspect or change scoped memory access. | `read` / `bounded` | - |
 | `memory access show` | Show access or explain effective access. | `read` / `bounded` | `--bank`<br>`--principal` |
 | `memory access grant` | Preview or confirm a scoped grant. | `mutate` / `bounded` | `--bank`<br>`--principal`<br>`--for`<br>`--permanent`<br>`--operation`<br>`--receipt`<br>`--confirm` |

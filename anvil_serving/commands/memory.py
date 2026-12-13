@@ -19,8 +19,10 @@ def _leaf(group, action, summary, options, *, mutate=False):
 def commands():
     return _node("memory", "Inspect banks and manage scoped memory access.", docs_anchor="docs/HINDSIGHT.md#owner-commands",
         children=(
-            _node("bank", "Inspect memory banks and operation receipts.", children=(
+            _node("bank", "Inspect and create memory banks and inspect operation receipts.", children=(
                 _leaf("bank", "show", "Show bank status or an operation receipt.", (_BANK, _RECEIPT)),
+                _leaf("bank", "create", "Preview or confirm a personal bank creation.",
+                      (_PRINCIPAL, _RECEIPT, _CONFIRM), mutate=True),
             )),
             _node("access", "Inspect or change scoped memory access.", children=(
                 _leaf("access", "show", "Show access or explain effective access.", (_BANK, _PRINCIPAL)),

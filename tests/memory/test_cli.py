@@ -22,18 +22,21 @@ def owner(monkeypatch):
     return calls
 
 
-def test_memory_family_has_only_four_owner_leaves():
+def test_memory_family_has_five_owner_leaves():
     family = family_for_id("memory")
     assert family.id == "anvil-memory" and family.commands == ("memory",)
     root = next(node for node in COMMAND_TREE.nodes if node.name == "memory")
     assert {group.name: {leaf.name for leaf in group.children} for group in root.children} == {
-        "bank": {"show"}, "access": {"show", "grant", "revoke"}}
+        "bank": {"show", "create"}, "access": {"show", "grant", "revoke"}}
     assert all(leaf.docs_anchor == "docs/HINDSIGHT.md#owner-commands"
                for group in root.children for leaf in group.children)
 
 
 @pytest.mark.parametrize("argv,expected", [
     (["bank", "show"], ("bank show", {})),
+    (["bank", "create", "--principal", "user-a"], ("bank create", {"principal": "user-a"})),
+    (["bank", "create", "--confirm", "--receipt", "receipt-a"],
+     ("bank create", {"confirm": True, "receipt": "receipt-a"})),
     (["bank", "show", "--bank", "bank-a", "--receipt", "receipt-a"],
      ("bank show", {"bank": "bank-a", "receipt": "receipt-a"})),
     (["access", "show", "--bank", "bank-a", "--principal", "user-a"],
@@ -58,6 +61,11 @@ def test_dispatch_and_json_envelope(owner, capsys, argv, expected):
 
 
 @pytest.mark.parametrize("argv", [
+    ["bank", "create"],
+    ["bank", "create", "--principal", "sensitive", "--receipt", "receipt-a"],
+    ["bank", "create", "--confirm", "--receipt", "receipt-a", "--principal", "sensitive"],
+    ["bank", "create", "--confirm"],
+    ["bank", "create", "--receipt", "receipt-a"],
     ["access", "grant", "--confirm", "--receipt", "receipt-a", "--bank", "sensitive"],
     ["access", "grant", "--bank", "bank-a", "--principal", "user-a", "--for", "2h", "--permanent"],
     ["access", "grant", "--bank", "bank-a", "--principal", "user-a"],

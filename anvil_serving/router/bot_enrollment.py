@@ -83,6 +83,23 @@ def _inspect(bank, verifier):
     return binding, container, path, hashlib.sha256(raw).digest(), admin_access, bool(matches)
 
 
+def inspect_governed(bank, verifier, store):
+    """Bind enrollment to the mounted policy authority and exact router rule."""
+    initial = _inspect(bank, verifier)
+    custody = router_manage._restart_custody(CONTAINER, subprocess.run)
+    raw = router_manage._mounted_router_boot_config(CONTAINER, _run=subprocess.run)
+    _require(custody["container_id"] == initial[1] and hashlib.sha256(raw).digest() == initial[3])
+    router, server = _parse_snapshot(raw, router_manage.DEFAULT_INSTALLED_CONFIG, container_paths=True)
+    policy = router.memory_policy
+    _require(policy is not None and policy.reader_gid == store.gid)
+    for destination, source in ((policy.directory, store.directory), (policy.witness_directory, store.witness_directory)):
+        matches = [m for m in custody["mounts"] if m["destination"] == destination]
+        _require(len(matches) == 1 and matches[0]["type"] == "bind" and matches[0]["read_only"] is True
+                 and Path(matches[0]["source"]) == source)
+    rule = server.tailscale.keys[initial[0]["key_id"]]
+    return initial, rule
+
+
 def _owner_reply(program, binding, action):
     request = json.dumps(binding).encode()
     _require(len(request) <= 4096)
@@ -149,8 +166,9 @@ def enroll(bank, program, key_file, *, confirm=False):
         return receipt
 
 
-def _process(bank, program, key_file, verifier, receipt, confirm):
+def _process(bank, program, key_file, verifier, receipt, confirm, *, expected_initial=None, expected_ready=None, on_verified=None):
     initial = _inspect(bank, verifier)
+    _require(expected_initial is None or initial == expected_initial)
     binding, container, path, _, admin_access, active = initial
     fingerprint = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
     receipt.update(binding=binding, binding_sha256=fingerprint, phase="bank", grant_present=active,
@@ -158,6 +176,11 @@ def _process(bank, program, key_file, verifier, receipt, confirm):
                    next="Check the approved capture release, bank ownership, journal and protection.")
     ready = _owner(program, binding, "preview")
     _require(not active or ready)
+    _require(expected_ready is None or ready is expected_ready)
+    if on_verified is not None:
+        _require(confirm and callable(on_verified) and _prepared_verifier(str(key_file)) == verifier
+                 and _inspect(bank, verifier) == initial)
+        on_verified()
     if not confirm and not active:
         return {**receipt, "status": "preview", "bank_verified": ready,
                 "next": "Enroll key." if ready else "Create protected bank, verify, then enroll key."}

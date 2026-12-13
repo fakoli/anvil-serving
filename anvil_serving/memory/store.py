@@ -483,6 +483,23 @@ class PolicyStore(PolicyReader):
                     if grant["subject"] == subject:
                         grant["revoked"] = True
                 value["withdrawn"].append(subject)
+        elif action == "bot-publish" and type(payload) is dict and set(payload) == {"bank", "binding", "grant"}:
+            bank, binding, grant = payload["bank"], payload["binding"], payload["grant"]
+            if (not isinstance(bank, Bank) or not isinstance(binding, BotBinding) or not isinstance(grant, Grant)
+                    or bank.owner_kind != "bot" or binding.subject != bank.owner_subject
+                    or binding.home_bank != bank.bank_id or grant.subject != bank.owner_subject
+                    or grant.subject_kind != "bot" or grant.bank_id != bank.bank_id
+                    or grant.revoked or not grant.permanent or bank.owner_subject in value["withdrawn"]):
+                raise StoreError("invalid bot enrollment")
+            if (any(b["bank_id"] == bank.bank_id or b["owner_subject"] == bank.owner_subject for b in value["banks"])
+                    or any(b["subject"] == binding.subject or b["key_id"] == binding.key_id
+                           or b["device_id"] == binding.device_id or b["capability"] == binding.capability
+                           for b in value["bots"])
+                    or any(g["subject"] == grant.subject or g["grant_id"] == grant.grant_id for g in value["grants"])):
+                raise StoreError("bot identity or bank already exists")
+            value["banks"].append(asdict(bank))
+            value["bots"].append(asdict(binding))
+            value["grants"].append(_canonical(grant))
         elif action == "add-bank" and isinstance(payload, Bank):
             if any(bank["bank_id"] == payload.bank_id for bank in value["banks"]):
                 raise StoreError("bank already exists")

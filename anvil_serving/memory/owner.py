@@ -145,13 +145,16 @@ def _confirmation(store, actor, command, receipt, now):
 
 def run(command, **options):
     """Run a scoped owner journey; mutations require a persisted preview receipt."""
-    if command not in {"bank show", "access show", "access grant", "access revoke"}:
+    if command not in {"bank create", "bank show", "access show", "access grant", "access revoke"}:
         raise StoreError("unsupported owner command")
     store, actor, backend, document = _environment()
     snapshot = store.snapshot()
     if snapshot.revision != str(document["revision"]):
         raise StoreError("policy changed during inspection")
     now = _now()
+    if command == "bank create":
+        from .enrollment import create
+        return create(store, actor, snapshot, now, **options)
     if command == "bank show":
         if set(options) - {"bank", "receipt"}:
             raise StoreError("invalid bank inspection")

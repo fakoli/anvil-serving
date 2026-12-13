@@ -82,6 +82,35 @@ def test_preview_apply_repeat_and_revocation(device):
     assert device.calls.count("activate") == device.calls.count("provision") == 1
 
 
+def test_governed_inspection_rejects_ungoverned_router(device):
+    verifier = keys._prepared_verifier(str(device.key))
+    with pytest.raises(ValueError, match="precondition"):
+        bot.inspect_governed("notes", verifier, SimpleNamespace(gid=0))
+    assert not device.calls
+
+
+def test_pinned_route_drift_holds_before_bank_or_key_creation(device):
+    verifier = keys._prepared_verifier(str(device.key))
+    initial = bot._inspect("notes", verifier)
+    device.config.write_text(device.config.read_text().replace(LOGIN, "other@example.test"))
+    with pytest.raises(ValueError, match="precondition"):
+        bot._process("notes", Path("/protected/owner.py"), device.key, verifier, {}, True, expected_initial=initial)
+    assert not device.calls and not device.store.list_keys()
+
+
+def test_verified_callback_precedes_provision_and_requires_matching_state(device):
+    verifier = keys._prepared_verifier(str(device.key))
+    initial = bot._inspect("notes", verifier)
+    with pytest.raises(ValueError):
+        bot._process("notes", Path("/protected/owner.py"), device.key, verifier, {}, True,
+                     expected_initial=initial, expected_ready=True, on_verified=lambda: device.calls.append("intent"))
+    assert device.calls == ["preview"]
+    device.calls.clear()
+    bot._process("notes", Path("/protected/owner.py"), device.key, verifier, {}, True,
+                 expected_initial=initial, expected_ready=False, on_verified=lambda: device.calls.append("intent"))
+    assert device.calls == ["preview", "intent", "provision", "preview", "activate"]
+
+
 @pytest.mark.parametrize("stage", ["blocked", "lost", "drift", "uncertain"])
 def test_failures_are_resumable(device, monkeypatch, stage):
     def interrupted(program, binding, action):
