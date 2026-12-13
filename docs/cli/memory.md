@@ -266,6 +266,13 @@ batch. A new source requires review. Check owner consent with
 `sudo anvil-serving memory bank show --receipt RECEIPT`. A replacement or
 suspension invalidates pending jobs. It cannot recall delivered copies.
 
+If an interrupted owner confirmation shows an unknown outcome, repeat the
+confirmation with its original receipt. This compares the protected recipe
+setting with the recorded change and its predecessor. It settles the receipt
+without dispatching a batch or rewriting the setting. A different setting
+leaves the outcome unresolved. Check current policy and use a new preview
+before requesting any further change.
+
 The installer pins a root-owned, mode-0600 profile at
 `/etc/anvil-serving/memory-publications/guide.json`. Use schema
 `anvil-publication/v1`, the human `decision` identifier, an absolute

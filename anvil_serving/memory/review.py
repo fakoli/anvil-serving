@@ -97,6 +97,12 @@ class ReviewService:
             raise ValueError
         return sorted(ids)
 
+    def _context_deadline(self, session, bank):
+        # Author bindings accumulate as we read proposals. Their expiry is
+        # checked by authority.now() and limits each decision and publication.
+        authority = self.proposals.authority
+        return getattr(authority, "review_context_deadline", authority.review_deadline)(session, bank)
+
     def _context(self, assertion):
         generation = self.proposals.authority.generation()
         now = self.proposals.authority.now()
@@ -116,7 +122,7 @@ class ReviewService:
                  if bank.owner_kind == 'human' and bank.owner_subject == subject]
         if len(owned) != 1:
             raise ValueError
-        deadline = self.proposals.authority.review_deadline(session, owned[0])
+        deadline = self._context_deadline(session, owned[0])
         if not _utc(now) or not _utc(deadline):
             raise ValueError
         bindings, deadline = self._bindings(session, actor, owned[0], snapshot, now, deadline)
@@ -154,7 +160,7 @@ class ReviewService:
         actor = self.proposals._actor(session, human=True)
         snapshot = authority.snapshot()
         current_revision = snapshot.revision
-        current_deadline = authority.review_deadline(session, bank)
+        current_deadline = self._context_deadline(session, bank)
         current_bindings, current_deadline = self._bindings(session, actor, bank, snapshot, started, current_deadline)
         subject = self.subject_projection(owner[0], owner[2])
         final_generation = authority.generation()
@@ -289,7 +295,11 @@ class ReviewService:
                     raise ValueError
                 decision = {'approve': 'approved', 'reject': 'rejected'}[request['decision']]
                 text = request['reviewed_text']
-                expires = min(int(self.proposals.receipts._now()) + 60, assertion.session_exp)
+                bound_deadline = self.proposals.authority.review_deadline(session, context[2])
+                if not _utc(bound_deadline):
+                    raise ValueError
+                expires = min(int(self.proposals.receipts._now()) + 60, assertion.session_exp,
+                              int(min(context[5], bound_deadline).timestamp()))
                 plan = self.proposals.preview(session, proposal_id, decision=decision, reviewed_text=text, expires_at=expires)
                 self._check(assertion, context, record)
                 result = self.proposals.decide(session, proposal_id, decision=decision, reviewed_text=text,

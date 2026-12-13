@@ -534,6 +534,15 @@ class _Authority:
         return revision
 
     def review_deadline(self, session, bank):
+        deadline = self.review_context_deadline(session, bank)
+        for principal in self.bindings.values():
+            expiry = principal.caller_snapshot.grant.expires_at
+            if expiry is not None:
+                deadline = min(deadline, datetime.fromtimestamp(expiry, timezone.utc))
+        return deadline
+
+    def review_context_deadline(self, session, bank):
+        """Stable session and policy deadline before discovering proposal authors."""
         if not self.interactive(session) or bank != self.bank:
             raise PermissionError
         now = self.now()

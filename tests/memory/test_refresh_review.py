@@ -193,6 +193,52 @@ def test_expiry_during_final_generation_check_blocks_disclosure(setup):
     assert authority.calls == []
 
 
+def test_deadline_change_during_final_proposal_read_blocks_disclosure(setup):
+    from anvil_serving.memory.refresh_review import _fence
+
+    proposals, authority, _ = setup
+    proposal_id = submit(proposals)['id']
+    approve(proposals, proposal_id)
+    use = proposals.use
+    calls = 0
+
+    def shorten_deadline(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        result = use(*args, **kwargs)
+        if calls == 2:
+            authority.until = NOW + timedelta(seconds=1)
+        return result
+
+    proposals.use = shorten_deadline
+    with pytest.raises(ValueError):
+        _fence(proposal_id, 'human', proposals, authority)
+    assert calls == 2
+
+
+def test_deadline_change_during_final_reader_read_blocks_disclosure(setup):
+    from anvil_serving.memory.refresh_review import _fence
+
+    proposals, authority, _ = setup
+    proposal_id = submit(proposals)['id']
+    approve(proposals, proposal_id)
+    readers = authority.readers
+    calls = 0
+
+    def shorten_deadline(*args):
+        nonlocal calls
+        calls += 1
+        result = readers(*args)
+        if calls == 2:
+            authority.until = NOW + timedelta(seconds=1)
+        return result
+
+    authority.readers = shorten_deadline
+    with pytest.raises(ValueError):
+        _fence(proposal_id, 'human', proposals, authority)
+    assert calls == 2
+
+
 def test_receipt_deadline_is_passed_to_atomic_retain(setup):
     proposals, authority, receipts = setup
     _, receipt = stage(setup)

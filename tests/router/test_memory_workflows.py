@@ -1339,3 +1339,14 @@ def test_signed_settlement_fails_if_reviewer_suspended_during_final_writer_sampl
         status, _, raw = call({'operation': 'reconcile_publication', 'proposal_id': proposal_id})
     assert completed and suspended == [True] and status == 503
     assert b'applied' not in raw and proposal_id.encode() not in raw
+
+
+def test_review_deadline_includes_bound_author_key_expiry(workflow):
+    from anvil_serving.router.memory_workflows import _Authority
+
+    principal = workflow["principal"]
+    expiry = principal.caller_snapshot.grant.expires_at
+    session = replace(workflow["assertion"], session_exp=expiry + 60)
+    authority = _Authority(workflow["workflows"], session)
+    authority.bindings["author"] = principal
+    assert authority.review_deadline(session, BANK).timestamp() == expiry

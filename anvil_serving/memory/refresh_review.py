@@ -49,9 +49,10 @@ def _fence(proposal_id, session, proposals, authority, expected=None, *, recover
             or (recovery_ready and authority.available('retain') is not True)
             or proposals.authority.snapshot() != snapshot):
         raise ValueError
-    deadline = authority.deadline(session, deepcopy(approved))
-    if not _utc(deadline) or now >= deadline:
+    authority_deadline = authority.deadline(session, deepcopy(approved))
+    if not _utc(authority_deadline) or now >= authority_deadline:
         raise ValueError
+    deadline = authority_deadline
     audience = authority.readers(actor, approved['target_bank'])
     if (type(audience) is not list or not audience or len(audience) > 32
             or any(not _id(value) for value in audience) or len(set(audience)) != len(audience)
@@ -90,7 +91,8 @@ def _fence(proposal_id, session, proposals, authority, expected=None, *, recover
             or (authority.recovered('retain') is True) != recovery_ready
             or (recovery_ready and authority.available('retain') is not True)
             or authority.readers(actor, approved['target_bank']) != audience
-            or authority.can_read(actor, approved['target_bank']) is not True):
+            or authority.can_read(actor, approved['target_bank']) is not True
+            or authority.deadline(session, deepcopy(approved)) != authority_deadline):
         raise ValueError
     end2 = authority.now()
     if not _utc(end2) or not end <= end2 < deadline or authority.generation() != generation:
