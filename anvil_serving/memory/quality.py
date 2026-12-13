@@ -113,7 +113,7 @@ def _recall(result):
     if (type(result) is not dict or type(result.get('results')) is not list
             or len(result['results']) > 256 or type(result.get('truncated')) is not bool
             or type(result.get('omitted_results')) is not int or result['omitted_results'] < 0
-            or (result['omitted_results'] > 0 and not result['truncated'])):
+            or (result['omitted_results'] > 0) != result['truncated']):
         raise ValueError
     facts, documents = [], []
     for fact in result['results']:

@@ -155,3 +155,10 @@ def test_comparison_rejects_untrusted_totals():
     b["totals"]["retrieval"]["pass"] = {"private":"content"}
     with pytest.raises(QualityError):
         compare(a, b)
+
+
+def test_inconsistent_truncation_counts_are_unavailable():
+    result = recall()
+    result['truncated'] = True
+    row = evaluate(suite(), lambda op, *_: result if op == 'recall' else {'text': 'correct'})['cases'][0]
+    assert row['recall'] == 'unavailable' and row['retrieval'] == 'unscored'
