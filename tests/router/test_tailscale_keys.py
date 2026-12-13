@@ -54,6 +54,82 @@ def send(address, key, path=MEMORY_PATH, body=RECALL, headers=None):
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Serve uses Linux Unix peer credentials")
+@pytest.mark.parametrize("version", ["2025-11-25", "2026-07-28"])
+def test_bot_imported_route_requires_its_enrolled_serve_node(tmp_path, monkeypatch, version):
+    from datetime import datetime, timezone
+    from anvil_serving.memory.policy import Bank, BotBinding, Grant, Policy
+    from anvil_serving.router import tailscale
+    from tests.router.test_memory_governance import Reader
+
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    store = KeyStore.initialize(tmp_path / "keys.sqlite3")
+    prepared = tmp_path / "bot.key"
+    assert keys.dispatch(["prepare-tailscale", "--out", str(prepared)]) == 0
+    secret = prepared.read_text().strip()
+    metadata, _ = store.create("bot", ["memory.imported"], [MEMORY_PATH, MEMORY_MCP_PATH],
+                               tailscale_verifier=keys._prepared_verifier(str(prepared)))
+    key_id = metadata["key_id"]
+    binding = BotBinding("bot:one", key_id, LOGIN, "100.64.0.10", CAP, "notes")
+    home = Grant("home", "bot:one", "bot", "notes", now, permanent=True)
+    borrowed = Grant("borrow", "bot:one", "bot", "shared", now, permanent=True)
+    reader = Reader(Policy("1", (Bank("notes", "bot:one", "bot"), Bank("shared", "human:other", "human")),
+                           (home, borrowed), (binding,)))
+    calls = []
+    def transport(url, **_kwargs):
+        calls.append(url)
+        return b'{"results":[{"id":"synthetic-id","text":"permitted"}]}'
+    memory = MemoryRouter((replace(ROUTE, alias="memory.imported", principal=key_id, bank="imported"),),
+                          env={"HINDSIGHT_TOKEN": "synthetic"}, transport=transport,
+                          policy_reader=reader, clock=lambda: now)
+    monkeypatch.setattr(tailscale, "_root_peer", lambda connection: connection.family == socket.AF_UNIX)
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        ingress = Path(directory) / "serve.sock"
+        settings = tmp_path / "router.toml"
+        settings.write_text(f'''
+[server]
+auth_env = "ROUTER_TOKEN"
+api_keys_path = "{store.path}"
+[server.tailscale]
+socket = "{ingress}"
+[server.tailscale.keys.{key_id}]
+category = "bot"
+login = "{LOGIN}"
+capability = "{CAP}"
+''')
+        server = make_server("127.0.0.1", 0, StaticBackend(["ok"]), auth_token=secrets.token_urlsafe(),
+                             memory=memory, server_config=config.load_server_config(str(settings)))
+        server.daemon_threads = False
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        try:
+            correct = {**HEADERS, "X-Forwarded-For": "100.64.0.10"}
+            wrong = {**HEADERS, "X-Forwarded-For": "100.64.0.11"}
+            recall = {"alias": "memory.imported", "operation": "recall", "arguments": {"query": "find"}}
+            assert send(ingress, secret, body=recall, headers=wrong)[0] == 403
+            body = current_request(1, "tools/list", {}) if version == "2026-07-28" else {
+                "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+            status, response = send(ingress, secret, MEMORY_MCP_PATH, body,
+                                    {**wrong, "MCP-Protocol-Version": version})
+            assert status in (200, 403)
+            if status == 200:
+                assert json.loads(response)["result"]["tools"] == []
+            assert not calls
+            assert send(ingress, secret, body=recall, headers=correct)[0] == 200
+            assert len(calls) == 1 and "/banks/imported/" in calls[0]
+            status, response = send(ingress, secret, MEMORY_MCP_PATH, body,
+                                    {**correct, "MCP-Protocol-Version": version})
+            assert status == 200
+            tools = {item["name"]: item for item in json.loads(response)["result"]["tools"]}
+            assert "memory.imported" in tools["memory_recall"]["inputSchema"]["properties"]["alias"]["enum"]
+            assert "grant_id" not in tools["memory_recall"]["inputSchema"]["properties"]
+            assert len(calls) == 1
+        finally:
+            server.shutdown()
+            thread.join(5)
+            server.server_close()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Serve uses Linux Unix peer credentials")
 @pytest.mark.parametrize(("version", "node_address", "other_node"), [
     ("2025-11-25", "100.64.0.10", "100.64.0.11"),
     ("2026-07-28", "fd7a:115c:a1e0::10", "fd7a:115c:a1e0::11"),

@@ -197,6 +197,13 @@ class MemoryRouter:
         grant = None
         governed = self._policy_reader is not None and (bool(route.access_file) or
                     (isinstance(principal, Principal) and principal.category == "bot" and alias != "memory.imported"))
+        bot_imported = (self._policy_reader is not None and alias == "memory.imported"
+                        and isinstance(principal, Principal) and principal.category == "bot")
+        if bot_imported:
+            try:
+                self._check_bot_identity(principal)
+            except Exception:
+                raise MemoryError(403, "memory_forbidden", "memory identity is unavailable") from None
         if route.access_file:
             try:
                 if not isinstance(principal, Principal) or principal.owner is None:
@@ -230,6 +237,8 @@ class MemoryRouter:
             raise MemoryError(503, "memory_busy", "selected memory route is busy")
         try:
             # Re-read the protected grants at the dispatch boundary, including MCP.
+            if bot_imported:
+                self._check_bot_identity(principal)
             if governed:
                 if operation == "banks":
                     grant = self._owned_inventory(principal)
@@ -291,6 +300,8 @@ class MemoryRouter:
             result = json.loads(raw.decode("utf-8"))
             if not isinstance(result, dict):
                 raise ValueError("response is not an object")
+            if bot_imported:
+                self._check_bot_identity(principal)
             if governed and operation != "banks":
                 self._owned_check(principal, bank, operation)
                 if operation in {"invalidate", "restore"}:
@@ -371,6 +382,12 @@ class MemoryRouter:
         actor = memory_governance.actor(snapshot, principal)
         if not decide(snapshot, actor, bank, operation, now=self._clock())["allowed"]:
             raise PermissionError("memory bank unavailable")
+
+    def _check_bot_identity(self, principal):
+        try:
+            memory_governance.actor(self._policy_reader.snapshot(), principal)
+        except Exception:
+            raise PermissionError("memory identity unavailable") from None
 
     def _owned_inventory(self, principal):
         self._verify_authority()
@@ -479,6 +496,10 @@ class MemoryRouter:
         if self._policy_reader is not None and isinstance(principal, Principal) and principal.category == "bot":
             for alias in tuple(aliases):
                 if alias == "memory.imported":
+                    try:
+                        self._check_bot_identity(principal)
+                    except PermissionError:
+                        aliases.discard(alias)
                     continue
                 route, _ = self._routes[(alias, key_id)]
                 try:

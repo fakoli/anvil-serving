@@ -232,6 +232,56 @@ def test_imported_fixed_route_survives_mixed_governed_authorities():
     assert result["alias"] == "memory.imported" and result["result"]["results"] == []
 
 
+def test_imported_bot_requires_enrolled_node_without_home_grant():
+    key = "key_ts_1234567890123456"
+    capability = "example.test/node-one"
+    bot = Principal(key, ("memory.imported",), PATHS, is_bot=True,
+                    verified_tailscale=Requirement("login", capability, "bot"), verified_device_id="100.64.0.10")
+    binding = BotBinding("bot:one", key, "login", "100.64.0.10", capability, "bot-home")
+    reader = Reader(Policy("1", (Bank("bot-home", "bot:one", "bot"),), (), (binding,)))
+    route = MemoryRoute("memory.imported", key, "hindsight", "fleet-imported", "http://127.0.0.1:9010", "TOKEN")
+    calls = []
+    def transport(url, **_kwargs):
+        calls.append(url)
+        return b'{"results":[{"id":"fact","text":"shared"}]}'
+    router = MemoryRouter((route,), env={"TOKEN": "synthetic"}, policy_reader=reader, clock=lambda: NOW, transport=transport)
+    body = {"alias": "memory.imported", "operation": "recall", "arguments": {"query": "x"}}
+    assert router.aliases(bot) == ("memory.imported",)
+    assert router.dispatch(body, principal=bot)["result"]["results"][0]["text"] == "shared"
+    for wrong in (replace(bot, verified_device_id=None), replace(bot, verified_device_id="100.64.0.11")):
+        assert router.aliases(wrong) == ()
+        with pytest.raises(MemoryError) as error:
+            router.dispatch(body, principal=wrong)
+        assert error.value.status == 403
+    assert len(calls) == 1
+    # Legacy fixed routes for ordinary device keys retain their existing behavior.
+    device = replace(bot, is_bot=False, verified_tailscale=None, verified_device_id=None)
+    assert router.aliases(device) == ("memory.imported",)
+    assert router.dispatch(body, principal=device)["result"]["results"][0]["text"] == "shared"
+    reader.policy = None
+    assert router.aliases(bot) == ()
+    with pytest.raises(MemoryError):
+        router.dispatch(body, principal=bot)
+
+
+def test_imported_bot_binding_withdrawal_during_call_hides_result():
+    key = "key_ts_1234567890123456"
+    capability = "example.test/node-one"
+    bot = Principal(key, ("memory.imported",), PATHS, is_bot=True,
+                    verified_tailscale=Requirement("login", capability, "bot"), verified_device_id="100.64.0.10")
+    binding = BotBinding("bot:one", key, "login", "100.64.0.10", capability, "bot-home")
+    reader = Reader(Policy("1", (Bank("bot-home", "bot:one", "bot"),), (), (binding,)))
+    route = MemoryRoute("memory.imported", key, "hindsight", "fleet-imported", "http://127.0.0.1:9010", "TOKEN")
+    def transport(_url, **_kwargs):
+        reader.policy = replace(reader.policy, bot_bindings=())
+        return b'{"results":[{"id":"fact","text":"must not escape"}]}'
+    router = MemoryRouter((route,), env={"TOKEN": "synthetic"}, policy_reader=reader, clock=lambda: NOW, transport=transport)
+    with pytest.raises(MemoryError) as error:
+        router.dispatch({"alias": "memory.imported", "operation": "recall", "arguments": {"query": "x"}}, principal=bot)
+    assert error.value.status == 403
+    assert router.aliases(bot) == ()
+
+
 def test_declared_aliases_remain_distinct_from_live_discovery():
     key = "key-fixed"
     fixed = replace(ROUTE, alias="memory.bot", principal=key, bank="bot-home", access_file=None)

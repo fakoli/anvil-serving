@@ -133,6 +133,8 @@ cannot authorize a call after revocation or the UTC deadline. To verify,
 repeat discovery and the original call after revocation. The reference
 must disappear and the call must fail. The fixed `memory.imported` route
 continues to select only `fleet-imported` and never accepts a bank override.
+On governed routers, a bot key assigned this fixed alias must still match its
+enrolled node. Existing device-classified fleet clients need no new header.
 
 ## MCP clients
 
