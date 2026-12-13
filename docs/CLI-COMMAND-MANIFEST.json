@@ -20250,6 +20250,15 @@
         },
         {
           "flags": [
+            "--reverse-current-stop"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Reverse the receipt-bound memory policy rebase before successor startup.",
+          "value_name": null
+        },
+        {
+          "flags": [
             "--dry-run"
           ],
           "output_policy": null,

@@ -958,7 +958,9 @@ independently and its native offline schema and custody check runs with the
 retained old bind sources before launch. Simultaneous image and configuration
 content changes require separate maintenance operations. Existing mounts of the
 same configuration may follow the new source at their original destinations.
-All other declarations, writable storage, owner identities and physical storage
+A separate memory policy rebase may add or remove only the two read-only
+policy and witness mounts described below. All other declarations, writable
+storage, owner identities and physical storage
 lineage remain fixed. The successor image, configuration and Compose hashes must
 match the receipt. Preview performs fenced native readback without publishing
 custody, starting a successor or changing admission. Confirmation starts the new
@@ -1194,9 +1196,8 @@ published revision remains a separate, newly previewed route change.
 
 When a selected successor has been stopped cleanly through `current-instrumented-stop`
 (or via the protected failed-startup path with `--startup-abort-config` and
-`--helper-image-id`), a memory-route-only, realtime-route-only, or
-audio-route-only boot-config migration can rebase its protected route
-authority without starting a listener:
+`--helper-image-id`), a scoped boot-config migration can rebase its protected
+route authority without starting a listener:
 
 ```bash
 anvil-serving router routes rebase --old-config /protected/predecessor.toml --new-config /protected/successor.toml --compose /protected/successor-compose.yml --env-file /protected/router.env --current-stop-receipt /protected/current-stop.json --expected-state-sha256 STATE_SHA256 --dry-run
@@ -1220,6 +1221,22 @@ including any model selected since boot. If a retained projection still needs
 the disabled declaration, the helper reports `route_prefill_declaration_required`
 and preserves the authority. Keep the declaration to retain that history.
 Adding or retargeting an offload is refused.
+An independent rebase can add or remove the validated `[router.memory_policy]`
+table after a clean `current-instrumented-stop`. The failed-startup path
+refuses memory-policy changes. The policy and witness directories must be
+root-owned with mode 0750 and the configured reader GID. Use distinct physical
+directories with no overlap with other binds. Linux mount information must
+show that every bind source in both Compose declarations is outside any
+subdirectory bind alias and has no mount boundary at or beneath it. On
+addition, mount both policy directories read-only in the successor. The plan
+binds the relevant mount identities and directory custody. A change requires
+a new preview.
+After confirming the rebase and verifying state, preview the exact successor
+with `router up --compose SUCCESSOR --current-stop-receipt RECEIPT --dry-run`
+and the same environment. Replace `--dry-run` with `--confirm` to start closed.
+Verify the access projection before separately readmitting traffic.
+Changing an installed policy table or combining the rebase with a route change
+is refused. The rebase preserves the route revision and history.
 For one fixed memory route, its matching Tailscale binding may be added or
 removed in the same direction when no retained route uses that principal.
 The first binding adds the dedicated socket and the last removes it. Existing
@@ -1228,6 +1245,24 @@ with the existing configuration first so the stopped helper understands the
 new server policy before attempting this migration.
 For each migration every other parsed TOML setting
 must remain semantically equal. It never starts or readmits the router.
+
+If a memory-policy rebase completed but the successor has not started, recover
+the exact receipt-bound predecessor by previewing the inverse with the same
+`--old-config`, `--new-config`, successor `--compose`, environment and
+`--current-stop-receipt` used for the forward operation. Add
+`--reverse-current-stop --dry-run` and supply the current route-state digest as
+`--expected-state-sha256`. Review the returned plan, then use
+`--reverse-current-stop --confirm --expected-plan-sha256 PLAN_SHA256` with the
+same inputs. The reverse checks the original stopped incarnation, unconsumed
+death proof, custody and state digest; it only reverses the memory-policy
+configuration binding. It cannot restore policy records or earlier grants.
+After verified reverse readback, preview and confirm the exact predecessor with
+`router up --rollback-current-stop` as described above. Check the effective legacy
+permissions against the approved grants and revocations before readmission.
+Keep admission closed if rollback would restore unauthorized access.
+If the rebase outcome is uncertain, inspect the protected route state before
+choosing a direction; do not replay either operation blindly. A successor that
+has started requires its own supported recovery procedure.
 
 ## Failed startup recovery
 

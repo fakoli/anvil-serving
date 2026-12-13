@@ -1187,6 +1187,7 @@ def _build_parser():
             item.add_argument("--helper-image-id")
             item.add_argument("--expected-state-sha256", required=True)
             item.add_argument("--expected-plan-sha256")
+            item.add_argument("--reverse-current-stop", action="store_true")
             item.add_argument("--dry-run", action="store_true")
             item.add_argument("--confirm", action="store_true")
     return parser
@@ -1298,6 +1299,7 @@ def main(argv=None):
                     helper_image_id=args.helper_image_id,
                     expected_state_sha256=args.expected_state_sha256,
                     expected_plan_sha256=args.expected_plan_sha256,
+                    reverse_current_stop=args.reverse_current_stop,
                     confirm=args.confirm, dry_run=args.dry_run,
                 )
                 print(json.dumps(result, sort_keys=True))

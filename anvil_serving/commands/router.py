@@ -375,6 +375,7 @@ def commands() -> CommandNode:
                                  _option("--helper-image-id", summary="Optional immutable reviewed native helper image ID (required with --startup-abort-config).", value_name="SHA256"),
                                  _option("--expected-state-sha256", summary="Exact protected route-authority state SHA-256.", value_name="SHA256"),
                                  _option("--expected-plan-sha256", summary="Exact dry-run plan SHA-256 required for apply.", value_name="SHA256"),
+                                 _option("--reverse-current-stop", summary="Reverse the receipt-bound memory policy rebase before successor startup."),
                                  _option("--dry-run", summary="Preview only; never rewrite route authority."),
                                  _option("--confirm", summary="Apply only the exact reviewed rebase plan.", requires_confirmation=True)),
                         mutation="mutate", execution_runtime_roles=("native", "docker"), docs_anchor="docs/cli/router.md#stopped-route-authority-rebase"),

@@ -16,6 +16,11 @@ pytestmark = pytest.mark.skipif(os.name != "posix", reason="route authority requ
 
 
 PREFILL_DECLARATION = '[router.tiers.prefill_offload]\nbase_url = "http://127.0.0.1:30003/v1"\nheader = "X-Prefill"'
+MEMORY_POLICY = b'''\n[router.memory_policy]
+directory = "/protected/policy"
+witness_directory = "/protected/witness"
+reader_gid = 1234
+'''
 
 
 def configuration(*, selected="a", model="model-a", concurrency=1, extra=""):
@@ -150,6 +155,75 @@ def manager(tmp_path):
 def apply(manager, raw, **kwargs):
     preview = manager.preview(raw)
     return manager.apply(preview["preview_id"], confirm=True, **kwargs)
+
+
+def test_memory_policy_rebase_preserves_settled_routes_and_supports_exact_removal(tmp_path):
+    route = ("memory.alpha", "device_a", "bank_a")
+    old = memory_configuration(route)
+    new = old + MEMORY_POLICY
+    path = tmp_path / "routes.json"
+    updates.initialize_route_state(old, path)
+    manager = updates.RouteUpdateManager(Runtime(old), old, path)
+    try:
+        manager.restore()
+        apply(manager, memory_configuration(route, selected="b"))
+    finally:
+        manager.close()
+    before = json.loads(path.read_bytes())
+
+    preview = updates.migrate_route_state_base_config(
+        old, new, path, expected_old_config_sha256=sha256(old), expected_new_config_sha256=sha256(new),
+        expected_state_sha256=sha256(path.read_bytes()),
+    )
+    assert preview["direction"] == "add_memory_policy" and preview["memory_route_count"] == 0
+    assert preview["applied"] is False and json.loads(path.read_bytes()) == before
+    applied = updates.migrate_route_state_base_config(
+        old, new, path, expected_old_config_sha256=sha256(old), expected_new_config_sha256=sha256(new),
+        expected_state_sha256=sha256(path.read_bytes()), apply=True,
+    )
+    assert applied == {**preview, "applied": True}
+    assert json.loads(path.read_bytes()) == {**before, "base_config_sha256": sha256(new)}
+
+    restored = updates.RouteUpdateManager(Runtime(new), new, path)
+    try:
+        assert restored.restore()["route_revision"] == before["route_revision"] == 1
+        config = restored.routing.active_route_snapshot().config
+        assert config.memory_policy == load_bytes(new).memory_policy
+        assert config.model_routes["llm.primary"] == "b"
+    finally:
+        restored.close()
+
+    reverse = updates.migrate_route_state_base_config(
+        new, old, path, expected_old_config_sha256=sha256(new), expected_new_config_sha256=sha256(old),
+        expected_state_sha256=sha256(path.read_bytes()), apply=True,
+    )
+    assert reverse["direction"] == "remove_memory_policy" and json.loads(path.read_bytes()) == before
+
+
+@pytest.mark.parametrize(("before", "after", "expected_error"), [
+    (memory_configuration(), memory_configuration(("memory.alpha", "device_a", "bank_a")) + MEMORY_POLICY,
+     "route_memory_policy_migration_scope_invalid"),
+    (memory_configuration() + MEMORY_POLICY, memory_configuration(selected="b"),
+     "route_memory_policy_migration_scope_invalid"),
+    (memory_configuration(), memory_configuration().replace(b'auth_env = "ROUTER_TOKEN"', b'auth_env = "NEW_TOKEN"', 1) + MEMORY_POLICY,
+     "route_memory_policy_migration_scope_invalid"),
+    (memory_configuration() + MEMORY_POLICY, memory_configuration() + MEMORY_POLICY.replace(b'1234', b'1235'),
+     "route_memory_policy_migration_replacement_unsupported"),
+    (memory_configuration() + MEMORY_POLICY, memory_configuration() + MEMORY_POLICY.replace(b'/policy"', b'/policy/"'),
+     "route_memory_policy_migration_replacement_unsupported"),
+    (memory_configuration(), memory_configuration() + MEMORY_POLICY.replace(b'/protected/witness', b'/protected/policy/witness'),
+     "route_candidate_invalid"),
+])
+def test_memory_policy_rebase_refuses_mixed_replacement_or_invalid_changes(tmp_path, before, after, expected_error):
+    path = tmp_path / "routes.json"
+    updates.initialize_route_state(before, path)
+    state = path.read_bytes()
+    with pytest.raises(updates.RouteUpdateError, match=expected_error):
+        updates.migrate_route_state_base_config(
+            before, after, path, expected_old_config_sha256=sha256(before), expected_new_config_sha256=sha256(after),
+            expected_state_sha256=sha256(state), apply=True,
+        )
+    assert path.read_bytes() == state
 
 
 def test_memory_route_authority_rebase_preserves_settled_route_history_and_reverses(tmp_path):
