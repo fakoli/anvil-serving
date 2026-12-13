@@ -286,3 +286,77 @@ def test_failed_initialization_does_not_unlink_replaced_file(tmp_path, monkeypat
     with pytest.raises(ReceiptError):
         ReceiptStore(tmp_path, initialize=True)
     assert (tmp_path / "receipts.sqlite3").read_bytes() == b"replacement"
+
+
+@pytest.mark.parametrize("filename", ["receipts.identity", "receipts.sqlite3"])
+def test_fstat_failure_closes_descriptor_and_keeps_unverified_inode(tmp_path, monkeypatch, filename):
+    real_open, real_fstat = os.open, os.fstat
+    opened = []
+
+    def capture(path, flags, *args, **kwargs):
+        fd = real_open(path, flags, *args, **kwargs)
+        if os.fspath(path).endswith(filename):
+            opened.append(fd)
+        return fd
+
+    def fail_target(fd):
+        if fd in opened:
+            raise OSError("injected fstat failure")
+        return real_fstat(fd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", capture)
+        patch.setattr(os, "fstat", fail_target)
+        with pytest.raises(ReceiptError) as failure:
+            ReceiptStore(tmp_path, initialize=True)
+    assert str(failure.value.__cause__) == "injected fstat failure"
+    assert len(opened) == 1
+    with pytest.raises(OSError):
+        real_fstat(opened[0])
+    assert (tmp_path / filename).exists()
+
+
+def test_witness_fdopen_failure_closes_descriptor_and_removes_verified_inode(tmp_path, monkeypatch):
+    real_open = os.open
+    opened = []
+
+    def capture(path, flags, *args, **kwargs):
+        fd = real_open(path, flags, *args, **kwargs)
+        if os.fspath(path).endswith("receipts.identity"):
+            opened.append(fd)
+        return fd
+
+    def fail_fdopen(_fd, *_args, **_kwargs):
+        raise OSError("injected fdopen failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", capture)
+        patch.setattr(os, "fdopen", fail_fdopen)
+        with pytest.raises(ReceiptError) as failure:
+            ReceiptStore(tmp_path, initialize=True)
+    assert str(failure.value.__cause__) == "injected fdopen failure"
+    with pytest.raises(OSError):
+        os.fstat(opened[0])
+    assert not (tmp_path / "receipts.identity").exists()
+
+
+def test_cleanup_failure_does_not_mask_initialization_error(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    real_unlink = Path.unlink
+
+    def fail_cleanup(path, *args, **kwargs):
+        if path.name == "receipts.identity":
+            raise OSError("injected cleanup failure")
+        return real_unlink(path, *args, **kwargs)
+
+    def fail_connect(_self):
+        raise sqlite3.OperationalError("injected primary failure")
+
+    monkeypatch.setattr(Path, "unlink", fail_cleanup)
+    monkeypatch.setattr(ReceiptStore, "_connect", fail_connect)
+    with pytest.raises(ReceiptError) as failure:
+        ReceiptStore(tmp_path, initialize=True)
+    assert str(failure.value.__cause__) == "injected primary failure"
+    assert (tmp_path / "receipts.identity").exists()
+    assert not (tmp_path / "receipts.sqlite3").exists()
