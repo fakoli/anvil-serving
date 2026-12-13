@@ -100,6 +100,8 @@ def _check_request(method, target, content_type, body, selection):
         if not body.startswith(prefix) or not body.endswith(suffix):
             raise ValueError
         archive = body[len(prefix):-len(suffix)]
+        if b'--' + boundary.encode('ascii') in archive:
+            raise ValueError
         screen_archive(archive, source, documents)
         if hashlib.sha256(archive).hexdigest() != selection['archive_sha256']:
             raise ValueError
