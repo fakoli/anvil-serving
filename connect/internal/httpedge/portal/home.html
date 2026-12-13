@@ -48,6 +48,13 @@
         <div id="router-accounts"></div>
       </section>
     </section>
+    <section id="memory" hidden aria-labelledby="memory-heading">
+      <div class="section-heading"><div><p class="eyebrow">Private to your account</p><h2 id="memory-heading">Memory review</h2></div><button id="memory-refresh" type="button">Refresh</button></div>
+      <p class="section-intro">Review proposed changes before they are shared. Check the evidence, intended audience and final text.</p>
+      <p id="memory-notice" role="status" aria-live="polite"></p>
+      <div class="memory-columns"><div><h3>Awaiting your review</h3><div id="memory-list"></div></div><div><h3>Decision history</h3><p class="memory-hint">Currently available decisions are shown without their content. Access changes can remove them from this view.</p><div id="memory-history"></div></div></div>
+      <div id="memory-review"></div>
+    </section>
     <dialog id="key-confirm" aria-labelledby="key-confirm-title" aria-describedby="key-confirm-description"><form method="dialog"><h2 id="key-confirm-title"></h2><p id="key-confirm-description"></p><div class="key-actions"><button value="cancel" autofocus>Cancel</button><button id="key-confirm-action" value="confirm" class="danger"></button></div></form></dialog>
     <section class="account" aria-labelledby="account-heading"><div><h2 id="account-heading">Your account</h2><p>Change your password or add a passkey.</p></div><div class="account-actions"><a id="account-link" hidden>Change password <span aria-hidden="true">↗</span></a><a id="passkeys-link" hidden>Manage passkeys <span aria-hidden="true">↗</span></a><a id="manage-access-link" hidden>Manage access <span aria-hidden="true">↗</span></a><a id="install-link" href="https://github.com/fakoli/anvil-serving/releases/tag/connect-v0.3.1" target="_blank" rel="noopener noreferrer" title="Downloads (opens in a new tab)">Install Anvil Connect <span aria-hidden="true">↗</span></a><button id="terminal" type="button" aria-expanded="false" aria-controls="terminal-help">Connect from a terminal <span aria-hidden="true">→</span></button><button id="logout" type="button">Sign out of Connect</button></div></section>
     <section id="terminal-help" hidden aria-labelledby="terminal">

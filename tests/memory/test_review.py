@@ -1,0 +1,268 @@
+"""Real protected proposal store through the personal Connect review boundary."""
+from dataclasses import replace
+from datetime import timedelta
+import os
+
+import pytest
+
+from anvil_serving.memory.policy import Bank, Grant, Policy, Principal
+from anvil_serving.memory.proposal_store import ProposalStore
+from anvil_serving.memory.proposals import ProposalService
+from anvil_serving.memory.receipts import ReceiptStore
+from anvil_serving.memory.review import ReviewError, ReviewService
+from anvil_serving.observability.dashboard.access import ConnectAssertion, ConnectBinding
+from tests.memory.test_proposals import Authority, NOW
+
+pytestmark = pytest.mark.skipif(os.name != 'posix', reason='protected store requires POSIX')
+OWNER = 'human:' + 'a' * 64
+SUBJECT = 'human:' + 'e' * 64
+
+
+@pytest.fixture
+def fixture(tmp_path):
+    receipts = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
+    store = ProposalStore(receipts, initialize=True)
+    authority = Authority()
+    actor = Principal(SUBJECT, 'human', True)
+    authority.policy = Policy('1', (Bank('personal', SUBJECT, 'human'),),
+        (Grant('own', SUBJECT, 'human', 'personal', NOW,
+               frozenset({'source', 'retain', 'invalidate', 'restore'}), permanent=True),))
+    authority.authenticate = lambda _session: actor
+    authority.resolve = lambda _subject, _kind: actor
+    authority.interactive = lambda session: session == 'connect'
+    authority.is_assistant = lambda session: session == 'assistant'
+    authority.grant_reference = lambda *_args: None
+    manager = ProposalService(store, receipts, authority)
+    proposal = manager.submit('assistant', action='correction', source_bank='personal', source_id='doc',
+        source_revision='revision-1', source_digest='a'*64, source_grant_id=None, target_bank='personal',
+        audience=['owner'], proposed_text='private note')
+    authority.generation = lambda: 'generation-1'
+    authority.review_deadline = lambda *_args: NOW + timedelta(minutes=5)
+    binding = ConnectBinding(OWNER, 'b'*32, 1, 1, 'c'*64, 'member')
+    assertion = ConnectAssertion(binding, 300, 'member')
+    live = {'value': True}
+    review = ReviewService(manager, lambda *_args: live['value'], lambda _assertion: 'connect',
+                           lambda owner, epoch: SUBJECT if (owner, epoch) == (OWNER, 'c'*64) else '', clock=lambda: 100)
+    return review, assertion, proposal['id'], authority, live
+
+
+def test_personal_review_and_exact_approval(fixture):
+    review, assertion, proposal_id, authority, _ = fixture
+    listing = review.dispatch(assertion, {'operation':'list'})['proposals']
+    assert len(listing) == 1 and 'proposed_text' not in listing[0]
+    record = review.dispatch(assertion, {'operation':'review', 'proposal_id':proposal_id})['proposal']
+    assert record['proposed_text'] == 'private note' and 'author_binding' not in record
+    result = review.dispatch(assertion, {'operation':'decide', 'proposal_id':proposal_id,
+        'expected_digest':record['digest'], 'decision':'approve', 'reviewed_text':'redacted'})
+    assert result['proposal']['status'] == 'approved'
+    assert review.proposals.use('connect', proposal_id)['reviewed_text'] == 'redacted'
+
+
+def test_reject_and_stale_digest(fixture):
+    review, assertion, proposal_id, _, _ = fixture
+    record = review.dispatch(assertion, {'operation':'review', 'proposal_id':proposal_id})['proposal']
+    request = {'operation':'decide', 'proposal_id':proposal_id, 'decision':'reject',
+               'expected_digest':'0'*64, 'reviewed_text':'private note'}
+    with pytest.raises(ReviewError): review.dispatch(assertion, request)
+    request['expected_digest'] = record['digest']
+    assert review.dispatch(assertion, request)['proposal']['status'] == 'rejected'
+
+
+def test_identity_and_policy_changes_fail_closed(fixture):
+    review, assertion, proposal_id, authority, live = fixture
+    with pytest.raises(ReviewError):
+        review.dispatch(replace(assertion, binding=replace(assertion.binding, subject='human:'+'d'*64)),
+                        {'operation':'review', 'proposal_id':proposal_id})
+    record = review.dispatch(assertion, {'operation':'review', 'proposal_id':proposal_id})['proposal']
+    authority.policy = replace(authority.policy, grants=())
+    with pytest.raises(ReviewError):
+        review.dispatch(assertion, {'operation':'decide', 'proposal_id':proposal_id, 'decision':'approve',
+            'expected_digest':record['digest'], 'reviewed_text':'safe'})
+    live['value'] = False
+    with pytest.raises(ReviewError): review.dispatch(assertion, {'operation':'list'})
+
+
+def test_other_banks_cannot_consume_personal_list_cap(fixture):
+    from anvil_serving.memory.proposal_store import record_digest
+    review, assertion, proposal_id, _, _ = fixture
+    original = review.proposals.store.get(proposal_id)
+    for number in range(60):
+        hidden = dict(original, id=f'0-hidden-{number:03d}', source_bank='other', target_bank='other')
+        hidden['digest'] = record_digest(hidden)
+        review.proposals.store.create(hidden['id'], hidden)
+    assert [row['id'] for row in review.dispatch(assertion, {'operation':'list'})['proposals']] == [proposal_id]
+
+
+def test_deadline_crossed_after_second_visible_review_blocks_entire_list(fixture):
+    review, assertion, _, authority, _ = fixture
+    review.proposals.submit('assistant', action='correction', source_bank='personal', source_id='doc',
+        source_revision='revision-1', source_digest='a'*64, source_grant_id=None, target_bank='personal',
+        audience=['owner'], proposed_text='another')
+    clock = {'now': NOW}
+    authority.now = lambda: clock['now']
+    original = review.proposals.review
+    calls = 0
+    def read(*args):
+        nonlocal calls
+        calls += 1
+        result = original(*args)
+        if calls == 4:
+            clock['now'] = NOW + timedelta(minutes=5)
+        return result
+    review.proposals.review = read
+    with pytest.raises(ReviewError): review.dispatch(assertion, {'operation':'list'})
+    assert calls == 4
+
+
+def test_principal_revoked_immediately_before_commit_holds_decision(fixture):
+    review, assertion, proposal_id, _, live = fixture
+    record = review.dispatch(assertion, {'operation':'review', 'proposal_id':proposal_id})['proposal']
+    original = review.proposals.receipts.begin
+    def begin(*args):
+        original(*args)
+        live['value'] = False
+    review.proposals.receipts.begin = begin
+    with pytest.raises(ReviewError):
+        review.dispatch(assertion, {'operation':'decide', 'proposal_id':proposal_id, 'decision':'approve',
+            'expected_digest':record['digest'], 'reviewed_text':'safe'})
+    assert review.proposals.store.get(proposal_id)['status'] == 'pending'
+
+
+def test_ineligible_same_bank_proposals_do_not_consume_list_cap(fixture):
+    from anvil_serving.memory.proposal_store import record_digest
+    review, assertion, proposal_id, _, _ = fixture
+    original = review.proposals.store.get(proposal_id)
+    for number in range(55):
+        hidden = dict(original, id=f'0-stale-{number:03d}', source_digest='b'*64)
+        hidden['digest'] = record_digest(hidden)
+        review.proposals.store.create(hidden['id'], hidden)
+    rows = review.dispatch(assertion, {'operation':'list'})['proposals']
+    assert [row['id'] for row in rows] == [proposal_id]
+
+
+def test_expiry_while_waiting_for_write_lock_reconciles_and_allows_retry(fixture):
+    from concurrent.futures import ThreadPoolExecutor
+    import sqlite3
+    import threading
+
+    review, assertion, proposal_id, authority, _ = fixture
+    record = review.dispatch(assertion, {'operation':'review', 'proposal_id':proposal_id})['proposal']
+    request = {'operation':'decide', 'proposal_id':proposal_id, 'decision':'approve',
+               'expected_digest':record['digest'], 'reviewed_text':'safe'}
+    receipts = review.proposals.receipts
+    store = review.proposals.store
+    clock = {'now': NOW}
+    authority.now = lambda: clock['now']
+    captured = []
+    original_create, original_begin, original_connect = receipts.create, receipts.begin, store._connect
+    locked, attempted = threading.Event(), threading.Event()
+    blocker = sqlite3.connect(store.path, isolation_level=None, check_same_thread=False)
+    def create(*args, **kwargs):
+        result = original_create(*args, **kwargs)
+        captured.append(result)
+        return result
+    def begin(*args):
+        original_begin(*args)
+        blocker.execute('BEGIN EXCLUSIVE')
+        locked.set()
+    def connect():
+        if locked.is_set(): attempted.set()
+        return original_connect()
+    receipts.create, receipts.begin, store._connect = create, begin, connect
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(review.dispatch, assertion, request)
+            assert locked.wait(5) and attempted.wait(5)
+            clock['now'] = NOW + timedelta(minutes=5)
+            blocker.execute('ROLLBACK')
+            with pytest.raises(ReviewError): future.result(timeout=10)
+    finally:
+        blocker.close()
+        receipts.begin, store._connect = original_begin, original_connect
+    assert store.get(proposal_id)['status'] == 'pending'
+    assert receipts.show(captured[0], actor=SUBJECT)['status'] == 'not_applied'
+    clock['now'] = NOW
+    assert review.dispatch(assertion, request)['proposal']['status'] == 'approved'
+
+
+@pytest.mark.parametrize('expired', ['authority', 'session'])
+def test_expiry_in_final_generation_callback_blocks_context(fixture, expired):
+    review, assertion, _, authority, _ = fixture
+    current = {'authority': NOW, 'session': 100, 'calls': 0}
+    authority.now = lambda: current['authority']
+    review.clock = lambda: current['session']
+    def generation():
+        current['calls'] += 1
+        if current['calls'] == 2:
+            if expired == 'authority': current['authority'] = NOW + timedelta(minutes=5)
+            else: current['session'] = assertion.session_exp
+        return 'generation-1'
+    authority.generation = generation
+    with pytest.raises(ValueError): review._context(assertion)
+    assert current['calls'] == 2
+
+
+def test_review_screened_current_evidence_and_incomplete_fallback(fixture):
+    review, assertion, proposal_id, authority, _ = fixture
+    request = {'operation':'review', 'proposal_id':proposal_id}
+    assert review.dispatch(assertion, request)['proposal']['evidence'] == {
+        'before':'', 'uncertainty':'', 'complete':False}
+    authority.review_evidence = lambda *_: {'revision':'revision-1', 'digest':'a'*64,
+        'before':'old value', 'uncertainty':'may be outdated', 'complete':True}
+    authority.screen_evidence = lambda *_: True
+    result = review.dispatch(assertion, request)['proposal']
+    assert result['evidence'] == {'before':'old value', 'uncertainty':'may be outdated', 'complete':True}
+    assert result['proposed_text'] == 'private note' and result['audience'] == ['owner']
+    authority.screen_evidence = lambda *_: False
+    with pytest.raises(ReviewError): review.dispatch(assertion, request)
+    authority.screen_evidence = lambda *_: True
+    authority.source_revision = 'revision-2'
+    with pytest.raises(ReviewError): review.dispatch(assertion, request)
+
+
+def test_history_requires_current_authority_and_applied_receipt(fixture):
+    review, assertion, proposal_id, authority, _ = fixture
+    proposal = review.dispatch(assertion, {'operation':'review', 'proposal_id':proposal_id})['proposal']
+    review.dispatch(assertion, {'operation':'decide', 'proposal_id':proposal_id, 'decision':'reject',
+        'expected_digest':proposal['digest'], 'reviewed_text':'redacted'})
+    history = review.dispatch(assertion, {'operation':'history'})['decisions']
+    assert history == [{'id':proposal_id, 'action':'correction', 'status':'rejected', 'source_revision':'revision-1'}]
+    assert 'private note' not in str(history) and 'redacted' not in str(history)
+    authority.source_revision = 'revision-2'
+    assert review.dispatch(assertion, {'operation':'history'}) == {'decisions': []}
+
+
+def test_evidence_source_mismatch_and_late_revocation_are_held(fixture):
+    review, assertion, proposal_id, authority, live = fixture
+    evidence = {'revision':'revision-1', 'digest':'b'*64, 'before':'hidden', 'uncertainty':None, 'complete':True}
+    authority.review_evidence = lambda *_: evidence
+    authority.screen_evidence = lambda *_: True
+    with pytest.raises(ReviewError):
+        review.dispatch(assertion, {'operation':'review', 'proposal_id':proposal_id})
+    evidence['digest'] = 'a'*64
+    def screen(*_args):
+        live['value'] = False
+        return True
+    authority.screen_evidence = screen
+    with pytest.raises(ReviewError):
+        review.dispatch(assertion, {'operation':'review', 'proposal_id':proposal_id})
+
+
+def test_evidence_mutation_and_generation_drift_suppress_result(fixture):
+    review, assertion, proposal_id, authority, _ = fixture
+    value = {'revision':'revision-1', 'digest':'a'*64, 'before':'safe', 'uncertainty':None, 'complete':True}
+    authority.review_evidence = lambda *_args: value
+    def mutate(*args):
+        args[-1]['before'] = 'other'
+        return True
+    authority.screen_evidence = mutate
+    with pytest.raises(ReviewError):
+        review.dispatch(assertion, {'operation':'review', 'proposal_id':proposal_id})
+    epoch = {'value':'generation-1'}
+    authority.generation = lambda: epoch['value']
+    def change(*_args):
+        epoch['value'] = 'generation-2'
+        return True
+    authority.screen_evidence = change
+    with pytest.raises(ReviewError):
+        review.dispatch(assertion, {'operation':'review', 'proposal_id':proposal_id})
