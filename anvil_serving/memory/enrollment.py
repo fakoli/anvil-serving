@@ -131,6 +131,9 @@ def _confirm(store, actor, snapshot, now, receipt):
 
 
 def create(store, actor, snapshot, now, *, backend=None, **options):
+    if set(options) == {'rehearsal'}:
+        from .rehearsal import run as run_rehearsal
+        return run_rehearsal(options['rehearsal'])
     if set(options) == {'template'}:
         from .templates import create as create_template
         return create_template(store, actor, snapshot, now, backend, template=options['template'])

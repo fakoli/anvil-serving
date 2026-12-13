@@ -23,8 +23,9 @@ def commands():
                 _leaf("bank", "show", "Show bank status or an operation receipt.", (_BANK, _RECEIPT)),
                 _leaf("bank", "check", "Check a named set through a governed client.",
                       (_option("--set", summary="Required root-pinned check set identifier.", value_name="ID"),)),
-                _leaf("bank", "create", "Preview or confirm an enrolled or template bank.",
+                _leaf("bank", "create", "Create a bank or run an isolated rehearsal.",
                       (_PRINCIPAL, _option("--template", summary="Approved role template proposal identifier.", value_name="ID"),
+                       _option("--rehearsal", summary="Installed synthetic rehearsal fixture identifier.", value_name="ID"),
                        _RECEIPT, _CONFIRM), mutate=True),
             )),
             _node("access", "Inspect or change scoped memory access.", children=(

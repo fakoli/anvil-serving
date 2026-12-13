@@ -1,5 +1,31 @@
 # Anvil Memory commands
 
+## Rehearse extraction rules offline
+
+Run an owner-installed synthetic fixture without sending data to a model or
+backend:
+
+```sh
+sudo anvil-serving memory bank create --rehearsal FIXTURE_ID
+```
+
+The owner installs `/etc/anvil-serving/memory-rehearsals/FIXTURE_ID.json` as
+a root-owned 0600 file under root-owned, non-writable directories. The closed
+`anvil-extraction-rehearsal/v1` fixture names its `id`, `revision`,
+`data_kind: "synthetic"`, bounded `before` and `after` rule lists and `samples`.
+Each rule supplies `contains`, `fact` and `observation`; each sample supplies
+`id`, synthetic `text`, `expected_facts`, `expected_observations`, and
+`questions` with an `id`, expected `fact` and boolean `expected`. These are
+fixed independent expectations, not model grading. Only the built-in substring
+rules run: the fixture cannot supply code, endpoints or external-delivery settings.
+
+The report compares missing and unexpected facts and observations, correct
+question answers, changed sample counts, measured elapsed and CPU time, and
+external calls and model tokens. It does not return sample text. A regression
+holds for quality; otherwise recovery remains unverified and production work
+is held. This offline rule test does not benchmark a Hindsight deployment or
+inspect production inventory.
+
 ## Create a clean role bank
 
 Preview a human-approved role template proposal using the existing bank creation
