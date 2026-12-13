@@ -51,51 +51,70 @@ class Explainer:
             raise ExplainError("invalid memory selection") from None
         self._require("detail", "memory", memory_id, _DETAIL)
         try:
-            selected = project_record(self.adapter.read_memory(self.bank, memory_id), expected_id=memory_id)
+            selected_raw = self.adapter.read_memory(self.bank, memory_id)
+            selected = project_record(selected_raw, expected_id=memory_id)
         except Exception:
             raise ExplainError("evidence unavailable") from None
         self._require("detail", "memory", memory_id, _DETAIL)
         checked = [("detail", "memory", memory_id, _DETAIL)]
         facts = []
-        incomplete = selected["sources_truncated"]
+        # The native projection does not prove that an observation with no
+        # lineage is safe, even when its current document is readable.
+        lineage_complete = type(selected_raw.get("source_memory_ids")) is list and not selected["sources_truncated"] and (
+            selected["type"] != "observation" or bool(selected["source_ids"])
+        )
         for source_id in selected["source_ids"][:_MAX_FACTS]:
+            if source_id == memory_id:
+                lineage_complete = False
+                continue
             if not self._authorized("detail", "memory", source_id, _DETAIL):
-                incomplete = True
+                lineage_complete = False
                 continue
             try:
-                fact = project_record(self.adapter.read_memory(self.bank, source_id), expected_id=source_id)
+                fact_raw = self.adapter.read_memory(self.bank, source_id)
+                fact = project_record(fact_raw, expected_id=source_id)
             except Exception:
-                incomplete = True
+                lineage_complete = False
                 continue
             if not self._authorized("detail", "memory", source_id, _DETAIL):
-                incomplete = True
+                lineage_complete = False
+                continue
+            # Nested or derived contributors require a recursive provenance
+            # proof, which this bounded service does not provide.
+            if (type(fact_raw.get("source_memory_ids")) is not list or fact["type"] == "observation"
+                    or fact["source_ids"] or fact["sources_truncated"]):
+                lineage_complete = False
                 continue
             checked.append(("detail", "memory", source_id, _DETAIL))
             facts.append(_fact(fact))
         if len(selected["source_ids"]) > _MAX_FACTS:
-            incomplete = True
+            lineage_complete = False
         passage = None
         document_id = selected["document_id"]
         if document_id and self._authorized("source", "document", document_id, _SOURCE):
             try:
                 passage = _passage(self.adapter.read_source(self.bank, document_id), document_id)
             except Exception:
-                incomplete = True
+                pass
             else:
                 if self._authorized("source", "document", document_id, _SOURCE):
                     checked.append(("source", "document", document_id, _SOURCE))
                 else:
                     passage = None
-                    incomplete = True
-        else:
-            incomplete = True
+        # Ingestion time and historical document revision are not established
+        # by the native record projection or a current document lookup.
         # A revoked contributor must not leak in a previously assembled result.
         for operation, kind, identity, capability in checked:
             self._require(operation, kind, identity, capability)
+        selected_projection = _fact(selected)
+        if not lineage_complete:
+            selected_projection["text"] = None
         return {"schema": "anvil-memory-explanation/v1", "origin": "selected_memory",
-                "recorded_answer_trace": "not_available", "memory": _fact(selected),
+                "recorded_answer_trace": "not_available", "memory": selected_projection,
                 "contributing_facts": facts, "source": passage,
-                "incomplete_evidence": incomplete, "uncertainty": "not_provided"}
+                "lineage_complete": lineage_complete, "incomplete_evidence": True,
+                "missing_evidence": ["ingestion_date", "historical_document_revision"],
+                "uncertainty": "not_provided"}
 
 
 def _fact(record):
@@ -111,4 +130,6 @@ def _passage(raw, document_id):
             or not 1 <= len(raw["revision"]) <= 256 or type(raw["passage"]) is not str
             or len(raw["passage"]) > 4096):
         raise ValueError("invalid source projection")
-    return dict(raw)
+    return {"kind": "current_document_lookup", "document_id": raw["document_id"],
+            "current_revision": raw["revision"], "passage": raw["passage"],
+            "historical_revision": None}

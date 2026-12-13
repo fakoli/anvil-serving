@@ -60,10 +60,61 @@ def test_explanation_suppresses_hidden_evidence_and_distinguishes_dates(setup):
     assert result["memory"]["event_date"] == "2025-01-01"
     assert result["contributing_facts"][0]["event_date"] == "2025-06-01"
     assert result["memory"]["ingestion_date"] is None
-    assert result["source"]["revision"] == "revision-2"
+    assert result["source"]["current_revision"] == "revision-2"
+    assert result["source"]["kind"] == "current_document_lookup"
+    assert result["source"]["historical_revision"] is None
+    assert "ingestion_date" in result["missing_evidence"]
     assert result["uncertainty"] == "not_provided" and result["incomplete_evidence"] is True
     assert HIDDEN not in json.dumps(result) and "secret fact" not in json.dumps(result)
     assert HIDDEN not in adapter.reads
+
+
+def test_denied_contributor_cannot_leak_through_observation_text(setup):
+    service, _, adapter, _, _ = setup
+    adapter.records[OLD]["text"] = "secret fact"
+    result = service.explain(OLD)
+    assert result["memory"]["text"] is None
+    assert "secret fact" not in json.dumps(result)
+    assert result["lineage_complete"] is False
+
+
+@pytest.mark.parametrize("lineage", ["missing", "empty", "cycle", "truncated", "nested", "unreliable"])
+def test_incomplete_lineage_suppresses_observation_with_readable_document(setup, lineage):
+    service, _, adapter, _, _ = setup
+    observation = adapter.records[OLD]
+    observation["text"] = "derived private detail"
+    if lineage == "missing":
+        del observation["source_memory_ids"]
+    elif lineage == "empty":
+        observation["source_memory_ids"] = []
+    elif lineage == "cycle":
+        observation["source_memory_ids"] = [OLD]
+    elif lineage == "truncated":
+        observation["source_memory_ids"] = [NEW] * 65
+    elif lineage == "nested":
+        observation["source_memory_ids"] = [NEW]
+        adapter.records[NEW] = record(NEW, "nested private detail", sources=(HIDDEN,))
+    else:
+        observation["source_memory_ids"] = [NEW]
+        del adapter.records[NEW]["source_memory_ids"]
+    result = service.explain(OLD)
+    assert result["memory"]["text"] is None
+    assert result["lineage_complete"] is False
+    assert result["source"]["kind"] == "current_document_lookup"
+    assert "derived private detail" not in json.dumps(result)
+    assert "nested private detail" not in json.dumps(result)
+    if lineage in {"nested", "unreliable"}:
+        assert result["contributing_facts"] == []
+
+
+def test_complete_direct_lineage_can_disclose_observation(setup):
+    service, _, adapter, _, _ = setup
+    adapter.records[OLD]["source_memory_ids"] = [NEW]
+    result = service.explain(OLD)
+    assert result["lineage_complete"] is True
+    assert result["memory"]["text"] == "old hardware"
+    assert result["contributing_facts"][0]["text"] == "new hardware"
+    assert result["incomplete_evidence"] is True
 
 
 def test_revoked_source_and_grant_do_not_leak(setup):
