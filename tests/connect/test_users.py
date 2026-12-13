@@ -888,3 +888,46 @@ def test_governed_resume_unit_preflight_after_quarantine_reports_partial(environ
     assert "policy and receipts" in str(caught.value) and "private unit failure" not in str(caught.value)
     assert caught.value.__cause__ is None and caught.value.__suppress_context__
     assert state["active"] and json.loads(database.read_text())["users"]["owner"]["disabled"]
+
+@pytest.mark.parametrize("failure_phase", ["unit_state", "users_read", "backup"])
+def test_inactive_governed_resume_after_quarantine_reports_partial(environment, monkeypatch, failure_phase):
+    from anvil_serving.connect import user_backup
+
+    run, database, state, private = environment
+    stored = json.loads(database.read_text())
+    stored["users"]["owner"]["disabled"] = True
+    database.write_text(json.dumps(stored))
+    before = database.read_bytes()
+    state["active"] = False
+    data = users.read_manifest("unused")
+    data["memory"] = {"policy": {}}
+    data["gateway"] = {"oidc": {"issuer": "https://auth.example.test"},
+                       "gateway": {"resources": [{"rule": {"id": "workbench", "access": "browser"}}]}}
+    marker = private / "quarantined"
+    original_state = manage._unit_state
+    state_calls = []
+    monkeypatch.setattr(users, "_oidc_subject", lambda *_args, **_kwargs: "subject")
+    def fail(*_args, **_kwargs):
+        raise manage.ManageError("private failure detail")
+    def prepare(*_args):
+        marker.write_text("quarantined")
+        if failure_phase == "users_read":
+            monkeypatch.setattr(users, "_read_users", fail)
+        if failure_phase == "backup":
+            monkeypatch.setattr(user_backup, "snapshot", fail)
+        return {"principal": "principal", "expected_revision": "7"}
+    def unit_state(*args):
+        state_calls.append(True)
+        if failure_phase == "unit_state" and len(state_calls) == 2:
+            fail()
+        return original_state(*args)
+    monkeypatch.setattr(users, "_prepare_user_memory", prepare)
+    monkeypatch.setattr(manage, "_unit_state", unit_state)
+    with pytest.raises(manage.ManageError) as caught:
+        run("access", "owner", grants=["workbench:member"], apply=True)
+    assert marker.read_text() == "quarantined"
+    assert caught.value.may_have_executed and "policy and receipts" in str(caught.value)
+    assert "private failure detail" not in str(caught.value) + str(caught.value.recovery)
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    assert not state["active"] and database.read_bytes() == before
+    assert not any(call[:2] == (manage._SYSTEMCTL, "stop") for call in state["calls"])

@@ -145,7 +145,7 @@ def test_router_passes_verified_memory_policy_reader_only_when_configured(tmp_pa
 
 
 def test_configured_unavailable_memory_policy_prevents_router_startup(tmp_path, monkeypatch):
-    absent = _POLICY.replace('"/run/memory-governance/policy"', json.dumps(str(tmp_path / "absent")))
+    absent = _POLICY.replace('"/run/memory-governance/policy"', json.dumps("/anvil-test-missing/" + tmp_path.name))
     config_path = _config(tmp_path, _ROUTE + absent)
     memory, listener = Mock(), Mock()
     monkeypatch.setattr(router_serve, "MemoryRouter", memory)

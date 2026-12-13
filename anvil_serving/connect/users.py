@@ -1163,6 +1163,9 @@ def operate(manifest: str, operation: str, username: str | None, *, email: str |
                     replaced = False
                 except BaseException as rollback_error:
                     raise _partial("Account rollback failed; inspect the retained backup and account state.", result) from rollback_error
+            if operation == "access" and "policy" in data.get("memory", {}):
+                raise _partial("Account or memory access may have changed; inspect native account state, policy "
+                               "and receipts and the compatibility view before retrying.", result) from None
             if changed or stopped or "backup" in result:
                 raise _partial("User operation may have partially completed; inspect the retained backup and account state.", result) from exc
             raise
