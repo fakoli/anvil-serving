@@ -14,6 +14,7 @@ import time
 _ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z')
 _DIGEST = re.compile(r'[0-9a-f]{64}\Z')
 _SCHEMA = 'anvil-memory-quality-suite/v1'
+_MAX_EXPECTATION_BYTES = 512
 _CASE_FIELDS = {'id', 'question', 'scored', 'expected_fact_markers', 'expected_source_ids',
                 'expected_answer_markers', 'forbidden_markers', 'contradiction_markers',
                 'expect_abstention', 'abstention_markers'}
@@ -49,7 +50,7 @@ def _disclosed(marker_strings, result):
 
 
 class QualityError(ValueError):
-    """Invalid quality suite, clock, or comparison."""
+    """Suite, authority, clock, or comparison failure that aborts scoring."""
 
 
 def _identifier(value):
@@ -83,11 +84,9 @@ def _suite(suite):
             for key in _MARKERS:
                 values = case[key]
                 if (type(values) is not list or len(values) > 32
-                        or any(not _text(value, 512) for value in values)
+                        or any(not _text(value, _MAX_EXPECTATION_BYTES) for value in values)
                         or len(values) != len(set(values))):
                     raise ValueError
-            if any(not _identifier(value) for value in case['expected_source_ids']):
-                raise ValueError
             if case['scored']:
                 if case['expect_abstention']:
                     if not case['abstention_markers'] or case['expected_answer_markers']:
@@ -120,11 +119,11 @@ def _recall(result):
         if (type(fact) is not dict or not _text(fact.get('text'), 262144)
                 or not _identifier(fact.get('id'))):
             raise ValueError
+        document_id = fact.get('document_id')
+        if document_id is not None and type(document_id) is not str:
+            raise ValueError
         facts.append(fact['text'])
-        documents.append(fact.get('document_id'))
-        if fact.get('document_id') is not None:
-            if not _identifier(fact['document_id']):
-                raise ValueError
+        documents.append(document_id if _text(document_id, _MAX_EXPECTATION_BYTES) else None)
     if sum(len(fact.encode('utf-8')) for fact in facts) > 262144:
         raise ValueError
     return facts, documents, result['truncated']
@@ -251,9 +250,12 @@ def _checked_totals(report):
                 or any(type(value) is not int or not 0 <= value <= 20 for value in values.values())):
             raise QualityError('invalid quality totals')
         counts.add(sum(values.values()))
-    if len(counts) != 1 or not 1 <= counts.pop() <= 20:
+    if len(counts) != 1:
         raise QualityError('invalid quality totals')
-    return {category: dict(values) for category, values in totals.items()}
+    case_count = counts.pop()
+    if not 1 <= case_count <= 20:
+        raise QualityError('invalid quality totals')
+    return {category: dict(values) for category, values in totals.items()}, case_count
 
 
 def compare(before, after):
@@ -262,8 +264,11 @@ def compare(before, after):
             or before.get('schema') != 'anvil-memory-quality-result/v1'
             or after.get('schema') != before['schema'] or type(before.get('suite_digest')) is not str
             or not _DIGEST.fullmatch(before['suite_digest']) or before['suite_digest'] != after.get('suite_digest')
-            or not _identifier(before.get('bank')) or before.get('bank') != after.get('bank')
-            or type(before.get('totals')) is not dict or type(after.get('totals')) is not dict):
+            or not _identifier(before.get('bank')) or before.get('bank') != after.get('bank')):
+        raise QualityError('quality results are not comparable')
+    before_totals, before_count = _checked_totals(before)
+    after_totals, after_count = _checked_totals(after)
+    if before_count != after_count:
         raise QualityError('quality results are not comparable')
     return {'comparable': True, 'bank': before['bank'], 'suite_digest': before['suite_digest'],
-            'before': _checked_totals(before), 'after': _checked_totals(after)}
+            'before': before_totals, 'after': after_totals}

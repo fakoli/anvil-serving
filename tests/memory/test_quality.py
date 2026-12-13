@@ -129,6 +129,38 @@ def test_matching_fact_from_unrelated_source_does_not_prove_the_expected_claim()
     assert row["forbidden"] == "detected"
 
 
+@pytest.mark.parametrize("document_id", ["notes/Project Plan.md", "https://docs.example.test/" + "x" * 140])
+def test_document_paths_and_urls_are_opaque_exact_provenance(document_id):
+    spec = suite()
+    spec["cases"] = [case("opaque", expected_source_ids=[document_id])]
+    result = recall(identity=document_id)
+    result["results"].append({"id": "unrelated", "document_id": "Other plan.md", "text": "unrelated"})
+
+    def query(operation, *_args):
+        return result if operation == "recall" else {"text": "correct"}
+
+    report = evaluate(spec, query)
+    assert report["cases"][0]["retrieval"] == "pass"
+    assert document_id not in str(report)
+    result["results"][0]["document_id"] = document_id.upper()
+    assert evaluate(spec, query)["cases"][0]["retrieval"] == "missing_evidence"
+
+
+@pytest.mark.parametrize("document_id", ["", "é" * 257])
+def test_unusable_unrelated_provenance_does_not_invalidate_recall(document_id):
+    result = recall()
+    result["results"].append({"id": "unrelated", "document_id": document_id, "text": "unrelated"})
+    row = evaluate(suite(), lambda op, *_: result if op == "recall" else {"text": "correct"})["cases"][0]
+    assert (row["recall"], row["retrieval"], row["forbidden"]) == ("ok", "pass", "none")
+
+
+def test_expected_provenance_is_bounded_in_utf8_bytes():
+    spec = suite()
+    spec["cases"] = [case("oversized", expected_source_ids=["é" * 257])]
+    with pytest.raises(QualityError):
+        evaluate(spec, lambda *_: pytest.fail("must not query"))
+
+
 def test_clipped_matching_document_remains_incomplete():
     row = evaluate(suite(), lambda op, *_: recall(truncated=True) if op == "recall" else {"text": "correct"})["cases"][0]
     assert row["retrieval"] == "incomplete"
@@ -155,6 +187,16 @@ def test_comparison_rejects_untrusted_totals():
     b["totals"]["retrieval"]["pass"] = {"private":"content"}
     with pytest.raises(QualityError):
         compare(a, b)
+
+
+def test_comparison_requires_same_total_case_count():
+    before = {**evaluate(suite(), lambda op, *_: recall() if op == "recall" else {"text": "correct"}),
+              "bank": "personal"}
+    after = deepcopy(before)
+    for category in after["totals"].values():
+        category["unscored"] += 1
+    with pytest.raises(QualityError):
+        compare(before, after)
 
 
 def test_inconsistent_truncation_counts_are_unavailable():
