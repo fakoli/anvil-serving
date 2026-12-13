@@ -18,7 +18,7 @@ def scope():
 
 def test_scope_expiry_and_single_use(tmp_path, scope):
     now = [100]
-    store = ReceiptStore(tmp_path, clock=lambda: now[0])
+    store = ReceiptStore(tmp_path, initialize=True, clock=lambda: now[0])
     receipt = store.create(scope, expires_at=110)
     for field, value in (("actor", "other"), ("action", "revoke"), ("target", "bank-2"),
                          ("policy_revision", "policy-3"), ("target_revision", "target-5"),
@@ -35,7 +35,7 @@ def test_scope_expiry_and_single_use(tmp_path, scope):
 
 
 def test_concurrent_confirmations_have_one_winner(tmp_path, scope):
-    store = ReceiptStore(tmp_path, clock=lambda: 100)
+    store = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
     receipt = store.create(scope, expires_at=110)
     barrier = threading.Barrier(2)
 
@@ -53,7 +53,7 @@ def test_concurrent_confirmations_have_one_winner(tmp_path, scope):
 
 
 def test_distinct_previews_cannot_dispatch_to_same_target_concurrently(tmp_path, scope):
-    store = ReceiptStore(tmp_path, clock=lambda: 100)
+    store = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
     first = store.create(scope, expires_at=110)
     second = store.create(scope, expires_at=110)
     store.begin(first, scope)
@@ -65,7 +65,7 @@ def test_distinct_previews_cannot_dispatch_to_same_target_concurrently(tmp_path,
 
 
 def test_applied_reconciliation_invalidates_other_previews_for_same_revision(tmp_path, scope):
-    store = ReceiptStore(tmp_path, clock=lambda: 100)
+    store = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
     first = store.create(scope, expires_at=110)
     competing = store.create(scope, expires_at=110)
     other_revision = replace(scope, target_revision="target-5")
@@ -86,7 +86,7 @@ def test_confirmation_samples_clock_after_waiting_for_transaction(tmp_path, scop
         sampled.set()
         return now[0]
 
-    store = ReceiptStore(tmp_path, clock=clock)
+    store = ReceiptStore(tmp_path, initialize=True, clock=clock)
     receipt = store.create(scope, expires_at=110)
     sampled.clear()
     lock = sqlite3.connect(store.path, isolation_level=None)
@@ -114,7 +114,7 @@ def test_confirmation_samples_clock_after_waiting_for_transaction(tmp_path, scop
 
 @pytest.mark.parametrize("outcome", ["applied", "not_applied"])
 def test_unknown_survives_restart_and_only_reconciles_once(tmp_path, scope, outcome):
-    store = ReceiptStore(tmp_path, clock=lambda: 100)
+    store = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
     receipt = store.create(scope, expires_at=110)
     store.begin(receipt, scope)
     restarted = ReceiptStore(tmp_path, clock=lambda: 120)
@@ -142,18 +142,18 @@ def test_storage_and_scope_fail_closed(tmp_path, scope):
     os.chmod(tmp_path, 0o700)
     (tmp_path / "receipts.sqlite3").symlink_to(tmp_path / "other")
     with pytest.raises(ReceiptError):
-        ReceiptStore(tmp_path)
+        ReceiptStore(tmp_path, initialize=True)
 
 
 def test_receipt_projection_excludes_scope_and_content(tmp_path, scope):
-    store = ReceiptStore(tmp_path, clock=lambda: 100)
+    store = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
     receipt = store.create(scope, expires_at=110)
     assert store.show(receipt, actor=scope.actor) == {"id": receipt, "status": "preview", "expires_at": 110}
     assert (tmp_path / "receipts.sqlite3").stat().st_mode & 0o777 == 0o600
 
 
 def test_delayed_preview_cannot_reuse_applied_revision(tmp_path, scope):
-    store = ReceiptStore(tmp_path, clock=lambda: 100)
+    store = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
     receipt = store.create(scope, expires_at=110)
     store.begin(receipt, scope)
     store.reconcile(receipt, scope, outcome="applied")
@@ -170,7 +170,7 @@ def test_storage_rejects_unsafe_ancestry_and_substitution(tmp_path, scope):
     with pytest.raises(ReceiptError, match="ancestor"):
         ReceiptStore(directory)
     parent.chmod(0o700)
-    store = ReceiptStore(directory, clock=lambda: 100)
+    store = ReceiptStore(directory, initialize=True, clock=lambda: 100)
     moved = tmp_path / "moved"
     parent.rename(moved)
     parent.symlink_to(moved, target_is_directory=True)
@@ -179,6 +179,30 @@ def test_storage_rejects_unsafe_ancestry_and_substitution(tmp_path, scope):
     parent.unlink()
     moved.rename(parent)
     store.path.rename(directory / "original")
-    ReceiptStore(directory)
+    with pytest.raises(ReceiptError):
+        ReceiptStore(directory)
+    store.path.touch(mode=0o600)
     with pytest.raises(ReceiptError, match="identity"):
         store.create(scope, expires_at=110)
+
+
+def test_restart_refuses_missing_or_unrelated_database_after_interruption(tmp_path, scope):
+    with pytest.raises(ReceiptError):
+        ReceiptStore(tmp_path)
+    store = ReceiptStore(tmp_path, clock=lambda: 100, initialize=True)
+    receipt = store.create(scope, expires_at=110)
+    store.begin(receipt, scope)
+    original = tmp_path / "original"
+    store.path.rename(original)
+    with pytest.raises(ReceiptError):
+        ReceiptStore(tmp_path)
+    with pytest.raises(ReceiptError):
+        ReceiptStore(tmp_path, initialize=True)
+    assert not store.path.exists()
+    other = tmp_path / "other"
+    other.mkdir(mode=0o700)
+    ReceiptStore(other, initialize=True).path.rename(store.path)
+    with pytest.raises(ReceiptError, match="identity"):
+        ReceiptStore(tmp_path)
+    original.replace(store.path)
+    assert ReceiptStore(tmp_path).show(receipt, actor=scope.actor)["status"] == "unknown"
