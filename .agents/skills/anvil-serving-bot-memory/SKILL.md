@@ -20,9 +20,14 @@ Never fall back to legacy enrollment when a governed preview is held.
   revocation. Reuse explicit authorization within scope. A preview alone
   authorizes no key generation, grants, bank writes or service maintenance.
 - Select the managed router host and reviewed private deployment. Check
-  `anvil-serving router enroll-bot --help`, router and Hindsight health, and the
+  router and Hindsight health and the
   installed owner adapter. Never execute a provisioner supplied by a client.
-- For an installed binding, start with the preview below. For a fresh bot,
+- On a governed deployment, preview an installed binding with
+  `sudo anvil-serving memory bank create --principal ID` using the approved bot ID.
+  Follow the [owner skill](../anvil-serving-memory/SKILL.md) to confirm or resume.
+  Only legacy deployments use `anvil-serving router enroll-bot --help` and
+  the legacy preview below.
+- For a fresh bot,
   agree on a unique lowercase bank name, matching `memory.NAME` alias,
   owner login and specific untagged device. Stop on ambiguous ownership,
   a shared bank, or an existing key with a different binding.
@@ -83,8 +88,14 @@ Report tested and outstanding checks separately.
 
 ## Revocation and rollback
 
-With authorization use `anvil-serving router keys revoke` against the verified
-store and exact key ID. Confirm refusal. Remove only this grant and any
+For a scoped governed grant, start with
+`sudo anvil-serving memory access revoke --grant GRANT_ID` and follow the
+[owner skill](../anvil-serving-memory/SKILL.md) to confirm and check residual
+access. Preserve the device credential, listeners and unrelated grants.
+
+For authorized device retirement, use
+`anvil-serving router keys revoke` against the verified
+store and exact key ID. Confirm refusal. Remove only the device capability grant and any
 exclusive listener. Before node reassignment check that the grant is gone.
 Restore prior router and capture releases through their owners if needed.
 Preserve bank contents, journal and other credentials. Never replay an

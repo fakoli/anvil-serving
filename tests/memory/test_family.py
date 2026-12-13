@@ -17,7 +17,7 @@ def test_memory_family_catalog_and_manifest_agree():
     assert family.commands == ("memory",)
     assert len({item.id for item in PRODUCT_FAMILIES}) == len(PRODUCT_FAMILIES)
     steps = journey_data(family.id)["family"]["journey"]
-    assert {step["cli"].split(" --")[0].removeprefix("anvil-serving ") for step in steps} == set(LEAVES)
+    assert {step["cli"].split(" --")[0].removeprefix("sudo anvil-serving ") for step in steps} == set(LEAVES)
     manifest = json.loads((ROOT / "docs/CLI-COMMAND-MANIFEST.json").read_text(encoding="utf-8"))
     rows = [row for row in manifest["commands"] if row["path"].startswith("memory ") and row["handler"]]
     assert len(rows) == len(LEAVES)
@@ -43,3 +43,10 @@ def test_client_catalog_contains_only_consumer_operations():
     fixed = {"memory_recall", "memory_retain", "memory_reflect"}
     assert set(_tools(["memory.imported"])) == fixed
     assert set(_tools(["memory.user"], user_banks=True, grants={"recall": ["loan"]})) == fixed | {"memory_banks"}
+
+
+def test_product_journey_shows_direct_owner_invocation(capsys):
+    assert cli.main(["product", "journey", "anvil-memory"]) == 0
+    output = capsys.readouterr().out
+    for command in LEAVES:
+        assert "sudo anvil-serving " + command in output
