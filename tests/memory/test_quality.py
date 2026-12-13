@@ -204,3 +204,19 @@ def test_inconsistent_truncation_counts_are_unavailable():
     result['truncated'] = True
     row = evaluate(suite(), lambda op, *_: result if op == 'recall' else {'text': 'correct'})['cases'][0]
     assert row['recall'] == 'unavailable' and row['retrieval'] == 'unscored'
+
+
+@pytest.mark.parametrize('operation', ['recall', 'reflect'])
+def test_late_disclosure_still_counts_without_quality_credit(operation):
+    spec = suite()
+    spec['cases'] = spec['cases'][:1]
+    ticks = iter([0, 0, 30, 30] if operation == 'recall' else [0, 0, 0, 0, 30])
+
+    def query(kind, *_args):
+        if kind == 'recall':
+            return recall('fact private-secret' if operation == kind else 'fact')
+        return {'text': 'correct private-secret'}
+
+    row = evaluate(spec, query, clock=lambda: next(ticks))['cases'][0]
+    assert row[operation] == 'timeout'
+    assert row['forbidden'] == 'detected' and row['synthesis'] == 'unscored'

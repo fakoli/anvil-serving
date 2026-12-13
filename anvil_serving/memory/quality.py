@@ -184,10 +184,10 @@ def evaluate(suite, query, *, clock=time.monotonic):
                 if after < previous:
                     raise QualityError('quality clock moved backward')
                 previous = after
+                exposed |= _disclosed(case["forbidden_markers"], result)
                 if after - start >= limits['max_seconds']:
                     outcomes[operation] = ('timeout', None)
                     continue
-                exposed |= _disclosed(case['forbidden_markers'], result)
                 parsed = _recall(result) if operation == 'recall' else _reflect(result)
                 outcomes[operation] = ('ok', parsed)
             except QualityError:
