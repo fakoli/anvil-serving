@@ -182,3 +182,26 @@ def test_review_is_denied_on_tailscale_unix_ingress(request, monkeypatch):
             assert status == 403
         finally:
             server.shutdown(); server.server_close(); thread.join(5)
+
+
+@pytest.mark.parametrize("size,expected", [(16384, 200), (32768, 503)])
+def test_review_matches_home_escaped_response_budget(request, monkeypatch, size, expected):
+    review_portal = request.getfixturevalue("portal")
+    class Workflows:
+        def review_service(self, _store, _checker):
+            return self
+
+        def dispatch(self, _signed, _request):
+            return {"proposal": {"proposed_text": "a" + "\u0001" * (size - 1),
+                                 "evidence": {"before": "a" * 8192}}}
+
+    memory = MemoryRouter([])
+    memory.workflows = Workflows()
+    with running(review_portal, monkeypatch, memory=memory) as (address, secret, _check, _master):
+        body = b'{"operation":"review","proposal_id":"item"}'
+        target = '/v1/connect/memory?body_sha256=' + hashlib.sha256(body).hexdigest()
+        status, headers, raw = send_http(address, target, body, {
+            'X-Anvil-Connect-Identity': assertion(secret, target=target)})
+        assert status == expected and headers['Cache-Control'] == 'no-store'
+        if expected == 200:
+            assert 65536 < len(raw) <= 192 * 1024

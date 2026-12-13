@@ -1,5 +1,8 @@
 """Personal-memory workflows. Only the signed Home boundary accepts decisions."""
 from datetime import datetime, timezone
+from hashlib import sha256
+import re
+import unicodedata
 from pathlib import Path
 import time
 
@@ -15,6 +18,15 @@ from ..observability.dashboard.access import ConnectAssertion
 from .connect_keys import identity
 from .keys import Principal
 from .memory_assistant import AssistantEvidence
+
+
+def _screened(text):
+    """Keep control sequences and obvious credential material out of Home."""
+    if not text.strip() or any(unicodedata.category(ch) in {"Cc", "Cf"} and ch not in "\n\t\r" for ch in text):
+        return False
+    return not re.search(
+        r"(?i)-----BEGIN [^-]*PRIVATE KEY|\bbearer\s+|\b(?:ask_|sk-|ghp_|github_pat_)"
+        r"|\b(?:password|secret|api[_ -]?key|token)\s*[:=]", text)
 
 
 class AssistantWorkflows:
@@ -53,6 +65,17 @@ class AssistantWorkflows:
             return _Authority(self, principal).operations()
         except Exception:
             return ()
+
+    def check_projection(self, principal, name, projected, policy):
+        authority = _Authority(self, principal)
+        authority.authenticate(principal)
+        if authority.snapshot() != policy:
+            raise PermissionError
+        if name == "memory_explain":
+            if not authority._allowed("detail") or (projected.get("source") is not None and not authority._allowed("source")):
+                raise PermissionError
+        elif not authority._allowed("source"):
+            raise PermissionError
 
     def invoke(self, principal, name, arguments):
         authority = _Authority(self, principal)
@@ -227,6 +250,23 @@ class _Authority:
 
     def read_source(self, bank, selection):
         return self._read("document", bank, selection, self.evidence.read_source)
+
+    def review_evidence(self, actor, bank, selection, revision):
+        if not self.interactive(self.session) or actor != self.actor:
+            raise PermissionError
+        source = self.read_source(bank, selection)
+        if source["revision"] != revision:
+            raise PermissionError
+        text = source["passage"]
+        if not _screened(text):
+            return None
+        complete = sha256(text.encode()).hexdigest() == source["digest"]
+        return {"revision": revision, "digest": source["digest"], "before": text,
+                "complete": complete, "uncertainty": None if complete else "Current document excerpt only."}
+
+    def screen_evidence(self, actor, bank, selection, value):
+        return (self.interactive(self.session) and self.can_read(actor, bank, selection)
+                and _screened(value["before"]))
 
     def source(self, actor, bank, selection):
         if actor != self.actor:

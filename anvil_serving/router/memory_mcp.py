@@ -268,6 +268,8 @@ class MemoryMCP:
         try:
             if name not in self._workflow_operations():
                 raise PermissionError
+            reader = self.memory._policy_reader if isinstance(self.memory, MemoryRouter) else None
+            policy = reader.snapshot() if reader is not None else None
             result = self.memory.workflows.invoke(self.principal, name, dict(arguments))
             if type(result) is not dict or "ok" in result or "_mcpContent" in result:
                 raise ValueError
@@ -277,6 +279,12 @@ class MemoryMCP:
             projected = json.loads(serialized)
             if name not in self._workflow_operations():
                 raise PermissionError
+            if reader is not None:
+                # Catalog membership alone cannot authorize individual fields.
+                # Source rights can expire without withdrawing detail access.
+                if reader.snapshot() != policy:
+                    raise PermissionError
+                self.memory.workflows.check_projection(self.principal, name, projected, policy)
             return {"ok": True, **projected}
         except OwnerCheckBusy:
             return {"ok": False, "code": "account_check_busy", "message": "Connect account check busy"}

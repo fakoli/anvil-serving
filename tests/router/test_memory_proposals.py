@@ -19,6 +19,9 @@ class Workflows:
     def operations(self, principal):
         return self.allowed
 
+    def check_projection(self, principal, name, projected, policy):
+        assert name in self.allowed
+
     def invoke(self, principal, name, arguments):
         self.calls.append((principal, name, arguments))
         self.on_call()

@@ -91,6 +91,8 @@ def test_explain_propose_and_human_decision_use_read_only_backend(workflow):
     assert len(proposals) == 1 and proposals[0]["id"] == proposal_id
     detail = service.dispatch(assertion, {"operation": "review", "proposal_id": proposal_id})["proposal"]
     assert detail["source_digest"] == sha256(workflow["doc"]["original_text"].encode()).hexdigest()
+    assert detail["evidence"]["before"] == "x" * 4095
+    assert detail["evidence"]["complete"] is False
     assert detail["audience"] == [workflow["subject"]]
     response = service.dispatch(assertion, {"operation": "decide", "proposal_id": proposal_id,
         "decision": "approve", "expected_digest": detail["digest"], "reviewed_text": "redacted correction"})
@@ -144,3 +146,43 @@ def test_source_withdrawal_hides_a_previously_pending_proposal(workflow):
     with pytest.raises(ReviewError):
         workflow["service"].dispatch(workflow["assertion"], {"operation": "review", "proposal_id": proposal_id})
     assert workflow["service"].dispatch(workflow["assertion"], {"operation": "list"}) == {"proposals": []}
+
+
+@pytest.mark.parametrize("text, visible", [("Short note", True), ("Example password: withheld", False),
+                                          ("Hidden\u202ereversal", False)])
+def test_home_evidence_is_screened_and_complete_only_for_a_whole_source(workflow, text, visible):
+    workflow["doc"]["original_text"] = text
+    workflows = workflow["workflows"]
+    explanation = workflows.invoke(workflow["principal"], "memory_explain", {"memory_id": MEMORY})
+    source = explanation["source"]
+    proposal = workflows.invoke(workflow["principal"], "memory_propose", {
+        "action": "correction", "source_id": source["document_id"], "source_revision": source["current_revision"],
+        "source_digest": source["digest"], "proposed_text": "updated note"})
+    response = workflows.dispatch(workflow["assertion"], {"operation": "review", "proposal_id": proposal["id"]})
+    assert response["proposal"]["evidence"] == {
+        "before": text if visible else "", "complete": visible, "uncertainty": ""}
+
+
+def test_final_discovery_cannot_disclose_a_withdrawn_source(workflow, monkeypatch):
+    from anvil_serving.router.memory_mcp import MemoryMCP
+
+    workflows = workflow["workflows"]
+    memory = workflows.memory
+    memory.workflows = workflows
+    adapter = MemoryMCP(memory, workflow["principal"], ("memory.user",))
+    operations = workflows.operations
+    reader = workflow["reader"]
+    calls = []
+
+    def withdraw_on_final_discovery(principal):
+        calls.append(True)
+        if len(calls) == 2:
+            grant = reader.policy.grants[0]
+            reader.policy = replace(reader.policy, revision="2", grants=(replace(
+                grant, operations=grant.operations - {"source"}),))
+        return operations(principal)
+
+    monkeypatch.setattr(workflows, "operations", withdraw_on_final_discovery)
+    result = adapter._call_workflow("memory_explain", {"memory_id": MEMORY})
+    assert len(calls) == 2 and any("/documents/" in call[0] for call in workflow["calls"])
+    assert not result["ok"] and "source" not in result

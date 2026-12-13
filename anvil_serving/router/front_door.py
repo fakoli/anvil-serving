@@ -3059,7 +3059,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 if type(result) is not dict:
                     raise ValueError
                 # Ensure serialization cannot fail after beginning the response.
-                if len(json.dumps(result, allow_nan=False).encode("utf-8")) > 65536:
+                if len(json.dumps(result, allow_nan=False).encode("utf-8")) > 192 * 1024:
                     raise ValueError
             except (MemoryReviewError, ValueError, TypeError, OSError):
                 self._device_error(503, "service_unavailable", "personal review unavailable")
