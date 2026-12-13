@@ -46,6 +46,7 @@ def test_owner_receives_and_inspects_lost_ack_receipt(setup, monkeypatch):
     authority.lost = True
     result = owner.run('notes publish', receipt=preview['receipt'], confirm=True)
     assert result['jobs']['status'] == 'unresolved'
+    assert result['content_written'] is None
     job_receipt = result['jobs']['unresolved_receipt']
     assert 'receipt_status' not in result['jobs']
     shown = owner.run('bank show', receipt=job_receipt)
@@ -61,6 +62,68 @@ def test_owner_receives_and_inspects_lost_ack_receipt(setup, monkeypatch):
                                                         {'revision':store.snapshot().revision}))
     with pytest.raises(ValueError): owner.run('bank show', receipt=job_receipt)
     assert receipts.show(job_receipt, actor='human:owner')['status'] == 'unknown'
+
+
+@pytest.mark.parametrize(('state', 'earlier_write'), [('preview', False), ('not_applied', False), ('preview', True)])
+def test_owner_reports_refresh_refused_before_dispatch(setup, monkeypatch, state, earlier_write):
+    from anvil_serving.memory import publication
+
+    authority, receipts, records, prior = setup
+    store, actor = authority.owner_options['owner_store'], authority.owner_options['management_actor']
+    backend = SimpleNamespace(publication_writer=authority)
+    monkeypatch.setattr(owner, '_environment', lambda: (store, actor, backend, {'revision': store.snapshot().revision}))
+    monkeypatch.setattr(owner, '_now', lambda: NOW)
+    blocked_source = 'two' if earlier_write else 'one'
+    predecessors = {records.get(prior)['target_key']: prior}
+    if earlier_write:
+        authority.saved['source_ids'] = ['one', 'two']
+        authority.members = ['one', 'two']
+        authority.current_readers = sorted(authority.current_readers)
+        for source in authority.members:
+            receipt = publication.prepare('recipe', source, 'human-session', authority, receipts, records,
+                                          expires_at=int(NOW.timestamp()) + 60)['receipt']
+            publication.publish(receipt, 'human-session', authority, receipts, records)
+            predecessors[records.get(receipt)['target_key']] = receipt
+        authority.source_value = {'revision': 'v3', 'fields': {'text': 'latest note'}}
+        profile = {'schema': 'anvil-publication/v1', 'recipe': authority.recipe('recipe'),
+                   'decision': 'human-decision', 'expires_at': int(NOW.timestamp()) + 300}
+        monkeypatch.setattr(publication_jobs.refresh_owner, '_profile', lambda *_: profile)
+
+    def latest(target_key):
+        authority.latest = predecessors[target_key]
+        return authority.latest
+
+    authority.latest_publication = latest
+    setup_writes = authority.calls
+    preview = owner.run('notes publish', recipe='recipe')
+    blocked_receipts = []
+    create = type(records).create
+    begin = receipts.begin
+
+    def protect_record(proposals, receipt, record, **kwargs):
+        create(proposals, receipt, record, **kwargs)
+        if record['source_id'] == blocked_source:
+            blocked_receipts.append(receipt)
+            if state == 'preview':
+                authority.epoch = 'withdrawn-generation'
+
+    def begin_refresh(receipt, scope):
+        begin(receipt, scope)
+        if state == 'not_applied' and receipt in blocked_receipts:
+            authority.epoch = 'withdrawn-generation'
+
+    monkeypatch.setattr(type(records), 'create', protect_record)
+    monkeypatch.setattr(receipts, 'begin', begin_refresh)
+    result = owner.run('notes publish', receipt=preview['receipt'], confirm=True)
+    blocked, = blocked_receipts
+    assert receipts.show(blocked, actor='human:owner')['status'] == state
+    assert records.get(blocked)['status'] == 'pending'
+    assert authority.calls == setup_writes + int(earlier_write)
+    assert result['jobs'] == {
+        'status': 'not_dispatched', 'applied': int(earlier_write), 'unchanged': 0, 'needs_review': 0,
+        'receipts': [authority.last_record['id']] if earlier_write else [],
+    }
+    assert result['content_written'] is earlier_write
 
 
 def test_completed_batch_reports_receipts(setup, monkeypatch):
