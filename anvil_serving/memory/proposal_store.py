@@ -17,7 +17,9 @@ import stat
 
 from .receipts import ReceiptError, ReceiptStore
 
-_MAX_RECORD_BYTES = 128 * 1024
+# Two legal 16 KiB text fields may each expand sixfold in canonical JSON.
+# Leave room for bounded audience, identifiers and receipt metadata.
+_MAX_RECORD_BYTES = 256 * 1024
 _MAX_RECORDS = 4096
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
@@ -25,6 +27,10 @@ _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 
 class ProposalStoreError(ValueError):
     """Proposal state is invalid, stale, or unavailable."""
+
+
+class ProposalPreWriteError(ProposalStoreError):
+    """The locked transaction proved no decision write was attempted."""
 
 
 def _json_bytes(value):
@@ -224,7 +230,32 @@ class ProposalStore:
         except (OSError, sqlite3.Error, ReceiptError) as exc:
             raise ProposalStoreError("proposal storage unavailable") from exc
 
-    def replace(self, proposal_id, expected_digest, new_record):
+    def pending_for_bank(self, bank):
+        """Return bounded candidates for one bank without a global list cutoff."""
+        return self._for_bank(bank, terminal=False)
+
+    def decisions_for_bank(self, bank):
+        """Return bounded terminal candidates for one bank, before authorization."""
+        return self._for_bank(bank, terminal=True)
+
+    def _for_bank(self, bank, *, terminal):
+        if type(bank) is not str or not _ID.fullmatch(bank):
+            raise ProposalStoreError("invalid bank")
+        try:
+            with closing(self._connect()) as connection:
+                identity = self._begin(connection, write=False)
+                statuses = ("approved", "rejected") if terminal else ("pending", "pending")
+                rows = connection.execute("""SELECT id FROM proposals WHERE status IN (?, ?)
+                    AND json_extract(CAST(record AS TEXT), '$.source_bank') = ?
+                    AND json_extract(CAST(record AS TEXT), '$.target_bank') = ?
+                    ORDER BY id LIMIT ?""", (*statuses, bank, bank, _MAX_RECORDS + 1)).fetchall()
+                if len(rows) > _MAX_RECORDS or self._witness() != identity:
+                    raise ProposalStoreError("proposal state changed")
+                return [row[0] for row in rows]
+        except (OSError, sqlite3.Error, ReceiptError) as exc:
+            raise ProposalStoreError("proposal storage unavailable") from exc
+
+    def replace(self, proposal_id, expected_digest, new_record, *, precommit=None):
         raw = _record(proposal_id, new_record)
         if type(expected_digest) is not str or not _DIGEST.fullmatch(expected_digest):
             raise ProposalStoreError("invalid proposal digest")
@@ -235,7 +266,7 @@ class ProposalStore:
                 self._begin(connection, write=True)
                 row = connection.execute("SELECT status, digest, record FROM proposals WHERE id = ?", (proposal_id,)).fetchone()
                 if row is None or row["status"] != "pending" or row["digest"] != expected_digest:
-                    raise ProposalStoreError("proposal is stale or finalized")
+                    raise ProposalPreWriteError("proposal is stale or finalized")
                 original = json.loads(row["record"])
                 if _record(proposal_id, original) != row["record"] or original["digest"] != row["digest"]:
                     raise ProposalStoreError("invalid stored proposal")
@@ -243,6 +274,12 @@ class ProposalStore:
                 if (any(key not in new_record for key in immutable)
                         or _json_bytes(immutable) != _json_bytes({key: new_record[key] for key in immutable})):
                     raise ProposalStoreError("proposal content changed during review")
+                if precommit is not None:
+                    try:
+                        if not callable(precommit) or precommit() is not True:
+                            raise ValueError
+                    except Exception:
+                        raise ProposalPreWriteError("proposal authorization changed") from None
                 changed = connection.execute("UPDATE proposals SET status = ?, digest = ?, record = ? WHERE id = ? AND status = 'pending' AND digest = ?",
                     (new_record["status"], new_record["digest"], raw, proposal_id, expected_digest))
                 if changed.rowcount != 1:

@@ -283,3 +283,71 @@ def test_curation_does_not_require_a_publication_reference(service, action):
     proposal_id = submit(manager, action=action, target="source")["id"]
     approve(manager, proposal_id)
     assert manager.use("human", proposal_id)["action"] == action
+
+
+def test_full_size_json_escaped_proposal_and_review_are_stored_and_usable(service):
+    manager, store, receipts, _ = service
+    proposed = 'p' + '\x01' * 16383
+    reviewed_text = 'r' + '\x02' * 16383
+    proposal_id = manager.submit('assistant', action='publish', source_bank='source', source_id='document-1',
+        source_revision='revision-1', source_digest='a'*64, source_grant_id=None,
+        target_bank='destination', audience=['team'], proposed_text=proposed)['id']
+    plan = manager.preview('human', proposal_id, decision='approved', reviewed_text=reviewed_text, expires_at=110)
+    result = manager.decide('human', proposal_id, decision='approved', reviewed_text=reviewed_text,
+                            receipt=plan['receipt'], expected_digest=plan['proposal_digest'])
+    assert result['status'] == 'approved'
+    assert store.get(proposal_id)['proposed_text'] == proposed
+    assert manager.use('human', proposal_id)['reviewed_text'] == reviewed_text
+    assert receipts.show(plan['receipt'], actor=HUMAN.subject)['status'] == 'applied'
+
+
+def test_deterministic_record_failure_happens_before_receipt_consumed(service, monkeypatch):
+    from anvil_serving.memory import proposals
+    manager, store, receipts, _ = service
+    proposal_id = submit(manager)['id']
+    plan = manager.preview('human', proposal_id, decision='approved', reviewed_text='safe', expires_at=110)
+    original = proposals._record
+    def invalid_record(*_args):
+        raise ValueError('private detail')
+    monkeypatch.setattr(proposals, '_record', invalid_record)
+    with pytest.raises(ProposalError):
+        manager.decide('human', proposal_id, decision='approved', reviewed_text='safe',
+                       receipt=plan['receipt'], expected_digest=plan['proposal_digest'])
+    assert receipts.show(plan['receipt'], actor=HUMAN.subject)['status'] == 'preview'
+    assert store.get(proposal_id)['status'] == 'pending'
+    monkeypatch.setattr(proposals, '_record', original)
+    assert manager.decide('human', proposal_id, decision='approved', reviewed_text='safe',
+        receipt=plan['receipt'], expected_digest=plan['proposal_digest'])['status'] == 'approved'
+
+
+def test_receipt_read_failure_before_store_write_is_reconciled_and_retryable(service, monkeypatch):
+    manager, store, receipts, _ = service
+    proposal_id = submit(manager)['id']
+    plan = manager.preview('human', proposal_id, decision='approved', reviewed_text='safe', expires_at=110)
+    original_show = receipts.show
+    def unavailable(*_args, **_kwargs):
+        raise OSError('private detail')
+    monkeypatch.setattr(receipts, 'show', unavailable)
+    with pytest.raises(ProposalError):
+        manager.decide('human', proposal_id, decision='approved', reviewed_text='safe',
+                       receipt=plan['receipt'], expected_digest=plan['proposal_digest'])
+    assert original_show(plan['receipt'], actor=HUMAN.subject)['status'] == 'not_applied'
+    assert store.get(proposal_id)['status'] == 'pending'
+    monkeypatch.setattr(receipts, 'show', original_show)
+    assert approve(manager, proposal_id, text='safe')
+
+
+def test_uncertain_store_write_does_not_reconcile_as_not_applied(service, monkeypatch):
+    manager, store, receipts, _ = service
+    proposal_id = submit(manager)['id']
+    plan = manager.preview('human', proposal_id, decision='approved', reviewed_text='safe', expires_at=110)
+    original = store.replace
+    def interrupted(*args, **kwargs):
+        original(*args, **kwargs)
+        raise OSError('acknowledgment lost')
+    monkeypatch.setattr(store, 'replace', interrupted)
+    with pytest.raises(ProposalError):
+        manager.decide('human', proposal_id, decision='approved', reviewed_text='safe',
+                       receipt=plan['receipt'], expected_digest=plan['proposal_digest'])
+    assert store.get(proposal_id)['status'] == 'approved'
+    assert receipts.show(plan['receipt'], actor=HUMAN.subject)['status'] == 'unknown'

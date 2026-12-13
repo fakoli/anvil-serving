@@ -99,13 +99,13 @@ func (h *Home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		browserRedirect(w, r, dedicatedHomePath, http.StatusFound)
 		return
-	case dedicatedHomePath, dedicatedHomePath + "/data", routerKeysPath, BrowserLoginPath, BrowserCallbackPath, BrowserLogoutPath:
+	case dedicatedHomePath, dedicatedHomePath + "/data", routerKeysPath, memoryPath, BrowserLoginPath, BrowserCallbackPath, BrowserLogoutPath:
 	default:
 		browserFailure(w, http.StatusNotFound)
 		return
 	}
 	slots := h.control
-	if r.URL.Path == routerKeysPath && h.router != nil {
+	if (r.URL.Path == routerKeysPath || r.URL.Path == memoryPath) && h.router != nil {
 		slots = h.router.management
 	}
 	if r.URL.Path == BrowserLogoutPath {
@@ -122,6 +122,8 @@ func (h *Home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case routerKeysPath:
 		h.routerKeys(w, r, cookies)
+	case memoryPath:
+		h.memory(w, r, cookies)
 	case dedicatedHomePath:
 		h.page(w, r, cookies)
 	case dedicatedHomePath + "/data":

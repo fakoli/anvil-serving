@@ -1356,6 +1356,53 @@ class KeyStore:
         caller = CallerSnapshot(key_id, actor, grant, "unbound" if actor.kind == "unattributed" else "owned_" + actor.kind)
         return Principal(key_id, policy["models"], policy["paths"], owner, caller, is_bot=is_bot)
 
+    def _workflow_candidate(self, key_id):
+        """Read a current Connect memory grant in one local read transaction."""
+        from .connect_keys import Denied
+        try:
+            with self._connect() as connection:
+                connection.execute("BEGIN")
+                principal = self._caller_candidate(connection, key_id, time.time(), snapshot=True)
+                connection.execute("COMMIT")
+        except (sqlite3.Error, Denied, ValueError, TypeError):
+            raise KeyStoreError("workflow credential unavailable") from None
+        if (principal is None or principal.owner is None or principal.is_bot
+                or principal.caller_snapshot is None or principal.caller_snapshot.actor.kind != "human"
+                or principal.caller_snapshot.grant.kind != "connect"
+                or not principal.allows_model("memory.user")
+                or not principal.allows_path("POST", "/v1/memory/mcp")):
+            raise KeyStoreError("workflow credential unavailable")
+        return principal
+
+    @staticmethod
+    def _workflow_digest(principal):
+        from .identity import _digest
+        return _digest(principal.caller_snapshot.to_dict())
+
+    def workflow_binding(self, principal):
+        """Bind an admitted human credential to its current local grant snapshot."""
+        if (type(principal) is not Principal or type(principal.key_id) is not str
+                or _KEY_ID_RE.fullmatch(principal.key_id) is None or len(principal.key_id) > 63):
+            raise KeyStoreError("workflow credential unavailable")
+        current = self._workflow_candidate(principal.key_id)
+        if ((principal.owner, principal.models, principal.paths, principal.is_bot) !=
+                (current.owner, current.models, current.paths, current.is_bot)
+                or (principal.caller_snapshot is not None and principal.caller_snapshot != current.caller_snapshot)):
+            raise KeyStoreError("workflow credential unavailable")
+        return current.key_id + "." + self._workflow_digest(current)
+
+    def workflow_author(self, binding):
+        """Resolve only the exact still-current local snapshot; caller rechecks identity."""
+        if type(binding) is not str or len(binding) > 128:
+            raise KeyStoreError("workflow credential unavailable")
+        match = re.fullmatch(r"([A-Za-z][A-Za-z0-9_-]{0,62})\.([0-9a-f]{64})", binding)
+        if match is None:
+            raise KeyStoreError("workflow credential unavailable")
+        principal = self._workflow_candidate(match.group(1))
+        if not hmac.compare_digest(match.group(2), self._workflow_digest(principal)):
+            raise KeyStoreError("workflow credential unavailable")
+        return principal
+
     def bind_owner(self, key_id, kind, owner_id, expected_revision, *, dry_run=False):
         """Operator-only ordinary-key binding CAS; grants are unchanged."""
         from .identity import Actor
