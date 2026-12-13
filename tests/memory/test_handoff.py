@@ -15,6 +15,8 @@ IDS = [f"00000000-0000-4000-8000-{i:012d}" for i in range(1, 5)]
 class Adapter:
     def __init__(self):
         self.allowed = set(IDS[:3])
+        self.authorization_revision = 1
+        self.authorization_deadline = None
         self.records = {
             IDS[0]: self.record(IDS[0], "new event", "2026-01-02", "2026-01-02"),
             IDS[1]: self.record(IDS[1], "old event", "2025-01-01", "2026-01-02"),
@@ -29,6 +31,9 @@ class Adapter:
 
     def can_read(self, principal, bank, kind, identity):
         return identity in self.allowed
+
+    def authorization_state(self, principal, bank, provenance_reader):
+        return {"revision": self.authorization_revision, "valid_until": self.authorization_deadline}
 
     def read_memory(self, bank, identity):
         return self.records[identity]
@@ -206,6 +211,82 @@ def test_grant_expiring_during_final_adapter_check_fails_closed(service):
             current[0] = NOW + timedelta(seconds=1)
         return original(*args)
     adapter.can_read = expire_on_final_check
+    with pytest.raises(ExplainError):
+        dated_handoff(explainer, since="2026-01-01", until="2026-01-03", candidate_ids=IDS[:1])
+    assert calls[0] == 4
+
+
+def test_object_rights_change_during_final_callback_with_same_policy(service):
+    explainer, adapter, _, _ = service
+    original = adapter.can_read
+    calls = [0]
+    def change(*args):
+        calls[0] += 1
+        if calls[0] == 4:
+            adapter.authorization_revision += 1
+        return original(*args)
+    adapter.can_read = change
+    with pytest.raises(ExplainError):
+        dated_handoff(explainer, since="2026-01-01", until="2026-01-03", candidate_ids=IDS[:1])
+    assert calls[0] == 4
+
+
+def test_provenance_revoked_during_final_object_callback(service):
+    explainer, adapter, _, _ = service
+    adapter.allowed.add("doc")
+    adapter.records[IDS[1]]["document_id"] = "doc"
+    adapter.read_source = lambda bank, identity: {"document_id": identity, "revision": "r1", "passage": "evidence"}
+    class Provenance:
+        allowed = True
+        def can_read(self, *args): return self.allowed
+        def read(self, bank, identity, document, revision):
+            return {"memory_id": identity, "document_id": document, "revision": revision,
+                    "ingestion_date": "2025-01-02", "category": "fact", "superseded": False}
+    provenance = Provenance()
+    original = adapter.can_read
+    def revoke(*args):
+        if provenance.allowed and getattr(provenance, "checked_final", False):
+            provenance.allowed = False
+            adapter.authorization_revision += 1
+        return original(*args)
+    adapter.can_read = revoke
+    old_can_read = provenance.can_read
+    checks = [0]
+    def track(*args):
+        checks[0] += 1
+        if checks[0] == 3:
+            provenance.checked_final = True
+        return old_can_read(*args)
+    provenance.can_read = track
+    with pytest.raises(ExplainError):
+        dated_handoff(explainer, since="2026-01-01", until="2026-01-03", candidate_ids=IDS[1:2], provenance_reader=provenance)
+    assert not provenance.allowed
+
+
+def test_missing_or_expired_independent_authorization_fails_closed(service):
+    explainer, adapter, _, _ = service
+    adapter.authorization_deadline = NOW
+    with pytest.raises(ExplainError):
+        dated_handoff(explainer, since="2026-01-01", until="2026-01-03", candidate_ids=IDS[:1])
+    adapter.authorization_state = lambda *args: None
+    with pytest.raises(ExplainError):
+        dated_handoff(explainer, since="2026-01-01", until="2026-01-03", candidate_ids=IDS[:1])
+
+
+def test_independent_deadline_crossed_in_last_object_callback(service):
+    from datetime import timedelta
+    explainer, adapter, _, _ = service
+    adapter.authorization_deadline = NOW + timedelta(seconds=1)
+    current = [NOW]
+    explainer.clock = lambda: current[0]
+    original = adapter.can_read
+    calls = [0]
+    def expire(*args):
+        calls[0] += 1
+        if calls[0] == 4:
+            current[0] = adapter.authorization_deadline
+        return original(*args)
+    adapter.can_read = expire
     with pytest.raises(ExplainError):
         dated_handoff(explainer, since="2026-01-01", until="2026-01-03", candidate_ids=IDS[:1])
     assert calls[0] == 4

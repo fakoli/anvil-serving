@@ -27,6 +27,22 @@ class ProvenanceReader(Protocol):
     def read(self, bank: str, memory_id: str, document_id: str, revision: str) -> dict: ...
 
 
+def _authorization_state(explainer, provenance_reader):
+    """Read one trusted atomic revision covering object and provenance rights.
+
+    The adapter's authorization_state must track every relevant authorization
+    change with a monotonic revision, including changes in the supplied reader.
+    valid_until is the earliest independent authorization expiry, or None when
+    all relevant rights are permanent. An unsupported reader must be rejected.
+    """
+    state = explainer.adapter.authorization_state(explainer.principal, explainer.bank, provenance_reader)
+    if (type(state) is not dict or set(state) != {"revision", "valid_until"}
+            or type(state["revision"]) is not int or state["revision"] < 0
+            or (state["valid_until"] is not None and not policy._utc(state["valid_until"]))):
+        raise ValueError("invalid authorization state")
+    return state["revision"], state["valid_until"]
+
+
 def _instant(value):
     if type(value) is not str or len(value) > 32 or not _DATE.fullmatch(value):
         raise ValueError("expected ISO date or timezone-aware timestamp")
@@ -67,6 +83,13 @@ def dated_handoff(explainer, *, since, until, candidate_ids, provenance_reader: 
         raise ValueError("invalid candidate selection") from None
     if len(set(identities)) != len(identities):
         raise ValueError("duplicate candidate selection")
+    try:
+        auth_revision, auth_deadline = _authorization_state(explainer, provenance_reader)
+        auth_start = explainer.clock()
+        if not policy._utc(auth_start) or (auth_deadline is not None and auth_start >= auth_deadline):
+            raise ValueError
+    except Exception:
+        raise ExplainError("evidence unavailable") from None
 
     results, checked, provenance_checked = [], [], []
     truncated = False
@@ -155,8 +178,12 @@ def dated_handoff(explainer, *, since, until, candidate_ids, provenance_reader: 
                 explainer._require(operation, kind, identity, capability)
             if explainer.policy_snapshot().revision != snapshot.revision:
                 raise ValueError
+            final_revision, final_deadline = _authorization_state(explainer, provenance_reader)
             end_time = explainer.clock()
             if (not policy._utc(end_time) or end_time < now
+                    or end_time < auth_start or final_revision != auth_revision
+                    or final_deadline != auth_deadline
+                    or (auth_deadline is not None and end_time >= auth_deadline)
                     or any(decision["valid_until"] is not None
                            and end_time >= datetime.fromisoformat(decision["valid_until"])
                            for decision in decisions)):
