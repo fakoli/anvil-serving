@@ -79,6 +79,23 @@ def test_legacy_fixed_only_catalog_is_unchanged():
     tools = request(mcp, "2025-11-25", "tools/list", {})["result"]["tools"]
     assert {tool["name"] for tool in tools} == {"memory_recall", "memory_reflect", "memory_retain"}
     assert all("grant_id" not in json.dumps(tool) for tool in tools)
+    current = request(mcp, protocol.PROTOCOL_VERSION, "tools/list", {})["result"]
+    assert current["ttlMs"] == protocol.DEFAULT_CACHE_TTL_MS
+    assert current["cacheScope"] == protocol.DEFAULT_CACHE_SCOPE
+
+
+@pytest.mark.parametrize("home_active", [False, True])
+def test_governed_catalog_has_no_cache_hint_without_borrowed_grants(home_active):
+    from dataclasses import replace
+    from tests.router.test_memory_governance import GRANTS, PERSON, setup_router
+
+    router, reader, _, _ = setup_router()
+    reader.policy = replace(reader.policy, grants=(
+        replace(GRANTS[0], revoked=not home_active), replace(GRANTS[1], revoked=True)))
+    mcp = MemoryMCP(router, PERSON, ("memory.user",))
+    result = request(mcp, protocol.PROTOCOL_VERSION, "tools/list", {})["result"]
+    assert bool(result["tools"]) is home_active
+    assert "ttlMs" not in result and "cacheScope" not in result
 
 
 def test_wrong_operation_and_failed_discovery_fail_closed():
