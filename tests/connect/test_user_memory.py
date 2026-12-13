@@ -294,6 +294,10 @@ def test_unenrolled_verified_account_does_not_block_suspend_or_delete(personal_m
             value = {"operation": request["operation"]}
             if request["operation"] in {"human-inspect", "operator-inspect"}:
                 value.update(found=found, human={"id": fixture.principal, "generation": 3} if found else {})
+            else:
+                value["deletion"] = {"request_id": request["request_id"], "principal": fixture.principal,
+                    "username": request.get("username", "owner"), "generation": 2,
+                    "epoch": "b" * 64, "digest": "c" * 64, "complete": False}
             output_path.write_text(json.dumps(value))
             output_path.chmod(0o600)
             return {}
@@ -302,9 +306,12 @@ def test_unenrolled_verified_account_does_not_block_suspend_or_delete(personal_m
     if operation == "human-suspend":
         assert users._human_admin(fixture.data, "unused", {"operation": operation, "subject": fixture.subject}, None)["applied"]
     else:
-        request = {"operation": operation, "principal": fixture.principal}
+        request = {"operation": operation, "principal": fixture.principal,
+                   "request_id": "11111111-1111-4111-8111-111111111111"}
         if found:
             request["expected_generation"] = 3
+        else:
+            request["username"] = "owner"
         assert users._human_admin_read(fixture.data, "unused", request, None)["operation"] == operation
     inspection = "operator-inspect" if operator and operation == "human-suspend" else "human-inspect"
     assert events == ["revision", inspection, "withdraw", operation]
@@ -670,3 +677,45 @@ def test_governed_quarantine_before_failure_is_a_partial_change(personal_memory,
     assert failed.value.may_have_executed is True
     assert "inspect" in failed.value.recovery["recovery_hint"]
     assert "private cause" not in str(failed.value)
+
+@connect_native
+@pytest.mark.parametrize("operation", ["human-delete-prepare", "human-delete-prepare-absent"])
+@pytest.mark.parametrize("failure", ["native", "response", "intent"])
+def test_governed_delete_post_withdrawal_failure_is_partial(personal_memory, tmp_path, monkeypatch, operation, failure):
+    from anvil_serving.memory import lifecycle
+
+    fixture = personal_memory
+    fixture.data["memory"]["policy"] = {}
+    fixture.data["gateway"]["state_directory"] = str(tmp_path)
+    monkeypatch.setattr(lifecycle, "current_revision", lambda _: "9")
+    monkeypatch.setattr(lifecycle, "withdraw_personal", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(users, "role_identity", lambda *_: (os.geteuid(), os.getegid()))
+    monkeypatch.setattr(manage, "_safe_private_runtime_directory", lambda *_: None)
+    def admin(_manifest, *, request_path, output_path, **_kwargs):
+        request = json.loads(request_path.read_text())
+        if request["operation"] == "human-inspect":
+            found = operation == "human-delete-prepare"
+            value = {"operation": "human-inspect", "found": found,
+                     "human": {"id": fixture.principal, "generation": 3} if found else {}}
+        elif failure == "native":
+            raise manage.ManageError("private native failure")
+        elif failure == "response":
+            value = {"operation": "wrong"}
+        else:
+            value = {"operation": operation, "deletion": {"principal": fixture.principal}}
+        output_path.write_text(json.dumps(value))
+        output_path.chmod(0o600)
+    monkeypatch.setattr(manage, "admin", admin)
+    request = {"operation": operation, "principal": fixture.principal,
+               "request_id": "11111111-1111-4111-8111-111111111111"}
+    if operation == "human-delete-prepare":
+        request["expected_generation"] = 3
+    else:
+        request["username"] = "owner"
+    with pytest.raises(manage.ManageError) as caught:
+        users._human_admin_read(fixture.data, "unused", request, None)
+    assert fixture.principal not in memory_access.read(fixture.data["memory"]["access_file"])["users"]
+    assert caught.value.may_have_executed
+    assert "policy and receipts" in str(caught.value)
+    assert "private native failure" not in str(caught.value) + str(caught.value.recovery)
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__

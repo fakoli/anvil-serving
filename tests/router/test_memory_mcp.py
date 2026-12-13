@@ -4,6 +4,8 @@ import json
 import pytest
 
 from anvil_serving.control_plane.mcp import protocol
+from anvil_serving.router.config import MemoryRoute
+from anvil_serving.router.memory import MemoryRouter
 from anvil_serving.router.memory_mcp import MemoryMCP
 
 
@@ -90,6 +92,63 @@ def test_explicit_legacy_header_accepts_matching_optional_metadata():
         "_meta": {protocol.PROTOCOL_VERSION_META_KEY: "2025-11-25", "progressToken": "fixture"},
     })["result"]
     assert {tool["name"] for tool in listed["tools"]} == {"memory_recall", "memory_reflect", "memory_retain"}
+
+
+@pytest.mark.parametrize("version", ["2025-11-25", protocol.PROTOCOL_VERSION])
+def test_string_principal_cannot_invoke_alias_outside_mcp_allowlist(version):
+    calls = []
+
+    def respond(url, **_kwargs):
+        calls.append(url)
+        return b'{"results":[{"id":"fact","text":"safe fact"}]}'
+
+    routes = tuple(MemoryRoute(alias, key, "hindsight", "fixture-bank", "http://127.0.0.1:9010", "TOKEN")
+                   for alias, key in (("memory.allowed", "fixture-key"), ("memory.excluded", "fixture-key"),
+                                      ("memory.other", "other-key")))
+    router = MemoryRouter(routes, env={"TOKEN": "synthetic"}, transport=respond)
+    mcp = MemoryMCP(router, "fixture-key", ("MEMORY.ALLOWED", "memory.stale"))
+
+    def recall(alias):
+        response = request(mcp, version, "tools/call", {"name": "memory_recall",
+                           "arguments": {"alias": alias, "query": "find"}})["result"]
+        return json.loads(response["content"][0]["text"])
+
+    listed = request(mcp, version, "tools/list", {})["result"]["tools"]
+    assert all(tool["inputSchema"]["properties"]["alias"]["enum"] == ["memory.allowed"] for tool in listed)
+    assert recall(" MEMORY.EXCLUDED ")["code"] == "key_access_denied"
+    for alias in ("memory.unknown", "memory.stale", "memory.other"):
+        assert recall(alias)["code"] == "memory_forbidden"
+    assert not calls
+    assert recall(" MEMORY.ALLOWED ")["ok"] is True
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("version", ["2025-11-25", protocol.PROTOCOL_VERSION])
+def test_borrowed_only_mcp_cannot_invoke_connect_home(version, monkeypatch):
+    from tests.router.test_memory_governance import PERSON, setup_router
+
+    router, reader, _, calls = setup_router()
+    mcp = MemoryMCP(router, PERSON, ())
+
+    def recall(arguments):
+        response = request(mcp, version, "tools/call", {"name": "memory_recall",
+                           "arguments": {"query": "find", **arguments}})["result"]
+        return json.loads(response["content"][0]["text"])
+
+    listed = request(mcp, version, "tools/list", {})["result"]["tools"]
+    assert [tool["name"] for tool in listed] == ["memory_recall"]
+    assert "alias" not in listed[0]["inputSchema"]["properties"]
+
+    def unexpected_policy_read():
+        pytest.fail("excluded aliases need no live policy lookup")
+
+    with monkeypatch.context() as context:
+        context.setattr(reader, "snapshot", unexpected_policy_read)
+        assert recall({"alias": " MEMORY.USER "})["code"] == "key_access_denied"
+        assert recall({"alias": "memory.unknown"})["code"] == "memory_forbidden"
+    assert not calls
+    assert recall({"grant_id": "borrow"})["ok"] is True
+    assert len(calls) == 1 and "/banks/shared/" in calls[0][0]
 
 
 @pytest.mark.parametrize("home_active", [False, True])

@@ -638,6 +638,7 @@ def _human_admin(data: dict, manifest: str, payload: dict, runner) -> dict:
 
 def _human_admin_read(data: dict, manifest: str, payload: dict, runner) -> dict:
     """Read one closed native human response through a gateway-owned output file."""
+    governed_quarantined = False
     if "memory" in data and payload.get("operation") in {"human-delete-prepare", "human-delete-prepare-absent"}:
         if "policy" in data["memory"]:
             from ..memory.lifecycle import current_revision
@@ -661,8 +662,29 @@ def _human_admin_read(data: dict, manifest: str, payload: dict, runner) -> dict:
         from .user_memory import quarantine_principal
         if "policy" in data["memory"]:
             quarantine_principal(data, payload["principal"], allow_unenrolled=True, expected_revision=revision)
+            governed_quarantined = True
         else:
             quarantine_principal(data, payload["principal"])
+    try:
+        response = _human_admin_read_native(data, manifest, payload, runner)
+        if governed_quarantined:
+            from .user_delete import _deletion
+            if type(response) is not dict or response.get("operation") != payload["operation"]:
+                raise ValueError("invalid deletion response")
+            deletion = _deletion(response.get("deletion"))
+            if (deletion["request_id"] != payload["request_id"] or deletion["principal"] != payload["principal"]
+                    or deletion["complete"] or (payload["operation"] == "human-delete-prepare-absent"
+                        and (deletion["username"] != payload["username"] or deletion["generation"] != 2))):
+                raise ValueError("invalid deletion response")
+        return response
+    except Exception:
+        if governed_quarantined:
+            raise _partial("Memory access was withdrawn, but deletion preparation may not have completed; "
+                           "inspect native account state, policy and receipts before retrying.", {}) from None
+        raise
+
+
+def _human_admin_read_native(data: dict, manifest: str, payload: dict, runner) -> dict:
     state = Path(data["gateway"]["state_directory"])
     uid, gid = role_identity(data, "gateway")
     manage._safe_private_runtime_directory(state, uid, gid)
@@ -1039,17 +1061,23 @@ def operate(manifest: str, operation: str, username: str | None, *, email: str |
             # Bank I/O must finish before the global identity-provider stop.
             resume_subject = _oidc_subject(data, config, username, runner)
             resume_memory = _prepare_user_memory(data, username, resume_subject, users[username], grant_map)
-        source = manage._read_unit(root / "systemd" / _UNIT)
-        if source is None or manage._unit_exec_path(source) != Path(binary):
-            raise _invalid("Authelia unit does not match its declared executable.")
-        manage._verify_unit(unit_root, _UNIT, source)
-        manage._unit_metadata(runner, unit_root, (_UNIT,), present=True)
-        active, _ = manage._unit_state(runner, _UNIT)
-        result["authelia_was_active"] = active
-        result["restarted"] = False
-        if operation in {"create", "reset-password"} and not active:
-            raise _invalid("Authelia must be active to issue a password setup link.")
-        digest = _password_digest(binary, runner) if operation in {"create", "reset-password"} else None
+        try:
+            source = manage._read_unit(root / "systemd" / _UNIT)
+            if source is None or manage._unit_exec_path(source) != Path(binary):
+                raise _invalid("Authelia unit does not match its declared executable.")
+            manage._verify_unit(unit_root, _UNIT, source)
+            manage._unit_metadata(runner, unit_root, (_UNIT,), present=True)
+            active, _ = manage._unit_state(runner, _UNIT)
+            result["authelia_was_active"] = active
+            result["restarted"] = False
+            if operation in {"create", "reset-password"} and not active:
+                raise _invalid("Authelia must be active to issue a password setup link.")
+            digest = _password_digest(binary, runner) if operation in {"create", "reset-password"} else None
+        except Exception:
+            if operation == "access" and "policy" in data.get("memory", {}):
+                raise _partial("Memory preparation may have changed bank access; inspect policy and receipts "
+                               "and the compatibility view before retrying.", result) from None
+            raise
         changed = False
         replaced = False
         stopped = False
@@ -1168,11 +1196,20 @@ def operate(manifest: str, operation: str, username: str | None, *, email: str |
                 fence = _memory_identity_fence(data, manifest, username, resume_memory["principal"], runner) if "policy" in data["memory"] else None
                 result["memory"] = user_memory.publish_grant(data, resume_memory, fence=fence,
                     expected_revision=resume_memory.get("expected_revision"), reenroll=True)
-                if "router" in data["memory"]:
-                    from .user_memory_key import provision
-                    result["memory"]["api_key"] = provision(data, manifest, username, resume_subject, apply=True, runner=runner)
             except BaseException as exc:
+                if "policy" in data["memory"]:
+                    raise _partial("Account access changed, but memory publication may be uncertain; inspect native "
+                                   "access, policy and receipts before retrying.", result) from None
                 raise _partial("Account access changed, but memory remains closed; use users memory to finish provisioning.", result) from exc
+            if "router" in data["memory"]:
+                from .user_memory_key import provision
+                try:
+                    result["memory"]["api_key"] = provision(data, manifest, username, resume_subject, apply=True, runner=runner)
+                except BaseException as exc:
+                    if "policy" in data["memory"]:
+                        raise _partial("Bank access is ready, but key setup is incomplete; retry users memory-key "
+                                       "for this account without rerunning users memory.", result) from None
+                    raise _partial("Account access changed, but memory remains closed; use users memory to finish provisioning.", result) from exc
         if operation in {"create", "reset-password"}:
             try:
                 if delivery == "email":

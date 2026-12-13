@@ -362,12 +362,15 @@ class MemoryRouter:
     def governed(self) -> bool:
         return self._policy_reader is not None
 
-    def configured_aliases(self, principal: str | Principal) -> tuple[str, ...]:
-        """Return fixed declarations independently of current grant readiness."""
+    def configured_aliases(self, principal: str | Principal, *, include_connect: bool = False) -> tuple[str, ...]:
+        """Return this principal's declarations independently of current grant readiness."""
         key_id = principal.key_id if isinstance(principal, Principal) else principal
         if not isinstance(key_id, str) or not key_id.strip():
             return ()
-        return tuple(sorted(alias for alias, key in self._routes if key == key_id))
+        keys = {key_id}
+        if include_connect and isinstance(principal, Principal) and principal.category == "human":
+            keys.add("connect")
+        return tuple(sorted({alias for alias, key in self._routes if key in keys}))
 
     @staticmethod
     def _authority(route):

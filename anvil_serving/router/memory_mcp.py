@@ -6,6 +6,7 @@ from typing import Any, Mapping, Sequence
 
 from ..control_plane.mcp import protocol
 from .config import normalize_model_alias
+from .keys import Principal
 from .memory import MemoryError, MemoryRouter, tool_schemas
 from .memory_governance import OwnerCheckBusy
 
@@ -21,7 +22,7 @@ _OPERATIONS = {
 class MemoryMCP:
     """Narrow JSON-only Streamable HTTP MCP adapter; no sessions or SSE."""
 
-    def __init__(self, memory: MemoryRouter, principal: str, aliases: Sequence[str]):
+    def __init__(self, memory: MemoryRouter, principal: str | Principal, aliases: Sequence[str]):
         self.memory = memory
         self.principal = principal
         self.aliases = tuple(dict.fromkeys(normalize_model_alias(alias) for alias in aliases))
@@ -183,19 +184,27 @@ class MemoryMCP:
         alias = arguments.get("alias")
         if isinstance(alias, str):
             alias = normalize_model_alias(alias)
-        configured = () if isinstance(self.memory, MemoryRouter) else self.memory.aliases(self.principal)
-        if isinstance(alias, str) and alias in configured and alias not in self.aliases:
-            return {"ok": False, "code": "key_access_denied", "message": "API key does not grant this model"}
-        if not isinstance(alias, str):
-            return {"ok": False, "code": "memory_forbidden", "message": "memory alias is not available to this principal"}
-        try:
-            result = self.memory.dispatch({"alias": alias, "operation": operation,
-                                           **({"bank": arguments["bank"]} if "bank" in arguments else {}),
-                                           "arguments": {key: value for key, value in arguments.items() if key not in {"alias", "bank"}}},
-                                          principal=self.principal)
-            return {"ok": True, **result}
-        except MemoryError as exc:
-            return {"ok": False, "code": exc.code, "message": exc.message}
+            if alias and alias in self.aliases:
+                try:
+                    result = self.memory.dispatch({"alias": alias, "operation": operation,
+                                                   **({"bank": arguments["bank"]} if "bank" in arguments else {}),
+                                                   "arguments": {key: value for key, value in arguments.items() if key not in {"alias", "bank"}}},
+                                                  principal=self.principal)
+                    return {"ok": True, **result}
+                except MemoryError as exc:
+                    if exc.code != "memory_not_found":
+                        return {"ok": False, "code": exc.code, "message": exc.message}
+            elif alias:
+                try:
+                    if isinstance(self.memory, MemoryRouter):
+                        configured = self.memory.configured_aliases(self.principal, include_connect=True)
+                    else:
+                        configured = self.memory.aliases(self.principal)
+                    if alias in configured:
+                        return {"ok": False, "code": "key_access_denied", "message": "API key does not grant this model"}
+                except Exception:
+                    pass  # An unavailable declaration cannot authorize or disclose an alias.
+        return {"ok": False, "code": "memory_forbidden", "message": "memory alias is not available to this principal"}
 
 
 def _tools(aliases: Sequence[str], *, user_banks=False, grants=None,
