@@ -60,7 +60,7 @@ def dispatch(store, actor, backend, owner_receipt):
                         if receipt_status in {"unknown", "applied"}:
                             result.update(status="unresolved", unresolved_receipt=error.receipt)
                     except refresh.RefreshError:
-                        pass
+                        result["status"] = "unresolved"
                 return result
             counts[result["status"]] += 1
             completed_receipts.append(result["receipt"])

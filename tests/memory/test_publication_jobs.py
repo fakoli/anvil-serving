@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from anvil_serving.memory import owner, publication_jobs
+from anvil_serving.memory.receipts import ReceiptError
 from anvil_serving.memory.store import StoreError
 from tests.memory.test_refresh import setup as setup
 from tests.memory.test_recipes import NOW
@@ -126,13 +127,14 @@ def test_owner_reports_refresh_refused_before_dispatch(setup, monkeypatch, state
     assert result['content_written'] is earlier_write
 
 
-@pytest.mark.parametrize(('transition', 'committed', 'state'), [
-    ('begin', False, 'preview'),
-    ('begin', True, 'unknown'),
-    ('not_applied', False, 'unknown'),
-    ('not_applied', True, 'not_applied'),
+@pytest.mark.parametrize(('transition', 'committed', 'state', 'readable'), [
+    ('begin', False, 'preview', True),
+    ('begin', True, 'unknown', True),
+    ('not_applied', False, 'unknown', True),
+    ('not_applied', True, 'not_applied', True),
+    ('begin', True, 'unknown', False),
 ])
-def test_owner_reports_durable_receipt_after_transition_failure(setup, monkeypatch, transition, committed, state):
+def test_owner_reports_durable_receipt_after_transition_failure(setup, monkeypatch, transition, committed, state, readable):
     authority, receipts, records, prior = setup
     store, actor = authority.owner_options['owner_store'], authority.owner_options['management_actor']
     backend = SimpleNamespace(publication_writer=authority)
@@ -142,6 +144,7 @@ def test_owner_reports_durable_receipt_after_transition_failure(setup, monkeypat
     preview = owner.run('notes publish', recipe='recipe')
     observed = []
     begin, reconcile = receipts.begin, receipts.reconcile
+    show = receipts.show
 
     def begin_refresh(receipt, scope):
         if scope.action != 'publish':
@@ -161,15 +164,26 @@ def test_owner_reports_durable_receipt_after_transition_failure(setup, monkeypat
             raise OSError('synthetic not_applied interruption')
         return reconcile(receipt, scope, outcome=outcome, **kwargs)
 
+    def read_status(receipt, *, actor):
+        if not readable and receipt in observed:
+            raise ReceiptError('synthetic custody outage')
+        return show(receipt, actor=actor)
+
     with monkeypatch.context() as patch:
         patch.setattr(receipts, 'begin', begin_refresh)
         patch.setattr(receipts, 'reconcile', abort_refresh)
+        patch.setattr(receipts, 'show', read_status)
         result = owner.run('notes publish', receipt=preview['receipt'], confirm=True)
     receipt, = observed
     assert receipts.show(receipt, actor='human:owner')['status'] == state
     assert records.get(receipt)['status'] == 'pending'
     assert authority.calls == 1 and result['jobs']['applied'] == 0
-    if state == 'unknown':
+    if not readable:
+        assert result['jobs']['status'] == 'unresolved'
+        assert receipt not in str(result)
+        assert 'unresolved_receipt' not in result['jobs']
+        assert result['content_written'] is None
+    elif state == 'unknown':
         assert result['jobs']['status'] == 'unresolved'
         assert result['jobs']['unresolved_receipt'] == receipt
         assert result['content_written'] is None
