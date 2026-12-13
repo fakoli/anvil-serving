@@ -34,6 +34,7 @@ def test_memory_family_has_seven_owner_leaves():
 
 @pytest.mark.parametrize("argv,expected", [
     (["bank", "show"], ("bank show", {})),
+    (["notes", "transfer", "--retire-copy", "copy"], ("notes transfer", {"retire_copy": "copy"})),
     (["notes", "transfer", "--plan", "plan-a"], ("notes transfer", {"plan": "plan-a"})),
     (["notes", "transfer", "--confirm", "--receipt", "receipt-a"],
      ("notes transfer", {"confirm": True, "receipt": "receipt-a"})),
@@ -65,6 +66,8 @@ def test_dispatch_and_json_envelope(owner, capsys, argv, expected):
 
 
 @pytest.mark.parametrize("argv", [
+    ["notes", "transfer", "--plan", "plan", "--retire-copy", "copy"],
+    ["notes", "transfer", "--retire-copy", "copy", "--receipt", "receipt", "--confirm"],
     ["notes", "transfer"],
     ["notes", "transfer", "--plan", "secret-plan", "--receipt", "secret-receipt"],
     ["notes", "transfer", "--confirm", "--receipt", "receipt-a", "--plan", "sensitive"],

@@ -26,17 +26,26 @@ class TransferError(ValueError):
     """Content-free transfer failure."""
 
 
-def run_owner(store, actor, snapshot, *, plan=None, confirm=False, receipt=None):
+def run_owner(store, actor, snapshot, *, plan=None, retire_copy=None, confirm=False, receipt=None):
     """Report the installed recovery gate before touching any source or archive."""
     if (actor.kind != "management" or actor.authenticated is not True
             or store.snapshot() != snapshot or type(confirm) is not bool):
         raise StoreError("transfer authority unavailable")
+    if retire_copy is not None:
+        if (plan is not None or receipt is not None or confirm or type(retire_copy) is not str
+                or not re.fullmatch("[a-f0-9]{32}", retire_copy)):
+            raise StoreError("invalid verified copy receipt")
+        from .retirement import run_owner as retire
+        return retire(store, actor, snapshot, copy_receipt=retire_copy)
     if confirm:
         if plan is not None or type(receipt) is not str or not re.fullmatch("[a-f0-9]{32}", receipt):
             raise StoreError("invalid transfer receipt")
     elif receipt is not None or type(plan) is not str or not _PLAN.fullmatch(plan):
         raise StoreError("invalid transfer plan")
     if confirm:
+        if plans.load(store.receipts, receipt).get("action") == "retirement":
+            from .retirement import run_owner as retire
+            return retire(store, actor, snapshot, confirm=True, receipt=receipt)
         plan = _plan_name(store, receipt)
         receipt_state = store.receipts.show(receipt, actor=actor.subject)['status']
         if receipt_state not in {'preview', 'unknown'}:
@@ -74,7 +83,11 @@ def status(store, actor, receipt):
     """Re-open only transfers. Other receipts retain their existing projection."""
     if not plans._path(store.receipts, receipt).exists():
         return None
-    if plans.load(store.receipts, receipt).get("action") != "transfer":
+    action = plans.load(store.receipts, receipt).get("action")
+    if action == "retirement":
+        from .retirement import status as retirement_status
+        return retirement_status(store, actor, receipt)
+    if action != "transfer":
         return None
     from .transfer_native import NativeTransferError
     try:

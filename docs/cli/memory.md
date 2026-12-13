@@ -180,3 +180,17 @@ and relationships. Only bounded ZIP bytes are used locally. The separate
 `backend_destroy_by` deadline applies to protected server artifacts. The
 service cannot attest their deletion. Verify destruction independently.
 A verified copy leaves the source in place.
+
+## Retire a verified source
+
+Keep the original unless a separate human decision authorizes reversible
+invalidation. Use `sudo anvil-serving memory notes transfer --retire-copy COPY_RECEIPT`
+to check an independently verified copy. Confirm with
+`sudo anvil-serving memory notes transfer --receipt RETIREMENT_RECEIPT --confirm`
+only after checking the source revisions, dependencies and recovery proof.
+
+The installed transfer client holds retirement without a qualified
+invalidation and recovery adapter. Never delete the original as a substitute.
+An interruption can leave the source state unknown. Inspect the retirement
+receipt with `sudo anvil-serving memory bank show --receipt RETIREMENT_RECEIPT`.
+Reconcile the existing attempt before making another decision.

@@ -25,6 +25,7 @@ def _parser(command):
         parser.add_argument("--confirm", action="store_true")
     elif command == "notes transfer":
         parser.add_argument("--plan")
+        parser.add_argument("--retire-copy")
         parser.add_argument("--receipt")
         parser.add_argument("--confirm", action="store_true")
     elif command == "access show":
@@ -79,7 +80,7 @@ def dispatch(argv=None):
                 raise ValueError
             elif command == "access revoke" and not parsed["grant"]:
                 raise ValueError
-            elif command == "notes transfer" and not parsed["plan"]:
+            elif command == "notes transfer" and bool(parsed["plan"]) == bool(parsed["retire_copy"]):
                 raise ValueError
         options = {key: value for key, value in parsed.items() if value is not None and value is not False}
     except (ValueError, TypeError):

@@ -49013,6 +49013,15 @@
         },
         {
           "flags": [
+            "--retire-copy"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Preview reversible source retirement for a verified copy receipt.",
+          "value_name": "ID"
+        },
+        {
+          "flags": [
             "--plan"
           ],
           "output_policy": null,

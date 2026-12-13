@@ -28,6 +28,7 @@ def commands():
             )),
             _node("notes", "Transfer a reviewed selection between trusted banks.", children=(
                 _leaf("notes", "transfer", "Preview or confirm a reviewed transfer plan.", (
+                    _option("--retire-copy", summary="Preview reversible source retirement for a verified copy receipt.", value_name="ID"),
                     _option("--plan", summary="Installed owner-approved transfer plan identifier.", value_name="ID"),
                     _RECEIPT, _CONFIRM), mutate=True),
             )),
