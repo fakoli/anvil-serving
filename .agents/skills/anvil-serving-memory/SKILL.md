@@ -1,6 +1,6 @@
 ---
 name: anvil-serving-memory
-description: Inspect Anvil Memory health, enroll a person or bot, or preview and verify temporary grants and revocation on a managed serving host. Use when the serving owner needs to govern Hindsight memory across the fleet.
+description: Inspect Anvil Memory health, enroll a person or bot, preview scoped access changes, or review a same-trust transfer on a managed serving host. Use when the serving owner needs to govern Hindsight memory across the fleet.
 ---
 
 # Operate Anvil Memory
@@ -36,6 +36,12 @@ result as unverified; do not substitute a privileged content read.
 - For revocation, preview
   `sudo anvil-serving memory access revoke --grant GRANT_ID`. Check which
   rights remain through other grants. Preserve the bank and its contents.
+- For a same-trust copy, preview
+  `sudo anvil-serving memory notes transfer --plan ID`. Review the installed
+  plan, selected documents, collisions and recovery status. The installed
+  backend holds before export or archive creation until recovery is qualified.
+  Do not interpret a hold as a copy, overwrite existing material, or retire
+  the source without a separately authorized, verified operation.
 
 ## Confirm and verify
 
