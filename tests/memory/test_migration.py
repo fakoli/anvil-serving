@@ -211,6 +211,40 @@ def test_borrowed_native_and_unsupported_operations_are_not_exposed():
     assert {(change["operation"], change["change"]) for change in changes} == {("list", "loss"), ("detail", "loss")}
 
 
+def test_multiple_human_homes_are_unreachable_but_borrowed_rights_remain():
+    extra = Bank("second-home", USER, "human")
+    policy = replace(POLICY, banks=POLICY.banks + (extra,), grants=POLICY.grants + (
+        Grant("second-home-grant", USER, "human", extra.bank_id, NOW,
+              frozenset({"recall", "detail"}), permanent=True),))
+    report = comparison(proposed_policy=policy,
+                        known_banks=frozenset({"personal", "shared", "fleet-imported", "second-home"}))
+    rows = [row for row in report["rights"] if row["legacy_principal"] == USER]
+    assert all(not row["new"] for row in rows if row["bank"] == "personal")
+    assert not any(row["bank"] == "second-home" for row in rows)
+    assert any(row["bank"] == "shared" and row["operation"] == "recall" and row["new"] for row in rows)
+
+
+def test_bot_second_owned_bank_is_not_borrowed_and_native_grants_are_unusable():
+    actor = Principal("bot:alpha", "bot", True, key_id="bot-key", login="login",
+                      device_id="device", capability="memory", login_verified=True)
+    binding = BotBinding(actor.subject, "bot-key", "login", "device", "memory", "bot-home")
+    policy = replace(POLICY, banks=POLICY.banks + (Bank("bot-home", actor.subject, "bot"),
+                                                  Bank("bot-second", actor.subject, "bot")),
+        grants=POLICY.grants + (Grant("home", actor.subject, "bot", "bot-home", NOW,
+                                     frozenset({"recall", "detail"}), permanent=True),
+                                Grant("second", actor.subject, "bot", "bot-second", NOW,
+                                      frozenset({"recall"}), permanent=True),
+                                Grant("borrowed", actor.subject, "bot", "shared", NOW,
+                                      frozenset({"recall", "detail"}), permanent=True)),
+        bot_bindings=(binding,))
+    report = comparison(proposed_policy=policy,
+        principal_map={USER: PERSON, ADMIN: ADMIN_ACTOR, KEY: FLEET_ACTOR, "bot-key": actor},
+        known_banks=frozenset({"personal", "shared", "fleet-imported", "bot-home", "bot-second"}))
+    rows = [row for row in report["rights"] if row["legacy_principal"] == "bot-key"]
+    assert {(row["bank"], row["operation"]) for row in rows if row["new"]} == {
+        ("bot-home", "recall"), ("shared", "recall")}
+
+
 @pytest.mark.parametrize("alias", ["Memory.Imported", " memory.imported", "memory.imported "])
 def test_noncanonical_imported_routes_cannot_evade_comparison(alias):
     route = replace(ROUTE, alias=alias)
