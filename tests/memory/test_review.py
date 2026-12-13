@@ -444,3 +444,12 @@ def test_temporary_borrowed_grant_bounds_review_response(bot_review):
         return value
     review.proposals.review = expire
     with pytest.raises(ReviewError): review.dispatch(assertion, {'operation':'list'})
+
+
+def test_missing_bot_reviewer_binding_hides_even_an_authorized_source(bot_review):
+    review, assertion, _, lesson, authority, copies = bot_review
+    del authority.review_binding
+    assert review.dispatch(assertion, {'operation': 'list'}) == {'proposals': []}
+    with pytest.raises(ReviewError):
+        review.dispatch(assertion, {'operation': 'review', 'proposal_id': lesson})
+    assert copies == []

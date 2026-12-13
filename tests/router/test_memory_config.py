@@ -290,3 +290,13 @@ def test_bot_workflow_settings_are_explicit_bounded_and_roundtrip(tmp_path):
         load(_config(tmp_path, _ROUTE + policy.replace('target_bank="personal"', 'target_bank="bot-home"')))
     with pytest.raises(ConfigError):
         load(_config(tmp_path, _ROUTE + policy.replace('workflow_directory = "/run/memory-governance/workflows"\n', '')))
+
+
+@pytest.mark.parametrize("source, target", [("fleet-imported", "personal"), ("bot-home", "fleet-imported")])
+def test_bot_workflow_rejects_fleet_import_as_participant(tmp_path, source, target):
+    relation = (f'{{bot_subject="bot:one", source_bank="{source}", reviewer_subject="human:'
+                + 'a' * 64 + f'", target_bank="{target}"}}')
+    policy = _POLICY + '\nworkflow_directory = "/run/memory-governance/workflows"\n'
+    policy += 'bot_workflows = [' + relation + ']\n'
+    with pytest.raises(ConfigError):
+        load(_config(tmp_path, _ROUTE + policy))

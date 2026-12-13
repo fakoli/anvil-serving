@@ -2029,12 +2029,14 @@ def _parse_memory_policy(raw: object) -> MemoryPolicyConfig:
                 or type(entry["reviewer_subject"]) is not str or not re.fullmatch(r"human:[0-9a-f]{64}", entry["reviewer_subject"])
                 or any(type(entry[name]) is not str or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", entry[name])
                        for name in ("source_bank", "target_bank"))
+                or "fleet-imported" in (entry["source_bank"], entry["target_bank"])
                 or entry["source_bank"] == entry["target_bank"]):
             raise ConfigError("invalid bot workflow binding")
         bindings.append(BotWorkflowBinding(**entry))
-    if (bindings and "workflow_directory" not in raw
-            or len({binding.bot_subject for binding in bindings}) != len(bindings)):
-        raise ConfigError("bot workflows require a workflow directory and unique bot subjects")
+    if bindings and "workflow_directory" not in raw:
+        raise ConfigError("bot workflows require a workflow directory")
+    if len({binding.bot_subject for binding in bindings}) != len(bindings):
+        raise ConfigError("bot workflows require unique bot subjects")
     return MemoryPolicyConfig(str(directory), str(witness), gid, str(paths[2]) if len(paths) > 2 else None,
                               tuple(bindings))
 

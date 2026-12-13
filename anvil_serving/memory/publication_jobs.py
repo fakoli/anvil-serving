@@ -70,6 +70,7 @@ def dispatch(store, actor, backend, owner_receipt):
     except Exception:
         return {"status": "unresolved", **counts, "receipts": completed_receipts}
 
+
 def settle(store, actor, backend, receipt):
     """Settle an exact owned refresh receipt through native readback only."""
     refresh.inspect_owner(receipt, store, actor)

@@ -296,7 +296,11 @@ class AssistantWorkflows:
 
 
 class _PublicationAuthority:
-    """Guard each trusted writer operation with current native admission."""
+    """Guard each trusted writer operation with current native admission.
+
+    The writer independently authenticates the session and must provide
+    interactive() and is_assistant() in addition to the native checks.
+    """
 
     def __init__(self, writer, authority, guard):
         self.writer, self.authority, self.guard = writer, authority, guard
@@ -308,7 +312,7 @@ class _PublicationAuthority:
         self.guard()
         return deadline
 
-    def retain(self, *args, guard):
+    def retain(self, session, target_bank, destination_id, text, proposal_id, generation, deadline, *, guard):
         self.guard()
 
         def native_guard():
@@ -318,11 +322,12 @@ class _PublicationAuthority:
             # Source reads in guard can block while the reviewer is suspended.
             self.guard()
             self.authority.generation()
-            if self.authority.now() >= args[-1]:
+            if self.authority.now() >= deadline:
                 raise PermissionError
             return True
 
-        self.writer.retain(*args, guard=native_guard)
+        self.writer.retain(session, target_bank, destination_id, text, proposal_id, generation, deadline,
+                           guard=native_guard)
 
     def destination(self, *args):
         self.guard()

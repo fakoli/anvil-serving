@@ -127,6 +127,9 @@ def test_bot_with_only_borrowed_source_can_submit_without_destination_authority(
         target_bank="destination", audience=["team"], proposed_text="draft lesson")
     with pytest.raises(ProposalError):
         manager.review("bot", proposal["id"])
+    with pytest.raises(ProposalError):
+        manager.review("human", proposal["id"])
+    auth.review_binding = lambda record, reviewer: record["id"] == proposal["id"] and reviewer == HUMAN
     approve(manager, proposal["id"])
     assert manager.use("human", proposal["id"])["reviewed_text"] == "redacted lesson"
     auth.policy = replace(auth.policy, grants=(*auth.policy.grants[:-1], replace(borrowed, revoked=True)))
