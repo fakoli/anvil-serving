@@ -1,0 +1,152 @@
+package httpedge
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/fakoli/anvil-serving/connect/internal/browseridentity"
+	"github.com/fakoli/anvil-serving/connect/internal/config"
+	"github.com/fakoli/anvil-serving/connect/internal/session"
+)
+
+func TestMemoryHomeBindsHumanDecisionAndRechecks(t *testing.T) {
+	declaration := browserDeclaration("none")
+	declaration.PortalHost = "home.example.test"
+	principal := "human:" + strings.Repeat("a", 64)
+	declaration.BrowserAdministration = &config.BrowserAdministration{BrowserResource: "dash", Operators: []string{principal}}
+	authority := &routerHomeStub{homeStub: &homeStub{&portalStub{browserAuthorityStub: newBrowserAuthorityStub(), human: session.Human{ID: principal, Username: "member", Generation: 1, Resources: []string{"dash"}}}}}
+	authority.admitted = session.Admission{Principal: principal, PrincipalGeneration: 1, SessionID: strings.Repeat("1", 32), SessionGeneration: 1, Resource: homeSessionResource, Host: declaration.PortalHost, Epoch: strings.Repeat("e", 64), ExpiresAt: time.Now().Add(time.Hour)}
+	id, revision := "proposal-1", strings.Repeat("d", 64)
+	calls := 0
+	revoke, inject := false, false
+	broker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		body, _ := io.ReadAll(r.Body)
+		digest := sha256.Sum256(body)
+		if r.Method != "POST" || r.URL.RequestURI() != "/v1/connect/memory?body_sha256="+hex.EncodeToString(digest[:]) || r.Host != declaration.PortalHost || r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
+			t.Error("incorrect scoped broker request")
+		}
+		token := r.Header.Get(browseridentity.Header)
+		if !browseridentity.ValidWire(token) {
+			t.Error("missing assertion")
+		}
+		raw, _ := base64.RawURLEncoding.DecodeString(strings.Split(token, ".")[1])
+		var claims map[string]any
+		_ = json.Unmarshal(raw, &claims)
+		target := sha256.Sum256([]byte(r.URL.RequestURI()))
+		if claims["sub"] != principal || claims["role"] != "member" || claims["resource"] != "router-keys" || claims["epoch"] != strings.Repeat("f", 64) || claims["target_sha256"] != hex.EncodeToString(target[:]) {
+			t.Error("wrong delegated identity")
+		}
+		var op memoryRequest
+		_ = json.Unmarshal(body, &op)
+		if revoke {
+			authority.human.Disabled = true
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch op.Operation {
+		case "list":
+			_ = json.NewEncoder(w).Encode(map[string]any{"proposals": []any{map[string]string{"id": id, "digest": revision, "action": "publish"}}})
+		case "review":
+			if op.ProposalID == "foreign" {
+				w.WriteHeader(403)
+				return
+			}
+			value := map[string]any{"id": id, "digest": revision, "action": "publish", "source_id": "source", "source_revision": "r1", "source_digest": revision, "audience": []string{"personal"}, "proposed_text": "reviewable"}
+			if inject {
+				value["private_bank"] = "hidden"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"proposal": value})
+		case "decide":
+			if op.ReviewedText != "redacted" {
+				t.Error("reviewed text was not preserved")
+			}
+			if op.ExpectedDigest != revision {
+				w.WriteHeader(409)
+				return
+			}
+			status := "approved"
+			if op.Decision == "reject" {
+				status = "rejected"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"proposal": map[string]string{"id": id, "status": status}})
+		}
+	}))
+	defer broker.Close()
+	home, err := NewHome(declaration, authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("s", 32)))
+	if err := home.ConfigureRouterKeys(config.RouterKeys{URL: broker.URL, SecretEnv: "SIGNING", CheckEnv: "CHECK"}, secret, strings.Repeat("c", 43)); err != nil {
+		t.Fatal(err)
+	}
+	request := func(method, body, csrf, origin, cookie string) *httptest.ResponseRecorder {
+		r := browserRequest(method, memoryPath, strings.NewReader(body))
+		r.Host = declaration.PortalHost
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		if csrf != "" {
+			r.Header.Set("X-CSRF-Token", csrf)
+		}
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		if cookie != "" {
+			r.AddCookie(&http.Cookie{Name: BrowserSessionCookie, Value: cookie})
+		}
+		w := httptest.NewRecorder()
+		home.ServeHTTP(w, r)
+		return w
+	}
+	view := request("GET", "", "", "", "opaque-session")
+	if view.Code != 200 || !strings.Contains(view.Body.String(), id) {
+		t.Fatalf("list: %d", view.Code)
+	}
+	csrf := view.Header().Get("X-CSRF-Token")
+	review := `{"operation":"review","proposal_id":"proposal-1"}`
+	if got := request("POST", review, csrf, "https://home.example.test", "opaque-session"); got.Code != 200 || !strings.Contains(got.Body.String(), "reviewable") {
+		t.Fatalf("review: %d", got.Code)
+	}
+	if got := request("POST", `{"operation":"review","proposal_id":"foreign"}`, csrf, "https://home.example.test", "opaque-session"); got.Code != 403 {
+		t.Fatalf("foreign proposal: %d", got.Code)
+	}
+	for _, decision := range []string{"approve", "reject"} {
+		body := `{"operation":"decide","proposal_id":"proposal-1","decision":"` + decision + `","expected_digest":"` + revision + `","reviewed_text":"redacted"}`
+		if got := request("POST", body, csrf, "https://home.example.test", "opaque-session"); got.Code != 200 {
+			t.Fatalf("decision %s: %d", decision, got.Code)
+		}
+		if got := request("POST", strings.Replace(body, revision, strings.Repeat("f", 64), 1), csrf, "https://home.example.test", "opaque-session"); got.Code != 409 {
+			t.Fatalf("stale: %d", got.Code)
+		}
+	}
+	before := calls
+	for _, input := range []struct{ body, token, origin, cookie string }{
+		{review, "wrong", "https://home.example.test", "opaque-session"}, {review, csrf, "https://evil.example.test", "opaque-session"},
+		{`{"operation":"review","proposal_id":"proposal-1","principal":"other"}`, csrf, "https://home.example.test", "opaque-session"},
+		{review, csrf, "https://home.example.test", ""},
+	} {
+		if got := request("POST", input.body, input.token, input.origin, input.cookie); got.Code < 400 {
+			t.Fatalf("unsafe request: %d", got.Code)
+		}
+	}
+	if calls != before {
+		t.Fatal("unauthorized request reached broker")
+	}
+	inject = true
+	if got := request("POST", review, csrf, "https://home.example.test", "opaque-session"); got.Code != 503 || strings.Contains(got.Body.String(), "hidden") {
+		t.Fatalf("untrusted response: %d", got.Code)
+	}
+	inject, revoke = false, true
+	if got := request("POST", review, csrf, "https://home.example.test", "opaque-session"); got.Code != 401 || strings.Contains(got.Body.String(), "reviewable") {
+		t.Fatalf("late account change: %d", got.Code)
+	}
+}

@@ -224,6 +224,23 @@ class ProposalStore:
         except (OSError, sqlite3.Error, ReceiptError) as exc:
             raise ProposalStoreError("proposal storage unavailable") from exc
 
+    def pending_for_bank(self, bank):
+        """Return bounded candidates for one bank without a global list cutoff."""
+        if type(bank) is not str or not _ID.fullmatch(bank):
+            raise ProposalStoreError("invalid bank")
+        try:
+            with closing(self._connect()) as connection:
+                identity = self._begin(connection, write=False)
+                rows = connection.execute("""SELECT id FROM proposals WHERE status = 'pending'
+                    AND json_extract(CAST(record AS TEXT), '$.source_bank') = ?
+                    AND json_extract(CAST(record AS TEXT), '$.target_bank') = ?
+                    ORDER BY id LIMIT ?""", (bank, bank, _MAX_RECORDS + 1)).fetchall()
+                if len(rows) > _MAX_RECORDS or self._witness() != identity:
+                    raise ProposalStoreError("proposal state changed")
+                return [row[0] for row in rows]
+        except (OSError, sqlite3.Error, ReceiptError) as exc:
+            raise ProposalStoreError("proposal storage unavailable") from exc
+
     def replace(self, proposal_id, expected_digest, new_record):
         raw = _record(proposal_id, new_record)
         if type(expected_digest) is not str or not _DIGEST.fullmatch(expected_digest):

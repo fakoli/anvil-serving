@@ -186,7 +186,7 @@ class ProposalService:
         return {"id": proposal_id, "proposal_digest": record["digest"], "decision": decision,
                 "reviewed_text": reviewed_text, "receipt": receipt}
 
-    def decide(self, session, proposal_id, *, decision, reviewed_text, receipt, expected_digest):
+    def decide(self, session, proposal_id, *, decision, reviewed_text, receipt, expected_digest, precommit=None):
         reviewer, record = self._actor(session, human=True), self._get(proposal_id)
         if record["status"] != "pending" or record["digest"] != expected_digest:
             raise ProposalError("proposal unavailable or stale")
@@ -195,6 +195,8 @@ class ProposalService:
         try:
             self.receipts.begin(receipt, scope)
             if self._check(record, session, reviewer) != revision:
+                raise ValueError
+            if precommit is not None and (not callable(precommit) or precommit() is not True):
                 raise ValueError
             completed = _seal({**record, "status": decision, "reviewer": reviewer.subject,
                                "reviewed_text": reviewed_text, "receipt": receipt, "receipt_scope": asdict(scope)})
