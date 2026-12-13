@@ -159,7 +159,7 @@ def run(command, **options):
         if set(options) == {"confirm", "receipt"} and options["confirm"] is True:
             try:
                 plans.load(store.receipts, options["receipt"])
-            except StoreError:
+            except plans.PlanNotFound:
                 # A refresh job receipt is separate from the enablement
                 # preview. This path has no dispatch operation.
                 return publication_jobs.settle(store, actor, backend, options["receipt"])

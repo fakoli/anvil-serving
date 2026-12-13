@@ -186,3 +186,15 @@ def test_owner_cli_settles_only_exact_current_refresh_with_readback(setup, monke
         assert dispatch(args).data == expected
         assert receipts.show(receipt, actor='human:owner')['status'] == 'applied'
     assert authority.calls == 2
+
+
+def test_invalid_control_plan_cannot_be_treated_as_a_refresh_job(setup, monkeypatch):
+    authority, receipts, _, _ = setup
+    store, actor = authority.owner_options['owner_store'], authority.owner_options['management_actor']
+    monkeypatch.setattr(owner, '_environment', lambda: (store, actor, None, {'revision': store.snapshot().revision}))
+    monkeypatch.setattr(owner, '_now', lambda: NOW)
+    monkeypatch.setattr(publication_jobs, 'settle', lambda *_: pytest.fail('unexpected job settlement'))
+    receipt = owner.run('notes publish', recipe='recipe')['receipt']
+    (receipts.directory / ('policy-plan-' + receipt + '.json')).write_text('malformed')
+    with pytest.raises(StoreError):
+        owner.run('notes publish', receipt=receipt, confirm=True)

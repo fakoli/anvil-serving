@@ -619,3 +619,215 @@ def test_policy_mountinfo_refuses_unavailable_or_oversized_table(monkeypatch):
     monkeypatch.setattr(bootstrap, '_mountinfo', lambda: _ROOT_MOUNTINFO)
     with pytest.raises(ValueError):
         bootstrap._ordinary_bind_sources(['/protected/policy'])
+
+
+def workflow_delta_fixture(f, monkeypatch):
+    policy = '''
+[router.memory_policy]
+directory="/run/anvil-policy"
+witness_directory="/run/anvil-witness"
+reader_gid=1000
+'''
+    f.router_config.write_text(f.router_config.read_text() + policy)
+    f.config.write_text(f.config.read_text() + policy + 'workflow_directory="/run/anvil-workflows"\n')
+    for rendered in (f.old, f.candidate):
+        rendered['services']['router']['user'] = f'{os.geteuid()}:{os.getegid()}'
+        rendered['services']['router']['volumes'].extend([
+            {'type':'bind','source':'/protected/policy','target':'/run/anvil-policy','read_only':True},
+            {'type':'bind','source':'/protected/witness','target':'/run/anvil-witness','read_only':True}])
+    f.candidate['services']['router']['volumes'].append(
+        {'type':'bind','source':'/protected/workflows','target':'/run/anvil-workflows','read_only':False,
+         'bind':{'create_host_path':False}})
+    identities = {'/protected/policy': 101, '/protected/witness': 102, '/protected/workflows': 103}
+    monkeypatch.setattr(bootstrap, '_protected_policy_source',
+                        lambda source, _gid: ((source, 42, identities[source]),))
+    monkeypatch.setattr(bootstrap, '_protected_workflow_source',
+                        lambda source, _uid, _gid: ((source, 42, identities[source]),))
+    monkeypatch.setattr(router_manage, '_storage_lineage', lambda path: (path, ((44, hash(path), __import__('stat').S_IFDIR),)))
+    return f
+
+
+def test_workflow_mount_delta_add_remove_and_binding_only(successor, monkeypatch, ordinary_policy_mountinfo):
+    f = workflow_delta_fixture(successor, monkeypatch)
+    added, changed, custody = bootstrap._workflow_mount_delta(f.old, f.candidate, 'router')
+    assert added and len(changed) == 1 and changed[0]['target'] == '/run/anvil-workflows'
+    assert len(custody[0]) == 3
+    removed, changed, _ = bootstrap._workflow_mount_delta(f.candidate, f.old, 'router')
+    assert not removed and len(changed) == 1
+    f.router_config.write_text(f.router_config.read_text() + 'workflow_directory="/run/anvil-workflows"\n')
+    f.old['services']['router']['volumes'].append(deepcopy(f.candidate['services']['router']['volumes'][-1]))
+    f.config.write_text(f.config.read_text() + ('bot_workflows=[{bot_subject="bot:one",source_bank="bot-bank",'
+        'reviewer_subject="human:' + 'a'*64 + '",target_bank="human-bank"}]\n'))
+    _, changed, custody = bootstrap._workflow_mount_delta(f.old, f.candidate, 'router')
+    assert changed == [] and len(custody[0]) == 3
+
+
+@pytest.mark.parametrize('damage', ['readonly_workflow', 'writable_policy', 'missing', 'autocreate', 'missing_bind', 'empty_bind', 'numeric_false',
+                                   'source_overlap', 'target_overlap', 'changed_policy', 'changed_user',
+                                   'replace_workflow', 'physical_alias'])
+def test_workflow_mount_delta_rejects_unsafe_or_unrelated_changes(successor, monkeypatch, damage,
+                                                               ordinary_policy_mountinfo):
+    f = workflow_delta_fixture(successor, monkeypatch)
+    mounts = f.candidate['services']['router']['volumes']
+    if damage == 'readonly_workflow': mounts[-1]['read_only'] = True
+    elif damage == 'writable_policy': mounts[-3]['read_only'] = False
+    elif damage == 'missing': mounts.pop()
+    elif damage == 'autocreate': mounts[-1]['bind'] = {'create_host_path': True}
+    elif damage == 'missing_bind': mounts[-1].pop('bind')
+    elif damage == 'empty_bind': mounts[-1]['bind'] = {}
+    elif damage == 'numeric_false': mounts[-1]['bind'] = {'create_host_path': 0}
+    elif damage == 'source_overlap': mounts.append({'type':'bind','source':'/protected','target':'/extra','read_only':True})
+    elif damage == 'target_overlap': mounts.append({'type':'bind','source':'/extra','target':'/run','read_only':True})
+    elif damage == 'changed_policy': f.config.write_text(f.config.read_text().replace('reader_gid=1000', 'reader_gid=1001'))
+    elif damage == 'changed_user': f.candidate['services']['router']['user'] = f'{os.geteuid() + 1}:{os.getegid()}'
+    elif damage == 'replace_workflow':
+        f.router_config.write_text(f.router_config.read_text() + 'workflow_directory="/run/old-workflows"\n')
+    else:
+        monkeypatch.setattr(bootstrap, '_protected_workflow_source', lambda source, _uid, _gid: ((source, 42, 101),))
+    with pytest.raises((ValueError, OSError)):
+        bootstrap._workflow_mount_delta(f.old, f.candidate, 'router')
+
+
+@pytest.mark.parametrize('damage', ['uid', 'gid', 'mode', 'symlink', 'unsafe_ancestor'])
+def test_workflow_source_requires_service_ownership_and_safe_ancestry(monkeypatch, damage):
+    import stat
+    def metadata(path):
+        leaf = str(path) == '/protected/workflows'
+        info = SimpleNamespace(st_mode=stat.S_IFDIR | (0o700 if leaf else 0o755),
+                               st_uid=1000 if leaf else 0, st_gid=1000 if leaf else 0, st_dev=1, st_ino=2)
+        if leaf and damage == 'uid': info.st_uid = 0
+        if leaf and damage == 'gid': info.st_gid = 1
+        if leaf and damage == 'mode': info.st_mode = stat.S_IFDIR | 0o750
+        if leaf and damage == 'symlink': info.st_mode = stat.S_IFLNK | 0o777
+        if str(path) == '/protected' and damage == 'unsafe_ancestor': info.st_mode = stat.S_IFDIR | 0o777
+        return info
+    monkeypatch.setattr(Path, 'lstat', metadata)
+    with pytest.raises(ValueError):
+        bootstrap._protected_workflow_source('/protected/workflows', 1000, 1000)
+
+
+def test_workflow_delta_is_bound_by_stopped_successor_snapshot(successor, monkeypatch, ordinary_policy_mountinfo):
+    f = workflow_delta_fixture(successor, monkeypatch)
+    monkeypatch.setattr(bootstrap, '_workflow_writer_roster', lambda *_a, **_k: {'containers': ()})
+    f.candidate['services']['router']['image'] = f.old['services']['router']['image']
+    old_revision = hashlib.sha256(f.router_config.read_bytes()).hexdigest()
+    successor_revision = hashlib.sha256(f.config.read_bytes()).hexdigest()
+    current_scope = router_manage._owner_storage_scope(f.old, f.old['services']['router']['volumes'],
+        f.old['services']['router']['volumes'][0], {}, None)
+    f.scope.clear()
+    f.scope.update(current_scope)
+    f.protected(f.old_compose, f.old)
+    f.protected(f.compose, f.candidate)
+    f.receipt['preview']['compose_sha256'] = hashlib.sha256(f.old_compose.read_bytes()).hexdigest()
+    auth = f.receipt['authorization']
+    auth['expected_configuration_revision'] = old_revision
+    auth['successor'].update(image_id=f.stopped['image_id'], configuration_revision=successor_revision,
+                             compose_sha256=hashlib.sha256(f.compose.read_bytes()).hexdigest())
+    native = f.receipt['preview']['native']
+    native['record']['anchor']['configuration_revision'] = old_revision
+    native['observation']['closure']['configuration_revision'] = old_revision
+    native['observation']['anchor_sha256'] = maintenance.digest(native['record']['anchor'])
+    f.receipt['preview']['successor'] = deepcopy(auth['successor'])
+    auth['preview_sha256'] = maintenance.digest(f.receipt['preview'])
+    f.protected(f.path, f.receipt)
+    receipt, _, rendered, scope = bootstrap._snapshot(str(f.path), str(f.compose), 'router', 'anvil-router',
+        f.stopped, _run=f.run, env_file=None, execution_env=None)
+    assert rendered == f.candidate and receipt['authorization']['successor']['configuration_revision'] == successor_revision
+    assert len(scope['policy_custody'][0]) == 3
+
+
+def test_workflow_roster_rejects_active_alias_and_changed_inventory(monkeypatch, ordinary_policy_mountinfo):
+    identity = 'a' * 64
+    lines = {'/protected/workflows': ('/protected/workflows', ((1, 3, 16384), (1, 2, 16384))),
+             '/elsewhere': ('/elsewhere', ((1, 4, 16384), (1, 2, 16384))),
+             '/alias': ('/alias', ((1, 3, 16384), (1, 2, 16384)))}
+    monkeypatch.setattr(router_manage, '_storage_lineage', lambda path: lines[path])
+    row = {'id': identity, 'status': 'running', 'mounts': [
+        {'Type': 'bind', 'Source': '/elsewhere', 'Destination': '/external', 'RW': True}]}
+    def run(argv, **_kwargs):
+        if argv[:2] == ['docker', 'ps']:
+            return SimpleNamespace(returncode=0, stdout=identity + '\n')
+        return SimpleNamespace(returncode=0, stdout=json.dumps(row) + '\n')
+    proof = bootstrap._workflow_writer_roster('/protected/workflows', _run=run, execution_env=None)
+    assert proof['writer'] is None
+    row['mounts'][0]['Source'] = '/alias'
+    with pytest.raises(ValueError):
+        bootstrap._workflow_writer_roster('/protected/workflows', _run=run, execution_env=None)
+    row['mounts'][0]['Source'] = '/elsewhere'
+    count = [0]
+    def changed(argv, **kwargs):
+        result = run(argv, **kwargs)
+        if argv[:2] == ['docker', 'inspect']:
+            count[0] += 1
+            if count[0] == 2:
+                result.stdout = json.dumps({**row, 'status': 'paused'}) + '\n'
+        return result
+    with pytest.raises(ValueError):
+        bootstrap._workflow_writer_roster('/protected/workflows', _run=changed, execution_env=None)
+
+
+def test_workflow_roster_allows_only_exact_running_successor(monkeypatch, ordinary_policy_mountinfo):
+    identity = 'a' * 64
+    monkeypatch.setattr(router_manage, '_storage_lineage', lambda path: (path, ((1, hash(path), 16384),)))
+    row = {'id': identity, 'status': 'running', 'mounts': [
+        {'Type': 'bind', 'Source': '/protected/workflows', 'Destination': '/run/workflows', 'RW': True}]}
+    def run(argv, **_kwargs):
+        return SimpleNamespace(returncode=0, stdout=(identity + '\n' if argv[:2] == ['docker', 'ps'] else json.dumps(row) + '\n'))
+    bootstrap._workflow_writer_roster('/protected/workflows', _run=run, execution_env=None,
+                                      allowed_id=identity, allowed_target='/run/workflows')
+    with pytest.raises(ValueError):
+        bootstrap._workflow_writer_roster('/protected/workflows', _run=run, execution_env=None)
+    row['mounts'][0]['RW'] = False
+    with pytest.raises(ValueError):
+        bootstrap._workflow_writer_roster('/protected/workflows', _run=run, execution_env=None,
+                                          allowed_id=identity, allowed_target='/run/workflows')
+
+
+def test_workflow_roster_proof_ignores_exited_native_helper_churn(monkeypatch, ordinary_policy_mountinfo):
+    helper = 'b' * 64
+    ids = []
+    row = {'id': helper, 'status': 'exited', 'mounts': []}
+    monkeypatch.setattr(router_manage, '_storage_lineage', lambda path: (path, ((1, hash(path), 16384),)))
+
+    def run(argv, **kwargs):
+        assert kwargs['encoding'] == 'utf-8'
+        if argv[:2] == ['docker', 'ps']:
+            return SimpleNamespace(returncode=0, stdout=''.join(identity + '\n' for identity in ids))
+        return SimpleNamespace(returncode=0, stdout=json.dumps(row) + '\n')
+
+    before = bootstrap._workflow_writer_roster('/protected/workflows', _run=run, execution_env=None)
+    ids.append(helper)  # _native_container leaves an exited helper until cleanup.
+    after = bootstrap._workflow_writer_roster('/protected/workflows', _run=run, execution_env=None)
+    assert after == before
+    row.update(status='running', mounts=[{'Type':'bind', 'Source':'/unrelated',
+                                          'Destination':'/data', 'RW':True}])
+    assert bootstrap._workflow_writer_roster('/protected/workflows', _run=run, execution_env=None) == before
+    ids.clear()
+    assert bootstrap._workflow_writer_roster('/protected/workflows', _run=run, execution_env=None) == before
+
+
+def test_workflow_rebase_cannot_mix_a_new_image(successor, monkeypatch, ordinary_policy_mountinfo):
+    f = workflow_delta_fixture(successor, monkeypatch)
+    old_revision = hashlib.sha256(f.router_config.read_bytes()).hexdigest()
+    successor_revision = hashlib.sha256(f.config.read_bytes()).hexdigest()
+    current_scope = router_manage._owner_storage_scope(f.old, f.old['services']['router']['volumes'],
+        f.old['services']['router']['volumes'][0], {}, None)
+    f.scope.clear()
+    f.scope.update(current_scope)
+    f.protected(f.old_compose, f.old)
+    f.protected(f.compose, f.candidate)
+    f.receipt['preview']['compose_sha256'] = hashlib.sha256(f.old_compose.read_bytes()).hexdigest()
+    auth = f.receipt['authorization']
+    auth['expected_configuration_revision'] = old_revision
+    auth['successor'].update(configuration_revision=successor_revision,
+                             compose_sha256=hashlib.sha256(f.compose.read_bytes()).hexdigest())
+    native = f.receipt['preview']['native']
+    native['record']['anchor']['configuration_revision'] = old_revision
+    native['observation']['closure']['configuration_revision'] = old_revision
+    native['observation']['anchor_sha256'] = maintenance.digest(native['record']['anchor'])
+    f.receipt['preview']['successor'] = deepcopy(auth['successor'])
+    auth['preview_sha256'] = maintenance.digest(f.receipt['preview'])
+    f.protected(f.path, f.receipt)
+    with pytest.raises(ValueError):
+        bootstrap._snapshot(str(f.path), str(f.compose), 'router', 'anvil-router', f.stopped,
+                            _run=f.run, env_file=None, execution_env=None)

@@ -252,6 +252,8 @@ class ReviewService:
                         publications.append((item, status, current))
                 self._check(assertion, context)
                 for item, status, current in publications:
+                    # False omits stale writer status. Expired reviewer
+                    # permission invalidates the entire decision response.
                     if current() is True:
                         item['publication_status'] = status
                 return {'decisions': [item for _, item in visible]}

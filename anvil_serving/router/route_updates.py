@@ -494,6 +494,25 @@ def _audio_route_migration_scope(old_config, new_config, old_document, new_docum
 
 
 def _memory_policy_migration_scope(old_config, new_config, old_document, new_document):
+    if old_config.memory_policy is not None and new_config.memory_policy is not None:
+        old_policy, new_policy = old_config.memory_policy, new_config.memory_policy
+        old_document_copy, new_document_copy = _plain(old_document), _plain(new_document)
+        for document in (old_document_copy, new_document_copy):
+            document["router"]["memory_policy"].pop("workflow_directory", None)
+            document["router"]["memory_policy"].pop("bot_workflows", None)
+        _require(old_document_copy["router"]["memory_policy"] == new_document_copy["router"]["memory_policy"],
+                 "route_memory_policy_migration_replacement_unsupported")
+        _require(old_document_copy == new_document_copy
+                 and old_policy.directory == new_policy.directory
+                 and old_policy.witness_directory == new_policy.witness_directory
+                 and old_policy.reader_gid == new_policy.reader_gid
+                 and (old_policy.workflow_directory is None or new_policy.workflow_directory is None
+                      or old_policy.workflow_directory == new_policy.workflow_directory)
+                 and (old_policy.workflow_directory != new_policy.workflow_directory
+                      or old_policy.bot_workflows != new_policy.bot_workflows)
+                 and replace(old_config, memory_policy=new_policy) == new_config,
+                 "route_memory_workflow_migration_scope_invalid")
+        return {"direction": "update_memory_workflow", "memory_route_count": 0}
     adding = old_config.memory_policy is None
     _require(adding != (new_config.memory_policy is None),
              "route_memory_policy_migration_replacement_unsupported")
@@ -571,7 +590,8 @@ def migrate_route_state_base_config(
 
     Memory changes are limited to one to three complete memory-route additions
     or removals. A single fixed route may include its own new device binding.
-    Adding or removing only the memory policy is a separate migration.
+    Adding or removing only the memory policy is a separate migration. A governed
+    workflow directory and its explicit bot bindings may be changed separately.
     A realtime change may add, remove or edit realtime routes and
     the realtime session cap; an audio change may add, remove or edit audio
     routes and audio gateway limits. A direct tier may drop its prefill offload.

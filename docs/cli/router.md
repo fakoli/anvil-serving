@@ -1235,8 +1235,11 @@ After confirming the rebase and verifying state, preview the exact successor
 with `router up --compose SUCCESSOR --current-stop-receipt RECEIPT --dry-run`
 and the same environment. Replace `--dry-run` with `--confirm` to start closed.
 Verify the access projection before separately readmitting traffic.
-Changing an installed policy table or combining the rebase with a route change
-is refused. The rebase preserves the route revision and history.
+An installed table permits only the [workflow configuration change](../HINDSIGHT.md#change-the-workflow-configuration).
+Use the same image and preserve policy and witness custody. Add or remove
+`workflow_directory` with its private writable mount, or change `bot_workflows`
+while retaining that directory. Verify the exact workflow scope before readmission.
+A simultaneous route change is refused. The rebase preserves route revision and history.
 For one fixed memory route, its matching Tailscale binding may be added or
 removed in the same direction when no retained route uses that principal.
 The first binding adds the dedicated socket and the last removes it. Existing
@@ -1257,8 +1260,10 @@ same inputs. The reverse checks the original stopped incarnation, unconsumed
 death proof, custody and state digest; it only reverses the memory-policy
 configuration binding. It cannot restore policy records or earlier grants.
 After verified reverse readback, preview and confirm the exact predecessor with
-`router up --rollback-current-stop` as described above. Check the effective legacy
-permissions against the approved grants and revocations before readmission.
+`router up --rollback-current-stop` as described above. For a workflow change,
+verify the predecessor directory and reviewer bindings. For a return to legacy
+access, compare effective permissions with approved grants and revocations
+before readmission.
 Keep admission closed if rollback would restore unauthorized access.
 If the rebase outcome is uncertain, inspect the protected route state before
 choosing a direction; do not replay either operation blindly. A successor that
