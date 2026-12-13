@@ -32,7 +32,7 @@ def validate(value):
             for name in ("store_path", "key_directory")}}
 
 
-def provision(data, manifest, username, subject, *, apply, runner=None):
+def provision(data, manifest, username, subject, *, apply, runner=None, expected_container=None):
     """The caller holds the deployment lock and has verified the local account."""
     from .users import _human_admin_read, _principal
     config = data["memory"]["router"]
@@ -95,6 +95,8 @@ def provision(data, manifest, username, subject, *, apply, runner=None):
         except Exception:
             raise manage.ManageError("Current governed memory access could not be verified; key setup is held.") from None
     container = key_container._container_id(config["container"], config["store_path"])
+    if expected_container is not None and expected_container != container:
+        raise manage.ManageError("Router changed before personal key provisioning")
     def retire(previous):
         retired = key_container._invoke(container, {"action": "memory-key-retire", "store_path": config["store_path"],
             "principal": principal, **{key: previous[key] for key in ("key_id", "secret")}})

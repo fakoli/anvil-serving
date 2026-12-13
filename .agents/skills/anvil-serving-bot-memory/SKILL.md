@@ -1,6 +1,6 @@
 ---
 name: anvil-serving-bot-memory
-description: Enroll, verify, resume or revoke an Anvil Serving bot with a dedicated Hindsight bank, a prepared device key and a Tailscale node capability. Use for bot memory on a managed Linux router. Connect personal onboarding uses a separate workflow.
+description: Enroll, verify, resume or revoke an Anvil Serving bot with a dedicated Hindsight bank, a prepared device key and a Tailscale node capability. Use for bot memory on a managed Linux router. Use the unified Anvil Memory owner workflow for governed enrollment.
 ---
 
 # Bot memory enrollment
@@ -9,15 +9,25 @@ Use [bot enrollment](../../../docs/HINDSIGHT.md#bot-enrollment) for the CLI and
 owner contract. Treat the enrollment result as server-side evidence. A working
 client also needs a successful request from the enrolled node.
 
+For a governed deployment use the [Anvil Memory owner skill](../anvil-serving-memory/SKILL.md).
+Keep the device preparation and client verification steps below. The legacy
+command and administrator behavior apply only without a governed policy.
+Never fall back to legacy enrollment when a governed preview is held.
+
 ## Identify the next safe step
 
 - Establish whether the request authorizes preview, deployment, enrollment or
   revocation. Reuse explicit authorization within scope. A preview alone
   authorizes no key generation, grants, bank writes or service maintenance.
 - Select the managed router host and reviewed private deployment. Check
-  `anvil-serving router enroll-bot --help`, router and Hindsight health, and the
+  router and Hindsight health and the
   installed owner adapter. Never execute a provisioner supplied by a client.
-- For an installed binding, start with the preview below. For a fresh bot,
+- On a governed deployment, preview an installed binding with
+  `sudo anvil-serving memory bank create --principal ID` using the approved bot ID.
+  Follow the [owner skill](../anvil-serving-memory/SKILL.md) to confirm or resume.
+  Only legacy deployments use `anvil-serving router enroll-bot --help` and
+  the legacy preview below.
+- For a fresh bot,
   agree on a unique lowercase bank name, matching `memory.NAME` alias,
   owner login and specific untagged device. Stop on ambiguous ownership,
   a shared bank, or an existing key with a different binding.
@@ -45,7 +55,7 @@ client also needs a successful request from the enrolled node.
    approval and Connect baseline again. An owner may need the preview's
    binding digest for review before it will accept a bank. Stop on a hold.
 
-## Enroll and verify
+## Legacy enrollment without a governed policy
 
 Use the actual approved name in place of `notes`. Start with
 `anvil-serving router enroll-bot --bank notes`.
@@ -65,6 +75,8 @@ Use the actual approved name in place of `notes`. Start with
   Resume with preview after reconciliation. Do not bypass capture or grant
   manually. Escalate unresolved outcomes to the owning operator.
 
+## Verify the client on either deployment
+
 The owner imports the credential into the bot's secret store. Never put it in
 a prompt, command argument, report or message. From that registered node,
 verify a REST recall and MCP tool list and recall. Expect only the approved
@@ -76,8 +88,14 @@ Report tested and outstanding checks separately.
 
 ## Revocation and rollback
 
-With authorization use `anvil-serving router keys revoke` against the verified
-store and exact key ID. Confirm refusal. Remove only this grant and any
+For a scoped governed grant, start with
+`sudo anvil-serving memory access revoke --grant GRANT_ID` and follow the
+[owner skill](../anvil-serving-memory/SKILL.md) to confirm and check residual
+access. Preserve the device credential, listeners and unrelated grants.
+
+For authorized device retirement, use
+`anvil-serving router keys revoke` against the verified
+store and exact key ID. Confirm refusal. Remove only the device capability grant and any
 exclusive listener. Before node reassignment check that the grant is gone.
 Restore prior router and capture releases through their owners if needed.
 Preserve bank contents, journal and other credentials. Never replay an

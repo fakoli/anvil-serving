@@ -11,8 +11,9 @@ Two personas run every journey step:
   a stand-in model server stay up while the steps run.
 * ``operator`` - someone who ran ``init --out-dir`` and exported ANVIL_SERVING_HOME.
 
-A refusal is expected wherever a step needs Docker, a GPU, or a second host. A crash
-or a hang never is, and neither is a failed quickstart.
+A refusal is expected wherever a step needs Docker, a GPU, or a second host. Owner-only
+memory journeys check unprivileged focused help; the privileged action is not run.
+A crash or a hang never is, and neither is a failed quickstart.
 
 ``--real-model`` swaps the stand-in for a small real model served from a second
 container, and adds the endpoint qualification a stand-in cannot pass: ``eval
@@ -238,6 +239,15 @@ def _journeys(persona: str, env: dict[str, str]) -> list[dict[str, object]]:
             argv = shlex.split(step.cli)
             for placeholder, value in VALUES.items():
                 argv = [token.replace(placeholder, value) for token in argv]
+            if family.id == "anvil-memory" and argv[:3] == ["sudo", "anvil-serving", "memory"]:
+                # The installed command's help is safe in the isolated container;
+                # owner identity and sudo are neither available nor simulated.
+                help_result = _run(argv[1:5] + ["--help"], env)
+                if help_result["status"] == "ok":
+                    help_result.update(status="owner_only", last_line="Focused help passed; owner action not run.")
+                results.append({"persona": persona, "family": family.id, "stage": step.stage,
+                                "documented": step.cli, "owner_discovery": True, **help_result})
+                continue
             results.append({"persona": persona, "family": family.id, "stage": step.stage,
                             "documented": step.cli, **_run(argv, env)})
     return results
@@ -317,6 +327,8 @@ def failures(report: dict) -> list[str]:
             MUST_PASS_OPERATOR if step["persona"] == "operator" else MUST_PASS_GATEWAY)
         if step["status"] in ("crash", "timeout"):
             problems.append(f"{where}: {step['status']}")
+        elif step.get("owner_discovery") and step["status"] != "owner_only":
+            problems.append(f"{where}: owner command help failed: {step['last_line']}")
         elif required and step["status"] != "ok":
             problems.append(f"{where}: must pass, got {step['status']}: {step['last_line']}")
     return problems

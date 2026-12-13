@@ -1,0 +1,37 @@
+"""Owner-only Anvil Memory command declarations."""
+from .family import command_family
+from .spec import _handler, _node, _option
+
+_BANK = _option("--bank", summary="Exact bank identifier.", value_name="BANK")
+_PRINCIPAL = _option("--principal", summary="Exact principal identifier.", value_name="PRINCIPAL")
+_RECEIPT = _option("--receipt", summary="Exact operation receipt identifier.", value_name="ID")
+_CONFIRM = _option("--confirm", summary="Confirm the reviewed receipt.", requires_confirmation=True)
+
+
+def _leaf(group, action, summary, options, *, mutate=False):
+    return _node(action, summary, options=options,
+        handler=_handler("anvil_serving.memory.cli", attribute="dispatch", argv_prefix=(group, action),
+                         forward_confirm_flag=mutate),
+        mutation_class="mutate" if mutate else "read")
+
+
+@command_family(category="Anvil Memory")
+def commands():
+    return _node("memory", "Inspect banks and manage scoped memory access.", docs_anchor="docs/HINDSIGHT.md#owner-commands",
+        children=(
+            _node("bank", "Inspect and create memory banks and inspect operation receipts.", children=(
+                _leaf("bank", "show", "Show bank status or an operation receipt.", (_BANK, _RECEIPT)),
+                _leaf("bank", "create", "Preview or confirm a personal bank creation.",
+                      (_PRINCIPAL, _RECEIPT, _CONFIRM), mutate=True),
+            )),
+            _node("access", "Inspect or change scoped memory access.", children=(
+                _leaf("access", "show", "Show access or explain effective access.", (_BANK, _PRINCIPAL)),
+                _leaf("access", "grant", "Preview or confirm a scoped grant.", (
+                    _BANK, _PRINCIPAL, _option("--for", summary="Temporary duration, such as 2h.", value_name="DURATION"),
+                    _option("--permanent", summary="Explicitly grant without an expiry."),
+                    _option("--operation", summary="Allowed operation; repeat for multiple operations.", value_name="OP"),
+                    _RECEIPT, _CONFIRM), mutate=True),
+                _leaf("access", "revoke", "Preview or confirm a grant revocation.", (
+                    _option("--grant", summary="Exact grant identifier.", value_name="ID"), _RECEIPT, _CONFIRM), mutate=True),
+            )),
+        ))

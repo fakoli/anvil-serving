@@ -158,6 +158,45 @@ def test_create_and_access_send_the_authoritative_username_with_human_set(enviro
     assert human_sets[1]["subject"] == subject
 
 
+def test_governed_unenrolled_create_and_access_do_not_create_memory(environment, tmp_path, monkeypatch):
+    from anvil_serving import memory_access
+    from anvil_serving.connect import user_memory, user_memory_key
+    from anvil_serving.memory import lifecycle, store as policy_module
+    from anvil_serving.memory.receipts import ReceiptStore
+    from anvil_serving.memory.store import PolicyStore
+
+    run, db, _, _ = environment
+    data = users.read_manifest('unused')
+    data['gateway'] = {'oidc': {'issuer':'https://auth.example.test'}, 'gateway': {
+        'resources':[{'rule':{'id':'workbench', 'access':'browser'}}]}}
+    access, state, witness, receipts = (tmp_path / name for name in ('access', 'policy', 'witness', 'receipts'))
+    for path in (access, state, witness):
+        path.mkdir(mode=0o750); path.chmod(0o750)
+    receipts.mkdir(mode=0o700)
+    projection = access / 'access.json'
+    projection.write_text(json.dumps({'schema':memory_access.SCHEMA, 'users':{}})); projection.chmod(0o640)
+    monkeypatch.setattr(policy_module, '_OWNER_UID', os.geteuid())
+    monkeypatch.setattr(PolicyStore, '_root', lambda self: None)
+    store = PolicyStore(state, witness, reader_gid=os.getegid(), receipts=ReceiptStore(receipts, initialize=True))
+    store.initialize('owner')
+    data['memory'] = {'policy':{}, 'router':{}, 'access_file':str(projection), 'reader_gid':os.getegid()}
+    monkeypatch.setattr(lifecycle, '_store', lambda _: (store, policy_module.Principal('owner', 'management', True)))
+    monkeypatch.setattr(user_memory, 'provision', lambda *_a, **_k: pytest.fail('unexpected bank provisioning'))
+    monkeypatch.setattr(user_memory_key, 'provision', lambda *_a, **_k: pytest.fail('unexpected key issuance'))
+    monkeypatch.setattr(users, '_start_password_setup', lambda *_: None)
+    data['authelia']['smtp'] = {'address':'smtp.example.test:465', 'username':'smtp-user',
+        'password_file':'/private/smtp-password', 'sender':'Connect <connect@example.test>'}
+    subject = '00000000-0000-4000-8000-000000000001'
+    monkeypatch.setattr(users, '_oidc_subject', lambda *_a, **kw: None if kw.get('missing_ok') else subject)
+    native = []
+    monkeypatch.setattr(users, '_human_admin', lambda _d, _m, payload, _r: native.append(payload) or {'applied':True})
+    created = run('create', 'developer', email='developer@example.test', grants=['workbench:member'], apply=True)
+    updated = run('access', 'developer', grants=['workbench:admin'], apply=True)
+    assert created['applied'] and updated['applied'] and 'developer' in json.loads(db.read_text())['users']
+    assert [item['operation'] for item in native] == ['human-set', 'human-set']
+    assert store._document().get('humans', []) == [] and memory_access.read(str(projection))['users'] == {}
+
+
 @pytest.mark.parametrize('operator', [False, True])
 @pytest.mark.parametrize('disabled', [False, True])
 def test_memory_backfill_uses_declared_operator_inspection_and_preserves_suspension(environment, monkeypatch, operator, disabled):

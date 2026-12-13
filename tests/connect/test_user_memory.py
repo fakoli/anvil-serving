@@ -8,7 +8,7 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -31,10 +31,24 @@ def personal_memory(tmp_path, monkeypatch):
         "shared_banks": {}, "reader_gid": os.getegid()}}
     banks = {}; configs = {}; calls = []
     def transport(url, *, data, method, **_):
-        target = urlsplit(url).path
+        parsed = urlsplit(url)
+        target = parsed.path
         calls.append((target, method))
         if target == "/v1/default/banks":
-            result = {"banks": list(banks.values()), "total": len(banks)}
+            query = parse_qs(parsed.query)
+            offset, limit = int(query["offset"][0]), int(query["limit"][0])
+            result = {"banks": list(banks.values())[offset:offset + limit], "total": len(banks),
+                      "offset": offset, "limit": limit}
+        elif target.startswith("/anvil/protected-banks/") and method == "GET":
+            bank = target.rsplit("/", 1)[1]
+            result = {"name": banks[bank]["name"], **configs[bank]}
+        elif target.startswith("/anvil/protected-banks/") and method == "PUT":
+            bank = target.rsplit("/", 1)[1]
+            assert bank not in banks
+            result = json.loads(data)
+            assert data == json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
+            banks[bank] = {"bank_id": bank, "name": result["name"]}
+            configs[bank] = {"memory_defense": result["memory_defense"]}
         else:
             bank = target.split("/")[4]
             if method == "PUT":
@@ -42,7 +56,7 @@ def personal_memory(tmp_path, monkeypatch):
             elif method == "PATCH":
                 configs[bank] = json.loads(data)["updates"]; result = {}
             else:
-                result = {"config": configs[bank]}
+                result = {"bank_id": bank, "config": configs[bank], "overrides": configs[bank]}
         return json.dumps(result).encode()
     monkeypatch.setattr(memory_backend, "request", transport)
     subject = "owner-subject"
@@ -101,7 +115,7 @@ def test_governed_reprovision_uses_verified_identity_and_keeps_borrowed_grants(p
     fixture.data["gateway"]["gateway"] = {}
     fixture.data["memory"].update(policy={}, router={})
     calls = []
-    monkeypatch.setattr(lifecycle, "current_revision", lambda _: calls.append("revision") or "7")
+    monkeypatch.setattr(user_memory, "governed_enrollment", lambda *_: (calls.append("revision") or True, "7"))
     monkeypatch.setattr(users, "_human_set", lambda *_: calls.append("human-set"))
 
     def read(_data, _manifest, payload, _runner):
@@ -133,6 +147,47 @@ def test_governed_reprovision_uses_verified_identity_and_keeps_borrowed_grants(p
 
 
 @connect_native
+def test_unenrolled_account_sets_identity_without_provisioning_and_stale_intent_holds(personal_memory, tmp_path, monkeypatch):
+    from anvil_serving.memory import lifecycle, store as policy_module
+    from anvil_serving.memory.receipts import ReceiptStore
+    from anvil_serving.memory.store import PolicyStore
+    from anvil_serving.connect import user_memory_key
+
+    fixture = personal_memory
+    fixture.receipt.unlink()
+    state, witness, receipts = (tmp_path / name for name in ('state', 'witness', 'receipts'))
+    for path in (state, witness):
+        path.mkdir(mode=0o750); path.chmod(0o750)
+    receipts.mkdir(mode=0o700)
+    monkeypatch.setattr(policy_module, '_OWNER_UID', os.geteuid())
+    monkeypatch.setattr(PolicyStore, '_root', lambda self: None)
+    receipt_store = ReceiptStore(receipts, initialize=True)
+    store = PolicyStore(state, witness, reader_gid=os.getegid(), receipts=receipt_store)
+    store.initialize('owner')
+    fixture.data['memory'].update(policy={'directory':str(state), 'witness_directory':str(witness),
+        'receipt_directory':str(receipts), 'owner':'owner'}, router={})
+    monkeypatch.setattr(lifecycle, '_store', lambda _memory: (store, policy_module.Principal('owner', 'management', True)))
+    calls = []
+    monkeypatch.setattr(users, '_human_set', lambda *_: calls.append('human-set'))
+    monkeypatch.setattr(user_memory, 'provision', lambda *_a, **_k: pytest.fail('unexpected bank provisioning'))
+    monkeypatch.setattr(user_memory_key, 'provision', lambda *_a, **_k: pytest.fail('unexpected key issuance'))
+    result = {}
+    users._set_user_access(fixture.data, 'unused', 'owner', fixture.subject, {'groups':[]}, None, None, result)
+    assert calls == ['human-set'] and result['memory'] == {'enrolled': False}
+    assert fixture.principal not in memory_access.read(fixture.data['memory']['access_file'])['users']
+    assert not fixture.receipt.exists() and store._document().get('humans', []) == []
+    fixture.receipt.write_text('{"stale":true}'); fixture.receipt.chmod(0o600)
+    with pytest.raises(manage.ManageError, match='inspect policy and receipts'):
+        users._set_user_access(fixture.data, 'unused', 'owner', fixture.subject, {'groups':[]}, {}, None, {})
+    assert calls == ['human-set'] and store._document().get('humans', []) == []
+    lifecycle.publish_personal(fixture.data['memory'], fixture.principal, 'a' * 64, fixture.bank,
+                               ['recall'], expected_revision=store.snapshot().revision)
+    with pytest.raises(manage.ManageError, match='inspect policy and receipts'):
+        users._set_user_access(fixture.data, 'unused', 'owner', fixture.subject, {'groups':[]}, {}, None, {})
+    assert calls == ['human-set']
+
+
+@connect_native
 def test_governed_publication_refuses_shared_override_and_stale_identity(personal_memory, monkeypatch):
     from anvil_serving.memory import lifecycle
 
@@ -143,7 +198,7 @@ def test_governed_publication_refuses_shared_override_and_stale_identity(persona
     with pytest.raises(manage.ManageError, match="bank access remains closed"):
         user_memory.provision(fixture.data, "owner", fixture.subject, admin=True, publish=False)
     fixture.data["memory"]["shared_banks"] = {}
-    monkeypatch.setattr(lifecycle, "current_revision", lambda _: "7")
+    monkeypatch.setattr(user_memory, "governed_enrollment", lambda *_: (True, "7"))
     monkeypatch.setattr(users, "_human_set", lambda *_: None)
     def stale(_data, _manifest, payload, _runner):
         if payload["operation"] == "human-inspect":
@@ -370,6 +425,7 @@ def test_governed_projection_failure_reports_possible_committed_change(personal_
     fixture = personal_memory
     fixture.data["memory"]["policy"] = {}
     prepared = user_memory.provision(fixture.data, "owner", fixture.subject, admin=False, publish=False)
+    Path(fixture.data["memory"]["access_file"]).unlink()
     writes = []
     def publish(_memory, _principal, _fence, _bank, operations, **_kwargs):
         writes.append("policy committed")
@@ -663,13 +719,12 @@ def test_governed_access_after_native_change_reports_partial(monkeypatch, failur
 def test_governed_quarantine_before_failure_is_a_partial_change(personal_memory, monkeypatch, phase):
     fixture = personal_memory
     fixture.data["memory"].update(policy={}, router={})
+    monkeypatch.setattr(user_memory, "governed_enrollment", lambda *_: (True, "7"))
     def unavailable(*_args, **_kwargs):
         raise manage.ManageError("private cause")
     if phase == "prepare":
         monkeypatch.setattr(user_memory, "provision", unavailable)
     else:
-        from anvil_serving.memory import lifecycle
-        monkeypatch.setattr(lifecycle, "current_revision", lambda _: "7")
         monkeypatch.setattr(users, "_human_set", unavailable)
     with pytest.raises(manage.ManageError) as failed:
         users._set_user_access(fixture.data, "unused", "owner", fixture.subject, {"groups": []}, {}, None, {})

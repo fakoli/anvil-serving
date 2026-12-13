@@ -528,16 +528,19 @@ def _prepare_user_memory(data, username, subject, account, grants):
     # Deny first while native authority rotates the account generation.
     governed = "policy" in data["memory"]
     principal = _principal(data["gateway"]["oidc"]["issuer"], subject) if governed else None
+    if governed:
+        enrolled, revision = user_memory.governed_enrollment(data, subject)
     try:
         if governed:
             user_memory.quarantine_projection(data, principal)
+            if not enrolled:
+                return None
         else:
             user_memory.quarantine(data, subject)
         prepared = user_memory.provision(data, username, subject, publish=False,
             admin=("admins" in account["groups"] or (grants or {}).get("hindsight-ui") == "admin"))
         if governed:
-            from ..memory.lifecycle import current_revision
-            prepared["expected_revision"] = current_revision(data["memory"])
+            prepared["expected_revision"] = revision
         return prepared
     except Exception:
         if not governed:
@@ -548,7 +551,11 @@ def _prepare_user_memory(data, username, subject, account, grants):
 
 def _set_user_access(data, manifest, username, subject, account, grants, runner, result, reenroll=False):
     prepared = _prepare_user_memory(data, username, subject, account, grants) if "memory" in data else None
-    if grants is not None or "router" in data.get("memory", {}):
+    if prepared is None and "policy" in data.get("memory", {}):
+        if reenroll:
+            raise _partial("Personal memory is not enrolled. The compatibility view may have changed; inspect policy and receipts before using the owner memory bank create command.", result)
+        result["memory"] = {"enrolled": False}
+    if grants is not None or "router" in data.get("memory", {}) or "policy" in data.get("memory", {}):
         try:
             _human_set(data, manifest, username, subject, grants or {}, runner)
         except Exception:
@@ -579,6 +586,11 @@ def _set_user_access(data, manifest, username, subject, account, grants, runner,
 
 
 def _memory_identity_fence(data, manifest, username, principal, runner):
+    _, fence = _memory_identity(data, manifest, username, principal, runner)
+    return fence
+
+
+def _memory_identity(data, manifest, username, principal, runner):
     from .user_memory_key import validate_identity
     operators = data["gateway"]["gateway"].get("browser_administration", {}).get("operators", [])
     operation = "operator-inspect" if principal in operators else "human-inspect"
@@ -598,7 +610,7 @@ def _memory_identity_fence(data, manifest, username, principal, runner):
             or identity.get("generation") != generation):
         raise manage.ManageError("Native router identity changed")
     validate_identity(principal, str(generation), identity.get("epoch"))
-    return identity["epoch"]
+    return generation, identity["epoch"]
 
 
 def _human_admin(data: dict, manifest: str, payload: dict, runner) -> dict:

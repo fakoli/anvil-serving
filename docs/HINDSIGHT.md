@@ -196,6 +196,14 @@ compatibility view could not be cleared, inspect the witnessed revision and
 operation receipts before retrying. Verify the current account and its access
 separately.
 
+Creating a Connect account or changing its application grants can proceed
+without a personal bank. Until enrollment succeeds, the account receives no
+memory key. Use [bank create](cli/memory.md) to enroll the account. A confirmed
+account resume or explicit `users memory` repair may restore the previous
+home access after identity checks. Editing ordinary resource grants cannot
+restore a withdrawn binding. For interrupted pre-upgrade provisioning, check
+the identity and current permissions and preview the repair again.
+
 A partial Connect access change can leave a personal entry removed from
 `access.json` even if account updates or policy publication failed. Inspect
 the native account, compatibility view, witnessed policy and receipts before
@@ -395,6 +403,14 @@ native encrypted personal settings after the person's first sign-in.
 
 ## Bot enrollment
 
+On a governed router, use [bank create](cli/memory.md) with the installed bot
+profile. An ordinary Connect administrator has no automatic rights to this
+bank. Check the mounted policy, the node-specific grant and the independently
+verified protection before handing a key to its owner. Governed routers hold
+the legacy command below.
+
+### Legacy enrollment without a governed policy
+
 On the Linux router host, preview the reviewed binding for a bot named
 `notes`. The second command provisions its dedicated bank and grants access
 in one operation.
@@ -463,6 +479,61 @@ Keep receipts private. They contain no key material.
 
 See the repository skill `anvil-serving-bot-memory`
 for client acceptance, revocation and rollback.
+
+## Owner commands
+
+Start with the [owner journey catalog](journeys/anvil-memory.md) or the
+repository skill `anvil-serving-memory`. To enroll an active person or
+a prepared bot, use [bank create](cli/memory.md). Installation must supply
+the protected profiles, policy, custody and recovery controls first.
+
+On the Linux management host, run the installed CLI directly through
+`sudo` from the serving owner’s login. Run `sudo anvil-serving memory bank show` to find a bank ID.
+Use `sudo anvil-serving memory bank show --bank project` to check one bank.
+Unavailable metadata does not establish an empty queue or a successful
+recovery. Routine checks return no memory text.
+
+To give an enrolled bot two hours of recall, first inspect existing rights.
+Replace the sample IDs with exact identifiers from this installation.
+
+```sh
+sudo anvil-serving memory access show --bank project --principal bot:reader
+sudo anvil-serving memory access grant --bank project --principal bot:reader --for 2h
+```
+
+Check the absolute UTC deadline and remaining rights after expiry. Recall
+covers facts from the entire bank. For a smaller scope, use a curated bank.
+Add each operation explicitly with `--operation` when more permissions are
+needed. Choose `--permanent` only for deliberately ongoing access.
+
+Confirm the preview within five minutes using its receipt. Hand the grantee
+the grant ID, keeping the management receipt private. Revocation uses a
+separate preview and receipt.
+
+```sh
+sudo anvil-serving memory access grant --receipt RECEIPT --confirm
+sudo anvil-serving memory access revoke --grant GRANT_ID
+sudo anvil-serving memory access revoke --receipt REVOCATION_RECEIPT --confirm
+```
+
+Inspect `sudo anvil-serving memory bank show --receipt RECEIPT` after interruption.
+Resolve an unknown outcome against current access before trying again.
+Removing a grant preserves bank contents and other explicit grants. Expiry
+cannot retract earlier responses. These commands leave the fixed fleet import
+route unchanged. Append `--json` for machine-readable output.
+
+Installation pins the local login UID, host identity digest, protected policy,
+witness and receipt directories, reader group, private backend origin and
+authentication file in root-owned, mode 0600 `/etc/anvil-serving/memory.json`.
+Grant only the serving owner permission to run the installed command through
+`/usr/bin/sudo`. Require a clean environment and forbid caller overrides.
+The direct sudo invoker UID and kernel login UID must both match the
+installed owner. Root shells and unattended processes cannot substitute for
+that login. The service key stays in its existing owner-only file.
+A focused access check reports withdrawn principals even when the active
+catalog omits them. A withdrawn principal cannot receive a new grant. An unconfigured
+installation refuses management commands. Neither a Connect administrator
+role nor a client key authorizes these operations.
 
 ## Reviewed memory changes
 
