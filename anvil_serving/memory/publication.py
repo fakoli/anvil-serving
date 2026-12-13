@@ -5,6 +5,7 @@ atomic, create-only retain fenced by the supplied generation and deadline, and
 must read the exact destination revision from the authoritative backend.
 """
 from copy import deepcopy
+from datetime import datetime, timezone
 import re
 import secrets
 
@@ -167,17 +168,24 @@ def reconcile(receipt_id, session, authority, receipts, records):
             raise ValueError
         if _fence(authority, session, record, settling=True) != (generation, deadline):
             raise ValueError
+        def precommit():
+            # The adapter generation covers every checked premise. Never read
+            # another store or call a remote service under either write lock.
+            current = authority.generation()
+            now = authority.now()
+            return current == generation and _utc(now) and now < deadline
+
         if record['status'] == 'pending':
             final = dict(record, status='approved', destination_revision=observed['revision'],
                          destination_digest=_digest(observed['text']))
             final['digest'] = record_digest(final)
-            records.replace(receipt_id, record['digest'], final)
+            records.replace(receipt_id, record['digest'], final, precommit=precommit)
             record = final
         elif (record['status'] != 'approved' or record['destination_revision'] != observed['revision']
               or record['destination_digest'] != _digest(observed['text'])):
             raise ValueError
         if state == 'unknown':
-            receipts.reconcile(receipt_id, scope, outcome='applied')
+            receipts.reconcile(receipt_id, scope, outcome='applied', precommit=precommit)
         receipts.require_applied(receipt_id, scope)
         if _fence(authority, session, record, settling=True) != (generation, deadline):
             raise ValueError
@@ -194,6 +202,8 @@ def publish(receipt_id, session, authority, receipts, records):
         if record['status'] != 'pending':
             raise ValueError
         generation, deadline = _fence(authority, session, record)
+        expires = receipts.show(receipt_id, actor=record['actor'])['expires_at']
+        deadline = min(deadline, datetime.fromtimestamp(expires, tz=timezone.utc))
         receipts.begin(receipt_id, _scope(record))
         # The backend must reject an existing id and atomically enforce the
         # generation/deadline alongside this write. Exceptions mean unknown.

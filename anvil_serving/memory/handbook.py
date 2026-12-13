@@ -251,10 +251,14 @@ class _HandbookAuthority:
         return (session == self.session and _matches(record, self.view)
                 and preview(self.handbook_id, self.session, self.authority) == self.view)
 
-    def retain(self, *args):
+    def retain(self, session, record, generation, deadline):
         if preview(self.handbook_id, self.session, self.authority) != self.view:
             raise ValueError
-        return self.authority.retain(*args)
+        current = self.authority.generation()
+        now = self.authority.now()
+        if current != generation or not _utc(now) or now >= deadline:
+            raise ValueError
+        return self.authority.retain(session, record, generation, deadline)
 
     def readback(self, *args):
         if preview(self.handbook_id, self.session, self.authority) != self.view:

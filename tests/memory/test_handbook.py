@@ -271,3 +271,65 @@ def test_reconcile_matches_only_exact_persisted_pointer_after_lost_ack(setup):
     for _ in range(2):
         assert reconcile('guide', receipt, 'human-session', authority, receipts, records)['status'] == 'applied'
     assert authority.calls == 1
+
+
+@pytest.mark.parametrize('stage', ['record', 'receipt'])
+@pytest.mark.parametrize('change', ['expired', 'withdrawn'])
+def test_reconcile_rechecks_generation_and_deadline_inside_each_write_lock(setup, monkeypatch, stage, change):
+    from anvil_serving.memory.handbook import reconcile
+
+    authority, receipts, records = setup
+    receipt = prepare('guide', 'human-session', authority, receipts, records,
+                      expires_at=int(NOW.timestamp()) + 60)['receipt']
+    authority.lost = True
+    with pytest.raises(HandbookError):
+        publish('guide', receipt, 'human-session', authority, receipts, records)
+    store, method = (records, '_begin') if stage == 'record' else (receipts, '_checked_transaction')
+    acquire = getattr(store, method)
+
+    def drift_on_lock(*args, **kwargs):
+        result = acquire(*args, **kwargs)
+        if kwargs.get('write', stage == 'receipt'):
+            if change == 'expired':
+                authority.clock = authority.until
+            else:
+                authority.epoch = 'withdrawn'
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, method, drift_on_lock)
+        with pytest.raises(HandbookError):
+            reconcile('guide', receipt, 'human-session', authority, receipts, records)
+    assert authority.calls == 1
+    assert records.get(receipt)['status'] == ('pending' if stage == 'record' else 'approved')
+    assert receipts.show(receipt, actor='human:owner')['status'] == 'unknown'
+    authority.clock = NOW
+    authority.epoch = 'new-grant'
+    assert reconcile('guide', receipt, 'human-session', authority, receipts, records)['status'] == 'applied'
+    assert authority.calls == 1
+
+
+def test_receipt_expires_during_last_handbook_preview(setup, monkeypatch):
+    from datetime import timedelta
+
+    authority, receipts, records = setup
+    expiry = NOW + timedelta(seconds=10)
+    receipt = prepare('guide', 'human-session', authority, receipts, records,
+                      expires_at=int(expiry.timestamp()))['receipt']
+    begin = receipts.begin
+    original = authority.question
+
+    def after_begin(*args, **kwargs):
+        begin(*args, **kwargs)
+
+        def delayed_question(*args):
+            authority.clock = expiry
+            return original(*args)
+
+        authority.question = delayed_question
+
+    monkeypatch.setattr(receipts, 'begin', after_begin)
+    with pytest.raises(HandbookError):
+        publish('guide', receipt, 'human-session', authority, receipts, records)
+    assert authority.clock == expiry
+    assert authority.calls == 0
