@@ -204,3 +204,89 @@ def test_memory_paths_remain_explicit_key_grants(tmp_path):
     assert principal.allows_path("POST", "/v1/memory/mcp?transport=sse")
     assert not principal.allows_path("GET", "/v1/memory")
     assert not principal.allows_path("POST", "/v1/audio/speech")
+
+
+def test_optional_workflow_directory_roundtrips_and_default_is_disabled(tmp_path):
+    configured = _config(tmp_path, _ROUTE + _POLICY + '\nworkflow_directory = "/run/memory-governance/workflows"\n')
+    config, _, raw = load_snapshot(configured)
+    assert config.memory_policy.workflow_directory == '/run/memory-governance/workflows'
+    assert load_bytes(raw) == config
+    assert load(_config(tmp_path, _ROUTE + _POLICY)).memory_policy.workflow_directory is None
+
+
+@pytest.mark.parametrize('path', [
+    '', 'relative', '//run/workflows', '/run/../workflows', '/run/memory-governance/policy',
+    '/run/memory-governance/witness/child', '/run/memory-governance',
+    '/run/memory-governance//./policy/', '/',
+])
+def test_workflow_directory_rejects_unsafe_or_overlapping_paths(tmp_path, path):
+    policy = _POLICY + '\nworkflow_directory = ' + json.dumps(path) + '\n'
+    with pytest.raises(ConfigError):
+        load(_config(tmp_path, _ROUTE + policy))
+
+
+def test_workflow_directory_requires_memory_routes(tmp_path):
+    policy = _POLICY + '\nworkflow_directory = "/run/memory-governance/workflows"\n'
+    with pytest.raises(ConfigError, match='requires memory routes'):
+        load(_config(tmp_path, policy))
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_workflow_service_is_initialized_only_when_enabled(tmp_path, monkeypatch, enabled):
+    import sys
+    policy = _POLICY + ('\nworkflow_directory = "/run/memory-governance/workflows"\n' if enabled else '')
+    config_path = _config(tmp_path, _ROUTE + policy)
+    reader = Mock()
+    monkeypatch.setattr(store, 'PolicyReader', Mock(return_value=reader))
+    memory = SimpleNamespace()
+    monkeypatch.setattr(router_serve, 'MemoryRouter', Mock(return_value=memory))
+    service = object()
+    factory = Mock(return_value=service)
+    monkeypatch.setitem(sys.modules, 'anvil_serving.router.memory_workflows', SimpleNamespace(AssistantWorkflows=factory))
+    listener = Mock(return_value=SimpleNamespace(server_close=lambda:None))
+    monkeypatch.setattr(router_serve, 'make_server', listener)
+    server = _build_memory_server(config_path)
+    try:
+        if enabled:
+            factory.assert_called_once_with(memory, '/run/memory-governance/workflows', bot_bindings=())
+            assert memory.workflows is service
+            assert listener.call_args.kwargs['memory'] is memory
+        else:
+            factory.assert_not_called()
+            assert not hasattr(memory, 'workflows')
+    finally:
+        server.server_close()
+
+
+def test_workflow_initialization_failure_prevents_listener_and_is_redacted(tmp_path, monkeypatch):
+    import sys
+    policy = _POLICY + '\nworkflow_directory = "/run/memory-governance/workflows"\n'
+    config_path = _config(tmp_path, _ROUTE + policy)
+    monkeypatch.setattr(store, 'PolicyReader', Mock(return_value=Mock()))
+    monkeypatch.setattr(router_serve, 'MemoryRouter', Mock(return_value=SimpleNamespace()))
+    constructor = Mock(side_effect=ValueError('private protected-state detail'))
+    monkeypatch.setitem(sys.modules, 'anvil_serving.router.memory_workflows', SimpleNamespace(AssistantWorkflows=constructor))
+    listener = Mock()
+    monkeypatch.setattr(router_serve, 'make_server', listener)
+    with pytest.raises(ConfigError, match=r'^\[router\.memory_policy\]\.workflow_directory is unavailable or invalid$') as caught:
+        _build_memory_server(config_path)
+    assert caught.value.__suppress_context__ and 'private' not in str(caught.value)
+    listener.assert_not_called()
+
+
+def test_bot_workflow_settings_are_explicit_bounded_and_roundtrip(tmp_path):
+    relation = ('{bot_subject="bot:one", source_bank="bot-home", reviewer_subject="human:'
+                + 'a' * 64 + '", target_bank="personal"}')
+    policy = _POLICY + '\nworkflow_directory = "/run/memory-governance/workflows"\n'
+    policy += 'bot_workflows = [' + relation + ']\n'
+    loaded = load(_config(tmp_path, _ROUTE + policy))
+    binding, = loaded.memory_policy.bot_workflows
+    assert (binding.bot_subject, binding.source_bank, binding.reviewer_subject, binding.target_bank) == (
+        'bot:one', 'bot-home', 'human:' + 'a' * 64, 'personal')
+    assert load_bytes(_config(tmp_path, _ROUTE + policy).read_bytes()).memory_policy.bot_workflows == (binding,)
+    with pytest.raises(ConfigError):
+        load(_config(tmp_path, _ROUTE + policy.replace('[' + relation + ']', '[' + relation + ',' + relation + ']')))
+    with pytest.raises(ConfigError):
+        load(_config(tmp_path, _ROUTE + policy.replace('target_bank="personal"', 'target_bank="bot-home"')))
+    with pytest.raises(ConfigError):
+        load(_config(tmp_path, _ROUTE + policy.replace('workflow_directory = "/run/memory-governance/workflows"\n', '')))

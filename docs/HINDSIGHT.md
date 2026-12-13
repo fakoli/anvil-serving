@@ -216,6 +216,32 @@ Verify the browser deployment separately. Keep any legacy UI that grants
 administrator-wide access or contacts storage directly off the Connect path
 until its requests are bound to the same account policy.
 
+### Explain a memory and propose a change
+
+A Connect member can ask an assistant to explain a selected memory through
+Anvil's MCP adapter. With explicit personal `detail` permission,
+`memory_explain` can return readable contributing facts. A current source
+excerpt, revision and SHA-256 digest require separate `source` permission.
+Missing evidence stays visible. The current document can differ from the
+version used when Hindsight extracted the fact.
+
+With `source` and the corresponding `retain` or `publish` permission,
+`memory_propose` stages a correction or a lesson for that same personal bank.
+Supply the exact document ID, revision and digest and the proposed text. A
+member reviews the pending proposal in Connect Home. A decision records
+approval or rejection. Applying a correction or sharing a lesson still
+requires a separately authorized workflow. A revoked author key, changed
+document or expired permission can make a pending item unavailable. Neither
+the imported catalog nor a borrowed grant supplies these tools.
+
+The installation must mount a separate writable owner-only directory with
+initialized receipt and proposal stores for the router service account.
+Set `workflow_directory` in `[router.memory_policy]` only after provisioning
+that state, signed Connect requests and the native account checker. Keep the
+policy and witness mounts read-only. Omitting this setting leaves both tools
+and the signed review endpoint disabled. The adapter verifies the configured
+Hindsight 1.2.1 service before reading evidence.
+
 ### Per-user banks
 
 The administrator-wide behavior below describes legacy deployments without
@@ -570,3 +596,31 @@ A missing or mismatched witness blocks access pending recovery.
 This internal contract does not itself expose new tools or perform a write to
 Hindsight. A client integration must recheck authorization before showing
 evidence or applying a reviewed change.
+
+### Opting a bot into reviewed contributions
+
+A governed bot has no proposal workflow by default. An operator may explicitly
+bind its enrolled bot subject and home bank to one human reviewer and that
+reviewer's personal target bank in the protected router memory-policy settings:
+
+```toml
+[router.memory_policy]
+# Set the policy, witness and workflow directories and reader_gid as usual.
+bot_workflows = [{ bot_subject = "bot:example", source_bank = "bot-notes", reviewer_subject = "human:0000000000000000000000000000000000000000000000000000000000000000", target_bank = "personal-notes" }]
+```
+
+The binding is not a grant. The bot needs explicit governed access to its own
+bank; the reviewer needs explicit borrowed source and publish access to that
+bank and the required rights in the target bank. The reviewer identity is the
+fenced policy subject, not a login or an administrator role. A missing,
+ambiguous, withdrawn or expired binding, key, node or grant holds the workflow.
+Changing the binding invalidates pending proposals from its prior incarnation.
+
+An admitted bot can explain its own authorized evidence and propose a correction
+or lesson through the existing memory MCP. The caller cannot select another
+bank, enumerate reviewers, approve its own proposal or write a lesson to the
+reviewer's bank. Connect review requires the designated human's current session
+and explicit source rights. A correction stays in the bot source bank; a lesson
+can reach the target only after human review, redaction and the protected
+publication receipt and readback. Backend writer installation and recovery
+qualification remain separate prerequisites; otherwise publication stays held.

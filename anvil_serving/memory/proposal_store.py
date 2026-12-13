@@ -181,7 +181,7 @@ class ProposalStore:
             if owned is not None:
                 self.receipts._remove_owned(temporary, owned)
 
-    def create(self, proposal_id, record):
+    def create(self, proposal_id, record, *, precommit=None):
         raw = _record(proposal_id, record)
         if record["status"] != "pending":
             raise ProposalStoreError("new proposal must be pending")
@@ -190,6 +190,12 @@ class ProposalStore:
                 self._begin(connection, write=True)
                 if connection.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] >= _MAX_RECORDS:
                     raise ProposalStoreError("proposal store is full")
+                if precommit is not None:
+                    try:
+                        if not callable(precommit) or precommit() is not True:
+                            raise ValueError
+                    except Exception:
+                        raise ProposalPreWriteError("proposal authorization changed") from None
                 connection.execute("INSERT INTO proposals VALUES (?, ?, ?, ?)",
                                    (proposal_id, record["status"], record["digest"], raw))
                 self._commit(connection)
@@ -237,6 +243,33 @@ class ProposalStore:
     def decisions_for_bank(self, bank):
         """Return bounded terminal candidates for one bank, before authorization."""
         return self._for_bank(bank, terminal=True)
+
+    def for_workflow(self, source, target, bot, action, *, reviewer=None):
+        """Index one explicit bot relationship without a global listing cap."""
+        if (any(type(item) is not str or not _ID.fullmatch(item) for item in (source, target, bot))
+                or action not in {'correction', 'publish'}
+                or (reviewer is not None and (type(reviewer) is not str or not _ID.fullmatch(reviewer)))):
+            raise ProposalStoreError("invalid workflow binding")
+        try:
+            with closing(self._connect()) as connection:
+                identity = self._begin(connection, write=False)
+                statuses = ('approved', 'rejected') if reviewer is not None else ('pending', 'pending')
+                query = """SELECT id FROM proposals WHERE status IN (?, ?)
+                    AND json_extract(CAST(record AS TEXT), '$.source_bank') = ?
+                    AND json_extract(CAST(record AS TEXT), '$.target_bank') = ?
+                    AND json_extract(CAST(record AS TEXT), '$.author') = ?
+                    AND json_extract(CAST(record AS TEXT), '$.author_kind') = 'bot'
+                    AND json_extract(CAST(record AS TEXT), '$.action') = ?"""
+                values = [*statuses, source, target, bot, action]
+                if reviewer is not None:
+                    query += " AND json_extract(CAST(record AS TEXT), '$.reviewer') = ?"
+                    values.append(reviewer)
+                rows = connection.execute(query + ' ORDER BY id LIMIT ?', (*values, _MAX_RECORDS + 1)).fetchall()
+                if len(rows) > _MAX_RECORDS or self._witness() != identity:
+                    raise ProposalStoreError("proposal state changed")
+                return [row[0] for row in rows]
+        except (OSError, sqlite3.Error, ReceiptError) as exc:
+            raise ProposalStoreError("proposal storage unavailable") from exc
 
     def _for_bank(self, bank, *, terminal):
         if type(bank) is not str or not _ID.fullmatch(bank):

@@ -120,6 +120,12 @@ func TestMemoryHomeBindsHumanDecisionAndRechecks(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"proposal": value})
 		case "history":
 			_ = json.NewEncoder(w).Encode(map[string]any{"decisions": []any{map[string]string{"id": id, "action": "correction", "status": "approved", "source_revision": "r1"}}})
+		case "reconcile_publication":
+			value := map[string]string{"id": id, "status": "applied"}
+			if inject {
+				value["job_receipt"] = "private"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"publication": value})
 		case "decide":
 			if op.ReviewedText != expectedText {
 				t.Error("reviewed text was not preserved")
@@ -175,6 +181,28 @@ func TestMemoryHomeBindsHumanDecisionAndRechecks(t *testing.T) {
 	if got := request("POST", `{"operation":"history"}`, csrf, "https://home.example.test", "opaque-session"); got.Code != 200 || !strings.Contains(got.Body.String(), "approved") {
 		t.Fatalf("history: %d", got.Code)
 	}
+	settle := `{"operation":"reconcile_publication","proposal_id":"proposal-1"}`
+	const homeOrigin = "https://home.example.test"
+	if got := request("POST", settle, csrf, homeOrigin, "opaque-session"); got.Code != 200 || !strings.Contains(got.Body.String(), "applied") {
+		t.Fatalf("publication settlement: %d", got.Code)
+	}
+	beforeSettlement := calls
+	for _, payload := range []string{
+		`{"operation":"reconcile_publication"}`,
+		`{"operation":"reconcile_publication","proposal_id":"proposal-1","receipt":"private"}`,
+	} {
+		if got := request("POST", payload, csrf, homeOrigin, "opaque-session"); got.Code != 400 || calls != beforeSettlement {
+			t.Fatalf("invalid publication settlement: %d", got.Code)
+		}
+	}
+	if got := request("POST", settle, "wrong", homeOrigin, "opaque-session"); got.Code != 403 || calls != beforeSettlement {
+		t.Fatalf("publication settlement without CSRF: %d", got.Code)
+	}
+	inject = true
+	if got := request("POST", settle, csrf, homeOrigin, "opaque-session"); got.Code != 503 || strings.Contains(got.Body.String(), "private") {
+		t.Fatalf("publication settlement with private fields: %d", got.Code)
+	}
+	inject = false
 	if got := request("POST", `{"operation":"review","proposal_id":"foreign"}`, csrf, "https://home.example.test", "opaque-session"); got.Code != 403 {
 		t.Fatalf("foreign proposal: %d", got.Code)
 	}
@@ -256,6 +284,10 @@ func TestMemoryResultRejectsUnsafeEvidenceAndHistory(t *testing.T) {
 	for _, body := range []string{
 		`{"decisions":[{"id":"p","action":"correction","status":"approved","source_revision":"r1","reviewed_text":"secret"}]}`,
 		`{"decisions":[{"id":"p","action":"correction","status":"pending","source_revision":"r1"}]}`,
+		`{"decisions":[{"id":"p","action":"publish","status":"rejected","source_revision":"r1","publication_status":"applied"}]}`,
+		`{"decisions":[{"id":"p","action":"correction","status":"approved","source_revision":"r1","publication_status":"applied"}]}`,
+		`{"decisions":[{"id":"p","action":"publish","status":"approved","source_revision":"r1","publication_status":"secret"}]}`,
+		`{"decisions":[{"id":"p","action":"publish","status":"approved","source_revision":"r1","publication_status":"applied","job_receipt":"secret"}]}`,
 	} {
 		if _, err := memoryResult([]byte(body), history); err == nil {
 			t.Fatal("accepted unsafe history")
@@ -275,5 +307,33 @@ func TestMemoryResultAcceptsLargestEscapedEvidence(t *testing.T) {
 	}
 	if _, err := memoryResult(raw, memoryRequest{Operation: "review", ProposalID: "proposal"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMemoryResultRejectsUnknownDecision(t *testing.T) {
+	for _, decision := range []string{"", "unknown", "approved"} {
+		for _, status := range []string{"approved", "rejected", "unexpected"} {
+			raw := []byte(`{"proposal":{"id":"proposal","status":"` + status + `"}}`)
+			if _, err := memoryResult(raw, memoryRequest{Operation: "decide", ProposalID: "proposal", Decision: decision}); err == nil {
+				t.Fatalf("accepted unknown decision %q with status %q", decision, status)
+			}
+		}
+	}
+	for _, test := range []struct{ decision, status string }{{"approve", "approved"}, {"reject", "rejected"}} {
+		raw := []byte(`{"proposal":{"id":"proposal","status":"` + test.status + `"}}`)
+		if _, err := memoryResult(raw, memoryRequest{Operation: "decide", ProposalID: "proposal", Decision: test.decision}); err != nil {
+			t.Fatalf("valid decision %q rejected: %v", test.decision, err)
+		}
+	}
+}
+
+func TestMemoryResultProjectsOnlySafePublicationStatus(t *testing.T) {
+	request := memoryRequest{Operation: "history"}
+	for _, status := range []string{"held_for_writer", "held_for_recovery", "preview", "unknown", "applied", "not_applied"} {
+		body := `{"decisions":[{"id":"p","action":"publish","status":"approved","source_revision":"r1","publication_status":"` + status + `"}]}`
+		got, err := memoryResult([]byte(body), request)
+		if err != nil || string(got) != body {
+			t.Fatalf("publication status %q: %s, %v", status, got, err)
+		}
 	}
 }

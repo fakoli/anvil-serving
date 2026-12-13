@@ -61,10 +61,11 @@ type memoryReview struct {
 	Evidence       *memoryEvidence `json:"evidence"`
 }
 type memoryHistory struct {
-	ID             string `json:"id"`
-	Action         string `json:"action"`
-	Status         string `json:"status"`
-	SourceRevision string `json:"source_revision"`
+	ID                string `json:"id"`
+	Action            string `json:"action"`
+	Status            string `json:"status"`
+	SourceRevision    string `json:"source_revision"`
+	PublicationStatus string `json:"publication_status,omitempty"`
 }
 
 type memoryDecision struct {
@@ -112,6 +113,16 @@ func memoryResult(raw []byte, request memoryRequest) ([]byte, error) {
 			if !memoryID.MatchString(item.ID) || !validMemoryAction(item.Action) || !memoryID.MatchString(item.SourceRevision) || (item.Status != "approved" && item.Status != "rejected") {
 				return nil, ErrBrowserConfiguration
 			}
+			if item.PublicationStatus != "" {
+				if item.Action != "publish" || item.Status != "approved" {
+					return nil, ErrBrowserConfiguration
+				}
+				switch item.PublicationStatus {
+				case "held_for_writer", "held_for_recovery", "preview", "unknown", "applied", "not_applied":
+				default:
+					return nil, ErrBrowserConfiguration
+				}
+			}
 		}
 		result = envelope
 	case "review":
@@ -139,11 +150,21 @@ func memoryResult(raw []byte, request memoryRequest) ([]byte, error) {
 			seen[audience] = true
 		}
 		result = envelope
+	case "reconcile_publication":
+		var envelope struct {
+			Publication memoryDecision `json:"publication"`
+		}
+		if config.Decode(bytes.NewReader(raw), &envelope) != nil ||
+			envelope.Publication.ID != request.ProposalID || envelope.Publication.Status != "applied" {
+			return nil, ErrBrowserConfiguration
+		}
+		result = envelope
 	case "decide":
 		var envelope struct {
 			Proposal memoryDecision `json:"proposal"`
 		}
-		if config.Decode(bytes.NewReader(raw), &envelope) != nil || envelope.Proposal.ID != request.ProposalID ||
+		if (request.Decision != "approve" && request.Decision != "reject") ||
+			config.Decode(bytes.NewReader(raw), &envelope) != nil || envelope.Proposal.ID != request.ProposalID ||
 			(request.Decision == "approve" && envelope.Proposal.Status != "approved") ||
 			(request.Decision == "reject" && envelope.Proposal.Status != "rejected") {
 			return nil, ErrBrowserConfiguration
@@ -187,7 +208,7 @@ func (h *Home) memory(w http.ResponseWriter, r *http.Request, cookies browserCoo
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMemoryBody))
 		if err != nil || config.Decode(bytes.NewReader(body), &operation) != nil ||
 			!(operation.Operation == "history" && exactMutationFields(body, "operation") ||
-				memoryID.MatchString(operation.ProposalID) && (operation.Operation == "review" && exactMutationFields(body, "operation", "proposal_id") ||
+				memoryID.MatchString(operation.ProposalID) && ((operation.Operation == "review" || operation.Operation == "reconcile_publication") && exactMutationFields(body, "operation", "proposal_id") ||
 					operation.Operation == "decide" && exactMutationFields(body, "operation", "proposal_id", "decision", "expected_digest", "reviewed_text") &&
 						(operation.Decision == "approve" || operation.Decision == "reject") && memoryDigest.MatchString(operation.ExpectedDigest) && validMemoryText(operation.ReviewedText))) {
 			browserFailure(w, http.StatusBadRequest)

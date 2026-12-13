@@ -97,6 +97,9 @@ class ProposalService:
                 if (reviewer.kind != "human" or
                         (reviewer.subject == author.subject and not record["author_assistant"])):
                     raise ValueError
+                binding_check = getattr(self.authority, 'review_binding', None)
+                if author.kind == 'bot' and binding_check is not None and binding_check(deepcopy(record), reviewer) is not True:
+                    raise ValueError
                 reference = self.authority.grant_reference(reviewer, record["source_bank"], "source")
                 source_right = decide(snapshot, reviewer, record["source_bank"], "source", now=now, grant_id=reference)
                 target_operation = _OPERATIONS[record["action"]]
@@ -121,6 +124,12 @@ class ProposalService:
             end = self.authority.now()
             if (not _utc(end) or end < now or any(item["valid_until"] is not None
                     and end >= datetime.fromisoformat(item["valid_until"]) for item in decisions)):
+                raise ValueError
+            if self.authority.available(record["action"]) is not True:
+                raise ValueError
+            final = self.authority.now()
+            if not _utc(final) or final < end or any(item["valid_until"] is not None
+                    and final >= datetime.fromisoformat(item["valid_until"]) for item in decisions):
                 raise ValueError
             return snapshot.revision
         except Exception:
@@ -148,8 +157,9 @@ class ProposalService:
                 "action": action, "source_bank": source_bank, "source_id": source_id,
                 "source_revision": source_revision, "source_digest": source_digest, "source_grant_id": source_grant_id,
                 "target_bank": target_bank, "audience": sorted(audience), "proposed_text": proposed_text})
-            self._check(record, session)
-            self.store.create(record["id"], record)
+            revision = self._check(record, session)
+            self.store.create(record["id"], record,
+                              precommit=lambda: self._check(record, session) == revision)
             return {"id": record["id"], "status": "pending"}
         except ProposalError:
             raise
