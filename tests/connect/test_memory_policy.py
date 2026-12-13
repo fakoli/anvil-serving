@@ -2,7 +2,7 @@
 from dataclasses import replace
 import json
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import os
 
 import pytest
@@ -236,6 +236,70 @@ def test_managed_key_readiness_uses_authority_and_current_fence(environment):
     direct(store, "revoke", store._document()["humans"][0]["home_grant"])
     with pytest.raises(PermissionError):
         read(FENCE)
+
+
+def test_key_rotation_uses_enrollment_projection_with_extra_home_grants(environment, tmp_path, monkeypatch):
+    import contextlib
+    import io
+    import sys
+    from types import SimpleNamespace
+    from anvil_serving.connect import manage, user_memory_key, users
+    from anvil_serving.router import config as router_config, connect_keys, key_container, keys
+
+    config, store = environment
+    subject = publish(config)["subject"]
+    now = datetime.now(timezone.utc)
+    direct(store, "grant", Grant("extra", subject, "human", "personal", now - timedelta(minutes=1),
+                                 frozenset({"list"}), expires_at=now + timedelta(hours=1)))
+    direct(store, "grant", Grant("expired", subject, "human", "personal", now - timedelta(hours=2),
+                                 frozenset({"detail"}), expires_at=now - timedelta(hours=1)))
+    projection = {"admin": False, "default_bank": "personal", "banks": {"personal": ["recall", "retain"]}}
+    assert memory_access.personal_grant(config["policy"], config["reader_gid"], USER, FENCE) == projection
+    actor = Principal(subject, "human", True)
+    assert decide(store.snapshot(), actor, "personal", "list", now=now)["allowed"]
+    assert not decide(store.snapshot(), actor, "personal", "detail", now=now)["allowed"]
+
+    access_path = tmp_path / "access.json"
+    access_path.write_text(json.dumps({"schema": memory_access.SCHEMA, "users": {USER: projection}}))
+    access_path.chmod(0o640)
+    config["access_file"] = str(access_path)
+    key_path = tmp_path / "router" / "keys.sqlite3"
+    key_store = keys.KeyStore.initialize(key_path)
+    connect_keys.migrate(key_store)
+    config["router"] = {"container": "router", "store_path": str(key_path), "key_directory": str(tmp_path / "userkeys")}
+    data = {"memory": config, "gateway": {"oidc": {"issuer": "https://auth.example.test"}, "gateway": {}}}
+    generation = [1]
+    monkeypatch.setattr(users, "_principal", lambda *_: USER)
+    def native(_data, _manifest, request, _runner):
+        if request["operation"] == "human-inspect":
+            return {"operation": "human-inspect", "found": True, "human": {
+                "id": USER, "username": "owner", "disabled": False, "generation": generation[0]}}
+        return {"operation": "human-router-identity", "principal": USER, "generation": generation[0], "epoch": FENCE}
+    monkeypatch.setattr(users, "_human_admin_read", native)
+    monkeypatch.setattr(manage, "_safe_root_ancestors", lambda *_: None)
+    monkeypatch.setattr(user_memory_key.key_container, "_container_id", lambda *_: "c" * 64)
+    monkeypatch.setattr(router_config, "load_server_config", lambda *_args, **_kwargs: SimpleNamespace(
+        api_keys_path=str(key_path), connect_check_env="SYNTHETIC_CHECK", connect_home_url="https://home.example.test"))
+    monkeypatch.setattr(router_config, "load", lambda *_: SimpleNamespace(
+        memory_routes=[SimpleNamespace(alias="memory.user", access_file=str(access_path))],
+        memory_policy=SimpleNamespace(directory=config["policy"]["directory"],
+            witness_directory=config["policy"]["witness_directory"], reader_gid=config["reader_gid"])))
+    monkeypatch.setenv("SYNTHETIC_CHECK", "synthetic-check")
+    monkeypatch.setattr(connect_keys, "principal_checker", lambda *_: lambda *_actor: True)
+    def invoke(_container, payload):
+        output = io.StringIO()
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+        with contextlib.redirect_stdout(output):
+            assert key_container.main() == 0
+        return json.loads(output.getvalue())
+    monkeypatch.setattr(user_memory_key.key_container, "_invoke", invoke)
+    first = user_memory_key.provision(data, "unused", "owner", "subject", apply=True)
+    generation[0] = 2
+    direct(store, "revoke", "extra")
+    second = user_memory_key.provision(data, "unused", "owner", "subject", apply=True)
+    assert first["key_id"] != second["key_id"]
+    assert memory_access.read(str(access_path))["users"][USER] == projection
+    assert not decide(store.snapshot(), actor, "personal", "list", now=datetime.now(timezone.utc))["allowed"]
 
 
 def test_explicit_unenrolled_withdrawal_requires_current_authority(environment):
