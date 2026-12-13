@@ -7,7 +7,7 @@ import json
 import pytest
 
 from anvil_serving.memory import store as module
-from anvil_serving.memory.policy import Bank, Grant, Principal, decide
+from anvil_serving.memory.policy import Bank, BotBinding, Grant, Principal, decide
 from anvil_serving.memory.receipts import ReceiptStore
 from anvil_serving.memory.store import PolicyReader, PolicyStore, StoreError
 
@@ -117,6 +117,40 @@ def test_owner_required_and_subject_withdrawn(storage):
         change(storage, "grant", Grant("new", USER.subject, "human", "personal", NOW, permanent=True))
     change(storage, "resume", USER.subject)
     assert not decide(storage.snapshot(), USER, "personal", "recall", now=NOW, grant_id="g")["allowed"]
+
+
+def test_withdrawn_bot_binding_is_hidden_until_resume_without_restoring_grants(storage):
+    from anvil_serving.router.memory_governance import actor
+    from anvil_serving.router.keys import Principal as RouterPrincipal
+    from anvil_serving.router.tailscale import Requirement
+
+    subject, key, device, capability = "bot:one", "key_ts_1234567890123456", "100.64.0.10", "example.test/node-one"
+    binding = BotBinding(subject, key, "login", device, capability, "bot-home")
+    router_principal = RouterPrincipal(key, ("memory.imported",), ("/v1/memory",), is_bot=True,
+                                      verified_tailscale=Requirement("login", capability, "bot"),
+                                      verified_device_id=device)
+    change(storage, "add-bank", Bank("bot-home", subject, "bot"))
+    change(storage, "bind-bot", binding)
+    change(storage, "grant", Grant("bot-grant", subject, "bot", "bot-home", NOW, permanent=True))
+    reader = PolicyReader(storage.directory, storage.witness_directory, reader_gid=storage.gid)
+    snapshot = reader.snapshot()
+    assert actor(snapshot, router_principal).subject == subject
+    assert decide(snapshot, actor(snapshot, router_principal), "bot-home", "recall", now=NOW)["allowed"]
+    change(storage, "withdraw", subject)
+    withdrawn = reader.snapshot()
+    assert withdrawn.bot_bindings == ()
+    assert next(grant for grant in withdrawn.grants if grant.grant_id == "bot-grant").revoked
+    with pytest.raises(PermissionError):
+        actor(withdrawn, router_principal)
+    with pytest.raises(StoreError, match="binding already exists"):
+        change(storage, "bind-bot", binding)
+    assert module._policy(storage._document()).bot_bindings == (binding,)
+    change(storage, "resume", subject)
+    resumed = reader.snapshot()
+    assert resumed.bot_bindings == (binding,)
+    assert not decide(resumed, actor(resumed, router_principal), "bot-home", "recall", now=NOW)["allowed"]
+    change(storage, "grant", Grant("new-bot-grant", subject, "bot", "bot-home", NOW, permanent=True))
+    assert decide(reader.snapshot(), actor(reader.snapshot(), router_principal), "bot-home", "recall", now=NOW)["allowed"]
 
 
 def test_oversized_candidate_refused_before_receipt(storage, monkeypatch):

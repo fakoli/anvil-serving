@@ -242,8 +242,12 @@ class PolicyReader:
         subjects = {binding["subject"] for binding in document.get("humans", [])}
         # Unbound human-shaped records are inert at the actual application
         # boundary. Pure Policy/decide fixtures remain usable independently.
-        return replace(policy, grants=tuple(grant for grant in policy.grants
-                                            if grant.subject_kind != "human" or grant.subject in subjects))
+        withdrawn = set(document["withdrawn"])
+        return replace(policy,
+                       grants=tuple(grant for grant in policy.grants
+                                    if grant.subject_kind != "human" or grant.subject in subjects),
+                       bot_bindings=tuple(binding for binding in policy.bot_bindings
+                                          if binding.subject not in withdrawn))
 
 
 class PolicyStore(PolicyReader):

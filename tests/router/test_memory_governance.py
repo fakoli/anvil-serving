@@ -282,6 +282,69 @@ def test_imported_bot_binding_withdrawal_during_call_hides_result():
     assert router.aliases(bot) == ()
 
 
+@pytest.mark.skipif(os.name != "posix", reason="protected policy storage requires POSIX")
+def test_real_policy_withdrawal_holds_inflight_imported_bot_but_not_device(tmp_path, monkeypatch):
+    from anvil_serving.memory import store as store_module
+    from anvil_serving.memory.policy import Principal as PolicyPrincipal
+    from anvil_serving.memory.receipts import ReceiptStore
+    from anvil_serving.memory.store import PolicyReader, PolicyStore
+
+    monkeypatch.setattr(store_module, "_OWNER_UID", os.geteuid())
+    monkeypatch.setattr(PolicyStore, "_root", lambda _self: None)
+    state, witness, receipts = (tmp_path / name for name in ("state", "witness", "receipts"))
+    for path in (state, witness):
+        path.mkdir(mode=0o750)
+        path.chmod(0o750)
+    receipts.mkdir(mode=0o700)
+    writer = PolicyStore(state, witness, reader_gid=state.stat().st_gid,
+                         receipts=ReceiptStore(receipts, initialize=True, clock=lambda: 100))
+    owner = PolicyPrincipal("owner", "management", True)
+    writer.initialize(owner.subject)
+
+    def change(action, value):
+        receipt, scope = writer.preview(owner, action, value, expected_revision=writer.snapshot().revision,
+                                        expires_at=110)
+        return writer.apply(owner, action, value, receipt=receipt, scope=scope, now=NOW)
+
+    key, device_key, capability = "key_ts_1234567890123456", "key-device", "example.test/node-one"
+    binding = BotBinding("bot:one", key, "login", "100.64.0.10", capability, "bot-home")
+    change("add-bank", Bank("bot-home", binding.subject, "bot"))
+    change("bind-bot", binding)
+    change("grant", Grant("home", binding.subject, "bot", "bot-home", NOW, permanent=True))
+    reader = PolicyReader(state, witness, reader_gid=state.stat().st_gid)
+    bot = Principal(key, ("memory.imported",), PATHS, is_bot=True,
+                    verified_tailscale=Requirement("login", capability, "bot"), verified_device_id="100.64.0.10")
+    device = Principal(device_key, ("memory.imported",), PATHS)
+    routes = tuple(MemoryRoute("memory.imported", item, "hindsight", "fleet-imported",
+                               "http://127.0.0.1:9010", "TOKEN") for item in (key, device_key))
+    calls = []
+    def transport(url, **_kwargs):
+        calls.append(url)
+        if len(calls) == 1:
+            change("withdraw", binding.subject)
+        return b'{"results":[{"id":"fact","text":"private in-flight"}]}'
+
+    router = MemoryRouter(routes, env={"TOKEN": "synthetic"}, policy_reader=reader,
+                          clock=lambda: NOW, transport=transport)
+    body = {"alias": "memory.imported", "operation": "recall", "arguments": {"query": "x"}}
+    assert router.aliases(bot) == ("memory.imported",)
+    with pytest.raises(MemoryError) as error:
+        router.dispatch(body, principal=bot)
+    assert error.value.status == 403
+    assert reader.snapshot().bot_bindings == ()
+    assert router.aliases(bot) == () and router.granted_operations(bot) == {}
+    mcp = MemoryMCP(router, bot, router.aliases(bot))
+    listed = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}, {})
+    assert listed["result"]["tools"] == []
+    assert mcp._call("memory_recall", {"alias": "memory.imported", "query": "x"})["ok"] is False
+    with pytest.raises(MemoryError):
+        router.dispatch(body, principal=bot)
+    assert len(calls) == 1
+    assert router.aliases(device) == ("memory.imported",)
+    assert router.dispatch(body, principal=device)["result"]["results"][0]["text"] == "private in-flight"
+    assert len(calls) == 2
+
+
 def test_declared_aliases_remain_distinct_from_live_discovery():
     key = "key-fixed"
     fixed = replace(ROUTE, alias="memory.bot", principal=key, bank="bot-home", access_file=None)
