@@ -8,7 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 import pytest
 
 from anvil_serving.memory import transfer_archive
-from anvil_serving.memory.transfer_archive import TransferArchiveError, screen_archive
+from anvil_serving.memory.transfer_archive import TransferArchiveError, preservation, screen_archive
 
 
 _SOURCE = "source"
@@ -60,9 +60,20 @@ def _approved(documents):
     return {item["id"]: sha256(item["original_text"].encode()).hexdigest() for item in documents}
 
 
-def sample_archive():
-    """A valid archive with one selected note and its known source digest."""
-    return _archive([_DOCUMENT]), _SOURCE, _approved([_DOCUMENT])
+def sample_archive(bank="source", *, mutation=None):
+    """One selected note with faults relative to the same approval when requested."""
+    document, manifest, extras = deepcopy(_DOCUMENT), {"source_bank_id": bank}, []
+    if mutation == "fact":
+        document["facts"][0]["text"] = "The note has changed."
+    elif mutation == "chunk":
+        document["chunks"][0]["chunk_text"] = "A changed passage."
+    elif mutation == "history":
+        manifest["includes_history"] = True
+    elif mutation == "extra":
+        extras.append(("history/audit_log.json", []))
+    elif mutation is not None:
+        raise ValueError("unknown fixture mutation")
+    return _archive([document], manifest=manifest, extras=extras), bank, _approved([_DOCUMENT])
 
 
 def test_screen_returns_content_free_metadata_for_native_stream():
@@ -71,6 +82,76 @@ def test_screen_returns_content_free_metadata_for_native_stream():
         "archive_sha256": sha256(raw).hexdigest(), "document_count": 1, "fact_count": 1, "chunk_count": 1,
     }
     assert documents == _approved([_DOCUMENT])
+
+
+def test_preservation_is_independent_of_bank_and_export_timestamp():
+    raw, bank, documents = sample_archive()
+    moved = _archive([_DOCUMENT], manifest={"source_bank_id": "target", "exported_at": "2026-01-03T03:04:05Z"})
+    before, after = preservation(raw, bank, documents), preservation(moved, "target", documents)
+    assert screen_archive(raw, bank, documents)["archive_sha256"] != screen_archive(moved, "target", documents)["archive_sha256"]
+    assert before == after
+    assert before == {"content_sha256": before["content_sha256"], "document_count": 1, "fact_count": 1, "chunk_count": 1}
+    assert len(before["content_sha256"]) == 64
+
+
+@pytest.mark.parametrize("mutation", ["fact", "chunk"])
+def test_preservation_detects_changes_with_the_same_original_source(mutation):
+    before = preservation(*sample_archive())
+    after = preservation(*sample_archive("target", mutation=mutation))
+    assert before["content_sha256"] != after["content_sha256"]
+    assert (after["document_count"], after["fact_count"], after["chunk_count"]) == (1, 1, 1)
+
+
+@pytest.mark.parametrize("mutation", ["history", "extra"])
+def test_preservation_uses_screening_boundary(mutation):
+    with pytest.raises(TransferArchiveError):
+        preservation(*sample_archive(mutation=mutation))
+
+
+def test_preservation_uses_document_and_fact_content_instead_of_native_order_and_uuid():
+    first = deepcopy(_DOCUMENT)
+    first["tags"] = ["one", "two"]
+    first["facts"][0]["tags"] = ["one", "two"]
+    second_fact = {**_FACT, "source_id": "22222222-2222-4222-8222-222222222222", "text": "A second fact."}
+    second_fact["causal_relations"] = [{"target_fact_index": 0, "relation_type": "caused_by"}]
+    first["facts"].append(second_fact)
+    second = {**deepcopy(_DOCUMENT), "id": "note-2", "facts": [], "chunks": []}
+    approved = _approved([first, second])
+    before = preservation(_archive([first, second]), _SOURCE, approved)
+
+    imported = deepcopy(first)
+    imported["tags"].reverse()
+    imported["facts"].reverse()
+    imported["facts"][0]["causal_relations"][0]["target_fact_index"] = 1
+    imported["facts"][0]["source_id"] = "33333333-3333-4333-8333-333333333333"
+    imported["facts"][0]["mentioned_at"] = "2026-01-02T04:04:05+01:00"
+    imported["facts"][1]["tags"].reverse()
+    imported["facts"][1]["source_id"] = "44444444-4444-4444-8444-444444444444"
+    assert preservation(_archive([second, imported]), _SOURCE, approved) == before
+
+    imported["facts"][0]["causal_relations"][0]["relation_type"] = "prevents"
+    assert preservation(_archive([second, imported]), _SOURCE, approved)["content_sha256"] != before["content_sha256"]
+
+
+def test_preservation_detects_lost_rows_and_document_metadata():
+    before = preservation(*sample_archive())
+    approved = _approved([_DOCUMENT])
+    changed_document = {**_DOCUMENT, "retain_params": {"context": "different", "event_date": None}}
+    assert preservation(_archive([changed_document]), _SOURCE, approved)["content_sha256"] != before["content_sha256"]
+    changed_document = {**_DOCUMENT, "facts": [], "chunks": []}
+    after = preservation(_archive([changed_document]), _SOURCE, approved)
+    assert after["content_sha256"] != before["content_sha256"]
+    assert (after["document_count"], after["fact_count"], after["chunk_count"]) == (1, 0, 0)
+
+
+def test_preservation_holds_ambiguous_causal_identity_without_changing_screening():
+    other = {**_FACT, "source_id": "22222222-2222-4222-8222-222222222222",
+             "causal_relations": [{"target_fact_index": 0, "relation_type": "caused_by"}]}
+    document = {**_DOCUMENT, "facts": [_FACT, other]}
+    raw, approved = _archive([document]), _approved([document])
+    assert screen_archive(raw, _SOURCE, approved)["fact_count"] == 2
+    with pytest.raises(TransferArchiveError):
+        preservation(raw, _SOURCE, approved)
 
 
 def test_exact_approved_set_and_scoped_native_relations():

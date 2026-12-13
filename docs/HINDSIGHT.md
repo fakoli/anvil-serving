@@ -498,7 +498,8 @@ root-pinned named check set through its separate governed home device
 credential. This does not grant owner access to bank contents. Treat a hold
 or unavailable result as unverified.
 
-To review an installed same-trust transfer plan, use
+Without qualified recovery, transfer returns a hold with no receipt.
+To review a same-trust plan on an isolated installation, use
 `sudo anvil-serving memory notes transfer --plan ID`. Review the selection,
 collisions and recovery status before confirming with only the receipt and
 `--confirm`. The installed backend holds before export or archive creation

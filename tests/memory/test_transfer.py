@@ -2,7 +2,9 @@
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from hashlib import sha256
+from io import BytesIO
+import json
+from zipfile import ZipFile
 import os
 from types import SimpleNamespace
 
@@ -12,7 +14,8 @@ from anvil_serving.memory.policy import Bank, Grant, Policy, Principal
 from anvil_serving.memory.receipts import ReceiptStore
 from anvil_serving.memory.recipes import _digest
 from anvil_serving.memory.transfer import Transfer, TransferError, run_owner
-from tests.memory.test_transfer_archive import sample_archive
+from tests.memory.test_transfer_archive import sample_archive, _archive
+from anvil_serving.memory.transfer_archive import preservation
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="requires protected POSIX storage")
 OWNER = Principal("owner", "management", True)
@@ -23,10 +26,11 @@ class Isolated:
     def __init__(self):
         self.raw, bank, documents = sample_archive()
         self.plan = {"source": bank, "destination": "existing-destination", "documents": documents,
-                     "archive_sha256": sha256(self.raw).hexdigest(), "destination_revision": "rev1",
+                     "content_sha256": preservation(self.raw, bank, documents)["content_sha256"], "destination_revision": "rev1",
                      "principal": ACTOR.subject, "revision": "approved"}
         self.current = datetime.now(timezone.utc)
         self.expires = self.current + timedelta(hours=1)
+        self.destroy_by = self.expires
         self.policy = Policy("7", (Bank(bank, "reader", "human"), Bank(self.plan["destination"], "team", "service")),
             (Grant("source", "reader", "human", bank, self.current, frozenset({"source", "export"}), permanent=True),
              Grant("destination", "reader", "human", self.plan["destination"], self.current,
@@ -77,6 +81,7 @@ class Isolated:
                 "collisions": list(set(self.destination) & set(plan["documents"]))}
 
     def export_subset(self, receipt, record, guard):
+        assert guard[1].timestamp() <= record["cleanup_by"]
         self.calls.append("export")
         self.job_id = receipt
         self.digest = _digest(record)
@@ -88,15 +93,18 @@ class Isolated:
         assert overwrite is False
         self.calls.append("merge")
         if self.status == "completed":
-            self.destination.update(record["selection"]["documents"])
+            with ZipFile(BytesIO(raw)) as archive:
+                for path in archive.namelist():
+                    if path.startswith("documents/"):
+                        document = json.loads(archive.read(path))
+                        self.destination[document["id"]] = document
 
     def job(self, receipt, record):
         return {"receipt": self.job_id, "selection_digest": self.digest, "status": self.status,
-                "archive_removed": self.removed}
+                "local_archive_released": self.removed}
 
-    def readback(self, receipt, plan):
-        return {"destination": self.plan["destination"], "documents": dict(self.destination),
-                "archive_sha256": sha256(self.raw).hexdigest(), "observation": "independent_readback"}
+    def readback(self, receipt, record, guard):
+        return _archive(list(self.destination.values()), manifest={"source_bank_id": self.plan["destination"]})
 
 
 @pytest.fixture
@@ -107,7 +115,8 @@ def service(tmp_path):
     return Transfer(store, OWNER, adapter)
 
 
-def test_owner_preview_confirm_merge_and_reconcile(service):
+def test_owner_preview_confirm_merge_and_reconcile(service, monkeypatch):
+    monkeypatch.setattr("anvil_serving.memory.transfer._installed", lambda *_: service)
     adapter = service.adapter
     preview = run_owner(service.store, OWNER, adapter.policy, plan="selected")
     assert preview["mode"] == "merge" and preview["overwrite"] is False and not adapter.calls
@@ -169,15 +178,11 @@ def test_unfinished_job_is_not_a_copy_and_never_retried(service, status):
     assert service.receipts.show(receipt, actor=OWNER.subject)["status"] == "unknown"
 
 
-@pytest.mark.parametrize("failure", ["malformed", "digest", "cleanup", "lost_ack", "drift"])
+@pytest.mark.parametrize("failure", ["cleanup", "lost_ack", "drift"])
 def test_archive_or_job_uncertainty_withholds_success(service, failure):
     adapter = service.adapter
-    if failure == "digest":
-        adapter.plan["archive_sha256"] = "0" * 64
     receipt = service.preview("selected")["receipt"]
-    if failure == "malformed":
-        adapter.raw = b"not a zip"
-    elif failure == "cleanup":
+    if failure == "cleanup":
         adapter.removed = False
     elif failure == "lost_ack":
         merge = adapter.merge
@@ -194,7 +199,7 @@ def test_archive_or_job_uncertainty_withholds_success(service, failure):
         adapter.export_subset = revoke
     with pytest.raises(TransferError):
         service.confirm(receipt)
-    if failure in {"malformed", "digest", "drift"}:
+    if failure == "drift":
         assert adapter.calls == ["export"]
     else:
         assert adapter.calls == ["export", "merge"]
@@ -202,3 +207,83 @@ def test_archive_or_job_uncertainty_withholds_success(service, failure):
     if failure == "lost_ack":
         assert service.reconcile(receipt)["status"] == "verified_copy"
         assert adapter.calls == ["export", "merge"]
+
+
+@pytest.mark.parametrize("mutation", ["malformed", "history", "extra", "fact", "chunk"])
+def test_archive_rejection_is_visible_before_dispatch(service, mutation):
+    preview = service.preview("selected")
+    service.adapter.raw = b"bad bytes" if mutation == "malformed" else sample_archive(mutation=mutation)[0]
+    result = service.confirm(preview["receipt"])
+    assert result["status"] == "archive_rejected" and result["merge_queued"] is False
+    assert result["cleanup_by"] == preview["cleanup_by"]
+    assert service.adapter.calls == ["export"]
+    assert service.receipts.show(result["receipt"], actor=OWNER.subject)["status"] == "not_applied"
+
+
+@pytest.mark.parametrize("mutation", ["extra", "fact", "chunk", "history"])
+def test_destination_must_preserve_selected_extracted_content(service, mutation):
+    receipt = service.preview("selected")["receipt"]
+    adapter = service.adapter
+    adapter.readback = lambda *_: sample_archive(adapter.plan["destination"], mutation=mutation)[0]
+    with pytest.raises(TransferError):
+        service.confirm(receipt)
+    assert service.receipts.show(receipt, actor=OWNER.subject)["status"] == "unknown"
+    assert adapter.calls == ["export", "merge"]
+
+
+def test_installed_owner_round_trip_reopens_protected_job_and_reads_destination(tmp_path, monkeypatch):
+    from tests.memory.test_transfer_owner import HUMAN, install
+    from anvil_serving.memory.transfer import status
+
+    raw, bank, documents = sample_archive()
+    plan = {"source": bank, "destination": "destination", "principal": HUMAN.subject,
+            "documents": documents, "content_sha256": preservation(raw, bank, documents)["content_sha256"],
+            "destination_revision": "initial", "revision": "approved"}
+    now = datetime.now(timezone.utc) - timedelta(minutes=1)
+    policy = Policy("1", (Bank(bank, HUMAN.subject, "human"), Bank("destination", "service", "service")),
+        (Grant("source-grant", HUMAN.subject, "human", bank, now, frozenset({"source", "export"}), permanent=True),
+         Grant("destination-grant", HUMAN.subject, "human", "destination", now,
+               frozenset({"detail", "retain"}), permanent=True)))
+    authority, store, paths = install(tmp_path, monkeypatch, plan, OWNER, policy)
+    store.receipts = ReceiptStore(tmp_path, initialize=True)
+    copies, events = {}, []
+
+    class Endpoint:
+        def __init__(self, origin, token):
+            assert (origin, token) == (authority.origin, authority.token)
+
+        def inventory(self, requested, ids):
+            return set(ids) if requested == bank else set(copies).intersection(ids)
+
+        def export(self, requested, ids, *, before_dispatch):
+            assert before_dispatch() is True
+            events.append(("export", requested))
+            if requested == bank:
+                return raw
+            return _archive([copies[identity] for identity in ids], manifest={"source_bank_id": requested})
+
+        def merge(self, requested, payload, *, before_dispatch):
+            assert before_dispatch() is True and requested == "destination"
+            events.append(("merge", requested))
+            with ZipFile(BytesIO(payload)) as archive:
+                document = json.loads(archive.read("documents/000000.json"))
+                copies[document["id"]] = document
+            return "job-1"
+
+        def status(self, requested, operation):
+            assert requested == "destination" and operation == "job-1"
+            return "pending" if len(events) == 2 else "completed"
+
+    monkeypatch.setattr("anvil_serving.memory.transfer_custody.NativeTransfer", Endpoint)
+    preview = run_owner(store, OWNER, policy, plan="selected")
+    receipt = preview["receipt"]
+    assert preview["backend_destroy_by"] == authority.destroy_by.isoformat()
+    assert run_owner(store, OWNER, policy, confirm=True, receipt=receipt)["status"] == "pending"
+    assert status(store, OWNER, receipt)["status"] == "pending"
+    events.append(("external", "completion"))
+    assert status(store, OWNER, receipt)["status"] == "awaiting_verification"
+    assert run_owner(store, OWNER, policy, confirm=True, receipt=receipt)["status"] == "verified_copy"
+    assert events == [("export", bank), ("merge", "destination"), ("external", "completion"),
+                      ("export", "destination")]
+    assert status(store, OWNER, receipt)["status"] == "verified_copy"
+    assert run_owner(store, OWNER, policy, plan="selected")["status"] == "collision"

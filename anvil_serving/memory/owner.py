@@ -188,6 +188,12 @@ def run(command, **options):
         result = {"revision": snapshot.revision, "banks": items, "truncated": len(banks) > _LIMIT}
         if receipt is not None:
             result["receipt"] = store.receipts.show(receipt, actor=actor.subject)
+            if result["receipt"]["status"] in {"unknown", "applied"}:
+                from .transfer import status
+                transfer = status(store, actor, receipt)
+                if transfer is not None:
+                    result["transfer"] = transfer
+                    result["receipt"] = store.receipts.show(receipt, actor=actor.subject)
         return result
     if command == "access show":
         if set(options) - {"bank", "principal"}:

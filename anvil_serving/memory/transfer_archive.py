@@ -1,7 +1,8 @@
 """Screen a Hindsight 1.2.1 document subset before notes are merged."""
 from __future__ import annotations
 
-from datetime import datetime
+from collections import Counter
+from datetime import datetime, timezone
 from hashlib import sha256
 from io import BytesIO
 import re
@@ -11,7 +12,7 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 import zlib
 
 from ..memory_access import BANK
-from ..observability.dashboard.contracts import strict_json
+from ..observability.dashboard.contracts import digest, strict_json
 
 MAX_ARCHIVE_BYTES = 8 * 1024 * 1024
 MAX_DOCUMENTS = 32
@@ -261,20 +262,66 @@ def _document(value, approved, source_ids):
     return len(facts), len(chunks)
 
 
-def screen_archive(raw: bytes, source_bank: str, documents: dict[str, str]) -> dict:
-    """Match an exact approved document subset and return content-free metadata.
+def _utc(value):
+    return datetime.fromisoformat(value).astimezone(timezone.utc).isoformat() if value is not None else None
 
-    The caller binds bytes to the trusted native export. Document digests cover
-    original text; the archive digest covers every accepted byte for import.
-    """
+
+def _fact_content(fact):
+    dates = {name: _utc(fact.get(name)) for name in _DATES}
+    if dates["occurred_start"] is None and dates["mentioned_at"] is None:
+        # Native merge uses event_date as mentioned_at when both other dates
+        # are absent. Its next export expresses the same effective timestamp.
+        dates["mentioned_at"] = dates["event_date"]
+    return {
+        "text": fact["text"],
+        "fact_type": fact["fact_type"],
+        "chunk_index": fact["chunk_index"],
+        "context": fact.get("context") or "",
+        "metadata": fact.get("metadata", {}),
+        "tags": sorted(fact.get("tags", [])),
+        "entities": sorted(fact.get("entities", [])),
+        "observation_scopes": fact.get("observation_scopes"),
+        **dates,
+    }
+
+
+def _document_content(document):
+    facts = document["facts"]
+    # Native merge generates new source IDs. Relate stable fact content across
+    # exports by resolving the archive-local ordinals before sorting.
+    fact_digests = [digest(_fact_content(fact)) for fact in facts]
+    frequency = Counter(fact_digests)
+    relations = []
+    for source, fact in zip(fact_digests, facts):
+        for relation in fact.get("causal_relations", []):
+            target = fact_digests[relation["target_fact_index"]]
+            if frequency[source] != 1 or frequency[target] != 1:
+                raise ValueError
+            relations.append((source, relation["relation_type"], target))
+
+    retain_params = dict(document.get("retain_params") or {})
+    if "event_date" in retain_params:
+        retain_params["event_date"] = _utc(retain_params["event_date"])
+    return digest({
+        "original_text": document["original_text"],
+        "created_at": _utc(document.get("created_at")),
+        "retain_params": retain_params,
+        "tags": sorted(document.get("tags", [])),
+        "chunks": sorted(document["chunks"], key=lambda chunk: chunk["chunk_index"]),
+        "facts": sorted(fact_digests),
+        "relations": sorted(relations),
+    })
+
+
+def _inspect(raw, source_bank, documents, *, content=None):
     try:
         if (type(raw) is not bytes or not _END.size <= len(raw) <= MAX_ARCHIVE_BYTES
                 or type(source_bank) is not str or BANK.fullmatch(source_bank) is None
                 or type(documents) is not dict or not 1 <= len(documents) <= MAX_DOCUMENTS):
             raise ValueError
-        for identity, digest in documents.items():
+        for identity, original_digest in documents.items():
             _document_id(identity)
-            if type(digest) is not str or not _DIGEST.fullmatch(digest):
+            if type(original_digest) is not str or not _DIGEST.fullmatch(original_digest):
                 raise ValueError
         approved = documents.copy()
         names = {"manifest.json", *(f"documents/{index:06d}.json" for index in range(len(approved)))}
@@ -291,9 +338,27 @@ def screen_archive(raw: bytes, source_bank: str, documents: dict[str, str]) -> d
                 chunk_count += chunks
                 if max(fact_count, chunk_count) > _MAX_ROWS:
                     raise ValueError
+                if content is not None:
+                    content[value["id"]] = _document_content(value)
         if approved or declared_facts != fact_count:
             raise ValueError
     except (ValueError, BadZipFile, StructError, zlib.error, RecursionError, OverflowError):
         raise TransferArchiveError("document transfer archive unavailable or outside the approved subset") from None
-    return {"archive_sha256": sha256(raw).hexdigest(), "document_count": len(documents),
-            "fact_count": fact_count, "chunk_count": chunk_count}
+    return {"document_count": len(documents), "fact_count": fact_count, "chunk_count": chunk_count}
+
+
+def screen_archive(raw: bytes, source_bank: str, documents: dict[str, str]) -> dict:
+    """Match an exact approved document subset and return content-free metadata.
+
+    The caller binds bytes to the trusted native export. Document digests cover
+    original text; the archive digest covers every accepted byte for import.
+    """
+    counts = _inspect(raw, source_bank, documents)
+    return {"archive_sha256": sha256(raw).hexdigest(), **counts}
+
+
+def preservation(raw: bytes, source_bank: str, documents: dict[str, str]) -> dict:
+    """Screen the subset and hash its logical documents, facts, and relations."""
+    projected = {}
+    counts = _inspect(raw, source_bank, documents, content=projected)
+    return {"content_sha256": digest({"schema": "anvil-memory-transfer-content/v1", "documents": projected}), **counts}

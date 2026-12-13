@@ -125,20 +125,36 @@ clean retrieval or the absence of a forbidden marker.
 
 ## Preview a same-trust transfer
 
-Run `sudo anvil-serving memory notes transfer --plan ID` to preview an
-installed, owner-approved transfer plan. Review the selected documents,
-source and destination, existing destination collisions and the recovery
-requirements before confirming. A preview does not authorize overwriting
-existing content or retiring the source.
+On an installation without isolated recovery evidence, the owner command
+returns a recovery hold before export. It issues no preview receipt. Live
+fleet imports stay disabled. To check a named plan on an isolated copy, run
+`sudo anvil-serving memory notes transfer --plan ID`.
+
+The installer pins the selection under
+`/etc/anvil-serving/memory-transfers/ID.json` with separately protected plan,
+human authorization, credential and isolation files. Require two independent
+recovery attestations covering subset export and merge import for that
+instance and exact plan. The attested isolated writer needs exclusive access,
+protected backend artifact storage and a destruction deadline within 24 hours.
+Keep each file root-owned at mode 0600. A copied profile alone cannot establish
+recovery. The command checks the installed evidence, not the restore itself.
+
+Compare the preview's plan digest and document count to the approved
+selection. Confirm only when the source, existing destination and deadline
+match. The selection is capped at 32 documents. Conflicts stop the copy.
 
 ```sh
 sudo anvil-serving memory notes transfer --receipt RECEIPT --confirm
 ```
 
-Confirmation accepts only the receipt and `--confirm`. The installed backend
-holds this operation before export or archive creation until transfer recovery
-has been qualified. Treat a hold as unavailable, not as a completed transfer.
-After an interruption, inspect the receipt with
-`sudo anvil-serving memory bank show --receipt RECEIPT` and reconcile its
-outcome before attempting another transfer. Keep archives in protected storage;
-a verified copy does not by itself authorize deleting the source.
+Check progress with `sudo anvil-serving memory bank show --receipt RECEIPT`.
+When a job awaits verification, repeat confirmation with the **same receipt**
+to read back the destination. A consumed receipt can never start another
+merge. Unknown outcomes without a verified job reference require independent
+reconciliation. Never infer that a timeout means no write occurred.
+
+Verification compares the selected document content, chunks, extracted facts
+and relationships. Only bounded ZIP bytes are used locally. The separate
+`backend_destroy_by` deadline applies to protected server artifacts. The
+service cannot attest their deletion. Verify destruction independently.
+A verified copy leaves the source in place.
