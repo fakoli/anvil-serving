@@ -586,3 +586,32 @@ This source-level workflow requires an installed trusted handbook adapter for
 approved questions, refreshes, history, screening and reader authorization.
 The bundled synthetic tests exercise that contract; they do not establish that
 an adapter or a user-facing handbook view is installed in a deployment.
+
+### Cited reference material
+
+A qualified reference adapter can return a bounded manual passage with its
+source revision and page or media location. Search authorization, each passage,
+the original file and any local fleet decision have separate access checks.
+When a reviewed conflict relationship exists, the result labels the manual and
+fleet decision separately; it does not invent a conflict from a model answer.
+Permissions, source revisions and the session are rechecked before returning
+material.
+
+Reference search is held when the selected deployment has not verified the
+required Knowledge Bank operations and recovery facts. A hold makes no backend
+request and does not trigger an upgrade or cloud call. The core capability
+catalog currently treats these surveyed operations as owner-only; an application
+grant or a schema entry alone cannot override that restriction.
+
+When search is unavailable, an interactive human may stage a linked note against
+an independently authorized existing source revision. The note is a protected
+correction proposal, not an indexed document or an approval. A different human
+with the required source and target rights must review and approve it through the
+existing proposal flow. The note does not itself publish, index or modify the
+source.
+
+This source-level integration requires a trusted deployment adapter to supply
+verified capabilities, per-object authorization, current revisions, reviewed
+conflict relationships and bounded backend reads. Synthetic tests exercise the
+contract; they do not establish that Knowledge Banks or this adapter are enabled
+in a deployment.
