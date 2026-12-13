@@ -118,6 +118,7 @@ def test_owner_journeys_check_help_without_executing_sudo(monkeypatch) -> None:
         "access": "access show",
         "grant": "access grant",
         "revoke": "access revoke",
+        "transfer": "notes transfer",
     }
     assert sorted(row["stage"] for row in owner) == sorted(commands)
     assert all(row["status"] == "owner_only" and row["documented"].startswith("sudo ") for row in owner)
