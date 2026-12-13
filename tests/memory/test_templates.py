@@ -1,0 +1,150 @@
+"""Role template creation through the owner surface and protected receipts."""
+from datetime import timedelta
+import json
+import os
+from types import SimpleNamespace
+
+import pytest
+
+from anvil_serving.memory import owner
+from anvil_serving.memory.policy import Grant, Principal
+from anvil_serving.memory.proposal_store import ProposalStore
+from anvil_serving.memory.proposals import ProposalService
+from anvil_serving.memory.store import StoreError
+from tests.memory.test_owner import MANAGER, NOW, SUBJECT
+
+pytest_plugins = ('tests.memory.test_owner',)
+pytestmark = pytest.mark.skipif(os.name != 'posix', reason='protected policy storage')
+
+
+class TemplateAuthority:
+    def __init__(self, store):
+        self.store = store
+        self.clock = NOW
+        self.epoch = 'generation1'
+        self.enabled = True
+        self.allowed = True
+        self.safe = True
+        self.banks = {}
+        self.calls = []
+        self.fail = False
+    def generation(self): return self.epoch
+    def now(self): return self.clock
+    def deadline(self): return NOW + timedelta(minutes=10)
+    def available(self, *args): return self.enabled
+    def recovered(self, action): return self.enabled and action == 'role_create'
+    def authenticate(self, _session): return Principal(SUBJECT, 'human', True)
+    def interactive(self, session): return session == 'human'
+    def is_assistant(self, session): return session == 'assistant'
+    def author_binding(self, _session): return 'binding1'
+    def author_valid(self, _actor, binding): return self.allowed and binding == 'binding1'
+    def resolve(self, subject, kind): return Principal(subject, kind, True)
+    def snapshot(self): return self.store.snapshot()
+    def source(self, *_args): return {'revision':'source1', 'digest':'a'*64}
+    def can_read(self, *_args): return self.allowed
+    def grant_reference(self, *_args): return None
+    def may_review(self, *_args): return self.allowed
+    def review_current(self, record, reviewer, snapshot):
+        return (self.allowed and reviewer.subject == SUBJECT and snapshot == self.store.snapshot()
+                and record['source_revision'] == 'source1')
+    def screen(self, _definition): return self.safe
+    def inspect(self, bank): return self.banks.get(bank)
+    def create(self, plan, definition, generation, deadline):
+        assert self.generation() == generation and self.now() < deadline and plan['bank'] not in self.banks
+        self.calls.append(plan['bank'])
+        self.banks[plan['bank']] = {'bank':plan['bank'], 'instructions':definition['instructions'],
+            'questions':definition['questions'], 'documents':0, 'facts':0, 'grants':0,
+            'keys':0, 'history':0, 'webhooks':0}
+        if self.fail: raise TimeoutError
+    def readback(self, bank): return dict(self.banks[bank])
+
+
+@pytest.fixture
+def setup(environment, monkeypatch):
+    store, change, _ = environment
+    change('grant', Grant('template-source', SUBJECT, 'human', 'personal', NOW,
+                          frozenset({'source','publish'}), permanent=True))
+    authority = TemplateAuthority(store)
+    records = ProposalStore(store.receipts, initialize=True)
+    proposals = ProposalService(records, store.receipts, authority)
+    monkeypatch.setattr(owner, '_environment', lambda:(store, MANAGER, SimpleNamespace(template_writer=authority), store._document()))
+    return store, authority, proposals
+
+
+def approval(setup, definition=None):
+    _, _, proposals = setup
+    value = definition or {'schema':'anvil-role-template/v1', 'instructions':'Help with planning.',
+                           'questions':['What changed?', 'What remains?']}
+    text = json.dumps(value, separators=(',', ':'))
+    item = proposals.submit('assistant', action='publish', source_bank='personal', source_id='template-source',
+                            source_revision='source1', source_digest='a'*64, source_grant_id=None,
+                            target_bank='personal', audience=['reader'], proposed_text=text)
+    preview = proposals.preview('human', item['id'], decision='approved', reviewed_text=text,
+                                expires_at=int(NOW.timestamp())+60)
+    proposals.decide('human', item['id'], decision='approved', reviewed_text=text, receipt=preview['receipt'],
+                     expected_digest=preview['proposal_digest'])
+    return item['id']
+
+
+def test_reviewed_template_creates_clean_bank_through_owner(setup):
+    store, writer, _ = setup
+    template = approval(setup)
+    before = store.snapshot()
+    view = owner.run('bank create', template=template)
+    assert view['status'] == 'preview' and view['grants'] == view['keys'] == []
+    assert view['questions'] == ['What changed?', 'What remains?'] and not writer.calls
+    result = owner.run('bank create', confirm=True, receipt=view['receipt'])
+    assert result['status'] == 'verified' and result['empty'] and not result['starter_content']
+    after = store.snapshot()
+    assert len(after.banks) == len(before.banks)+1 and after.grants == before.grants
+    assert all(g.bank_id != result['bank'] for g in after.grants)
+    assert store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'applied'
+    with pytest.raises(StoreError): owner.run('bank create', confirm=True, receipt=view['receipt'])
+
+
+@pytest.mark.parametrize('extra', [{'credentials':'secret'}, {'history':[]}, {'webhooks':['example']}, {'instructions':'send to user@example.test'}])
+def test_sensitive_or_inherited_template_is_held(setup, extra):
+    _, writer, _ = setup
+    template = approval(setup, {'schema':'anvil-role-template/v1', 'instructions':'Basic role',
+                                'questions':['What changed?'], **extra})
+    assert owner.run('bank create', template=template)['status'] == 'held_for_review'
+    assert not writer.calls
+
+
+def test_unqualified_backend_holds_without_creating(setup):
+    store, _, _ = setup
+    template = approval(setup)
+    owner_backend = owner._environment
+    try:
+        owner._environment = lambda:(store, MANAGER, None, store._document())
+        assert owner.run('bank create', template=template)['status'] == 'held_for_recovery'
+    finally:
+        owner._environment = owner_backend
+
+
+@pytest.mark.parametrize('drift', ['policy', 'review', 'screen', 'backend', 'recovery'])
+def test_stale_authority_and_sensitive_changes_block_confirmation(setup, drift):
+    store, writer, _ = setup
+    view = owner.run('bank create', template=approval(setup))
+    if drift == 'policy': writer.epoch = 'generation2'
+    elif drift == 'review': writer.allowed = False
+    elif drift == 'screen': writer.safe = False
+    elif drift == 'backend': writer.banks[view['bank']] = {'preexisting':True}
+    else: writer.enabled = False
+    if drift == 'recovery':
+        assert owner.run('bank create', confirm=True, receipt=view['receipt'])['status'] == 'held_for_recovery'
+    elif drift == 'screen':
+        assert owner.run('bank create', confirm=True, receipt=view['receipt'])['status'] == 'held_for_review'
+    else:
+        with pytest.raises(StoreError): owner.run('bank create', confirm=True, receipt=view['receipt'])
+    assert not writer.calls and store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'preview'
+
+
+def test_uncertain_creation_is_never_retried(setup):
+    store, writer, _ = setup
+    view = owner.run('bank create', template=approval(setup))
+    writer.fail = True
+    with pytest.raises(StoreError): owner.run('bank create', confirm=True, receipt=view['receipt'])
+    assert store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'unknown'
+    with pytest.raises(StoreError): owner.run('bank create', confirm=True, receipt=view['receipt'])
+    assert len(writer.calls) == 1

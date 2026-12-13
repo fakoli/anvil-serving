@@ -1,5 +1,24 @@
 # Anvil Memory commands
 
+## Create a clean role bank
+
+Preview a human-approved role template proposal using the existing bank creation
+command:
+
+```sh
+sudo anvil-serving memory bank create --template PROPOSAL_ID
+```
+
+The reviewed text must be a role template containing only instructions and
+saved question definitions. The preview shows those fields, the reviewer,
+fresh bank identity and template digest. Confirm the exact receipt with
+`sudo anvil-serving memory bank create --confirm --receipt RECEIPT`. A
+sensitive or malformed template is held for review. A missing qualified
+create and recovery adapter returns a recovery hold; the current metadata-only
+owner transport does not create role banks. A verified result means the bank
+was independently checked empty of documents, facts, grants, keys, history and
+webhooks. Starter content is a separate reviewed publication.
+
 ## Check a governed client
 
 Run `sudo anvil-serving memory bank check --set ID` from the serving owner's

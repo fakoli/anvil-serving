@@ -48735,6 +48735,15 @@
         },
         {
           "flags": [
+            "--template"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Approved role template proposal identifier.",
+          "value_name": "ID"
+        },
+        {
+          "flags": [
             "--receipt"
           ],
           "output_policy": null,
@@ -48758,7 +48767,7 @@
       "recovery_capable": false,
       "remote_operation": null,
       "resource_role": null,
-      "summary": "Preview or confirm a personal bank creation.",
+      "summary": "Preview or confirm an enrolled or template bank.",
       "transports": [],
       "visible": true
     },
