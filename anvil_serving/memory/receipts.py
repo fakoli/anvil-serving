@@ -48,10 +48,12 @@ class ReceiptStore:
     """SQLite-backed CAS store rooted in an owner-only directory.
 
     Scope values are identifiers/revisions and a digest, never source content.
+    Only a first installation requests initialize=True. A normal reopen
+    requires the original database and its separately installed identity.
     SQLite's transaction lock serializes competing processes as well as threads.
     """
 
-    def __init__(self, directory: str | Path, *, clock=time.time):
+    def __init__(self, directory: str | Path, *, clock=time.time, initialize: bool = False):
         self.directory = Path(directory)
         self.clock = clock
         if not self.directory.is_absolute() or os.name != "posix":
@@ -64,11 +66,27 @@ class ReceiptStore:
                 raise ReceiptError("receipt directory must be owner-only")
             self._directory_identity = (info.st_dev, info.st_ino)
             self.path = self.directory / "receipts.sqlite3"
-            flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
-            try:
-                fd = os.open(self.path, flags, 0o600)
-            except FileExistsError:
-                fd = os.open(self.path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+            marker = self.directory / "receipts.identity"
+            flags = os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+            if initialize is True:
+                identity = secrets.token_hex(32)
+                with os.fdopen(os.open(marker, flags | os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as stream:
+                    stream.write(identity.encode())
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                fd = os.open(self.path, flags | os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+            else:
+                with os.fdopen(os.open(marker, flags | os.O_RDONLY), "rb") as stream:
+                    meta = os.fstat(stream.fileno())
+                    if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid()
+                            or meta.st_mode & 0o077 or meta.st_nlink != 1):
+                        raise ReceiptError("invalid receipt identity")
+                    raw = stream.read(65)
+                    if not re.fullmatch(rb"[0-9a-f]{64}", raw):
+                        raise ReceiptError("invalid receipt identity")
+                    identity = raw.decode()
+                fd = os.open(self.path, flags | os.O_RDWR)
+            self._identity = identity
             try:
                 info = os.fstat(fd)
                 if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
@@ -77,15 +95,27 @@ class ReceiptStore:
                 self._file_identity = (info.st_dev, info.st_ino)
             finally:
                 os.close(fd)
-            with closing(self._connect()) as connection:
-                connection.execute("""CREATE TABLE IF NOT EXISTS receipts (
+            if initialize is not True:
+                self._connect().close()
+                return
+            with closing(self._connect(install=True)) as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                connection.execute("CREATE TABLE store_identity (id TEXT PRIMARY KEY)")
+                connection.execute("INSERT INTO store_identity VALUES (?)", (identity,))
+                connection.execute("""CREATE TABLE receipts (
                     id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL,
                     target TEXT NOT NULL, policy_revision TEXT NOT NULL,
                     target_revision TEXT NOT NULL, selection_digest TEXT NOT NULL,
                     expires_at INTEGER NOT NULL, status TEXT NOT NULL
                 )""")
-                connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_unknown_per_target "
+                connection.execute("CREATE UNIQUE INDEX one_unknown_per_target "
                                    "ON receipts(target) WHERE status = 'unknown'")
+                connection.commit()
+            directory_fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
         except (OSError, sqlite3.Error) as exc:
             raise ReceiptError("receipt storage unavailable") from exc
 
@@ -100,7 +130,7 @@ class ReceiptStore:
                     or (entry.st_mode & 0o022 and not entry.st_mode & stat.S_ISVTX)):
                 raise ReceiptError("unsafe receipt ancestor")
 
-    def _connect(self):
+    def _connect(self, *, install=False):
         try:
             self._check_ancestry()
             for path, identity in ((self.directory, self._directory_identity), (self.path, self._file_identity)):
@@ -111,6 +141,12 @@ class ReceiptStore:
         except OSError as exc:
             raise ReceiptError("receipt storage unavailable") from exc
         connection = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=10, isolation_level=None)
+        try:
+            if not install and connection.execute("SELECT id FROM store_identity LIMIT 2").fetchall() != [(self._identity,)]:
+                raise ReceiptError("receipt store identity changed")
+        except (sqlite3.Error, ReceiptError):
+            connection.close()
+            raise
         connection.row_factory = sqlite3.Row
         return connection
 
