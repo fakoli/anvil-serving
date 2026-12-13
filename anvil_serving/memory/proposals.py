@@ -5,6 +5,7 @@ values are opaque credentials, never principal claims supplied by the client.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import asdict
 from datetime import datetime
 import hashlib
@@ -13,7 +14,7 @@ import re
 import secrets
 
 from .policy import Principal, _utc, decide
-from .proposal_store import record_digest
+from .proposal_store import ProposalPreWriteError, _record, record_digest
 from .receipts import ReceiptError, Scope
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
@@ -162,6 +163,65 @@ class ProposalService:
         self._check(record, session, reviewer)
         return record.copy()
 
+    def evidence(self, session, proposal_id):
+        """Read only screened evidence tied to the current authorized revision.
+
+        The adapter must screen the returned excerpt independently. Unavailable
+        evidence is explicitly incomplete; raw source reads are never projected.
+        """
+        reviewer, record = self._actor(session, human=True), self._get(proposal_id)
+        try:
+            if record["status"] != "pending":
+                raise ValueError
+            revision = self._check(record, session, reviewer)
+            reader = getattr(self.authority, "review_evidence", None)
+            if reader is None:
+                value = None
+            else:
+                value = deepcopy(reader(reviewer, record["source_bank"], record["source_id"], record["source_revision"]))
+            if value is None:
+                result = {"before": "", "uncertainty": "", "complete": False}
+            else:
+                screened = deepcopy(value)
+                if (type(value) is not dict or set(value) != {"revision", "digest", "before", "uncertainty", "complete"}
+                        or value["revision"] != record["source_revision"] or value["digest"] != record["source_digest"]
+                        or type(value["complete"]) is not bool
+                        or any(item is not None and (type(item) is not str or not item.strip()
+                            or len(item.encode("utf-8")) > limit)
+                            for item, limit in ((value["before"], 8192), (value["uncertainty"], 1024)))
+                        or (value["complete"] and value["before"] is None)
+                        or self.authority.screen_evidence(reviewer, record["source_bank"], record["source_id"], value) is not True
+                        or value != screened):
+                    raise ValueError
+                result = {"before": value["before"] or "", "uncertainty": value["uncertainty"] or "",
+                          "complete": value["complete"]}
+            if self._check(record, session, reviewer) != revision or self._get(proposal_id) != record:
+                raise ValueError
+            return result
+        except Exception:
+            raise ProposalError("proposal evidence unavailable") from None
+
+    def history(self, session, proposal_id):
+        """Return minimal terminal metadata only with a current applied receipt."""
+        reviewer, record = self._actor(session, human=True), self._get(proposal_id)
+        try:
+            if record.get("status") not in {"approved", "rejected"} or record.get("reviewer") != reviewer.subject:
+                raise ValueError
+            scope = Scope(**record["receipt_scope"])
+            original = {key: value for key, value in record.items()
+                        if key not in {"reviewer", "reviewed_text", "receipt", "receipt_scope", "digest"}}
+            original["status"] = "pending"
+            original = _seal(original)
+            revision = self._check(record, session, reviewer)
+            if scope != self._scope(original, reviewer, record["status"], record["reviewed_text"], revision):
+                raise ValueError
+            self.receipts.require_applied(record["receipt"], scope)
+            if self._check(record, session, reviewer) != revision or self._get(proposal_id) != record:
+                raise ValueError
+            return {key: record[key] for key in ("id", "action", "status", "source_revision")}
+        except Exception:
+            raise ProposalError("proposal history unavailable") from None
+
     def _scope(self, record, reviewer, decision, reviewed_text, revision):
         if decision not in {"approved", "rejected"} or not _text(reviewed_text):
             raise ProposalError("invalid decision")
@@ -186,19 +246,48 @@ class ProposalService:
         return {"id": proposal_id, "proposal_digest": record["digest"], "decision": decision,
                 "reviewed_text": reviewed_text, "receipt": receipt}
 
-    def decide(self, session, proposal_id, *, decision, reviewed_text, receipt, expected_digest):
+    def decide(self, session, proposal_id, *, decision, reviewed_text, receipt, expected_digest, precommit=None):
         reviewer, record = self._actor(session, human=True), self._get(proposal_id)
         if record["status"] != "pending" or record["digest"] != expected_digest:
             raise ProposalError("proposal unavailable or stale")
         revision = self._check(record, session, reviewer)
         scope = self._scope(record, reviewer, decision, reviewed_text, revision)
         try:
-            self.receipts.begin(receipt, scope)
-            if self._check(record, session, reviewer) != revision:
-                raise ValueError
+            # Serialize and validate everything before consuming the receipt.
             completed = _seal({**record, "status": decision, "reviewer": reviewer.subject,
                                "reviewed_text": reviewed_text, "receipt": receipt, "receipt_scope": asdict(scope)})
-            self.store.replace(proposal_id, record["digest"], completed)
+            _record(proposal_id, completed)
+        except Exception:
+            raise ProposalError("decision unavailable or stale") from None
+        try:
+            self.receipts.begin(receipt, scope)
+        except Exception:
+            # begin may itself have committed before its acknowledgement failed.
+            raise ProposalError("decision requires reconciliation or is stale") from None
+        try:
+            try:
+                receipt_state = self.receipts.show(receipt, actor=reviewer.subject)
+                if receipt_state["status"] != "unknown":
+                    raise ValueError
+            except Exception:
+                # No proposal-store write has been attempted in this path.
+                self.receipts.reconcile(receipt, scope, outcome="not_applied")
+                raise
+
+            def authorize_locked():
+                if self._check(record, session, reviewer) != revision:
+                    return False
+                if precommit is not None and (not callable(precommit) or precommit() is not True):
+                    return False
+                return self.receipts._now() < receipt_state["expires_at"]
+
+            try:
+                self.store.replace(proposal_id, record["digest"], completed, precommit=authorize_locked)
+            except ProposalPreWriteError:
+                # The store has proved the guarded transaction made no write.
+                # Any failure to record that fact leaves the receipt unknown.
+                self.receipts.reconcile(receipt, scope, outcome="not_applied")
+                raise
             self.receipts.reconcile(receipt, scope, outcome="applied")
             self.receipts.require_applied(receipt, scope)
         except Exception:
