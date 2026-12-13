@@ -114,8 +114,14 @@ def query_factory(origin, bank, token):
         deadline = time.monotonic() + remaining_seconds
         body = json.dumps({"alias": _ALIAS, "bank": bank, "require_governed": True, "operation": operation,
                            "arguments": {"query": question, "max_tokens": max_tokens, "budget": "low"}}).encode()
-        if not in_flight.acquire(blocking=False):
-            raise QualityTransportError("Previous approved memory query has not stopped.")
+        # A prior completed response may still be closing its connection.
+        # Wait only within this request's own budget; a stalled prior worker
+        # cannot authorize a new request or extend the absolute deadline.
+        if not in_flight.acquire(timeout=max(0, deadline - time.monotonic())):
+            raise TimeoutError("Approved memory query timed out.")
+        if time.monotonic() >= deadline:
+            in_flight.release()
+            raise TimeoutError("Approved memory query timed out.")
         outcome = []
         connected = []
         abandoned = threading.Event()

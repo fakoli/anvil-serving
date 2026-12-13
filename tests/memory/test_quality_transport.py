@@ -92,7 +92,7 @@ def test_query_sends_only_exact_read_operations_to_fresh_connections(monkeypatch
             "alias": "memory.user", "bank": "approved-home", "require_governed": True,
             "operation": operation, "arguments": {"query": "fixture query", "max_tokens": 64, "budget": "low"},
         }
-        assert connection.closed.is_set()
+        assert connection.closed.wait(1)
 
 
 @pytest.mark.parametrize("origin", ["http://router.example.test", "http://[::1]", "http://127.0.0.2",
@@ -136,7 +136,7 @@ def test_refusal_never_reads_error_body_or_redirects(monkeypatch, status, error)
     query = transport.query_factory("http://127.0.0.1:9876", "bank", TOKEN)
     with pytest.raises(error) as caught:
         query("recall", "fixture query", 64, 2)
-    assert len(connection.requests) == 1 and not response.reads and connection.closed.is_set()
+    assert len(connection.requests) == 1 and not response.reads and connection.closed.wait(1)
     assert not any(value in str(caught.value) for value in (TOKEN, "unapproved", "private"))
 
 
@@ -214,8 +214,8 @@ def test_late_connect_cannot_send_question_or_accumulate_workers(monkeypatch):
     try:
         with pytest.raises(TimeoutError):
             query("recall", "fixture query", 64, 0.1)
-        with pytest.raises(transport.QualityTransportError, match="has not stopped"):
-            query("recall", "fixture query", 64, 2)
+        with pytest.raises(TimeoutError):
+            query("recall", "fixture query", 64, 0.1)
     finally:
         release.set()
     assert connection.closed.wait(1) and not connection.requests and len(opened) == 1
@@ -255,7 +255,7 @@ def test_completed_result_does_not_wait_for_response_cleanup(monkeypatch):
         nonlocal main_calls
         if threading.current_thread() is main:
             main_calls += 1
-            if main_calls == 2:
+            if main_calls == 4:
                 assert cleanup_started.wait(1)
                 return 2
         return 0
@@ -268,3 +268,73 @@ def test_completed_result_does_not_wait_for_response_cleanup(monkeypatch):
     finally:
         release.set()
     assert connection.closed.wait(1)
+
+
+def test_next_serial_query_waits_for_previous_connection_cleanup(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    cleanup_started, release, next_started = threading.Event(), threading.Event(), threading.Event()
+    first = Response(wire('recall', RECALL))
+    def exit_response(*_args):
+        cleanup_started.set()
+        assert release.wait(2)
+    first.__class__ = type('BlockingResponse', (Response,), {'__exit__': exit_response})
+    opened = []
+    pending = [first, Response(wire('reflect', {'text':'answer'}))]
+    def connect(*_args, **_kwargs):
+        connection = Connection(pending.pop(0))
+        opened.append(connection)
+        return connection
+    monkeypatch.setattr(transport.http.client, 'HTTPConnection', connect)
+    query = transport.query_factory('http://127.0.0.1:9876', 'bank', TOKEN)
+    try:
+        assert query('recall', 'question', 64, 1) == RECALL
+        assert cleanup_started.wait(1)
+        def reflect():
+            next_started.set()
+            return query('reflect', 'question', 64, 1)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(reflect)
+            assert next_started.wait(1)
+            assert not future.done() and len(opened) == 1
+            release.set()
+            assert future.result(timeout=2) == {'text':'answer'}
+    finally:
+        release.set()
+    assert len(opened) == 2 and opened[0].closed.wait(1) and opened[1].closed.wait(1)
+
+
+@pytest.mark.parametrize('status', [401, 403])
+def test_completed_denial_is_preserved_at_deadline(monkeypatch, status):
+    from types import SimpleNamespace
+    clock = {'value':0}
+    response = Response(b'private response', status=status)
+    connection = Connection(response)
+    def getresponse():
+        clock['value'] = 2
+        return response
+    connection.getresponse = getresponse
+    monkeypatch.setattr(transport, 'time', SimpleNamespace(monotonic=lambda: clock['value']))
+    monkeypatch.setattr(transport.http.client, 'HTTPConnection', lambda *_args, **_kwargs: connection)
+    query = transport.query_factory('http://127.0.0.1:9876', 'bank', TOKEN)
+    with pytest.raises(PermissionError, match='^Approved memory query was denied\\.$'):
+        query('recall', 'question', 64, 1)
+    assert response.reads == [] and connection.closed.wait(1)
+
+
+def test_deadline_crossing_while_acquiring_slot_does_not_dispatch_or_leak(monkeypatch):
+    from types import SimpleNamespace
+    ticks = iter([0, 0, 1])
+    monkeypatch.setattr(transport, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
+    connection = Connection(Response(wire('recall', RECALL)))
+    opened = []
+    def connect(*_args, **_kwargs):
+        opened.append(True)
+        return connection
+    monkeypatch.setattr(transport.http.client, 'HTTPConnection', connect)
+    query = transport.query_factory('http://127.0.0.1:9876', 'bank', TOKEN)
+    with pytest.raises(TimeoutError):
+        query('recall', 'question', 64, 1)
+    assert not opened
+    monkeypatch.setattr(transport, 'time', SimpleNamespace(monotonic=lambda: 0))
+    assert query('recall', 'question', 64, 1) == RECALL
+    assert len(opened) == 1
