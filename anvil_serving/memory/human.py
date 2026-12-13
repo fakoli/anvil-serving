@@ -55,7 +55,7 @@ def _account(data, manifest, auth_config, username):
 
 
 def _binding(document, principal, subject, fence, bank):
-    binding = next((item for item in document["humans"] if item["principal"] == principal), None)
+    binding = next((item for item in document.get("humans", []) if item["principal"] == principal), None)
     owned = next((item for item in document["banks"] if item["bank_id"] == bank), None)
     if binding is None:
         if owned is not None or subject in document["withdrawn"]:

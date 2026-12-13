@@ -8,7 +8,7 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -31,10 +31,21 @@ def personal_memory(tmp_path, monkeypatch):
         "shared_banks": {}, "reader_gid": os.getegid()}}
     banks = {}; configs = {}; calls = []
     def transport(url, *, data, method, **_):
-        target = urlsplit(url).path
+        parsed = urlsplit(url)
+        target = parsed.path
         calls.append((target, method))
         if target == "/v1/default/banks":
-            result = {"banks": list(banks.values()), "total": len(banks)}
+            query = parse_qs(parsed.query)
+            offset, limit = int(query["offset"][0]), int(query["limit"][0])
+            result = {"banks": list(banks.values())[offset:offset + limit], "total": len(banks),
+                      "offset": offset, "limit": limit}
+        elif target.startswith("/anvil/protected-banks/") and method == "PUT":
+            bank = target.rsplit("/", 1)[1]
+            assert bank not in banks
+            result = json.loads(data)
+            assert data == json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
+            banks[bank] = {"bank_id": bank, "name": result["name"]}
+            configs[bank] = {"memory_defense": result["memory_defense"]}
         else:
             bank = target.split("/")[4]
             if method == "PUT":
@@ -42,7 +53,7 @@ def personal_memory(tmp_path, monkeypatch):
             elif method == "PATCH":
                 configs[bank] = json.loads(data)["updates"]; result = {}
             else:
-                result = {"config": configs[bank]}
+                result = {"bank_id": bank, "config": configs[bank], "overrides": configs[bank]}
         return json.dumps(result).encode()
     monkeypatch.setattr(memory_backend, "request", transport)
     subject = "owner-subject"
@@ -303,6 +314,7 @@ def test_governed_projection_failure_reports_possible_committed_change(personal_
     fixture = personal_memory
     fixture.data["memory"]["policy"] = {}
     prepared = user_memory.provision(fixture.data, "owner", fixture.subject, admin=False, publish=False)
+    Path(fixture.data["memory"]["access_file"]).unlink()
     writes = []
     def publish(_memory, _principal, _fence, _bank, operations, **_kwargs):
         writes.append("policy committed")

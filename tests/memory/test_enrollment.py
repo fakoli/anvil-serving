@@ -4,7 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from anvil_serving.memory import bot, enrollment, owner
+from .test_human import PROFILE, MANAGER, enrollment as enrollment, personal_memory as personal_memory
+
+from anvil_serving.memory import bot, owner
 from anvil_serving.memory.policy import Bank
 from anvil_serving.memory.receipts import ReceiptError
 from anvil_serving.memory.store import StoreError
@@ -101,15 +103,25 @@ def test_owner_rejects_cross_command_and_stale_access_receipts(staged):
         owner.run("bank create", principal="/etc/runtime")
 
 
-def test_human_adapter_uses_own_subject_and_current_authority(staged, monkeypatch):
-    _, _, profile, _ = staged
-    profile.update(kind="human", principal="writer")
-    authority = SimpleNamespace(prepare=lambda *_: {"bank": "personal", "subject": SUBJECT, "operations": ["recall"],
-                                                    "identity_sha256": "f" * 64}, activate=lambda *_: None)
-    monkeypatch.setattr(enrollment, "_authority", lambda kind: authority if kind == "human" else None)
-    plan = owner.run("bank create", principal="writer")
-    assert plan["potential_readers"] == [SUBJECT]
-    assert apply(plan)["policy_verified"]
+@pytest.mark.usefixtures("personal_memory")
+def test_human_confirmation_uses_native_identity_and_scoped_policy(enrollment, monkeypatch):
+    from anvil_serving.memory import owner_config
+
+    store, _, identity, issued = enrollment
+    monkeypatch.setattr(owner_config, "load_owner", lambda: (store, MANAGER, None))
+    config = {"schema": "anvil-memory-enrollment/v1", "profiles": [PROFILE]}
+    monkeypatch.setattr(owner_config, "_private_file", lambda _: json.dumps(config).encode())
+    plan = owner.run("bank create", principal=PROFILE["principal"])
+    assert plan["potential_readers"] == [plan["subject"]] and not plan["existing_bank_verified"]
+    identity["generation"] += 1
+    with pytest.raises(StoreError, match="uncertain"):
+        apply(plan)
+    assert not store.snapshot().banks and not issued
+    current = owner.run("bank create", principal=PROFILE["principal"])
+    assert apply(current)["policy_verified"] and len(issued) == 1
+    repeat = owner.run("bank create", principal=PROFILE["principal"])
+    assert repeat["existing_bank_verified"] and apply(repeat)["policy_verified"]
+    assert len(store.snapshot().grants) == 1
 
 
 def test_existing_backend_needs_prior_confirmed_bot_intent(staged):
