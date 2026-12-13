@@ -1,0 +1,234 @@
+"""Personal-memory workflows. Only the signed Home boundary accepts decisions."""
+from datetime import datetime, timezone
+from pathlib import Path
+import time
+
+from ..memory.explain import Explainer
+from ..memory.identity import human_subject
+from ..memory.policy import Principal as Actor, decide
+from ..memory.proposal_store import ProposalStore
+from ..memory.proposals import ProposalService
+from ..memory.receipts import ReceiptStore
+from ..memory.review import ReviewError, ReviewService
+from ..memory_access import personal_view
+from ..observability.dashboard.access import ConnectAssertion
+from .connect_keys import identity
+from .keys import Principal
+from .memory_assistant import AssistantEvidence
+
+
+class AssistantWorkflows:
+    """Reopen already provisioned state. Never initialize empty state on loss."""
+
+    def __init__(self, memory, directory):
+        reader = memory._policy_reader
+        path = Path(directory)
+        for protected in (reader.directory, reader.witness_directory):
+            if (path.is_relative_to(protected) or protected.is_relative_to(path)
+                    or path.samefile(protected)):
+                raise ValueError("separate workflow directory required")
+        self.memory = memory
+        self.receipts = ReceiptStore(path)
+        self.store = ProposalStore(self.receipts)
+        self.keys = None
+
+    def review_service(self, api_keys, principal_check):
+        if self.keys is not None or not callable(principal_check):
+            raise ValueError("invalid workflow authority")
+        self.keys = api_keys
+        self.principal_check = principal_check
+        return self
+
+    def dispatch(self, assertion, request):
+        try:
+            authority = _Authority(self, assertion)
+            service = ReviewService(authority.service, self.principal_check, lambda value: value,
+                                    human_subject, clock=time.time)
+            return service.dispatch(assertion, request)
+        except Exception:
+            raise ReviewError("personal review unavailable") from None
+
+    def operations(self, principal):
+        try:
+            return _Authority(self, principal).operations()
+        except Exception:
+            return ()
+
+    def invoke(self, principal, name, arguments):
+        authority = _Authority(self, principal)
+        if name not in authority.operations():
+            raise PermissionError
+        bank = authority.bank
+        if name == "memory_explain":
+            result = Explainer(principal=authority.actor, bank=bank, grant_id=None,
+                policy_snapshot=authority.snapshot, clock=authority.now,
+                deployment=authority.evidence.deployment, adapter=authority).explain(arguments["memory_id"])
+        else:
+            result = authority.service.submit(principal, action=arguments["action"],
+                source_id=arguments["source_id"], source_revision=arguments["source_revision"],
+                source_digest=arguments["source_digest"], source_bank=bank, source_grant_id=None,
+                target_bank=bank, audience=[authority.actor.subject], proposed_text=arguments["proposed_text"])
+        if name not in authority.operations():
+            raise PermissionError
+        return result
+
+
+class _Authority:
+    """One request, one native account incarnation, one personal bank.
+
+    No bank or audience comes from the assistant. On review the saved device
+    binding has to resolve to the same native account and policy generation as
+    the independently authenticated browser session.
+    """
+
+    def __init__(self, workflows, session):
+        self.workflows = workflows
+        self.session = session
+        self.memory = workflows.memory
+        self.keys = workflows.keys
+        self.bindings = {}
+        self.readers = {}
+        self.started = time.monotonic()
+        self.assistant = isinstance(session, Principal)
+        if self.assistant:
+            self.owner = identity(*session.owner)
+        elif isinstance(session, ConnectAssertion) and session.role == session.binding.role == "member":
+            binding = session.binding
+            self.owner = identity(binding.subject, str(binding.policy_generation), binding.epoch)
+        else:
+            raise PermissionError
+        self.actor = Actor(human_subject(self.owner[0], self.owner[2]), "human", True)
+        self.revision = self.memory._policy_reader.snapshot().revision
+        self.bank = personal_view(self.snapshot(), self.actor, self.now())["default_bank"]
+        self.service = ProposalService(workflows.store, workflows.receipts, self)
+        if self.assistant:
+            self.binding = self.keys.workflow_binding(session)
+            self._bind(self.binding)
+
+    def _bind(self, binding):
+        principal = self.keys.workflow_author(binding)
+        if principal.owner != self.owner:
+            raise PermissionError
+        if binding not in self.bindings:
+            self.bindings[binding] = principal
+            self.readers[binding] = AssistantEvidence(self.memory, self.bank, principal=principal)
+        elif self.bindings[binding] != principal:
+            raise PermissionError
+        self.current = binding
+        self.evidence = self.readers[binding]
+
+    def now(self):
+        if time.monotonic() - self.started > 10:
+            raise PermissionError
+        return self.memory._clock()
+
+    def snapshot(self):
+        policy = self.memory._policy_reader.snapshot()
+        if policy.revision != self.revision:
+            raise PermissionError
+        return policy
+
+    def generation(self):
+        # Device revocation need not change the policy revision. Refuse
+        # disclosure if any contributing key changed while assembling a list.
+        for binding, expected in self.bindings.items():
+            if self.keys.workflow_author(binding) != expected:
+                raise PermissionError
+        return self.snapshot().revision
+
+    def review_deadline(self, session, bank):
+        if not self.interactive(session) or bank != self.bank:
+            raise PermissionError
+        now = self.now()
+        deadline = datetime.fromtimestamp(session.session_exp, timezone.utc)
+        for grant in self.snapshot().grants:
+            if (grant.subject == self.actor.subject and grant.bank_id == bank and not grant.revoked
+                    and not grant.permanent and grant.starts_at <= now < grant.expires_at):
+                deadline = min(deadline, grant.expires_at)
+        return deadline
+
+    def authenticate(self, session):
+        if session is not self.session:
+            raise PermissionError
+        if self.assistant:
+            if session.memory_owner_recheck() is not True or self.keys.workflow_binding(session) != self.binding:
+                raise PermissionError
+        elif time.time() >= session.session_exp:
+            raise PermissionError
+        return self.actor
+
+    def is_assistant(self, session):
+        return session is self.session and self.assistant
+
+    def interactive(self, session):
+        return session is self.session and not self.assistant
+
+    def _allowed(self, operation):
+        return decide(self.snapshot(), self.actor, self.bank, operation, now=self.now())["allowed"]
+
+    def operations(self):
+        if not self.assistant:
+            return ()
+        self.authenticate(self.session)
+        names = []
+        if self._allowed("detail"):
+            names.append("memory_explain")
+        if self._allowed("source") and (self._allowed("retain") or self._allowed("publish")):
+            names.append("memory_propose")
+        if names:
+            self.evidence.deployment()
+            self.generation()
+        return tuple(names)
+
+    def author_binding(self, session):
+        if not self.is_assistant(session):
+            raise PermissionError
+        return self.binding
+
+    def resolve(self, subject, kind):
+        if (subject, kind) != (self.actor.subject, self.actor.kind):
+            raise PermissionError
+        return self.actor
+
+    def author_valid(self, author, binding):
+        if author != self.actor or self.assistant and binding != self.binding:
+            return False
+        self._bind(binding)
+        return True
+
+    def available(self, action):
+        return ((action == "publish" and self._allowed("publish"))
+                or (action == "correction" and self._allowed("retain")))
+
+    def may_review(self, reviewer, bank, audience, action):
+        return (reviewer == self.actor and bank == self.bank and audience == [self.actor.subject]
+                and self.available(action))
+
+    def grant_reference(self, actor, bank, operation):
+        if actor != self.actor or bank != self.bank:
+            raise PermissionError
+        return None
+
+    def can_read(self, actor, bank, *selection):
+        operation = "detail" if len(selection) == 2 and selection[0] == "memory" else "source"
+        return (actor == self.actor and bank == self.bank and self._allowed(operation)
+                and self.keys.workflow_author(self.current) == self.bindings[self.current])
+
+    def _read(self, kind, bank, selection, read):
+        if not self.can_read(self.actor, bank, kind, selection):
+            raise PermissionError
+        result = read(bank, selection)
+        if not self.can_read(self.actor, bank, kind, selection):
+            raise PermissionError
+        return result
+
+    def read_memory(self, bank, selection):
+        return self._read("memory", bank, selection, self.evidence.read_memory)
+
+    def read_source(self, bank, selection):
+        return self._read("document", bank, selection, self.evidence.read_source)
+
+    def source(self, actor, bank, selection):
+        if actor != self.actor:
+            raise PermissionError
+        return self._read("document", bank, selection, self.evidence.source)
