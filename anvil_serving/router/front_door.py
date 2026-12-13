@@ -814,8 +814,11 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 self._device_error(503, "key_store_unavailable", "API key policy unavailable")
                 return False
             try:
+                workflow_snapshot = (self.command == "POST" and path == MEMORY_MCP_PATH
+                                     and memory_review_service is not None and memory is not None and memory.governed)
                 with self._anvil_key_permit.bind():
-                    principal = api_keys.authenticate(supplied, check_owner=False, snapshot=self._tracked_request(),
+                    principal = api_keys.authenticate(supplied, check_owner=False,
+                                                      snapshot=workflow_snapshot or self._tracked_request(),
                                                       include_tailscale=True)
                 if principal is None:
                     self._device_error(401, "authentication_error", "invalid or missing API key")

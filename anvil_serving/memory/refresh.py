@@ -60,6 +60,10 @@ def _prior(receipt, receipts, records):
     return previous
 
 
+def _capabilities_available(authority):
+    return all(authority.available(operation) is True for operation in ('source', 'publish', 'retain', 'detail'))
+
+
 def _fence(authority, previous, recipe_pin, decision, *, check_destination):
     generation = authority.generation()
     now = authority.now()
@@ -94,7 +98,7 @@ def _fence(authority, previous, recipe_pin, decision, *, check_destination):
     readers = deepcopy(authority.readers(actor, recipe['target_bank']))
     if (not all(item['allowed'] for item in decisions)
             or authority.recovered('retain') is not True
-            or any(authority.available(op) is not True for op in ('source', 'publish', 'retain', 'detail'))
+            or not _capabilities_available(authority)
             or authority.can_read(actor, recipe['source_bank'], previous['source_id']) is not True
             or authority.can_read(actor, recipe['target_bank'], previous['destination_id']) is not True
             or not _ids(readers, 32) or sorted(readers) != previous['audience']
@@ -129,7 +133,8 @@ def _fence(authority, previous, recipe_pin, decision, *, check_destination):
             or deepcopy(authority.candidates(actor, recipe['source_bank'], recipe['id'])) != candidates
             or deepcopy(authority.source(actor, recipe['source_bank'], previous['source_id'], tuple(recipe['fields']))) != source
             or authority.transformation_digest(recipe['transformation']) != recipe['transformation_digest']
-            or authority.screen(text) is not True):
+            or authority.screen(text) is not True
+            or not _capabilities_available(authority)):
         raise ValueError
     end_generation = authority.generation()
     end = authority.now()
@@ -166,6 +171,7 @@ def run(previous_receipt, authority, receipts, records, *, expires_at, owner_sto
             previous = _prior(previous_receipt, receipts, records)
             generation, deadline, source, text = _fence(authority, previous, recipe, decision, check_destination=True)
             deadline = min(deadline, datetime.fromtimestamp(owner_expiry, timezone.utc), receipt_expiry)
+            effective_expires_at = int(deadline.timestamp())
             if not _current(authority, deadline):
                 raise ValueError
             source_digest, output_digest = _digest(source), _digest(text)
@@ -182,7 +188,7 @@ def run(previous_receipt, authority, receipts, records, *, expires_at, owner_sto
                                                    'source_revision':source['revision'], 'source_digest':source_digest,
                                                    'output_digest':output_digest, 'owner_receipt':owner_receipt,
                                                    'decision':decision})
-            receipt = receipts.create(_scope(record), expires_at=expires_at)
+            receipt = receipts.create(_scope(record), expires_at=effective_expires_at)
             record.update(id=receipt, status='pending')
             record['digest'] = record_digest(record)
             records.create(receipt, record)
@@ -197,7 +203,7 @@ def run(previous_receipt, authority, receipts, records, *, expires_at, owner_sto
                 checked = _fence(authority, previous, recipe, decision, check_destination=True)
                 if (checked[0] != generation or checked[2:] != (source, text)
                         or min(checked[1], datetime.fromtimestamp(owner_expiry, timezone.utc), receipt_expiry) != deadline
-                        or not _current(authority, deadline, generation) or receipts._now() >= expires_at
+                        or not _current(authority, deadline, generation) or receipts._now() >= effective_expires_at
                         or (admit_writer is not None and admit_writer() is not True)):
                     raise ValueError
             except Exception:
@@ -294,7 +300,7 @@ def _same_fence(current, generation, deadline, source, text, owner_expiry):
 
 
 def _current(authority, deadline, generation=None):
-    if authority.recovered('retain') is not True:
+    if authority.recovered('retain') is not True or not _capabilities_available(authority):
         return False
     if generation is not None and authority.generation() != generation:
         return False

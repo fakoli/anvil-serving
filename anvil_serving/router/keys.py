@@ -530,6 +530,29 @@ def _wal_runtime() -> int:
     return flag
 
 
+def _names_file(recorded, info) -> bool:
+    """Compare a persisted ``[device, inode]`` identity with a live file.
+
+    The kernel numbers block devices in probe order, so one filesystem can
+    carry a different device number after any boot. Only the inode half
+    identifies a file across boots; the device half is never compared alone.
+    """
+    return (type(recorded) is list and len(recorded) == 2
+            and all(type(item) is int and item >= 0 for item in recorded)
+            and recorded[1] == info.st_ino)
+
+
+def _binding_names(binding, store, gate) -> bool:
+    """True when a store binding names these store and gate files.
+
+    Both inodes must match. The recorded device numbers count only up to
+    renumbering: the two files share a device now exactly when they did at
+    bind time. Any other disagreement is another file, not another boot.
+    """
+    return (_names_file(binding["store_identity"], store) and _names_file(binding["gate_identity"], gate)
+            and (binding["store_identity"][0] == binding["gate_identity"][0]) == (store.st_dev == gate.st_dev))
+
+
 def _storage_policy(path: Path, *, _proof=None):
     marker = Path(str(path) + '.sqlite-policy')
     if not os.path.lexists(marker):
@@ -538,9 +561,7 @@ def _storage_policy(path: Path, *, _proof=None):
     info = path.stat()
     if (type(value) is not dict or set(value) != {'schema', 'store_identity', 'journal_mode'}
             or value['schema'] != 'router-sqlite-policy/v1' or value['journal_mode'] != 'wal'
-            or type(value['store_identity']) is not list
-            or any(type(i) is not int for i in value['store_identity'])
-            or value['store_identity'] != [info.st_dev, info.st_ino]):
+            or not _names_file(value['store_identity'], info)):
         raise KeyStoreError('credential storage policy differs')
     return value
 
@@ -660,7 +681,8 @@ def _private_json(path, *, _proof=None):
         os.close(descriptor)
 
 
-def _validate_store_binding(binding, path):
+def _validate_store_binding(binding, path, gate):
+    """Require a binding that names this store and ``gate``, the gate file's stat result."""
     if (type(binding) is not dict or set(binding) != {"schema", "store_identity", "gate_identity", "state_path", "owner_id"}
             or binding["schema"] != "router-store-owner/v1"
             or type(binding["owner_id"]) is not str or not 1 <= len(binding["owner_id"]) <= 256
@@ -670,8 +692,7 @@ def _validate_store_binding(binding, path):
                    for key in ("store_identity", "gate_identity"))):
         raise KeyStoreError("credential writer ownership is invalid")
     _secure_database(path, exists=True)
-    actual = path.stat()
-    if (actual.st_dev, actual.st_ino) != tuple(binding["store_identity"]):
+    if not _binding_names(binding, path.stat(), gate):
         raise KeyStoreError("credential writer ownership changed")
 
 
@@ -696,7 +717,18 @@ def _bind_router_store(path, state_path, owner_id):
                "store_identity": [store_identity.st_dev, store_identity.st_ino],
                "gate_identity": [identity.st_dev, identity.st_ino]}
     marker = Path(str(path) + ".router-owner")
-    if not os.path.lexists(marker):
+    if os.path.lexists(marker):
+        recorded = _private_json(marker)
+        _validate_store_binding(recorded, path, identity)
+        if any(recorded[key] != binding[key] for key in ("owner_id", "state_path")):
+            raise KeyStoreError("credential writer ownership differs")
+        if recorded != binding:
+            # Same files under other device numbers: a boot renumbered the
+            # device. Keep the recorded bytes; ledger records carry their digest.
+            print("[anvil] event=store_binding_device_renumbered recorded_device=%d current_device=%d" % (
+                recorded["store_identity"][0], store_identity.st_dev), file=sys.stderr, flush=True)
+            binding = recorded
+    else:
         descriptor = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         try:
             _private_created_descriptor(descriptor)
@@ -724,7 +756,7 @@ def _bind_router_store(path, state_path, owner_id):
     finally:
         os.close(descriptor)
     def observe():
-        _validate_store_binding(_private_json(marker), path)
+        _validate_store_binding(_private_json(marker), path, identity)
         if _private_json(marker) != binding:
             raise KeyStoreError("credential writer ownership changed")
         _secure_database(gate, exists=True, identity=identity)
@@ -923,10 +955,9 @@ class KeyStore:
             if allow_retained:
                 if os.path.lexists(marker):
                     binding = _private_json(marker)
-                    _validate_store_binding(binding, self.path)
+                    _validate_store_binding(binding, self.path, gate_identity)
                     if (binding['owner_id'] != server.router_owner_id
-                            or binding['state_path'] != str(state)
-                            or tuple(binding['gate_identity']) != (gate_identity.st_dev, gate_identity.st_ino)):
+                            or binding['state_path'] != str(state)):
                         raise KeyStoreError('retained router ownership differs')
                     from .container_owner import closure
                     closure(self)  # Retained proof must include a valid durable closure.
@@ -981,9 +1012,7 @@ class KeyStore:
                     raise KeyStoreError("credential writer ownership is unavailable")
             else:
                 binding = _private_json(marker)
-                _validate_store_binding(binding, self.path)
-                if (identity.st_dev, identity.st_ino) != tuple(binding["gate_identity"]):
-                    raise KeyStoreError("credential writer ownership changed")
+                _validate_store_binding(binding, self.path, identity)
                 state = _private_json(Path(binding["state_path"]))
                 if (type(state) is not dict or set(state) != {"schema", "owner_id", "closure"}
                         or state["schema"] != "router-admission/v1" or state["owner_id"] != binding["owner_id"]
@@ -1090,10 +1119,7 @@ class KeyStore:
                     raise KeyStoreError('credential storage custody is busy') from None
             marker = Path(str(self.path) + '.router-owner')
             if os.path.lexists(marker):
-                binding = _private_json(marker, _proof=_proof)
-                _validate_store_binding(binding, self.path)
-                if binding['gate_identity'] != [identity.st_dev, identity.st_ino]:
-                    raise KeyStoreError('credential reader custody changed')
+                _validate_store_binding(_private_json(marker, _proof=_proof), self.path, identity)
             elif os.read(descriptor, 64):
                 raise KeyStoreError('credential reader custody unavailable')
             try:
@@ -1318,7 +1344,7 @@ class KeyStore:
         return Actor("unattributed") if binding is None else Actor(*binding)
 
     def _caller_candidate(self, connection, key_id, now, *, snapshot=False):
-        """Read authority together; build bounded metadata only for tracked callers."""
+        """Read authority together and build a bounded caller snapshot on request."""
         row = connection.execute(
             "SELECT key_id,name,models,paths,rpm,created_at,expires_at,revoked_at FROM keys WHERE key_id=?",
             (key_id,),
@@ -1412,12 +1438,12 @@ class KeyStore:
     def workflow_bot_binding(self, principal, context):
         """Bind a verified bot key snapshot to its exact enrolled node and workflow."""
         from .identity import _digest
-        if type(principal) is not Principal or type(context) is not dict:
+        if type(principal) is not Principal or type(context) is not dict or principal.caller_snapshot is None:
             raise KeyStoreError("workflow credential unavailable")
         current = self._workflow_candidate(principal.key_id)
         if (not current.is_bot or (principal.models, principal.paths, principal.is_bot) !=
                 (current.models, current.paths, current.is_bot)
-                or principal.caller_snapshot is not None and principal.caller_snapshot != current.caller_snapshot):
+                or principal.caller_snapshot != current.caller_snapshot):
             raise KeyStoreError("workflow credential unavailable")
         return current.key_id + "." + _digest({"caller": current.caller_snapshot.to_dict(), "bot": context})
 
@@ -1538,7 +1564,7 @@ class KeyStore:
             return None
 
     def authenticate(self, token: str, *, check_owner=True, snapshot=False, include_tailscale=False) -> Principal | None:
-        """Authenticate complete grants; opt into bounded tracked metadata explicitly."""
+        """Authenticate complete grants and optionally return a bounded caller snapshot."""
         if type(snapshot) is not bool or type(include_tailscale) is not bool:
             raise KeyStoreError("invalid authentication request")
         if not isinstance(token, str) or not 40 <= len(token) <= 128:
@@ -1965,7 +1991,7 @@ def _migrate_offline(config_path, backup_out, *, journal_mode=None, _legacy_rece
                     os.fsync(descriptor)
                 finally:
                     os.close(descriptor)
-            if _storage_policy(store.path) != policy:
+            if _storage_policy(store.path) is None:  # Validated; an existing record may predate a renumbering.
                 raise KeyStoreError('credential storage policy changed')
             # The permission record commits first. A crash before mode change
             # stays unavailable to normal readers; this fenced command can
