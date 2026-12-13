@@ -283,3 +283,100 @@ def test_author_expires_after_final_generation_read_in_home(workflow, monkeypatc
     with pytest.raises(ReviewError):
         workflow["service"].dispatch(workflow["assertion"], {"operation": "review", "proposal_id": proposal_id})
     assert workflow["workflows"].memory._clock() == deadline
+
+
+def submit_publication(fixture):
+    explanation = fixture['workflows'].invoke(fixture['principal'], 'memory_explain', {'memory_id': MEMORY})
+    source = explanation['source']
+    return fixture['workflows'].invoke(fixture['principal'], 'memory_propose', {
+        'action': 'publish', 'source_id': source['document_id'], 'source_revision': source['current_revision'],
+        'source_digest': source['digest'], 'proposed_text': 'draft lesson'})['id']
+
+
+def decide_publication(fixture, proposal_id, decision='approve'):
+    service, assertion = fixture['service'], fixture['assertion']
+    detail = service.dispatch(assertion, {'operation': 'review', 'proposal_id': proposal_id})['proposal']
+    return service.dispatch(assertion, {'operation': 'decide', 'proposal_id': proposal_id, 'decision': decision,
+        'expected_digest': detail['digest'], 'reviewed_text': 'redacted lesson'})
+
+
+def test_publication_without_trusted_writer_has_protected_held_status(workflow):
+    proposal_id = submit_publication(workflow)
+    assert decide_publication(workflow, proposal_id) == {'proposal': {'id': proposal_id, 'status': 'approved'}}
+    status = workflow['workflows'].publication_status(workflow['assertion'], proposal_id)
+    assert status['status'] == 'held_for_writer' and status['job_receipt'] is None
+    assert status['decision_receipt'] == workflow['workflows'].store.get(proposal_id)['receipt']
+    workflow['permitted'].clear()
+    with pytest.raises(ReviewError):
+        workflow['workflows'].publication_status(workflow['assertion'], proposal_id)
+    assert all(call[1]['method'] == 'GET' for call in workflow['calls'])
+
+
+def test_approved_publication_retains_redacted_text_and_independent_readback(workflow):
+    from anvil_serving.memory.policy import Principal as Actor
+    from copy import deepcopy
+    from datetime import timedelta
+
+    class Writer:
+        def __init__(self):
+            self.data = {}
+            self.writes = []
+            self.reads = []
+        def generation(self): return workflow['reader'].snapshot().revision
+        def now(self): return workflow['workflows'].memory._clock()
+        def snapshot(self): return workflow['reader'].snapshot()
+        def authenticate(self, session):
+            assert session is workflow['assertion']
+            return Actor(workflow['subject'], 'human', True)
+        def interactive(self, session): return session is workflow['assertion']
+        def is_assistant(self, session): return False
+        def deadline(self, session, approved): return self.now() + timedelta(minutes=5)
+        def recovered(self, action): return action == 'retain'
+        def available(self, action): return action == 'retain'
+        def readers(self, actor, bank): return [workflow['subject']]
+        def can_read(self, actor, bank): return actor.subject == workflow['subject'] and bank == BANK
+        def grant_reference(self, actor, bank, operation): return None
+        def destination(self, session, bank, identity, generation, deadline): return deepcopy(self.data.get(identity))
+        def retain(self, session, bank, identity, text, proposal_id, generation, deadline):
+            self.writes.append(text)
+            self.data[identity] = {'id': identity, 'revision': 'revision-1', 'text': text, 'proposal_id': proposal_id}
+        def readback(self, session, bank, identity, generation, deadline):
+            assert self.can_read(self.authenticate(session), bank)
+            self.reads.append(identity)
+            return deepcopy(self.data[identity])
+
+    writer = Writer()
+    workflow['workflows'].publication_writer = writer
+    proposal_id = submit_publication(workflow)
+    assert decide_publication(workflow, proposal_id) == {'proposal': {'id': proposal_id, 'status': 'approved'}}
+    status = workflow['workflows'].publication_status(workflow['assertion'], proposal_id)
+    assert status['status'] == 'applied' and status['decision_receipt'] and status['job_receipt']
+    assert writer.writes == ['redacted lesson'] and len(writer.reads) == 1
+    assert all(call[1]['method'] == 'GET' for call in workflow['calls'])
+
+
+def test_rejected_publication_never_uses_writer(workflow):
+    workflow['workflows'].publication_writer = object()
+    proposal_id = submit_publication(workflow)
+    assert decide_publication(workflow, proposal_id, 'reject')['proposal']['status'] == 'rejected'
+    with pytest.raises(ReviewError):
+        workflow['workflows'].publication_status(workflow['assertion'], proposal_id)
+
+
+def test_withdrawal_before_publication_never_calls_writer(workflow):
+    proposal_id = submit_publication(workflow)
+    detail = workflow['service'].dispatch(workflow['assertion'], {'operation': 'review', 'proposal_id': proposal_id})['proposal']
+    workflow['workflows'].publication_writer = object()
+    workflow['permitted'].clear()
+    with pytest.raises(ReviewError):
+        workflow['service'].dispatch(workflow['assertion'], {'operation': 'decide', 'proposal_id': proposal_id,
+            'decision': 'approve', 'expected_digest': detail['digest'], 'reviewed_text': 'redacted lesson'})
+    assert workflow['workflows'].store.get(proposal_id)['status'] == 'pending'
+
+
+def test_approved_correction_never_uses_publication_writer(workflow):
+    workflow['workflows'].publication_writer = object()
+    proposal_id = submit(workflow)
+    assert decide_publication(workflow, proposal_id)['proposal']['status'] == 'approved'
+    with pytest.raises(ReviewError):
+        workflow['workflows'].publication_status(workflow['assertion'], proposal_id)

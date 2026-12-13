@@ -1,6 +1,7 @@
 """Unattended refresh over protected publication records and receipts."""
 from copy import deepcopy
 from dataclasses import replace
+from datetime import timedelta
 from types import SimpleNamespace
 import os
 
@@ -28,15 +29,19 @@ class RefreshBackend(Backend):
         self.latest = None
         self.last_record = None
         self.changed_at_dispatch = None
+        self.recovery_ok = True
+        self.dispatch_deadline = None
 
     def refresh_principal(self, previous): return Principal(previous['actor'], 'human', True)
     def refresh_approved(self, _recipe, _previous, _decision): return self.decision
     def refresh_enabled(self, _recipe): return self.enabled
     def refresh_deadline(self, _previous): return self.until
+    def recovered(self, operation): return operation == 'retain' and self.recovery_ok
     def refresh_destination(self, previous):
         item = self.data[previous['destination_id']]
         return {'id':item['id'], 'revision':item['revision'], 'text_digest':_digest(item['text']), 'receipt':self.latest}
     def refresh_retain(self, record, previous, generation, deadline):
+        self.dispatch_deadline = deadline
         if self.changed_at_dispatch:
             self.changed_at_dispatch()
         # This is a synthetic atomic queue/write boundary, independent of the service checks.
@@ -152,3 +157,88 @@ def test_pinned_decision_and_owner_receipt_are_not_interchangeable(setup):
     with pytest.raises(RefreshError):
         run(prior, authority, receipts, records, expires_at=int(NOW.timestamp())+60, **options)
     assert authority.calls == 1
+
+
+def test_receipt_expiry_fences_backend_dispatch(setup):
+    authority, receipts, records, prior = setup
+    expires_at = int(NOW.timestamp()) + 30
+    run(prior, authority, receipts, records, expires_at=expires_at, **authority.owner_options)
+    assert authority.dispatch_deadline == NOW + timedelta(seconds=30)
+
+
+def test_unqualified_recovery_blocks_dispatch_and_reconciliation(setup):
+    authority, receipts, records, prior = setup
+    authority.recovery_ok = False
+    with pytest.raises(RefreshError): execute(setup)
+    assert authority.calls == 1
+    authority.recovery_ok = True
+    authority.lost = True
+    with pytest.raises(RefreshError) as caught: execute(setup)
+    authority.recovery_ok = False
+    with pytest.raises(RefreshError):
+        reconcile(caught.value.receipt, authority, receipts, records,
+                  owner_store=authority.owner_options['owner_store'],
+                  management_actor=authority.owner_options['management_actor'])
+    assert receipts.show(caught.value.receipt, actor='human:owner')['status'] == 'unknown'
+
+
+@pytest.mark.parametrize('stage', ['readback', 'record', 'final'])
+def test_owner_expiry_during_reconciliation_never_succeeds(setup, monkeypatch, stage):
+    from anvil_serving.memory import refresh
+    authority, receipts, records, _ = setup
+    authority.until = NOW + timedelta(minutes=10)
+    authority.lost = True
+    with pytest.raises(RefreshError) as caught: execute(setup)
+    receipt = caught.value.receipt
+    authority.lost = False
+    expiry = NOW + timedelta(seconds=300)
+    if stage == 'readback':
+        original = authority.refresh_readback
+        def readback(*args):
+            result = original(*args)
+            authority.clock = expiry
+            return result
+        monkeypatch.setattr(authority, 'refresh_readback', readback)
+    elif stage == 'record':
+        original = records.replace
+        def replace_record(*args, **kwargs):
+            result = original(*args, **kwargs)
+            authority.clock = expiry
+            return result
+        monkeypatch.setattr(records, 'replace', replace_record)
+    else:
+        original = refresh._same_fence
+        calls = []
+        def final_fence(*args):
+            result = original(*args)
+            calls.append(True)
+            if len(calls) == 2:
+                authority.clock = expiry
+            return result
+        monkeypatch.setattr(refresh, '_same_fence', final_fence)
+    with pytest.raises(RefreshError):
+        reconcile(receipt, authority, receipts, records,
+                  owner_store=authority.owner_options['owner_store'],
+                  management_actor=authority.owner_options['management_actor'])
+    state = receipts.show(receipt, actor='human:owner')['status']
+    assert state == ('applied' if stage == 'final' else 'unknown')
+
+
+def test_owner_expiry_before_locked_finalization_keeps_record_pending(setup, monkeypatch):
+    authority, receipts, records, _ = setup
+    authority.until = NOW + timedelta(minutes=10)
+    authority.lost = True
+    with pytest.raises(RefreshError) as caught:
+        execute(setup)
+    authority.lost = False
+    original = records.replace
+    def delayed_replace(*args, **kwargs):
+        authority.clock = NOW + timedelta(seconds=300)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(records, 'replace', delayed_replace)
+    with pytest.raises(RefreshError):
+        reconcile(caught.value.receipt, authority, receipts, records,
+                  owner_store=authority.owner_options['owner_store'],
+                  management_actor=authority.owner_options['management_actor'])
+    assert records.get(caught.value.receipt)['status'] == 'pending'
+    assert receipts.show(caught.value.receipt, actor='human:owner')['status'] == 'unknown'

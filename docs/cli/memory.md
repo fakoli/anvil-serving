@@ -135,7 +135,10 @@ Confirm either preview within five minutes.
 sudo anvil-serving memory notes publish --confirm --receipt RECEIPT
 ```
 
-This sets owner authorization only. Check it with
+Confirmation records owner authorization. For unattended recipes it also
+requests a bounded refresh of existing publications from the installed
+writer. Check the returned job status separately. Missing writers hold the
+batch. A new source requires review. Check owner consent with
 `sudo anvil-serving memory bank show --receipt RECEIPT`. A replacement or
 suspension invalidates pending jobs. It cannot recall delivered copies.
 

@@ -7,7 +7,7 @@ create only the bound destination ID, and retain only the supplied text and
 minimal provenance. readback() must use an independently authorized reader.
 """
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timezone
 import re
 
 from . import plans
@@ -87,6 +87,9 @@ def _fence(proposal_id, session, proposals, authority, expected=None):
     end2 = authority.now()
     if not _utc(end2) or not end <= end2 < deadline or authority.generation() != generation:
         raise ValueError
+    final = authority.now()
+    if not _utc(final) or not end2 <= final < deadline:
+        raise ValueError
     return record, generation, deadline
 
 
@@ -160,11 +163,19 @@ def publish(receipt, session, proposals, authority, receipts):
         try:
             if _fence(record['proposal_id'], session, proposals, authority, record)[1:] != (generation, deadline):
                 raise ValueError
+            receipts.require_unknown(receipt, _scope(record))
+            receipt_state = receipts.show(receipt, actor=record['reviewer'])
+            if receipt_state['status'] != 'unknown' or type(receipt_state['expires_at']) is not int:
+                raise ValueError
+            retain_deadline = min(deadline, datetime.fromtimestamp(receipt_state['expires_at'], timezone.utc))
+            now = authority.now()
+            if not _utc(now) or now >= retain_deadline or receipts._now() >= receipt_state['expires_at']:
+                raise ValueError
         except Exception:
             receipts.reconcile(receipt, _scope(record), outcome='not_applied')
             raise
         authority.retain(session, record['target_bank'], record['destination_id'], record['text'],
-                         record['proposal_id'], generation, deadline)
+                         record['proposal_id'], generation, retain_deadline)
     except Exception:
         raise LessonPublicationError('lesson publication unavailable, stale, or unresolved') from None
     return reconcile(receipt, session, proposals, authority, receipts)

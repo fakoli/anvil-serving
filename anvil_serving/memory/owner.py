@@ -155,7 +155,17 @@ def run(command, **options):
     now = _now()
     if command == "notes publish":
         from .refresh_owner import run_owner
-        return run_owner(store, actor, snapshot, now, **options)
+        result = run_owner(store, actor, snapshot, now, **options)
+        if result["status"] == "owner_authorized":
+            from .publication_jobs import dispatch
+            try:
+                jobs = dispatch(store, actor, backend, result["receipt"])
+            except Exception:
+                # Consent is durable even if the worker lost its acknowledgment.
+                jobs = {"status": "unresolved"}
+            result["jobs"] = jobs
+            result["content_written"] = (None if jobs["status"] == "unresolved" else bool(jobs.get("applied")))
+        return result
     if command == "bank check":
         from .quality_owner import check
         if set(options) != {"set"}:

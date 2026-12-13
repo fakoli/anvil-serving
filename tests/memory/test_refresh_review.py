@@ -168,3 +168,52 @@ def test_revocation_after_receipt_begin_never_dispatches_and_marks_not_applied(s
     with pytest.raises(LessonPublicationError): publish(receipt, 'human', proposals, authority, receipts)
     assert receipts.show(receipt, actor='human:alice')['status'] == 'not_applied'
     assert authority.calls == []
+
+
+def test_expiry_during_final_generation_check_blocks_disclosure(setup):
+    from anvil_serving.memory.refresh_review import _fence
+
+    proposals, authority, _ = setup
+    proposal_id = submit(proposals)['id']
+    approve(proposals, proposal_id)
+    clock = [NOW]
+    calls = [0]
+    authority.now = lambda: clock[0]
+    def generation():
+        calls[0] += 1
+        if calls[0] == 3:
+            clock[0] = authority.until
+        return authority.epoch
+    authority.generation = generation
+    with pytest.raises(ValueError):
+        _fence(proposal_id, 'human', proposals, authority)
+    assert calls[0] == 3
+    assert authority.calls == []
+
+
+def test_receipt_deadline_is_passed_to_atomic_retain(setup):
+    proposals, authority, receipts = setup
+    _, receipt = stage(setup)
+    original = authority.retain
+    seen = []
+    def retain(session, bank, identity, text, proposal_id, generation, deadline):
+        seen.append(deadline)
+        return original(session, bank, identity, text, proposal_id, generation, deadline)
+    authority.retain = retain
+    assert publish(receipt, 'human', proposals, authority, receipts)['status'] == 'applied'
+    assert seen == [NOW + timedelta(seconds=60)]
+    assert seen[0] < authority.until
+
+
+def test_receipt_expiring_after_begin_cannot_dispatch(setup, monkeypatch):
+    proposals, authority, receipts = setup
+    _, receipt = stage(setup)
+    original = receipts.begin
+    def begin_then_expire(*args):
+        original(*args)
+        receipts.clock = lambda: NOW.timestamp() + 60
+    monkeypatch.setattr(receipts, 'begin', begin_then_expire)
+    with pytest.raises(LessonPublicationError):
+        publish(receipt, 'human', proposals, authority, receipts)
+    assert authority.calls == []
+    assert receipts.show(receipt, actor='human:alice')['status'] == 'not_applied'
