@@ -6,7 +6,6 @@ they do not qualify a production deployment or authorize content by themselves.
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-import ipaddress
 import os
 from pathlib import Path
 import re
@@ -42,11 +41,10 @@ def _origin(value):
     if type(value) is not str or len(value) > 256:
         raise ValueError
     parsed = urlsplit(value)
-    address = ipaddress.ip_address(parsed.hostname)
-    if (parsed.scheme != 'https' or not address.is_loopback or parsed.username is not None
+    if (parsed.scheme != 'https' or parsed.hostname != '127.0.0.1' or parsed.username is not None
             or parsed.password is not None or parsed.path or parsed.query or parsed.fragment
             or parsed.port is None or not 1 <= parsed.port <= 65535
-            or parsed.netloc != (f'[{address}]' if address.version == 6 else str(address)) + f':{parsed.port}'):
+            or parsed.netloc != f'127.0.0.1:{parsed.port}'):
         raise ValueError
     return value
 

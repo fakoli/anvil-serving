@@ -108,7 +108,7 @@ def _check_request(method, target, content_type, body, selection):
         if parsed.query or parts[:5] != ['', 'v1', 'default', 'files', 'download']:
             raise ValueError
         key = parts[5:]
-        if len(key) == 7 and key[0] == 'tenants' and re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', key[1]):
+        if len(key) == 7 and key[0] == 'tenants' and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}', key[1]):
             key = key[2:]
         if len(key) != 5 or key[0] != 'banks' or key[1] not in {source, destination} or key[2] != 'exports' or key[4] != 'transfer.zip':
             raise ValueError

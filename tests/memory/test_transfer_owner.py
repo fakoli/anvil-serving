@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +12,8 @@ import pytest
 from anvil_serving.memory import transfer_owner
 from anvil_serving.memory.policy import Bank, Grant, Policy, Principal
 from anvil_serving.memory.store import StoreError
+
+pytestmark = pytest.mark.skipif(os.name != 'posix', reason='protected POSIX installation')
 
 OWNER = Principal('owner', 'management', True)
 HUMAN = Principal('human:' + 'a' * 64, 'human', True)
@@ -163,7 +166,8 @@ def test_wrong_or_expired_attestations_hold_even_if_profile_hash_matches(install
 
 
 @pytest.mark.parametrize('origin', ['https://example.test:9999', 'https://192.0.2.1:9999',
-                                    'https://127.0.0.1:9999/path', 'http://127.0.0.1:9999', 'https://127.0.0.1'])
+                                    'https://127.0.0.1:9999/path', 'http://127.0.0.1:9999', 'https://127.0.0.1',
+                                    'https://127.0.0.2:9999', 'https://[::1]:9999'])
 def test_unisolated_origin_is_refused(installed, origin):
     _, store, paths = installed
     path = paths['selected.json']

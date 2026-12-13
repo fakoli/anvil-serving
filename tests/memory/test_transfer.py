@@ -301,3 +301,91 @@ def test_independent_destination_export_requires_its_own_permission(service):
     with pytest.raises(TransferError):
         service.preview("selected")
     assert service.adapter.calls == []
+
+
+@pytest.mark.parametrize('state', ['unknown', 'applied', 'not_applied', 'stale'])
+def test_consumed_receipt_is_rejected_before_inventory_or_hold(service, monkeypatch, state):
+    from anvil_serving.memory import plans
+    receipt = service.preview('selected')['receipt']
+    record = plans.load(service.receipts, receipt)
+    scope = service._scope(record)
+    if state == 'stale':
+        sibling = service.preview('selected')['receipt']
+        service.receipts.begin(sibling, scope)
+        service.receipts.reconcile(sibling, scope, outcome='applied')
+    else:
+        service.receipts.begin(receipt, scope)
+        if state != 'unknown':
+            service.receipts.reconcile(receipt, scope, outcome=state)
+    service.adapter.inventory = lambda *_: pytest.fail('consumed receipt must not inspect backend')
+    with pytest.raises(TransferError): service.confirm(receipt)
+    if state != 'unknown':
+        monkeypatch.setattr('anvil_serving.memory.transfer._installed', lambda *_: pytest.fail('consumed receipt must not load backend'))
+    else:
+        monkeypatch.setattr('anvil_serving.memory.transfer._installed', lambda *_: None)
+    with pytest.raises(TransferError):
+        run_owner(service.store, OWNER, service.adapter.policy, confirm=True, receipt=receipt)
+
+
+def test_wrong_actor_receipt_rejected_before_inventory(service):
+    receipt = service.preview('selected')['receipt']
+    service.adapter.inventory = lambda *_: pytest.fail('wrong actor must not inspect backend')
+    service.owner = Principal('other', 'management', True)
+    with pytest.raises(TransferError): service.confirm(receipt)
+
+
+@pytest.mark.parametrize('failure', ['installation', 'job'])
+def test_status_preserves_unknown_receipt_when_verification_unavailable(service, monkeypatch, failure):
+    from anvil_serving.memory.transfer import status
+    from anvil_serving.memory.store import StoreError
+    receipt = service.preview('selected')['receipt']
+    service.adapter.merge = lambda *_args, **_kwargs: (_ for _ in ()).throw(TimeoutError())
+    with pytest.raises(TransferError): service.confirm(receipt)
+    if failure == 'installation':
+        monkeypatch.setattr('anvil_serving.memory.transfer._installed', lambda *_: (_ for _ in ()).throw(StoreError('expired')))
+    else:
+        service.adapter.job = lambda *_: (_ for _ in ()).throw(StoreError('missing job'))
+        monkeypatch.setattr('anvil_serving.memory.transfer._installed', lambda *_: service)
+    assert status(service.store, OWNER, receipt) == {'status':'verification_unavailable'}
+    assert service.receipts.show(receipt, actor=OWNER.subject)['status'] == 'unknown'
+
+
+def test_custody_readback_samples_revision_before_export_connection(service, monkeypatch):
+    from anvil_serving.memory.transfer_custody import Custody
+    service.adapter.instance = 'isolated'
+    receipt = service.preview('selected')['receipt']
+    from anvil_serving.memory import plans
+    record = plans.load(service.receipts, receipt)
+    guard = service._check(record)
+    custody = object.__new__(Custody)
+    custody.store, custody.owner, custody.authority = service.store, OWNER, service.adapter
+    class Endpoint:
+        connected = False
+        def destination_revision(self, bank):
+            assert not self.connected
+            assert bank == record['selection']['destination']
+            return 'after-merge'
+        def export(self, bank, ids, *, before_dispatch):
+            self.connected = True
+            first, second = before_dispatch(), before_dispatch()
+            assert first == second and first['destination_revision'] == 'after-merge'
+            return b'archive'
+    custody.native = Endpoint()
+    assert custody.readback(receipt, record, guard) == b'archive'
+
+
+@pytest.mark.parametrize('state', ['unknown', 'applied'])
+def test_bank_show_keeps_receipt_when_transfer_verification_fails(service, monkeypatch, state):
+    from anvil_serving.memory import owner, plans
+    receipt = service.preview('selected')['receipt']
+    record = plans.load(service.receipts, receipt)
+    scope = service._scope(record)
+    service.receipts.begin(receipt, scope)
+    if state == 'applied':
+        service.receipts.reconcile(receipt, scope, outcome='applied')
+    monkeypatch.setattr(owner, '_environment', lambda:(service.store, OWNER, None, {'revision':7}))
+    monkeypatch.setattr('anvil_serving.memory.transfer._installed', lambda *_: service)
+    service.adapter.job = lambda *_: (_ for _ in ()).throw(OSError('backend unavailable'))
+    result = owner.run('bank show', receipt=receipt)
+    assert result['receipt']['status'] == state
+    assert result['transfer'] == {'status':'verification_unavailable'}

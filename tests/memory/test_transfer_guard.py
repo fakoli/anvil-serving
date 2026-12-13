@@ -89,3 +89,18 @@ def test_trusted_deadline_and_ambiguous_query_are_rejected():
         guard.admit('POST', target + '&include_data=', None, b'', header, lambda:None)
     with pytest.raises(TransferGuardError):
         guard.admit('GET', '/download', None, b'', header, lambda:None)
+
+
+@pytest.mark.parametrize('tenant', ['.', '..', '-prefix'])
+def test_download_rejects_unsafe_tenant_path(tenant):
+    raw, source, documents = sample_archive()
+    binding = {'generation':'g1', 'instance':'i1', 'policy_revision':'p1', 'destination_revision':'d1',
+               'selection_digest':'a'*64, 'deadline':time.time()+60}
+    path = f'/v1/default/files/download/tenants/{tenant}/banks/source/exports/11111111-1111-4111-8111-111111111111/transfer.zip'
+    state = {**binding, 'authorized':True,
+             'selection':{'source':source, 'destination':'target', 'documents':documents,
+                          'archive_sha256':hashlib.sha256(raw).hexdigest(), 'download_path':path}}
+    guard = TransferGuard(threading.Lock(), lambda:state)
+    header = json.dumps(binding, sort_keys=True, separators=(',', ':'))
+    with pytest.raises(TransferGuardError):
+        guard.admit('GET', path, None, b'', header, lambda:None)

@@ -86,6 +86,8 @@ def backend(certificate):
                                      'result_metadata':{'storage_key':state['key'], 'byte_size':state['size']}})
                     return
             if self.path.startswith('/v1/default/files/download/'):
+                if self.headers.get('Accept') != 'application/zip':
+                    self.reply(406, {'detail':'unsupported accept'}); return
                 if state['redirect']:
                     self.send_response(302); self.send_header('Location', 'http://example.test/'); self.end_headers(); return
                 if state['admission']:

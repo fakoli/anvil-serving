@@ -100,7 +100,7 @@ class NativeTransfer:
             if not certificate or not hmac.compare_digest(hashlib.sha256(certificate).hexdigest(), self._certificate_sha256):
                 raise ValueError
             sock.settimeout(max(0.001, deadline - time.monotonic()))
-            headers = {'Accept':'application/json', 'Connection':'close'}
+            headers = {'Accept':expected_type, 'Connection':'close'}
             if authenticated:
                 headers['Authorization'] = 'Bearer ' + self._token
             if content_type is not None:

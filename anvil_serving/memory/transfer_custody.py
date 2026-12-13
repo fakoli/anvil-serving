@@ -25,13 +25,14 @@ class Custody:
         return {"source": plan["documents"], "revision": self.native.destination_revision(plan["destination"]),
                 "existing": True, "collisions": sorted(collisions)}
 
-    def _guard(self, record, expected, *, dispatch=True):
+    def _guard(self, record, expected, *, dispatch=True, destination_revision=None):
         from .transfer import Transfer
         # A readback follows a successful merge, so use the new revision.
         # The queue checks this exact value again before accepting work.
         plan = record["selection"]
-        revision = (plan["destination_revision"] if dispatch else
-                    self.native.destination_revision(plan["destination"]))
+        revision = plan["destination_revision"] if dispatch else destination_revision
+        if not _id(revision):
+            raise ValueError
         instance = self.authority.instance
         if (Transfer(self.store, self.owner, self)._check(record, dispatch=dispatch) != expected
                 or self.now() >= expected[1]):
@@ -72,5 +73,7 @@ class Custody:
 
     def readback(self, receipt, record, guard):
         plan = record["selection"]
+        revision = self.native.destination_revision(plan["destination"])
         return self.native.export(plan["destination"], sorted(plan["documents"]),
-                                  before_dispatch=lambda: self._guard(record, guard, dispatch=False))
+                                  before_dispatch=lambda: self._guard(record, guard, dispatch=False,
+                                                                      destination_revision=revision))

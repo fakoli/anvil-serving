@@ -38,12 +38,17 @@ def run_owner(store, actor, snapshot, *, plan=None, confirm=False, receipt=None)
         raise StoreError("invalid transfer plan")
     if confirm:
         plan = _plan_name(store, receipt)
+        receipt_state = store.receipts.show(receipt, actor=actor.subject)['status']
+        if receipt_state not in {'preview', 'unknown'}:
+            raise TransferError('transfer unavailable or stale')
     service = _installed(store, actor, plan)
     if service is None:
+        if confirm and receipt_state == 'unknown':
+            raise TransferError('transfer unresolved or readback unavailable')
         return deepcopy(_HOLD)
     if not confirm:
         return service.preview(plan)
-    if store.receipts.show(receipt, actor=actor.subject)["status"] == "unknown":
+    if receipt_state == "unknown":
         return service.reconcile(receipt)
     return service.confirm(receipt)
 
@@ -71,10 +76,14 @@ def status(store, actor, receipt):
         return None
     if plans.load(store.receipts, receipt).get("action") != "transfer":
         return None
-    service = _installed(store, actor, _plan_name(store, receipt))
-    if service is None:
+    from .transfer_native import NativeTransferError
+    try:
+        service = _installed(store, actor, _plan_name(store, receipt))
+        if service is None:
+            return {"status": "verification_unavailable"}
+        return service.reconcile(receipt, inspect_only=True)
+    except (StoreError, TransferError, NativeTransferError):
         return {"status": "verification_unavailable"}
-    return service.reconcile(receipt, inspect_only=True)
 
 
 def _validate(plan):
@@ -182,10 +191,16 @@ class Transfer:
     def confirm(self, receipt):
         try:
             record = plans.load(self.receipts, receipt)
+            scope = self._scope(record)
+            self.receipts._require_status(receipt, scope, 'preview')
+            if self.receipts._now() >= self.receipts.show(receipt, actor=self.owner.subject)['expires_at']:
+                raise ValueError
             guard, collision = self._ready(record)
             if collision:
+                self.receipts._require_status(receipt, scope, 'preview')
+                if self.receipts._now() >= self.receipts.show(receipt, actor=self.owner.subject)['expires_at']:
+                    raise ValueError
                 return {"status": "collision", "applied": False}
-            scope = self._scope(record)
             self.receipts.begin(receipt, scope)
         except Exception:
             raise TransferError("transfer unavailable or stale") from None
