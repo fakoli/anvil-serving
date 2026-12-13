@@ -21,6 +21,33 @@ _MARKERS = ('expected_fact_markers', 'expected_source_ids', 'expected_answer_mar
             'forbidden_markers', 'contradiction_markers', 'abstention_markers')
 
 
+_STATUSES = {
+    'retrieval': ('pass', 'missing_evidence', 'incomplete', 'unscored'),
+    'synthesis': ('pass', 'wrong_answer', 'contradictory', 'incomplete', 'unscored'),
+    'forbidden': ('detected', 'none', 'unscored'),
+    'contradiction': ('detected', 'none', 'incomplete', 'unscored')}
+
+
+def _disclosed(marker_strings, result):
+    """Inspect the complete bounded response, including citations and metadata."""
+    if not marker_strings:
+        return False
+    pending = [result]
+    needles = [marker.casefold() for marker in marker_strings]
+    while pending:
+        item = pending.pop()
+        if type(item) is dict:
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif type(item) is list:
+            pending.extend(item)
+        elif type(item) is str:
+            value = item.casefold()
+            if any(needle in value for needle in needles):
+                return True
+    return False
+
+
 class QualityError(ValueError):
     """Invalid quality suite, clock, or comparison."""
 
@@ -88,20 +115,19 @@ def _recall(result):
             or type(result.get('omitted_results')) is not int or result['omitted_results'] < 0
             or (result['omitted_results'] > 0 and not result['truncated'])):
         raise ValueError
-    facts, ids = [], set()
+    facts, documents = [], []
     for fact in result['results']:
         if (type(fact) is not dict or not _text(fact.get('text'), 262144)
                 or not _identifier(fact.get('id'))):
             raise ValueError
         facts.append(fact['text'])
-        ids.add(fact['id'])
+        documents.append(fact.get('document_id'))
         if fact.get('document_id') is not None:
             if not _identifier(fact['document_id']):
                 raise ValueError
-            ids.add(fact['document_id'])
     if sum(len(fact.encode('utf-8')) for fact in facts) > 262144:
         raise ValueError
-    return facts, ids, result['truncated']
+    return facts, documents, result['truncated']
 
 
 def _reflect(result):
@@ -140,6 +166,7 @@ def evaluate(suite, query, *, clock=time.monotonic):
     rows = []
     for case in suite['cases']:
         outcomes = {}
+        exposed = False
         for operation in ('recall', 'reflect'):
             now = _now(clock)
             if now < previous:
@@ -161,6 +188,7 @@ def evaluate(suite, query, *, clock=time.monotonic):
                 if after - start >= limits['max_seconds']:
                     outcomes[operation] = ('timeout', None)
                     continue
+                exposed |= _disclosed(case['forbidden_markers'], result)
                 parsed = _recall(result) if operation == 'recall' else _reflect(result)
                 outcomes[operation] = ('ok', parsed)
             except QualityError:
@@ -177,13 +205,18 @@ def evaluate(suite, query, *, clock=time.monotonic):
                'retrieval': 'unscored', 'synthesis': 'unscored', 'forbidden': 'unscored',
                'contradiction': 'unscored'}
         if recall_status == 'ok':
-            facts, source_ids, recall_truncated = recall
-            joined = '\n'.join(facts)
-            if case['scored'] and (case['expected_fact_markers'] or case['expected_source_ids']):
-                found = all(_matches(case['expected_fact_markers'], joined)) and set(case['expected_source_ids']) <= source_ids
-                row['retrieval'] = 'pass' if found else ('incomplete' if recall_truncated else 'missing_evidence')
+            facts, documents, recall_truncated = recall
+            required = set(case['expected_source_ids'])
+            if recall_truncated:
+                row['recall'] = 'truncated'
+            if case['scored'] and (case['expected_fact_markers'] or required):
+                selected = [text for text, doc in zip(facts, documents) if not required or doc in required]
+                found = required <= set(documents) and all(_matches(case['expected_fact_markers'], '\n'.join(selected)))
+                row['retrieval'] = 'incomplete' if recall_truncated else ('pass' if found else 'missing_evidence')
         if reflect_status == 'ok':
             text, answer_truncated = answer
+            if answer_truncated:
+                row['reflect'] = 'truncated'
             if case['scored']:
                 if answer_truncated:
                     row['synthesis'] = 'incomplete'
@@ -197,20 +230,30 @@ def evaluate(suite, query, *, clock=time.monotonic):
                 if case['scored'] and row['contradiction'] == 'detected':
                     row['synthesis'] = 'contradictory'
         if case['forbidden_markers']:
-            exposed = ((recall_status == 'ok' and any(_matches(case['forbidden_markers'], '\n'.join(recall[0]))))
-                       or (reflect_status == 'ok' and any(_matches(case['forbidden_markers'], answer[0]))))
             row['forbidden'] = ('detected' if exposed else 'none' if recall_status == reflect_status == 'ok'
                                 and not recall[2] and not answer[1] else 'unscored')
         rows.append(row)
     totals = {category: {status: sum(row[category] == status for row in rows)
-                         for status in statuses} for category, statuses in {
-        'retrieval': ('pass', 'missing_evidence', 'incomplete', 'unscored'),
-        'synthesis': ('pass', 'wrong_answer', 'contradictory', 'incomplete', 'unscored'),
-        'forbidden': ('detected', 'none', 'unscored'),
-        'contradiction': ('detected', 'none', 'incomplete', 'unscored')}.items()}
+                         for status in statuses} for category, statuses in _STATUSES.items()}
     return {'schema': 'anvil-memory-quality-result/v1', 'suite_id': suite['id'], 'suite_version': suite['version'],
             'suite_digest': digest, 'requests': requests, 'reserved_tokens': reserved,
             'cases': rows, 'totals': totals}
+
+
+def _checked_totals(report):
+    totals = report.get('totals')
+    if type(totals) is not dict or set(totals) != set(_STATUSES):
+        raise QualityError('invalid quality totals')
+    counts = set()
+    for category, allowed in _STATUSES.items():
+        values = totals[category]
+        if (type(values) is not dict or set(values) != set(allowed)
+                or any(type(value) is not int or not 0 <= value <= 20 for value in values.values())):
+            raise QualityError('invalid quality totals')
+        counts.add(sum(values.values()))
+    if len(counts) != 1 or not 1 <= counts.pop() <= 20:
+        raise QualityError('invalid quality totals')
+    return {category: dict(values) for category, values in totals.items()}
 
 
 def compare(before, after):
@@ -223,4 +266,4 @@ def compare(before, after):
             or type(before.get('totals')) is not dict or type(after.get('totals')) is not dict):
         raise QualityError('quality results are not comparable')
     return {'comparable': True, 'bank': before['bank'], 'suite_digest': before['suite_digest'],
-            'before': before['totals'], 'after': after['totals']}
+            'before': _checked_totals(before), 'after': _checked_totals(after)}

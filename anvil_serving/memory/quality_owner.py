@@ -2,6 +2,7 @@
 from hashlib import sha256
 from pathlib import Path
 import re
+from time import monotonic
 
 from .owner_config import _private_file
 from .store import StoreError, _decode
@@ -44,9 +45,13 @@ def check(store, snapshot, name):
                     or _private_file(credential) != secret):
                 raise ValueError
 
-        def query(*args):
+        def query(operation, question, tokens, remaining):
+            deadline = monotonic() + remaining
             recheck()
-            return request(*args)
+            available = deadline - monotonic()
+            if available <= 0:
+                raise TimeoutError
+            return request(operation, question, tokens, available)
 
         report = evaluate(suite, query)
         recheck()

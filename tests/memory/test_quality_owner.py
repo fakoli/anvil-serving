@@ -39,7 +39,8 @@ def installed(monkeypatch):
 def test_installed_named_check_only(installed):
     _, _, calls = installed
     assert owner.run("bank check", set="demo") == {"count": 1, "bank": "personal"}
-    assert calls == [("recall", "question", 20, 2)]
+    call, = calls
+    assert call[:3] == ("recall", "question", 20) and 0 < call[3] <= 2
 
 
 @pytest.mark.parametrize("options", [{}, {"set": "../demo"}, {"set": "demo", "bank": "other"}])
@@ -95,3 +96,12 @@ def test_documented_check_through_owner_cli(monkeypatch, capsys):
     assert not any(term in output for term in ("library", "warehouse", "handbook", "onboarding-guide"))
     row, = json.loads(output)["data"]["cases"]
     assert (row["retrieval"], row["synthesis"]) == ("pass", "contradictory")
+
+
+def test_no_request_after_slow_authority_recheck(installed, monkeypatch):
+    _, store, calls = installed
+    ticks = iter([0, 3])
+    monkeypatch.setattr(quality_owner, "monotonic", lambda: next(ticks), raising=False)
+    with pytest.raises(StoreError):
+        owner.run("bank check", set="demo")
+    assert not calls

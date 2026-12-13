@@ -113,3 +113,12 @@ work. Compare scores only for the same bank and suite digest. Review missing
 sources even if the answer matches. Inspect unavailable, truncated and
 unscored results separately. Deterministic marker checks cannot establish
 semantic correctness by themselves.
+
+A successful command means a report was generated. Check each case before
+accepting the result. Require scored coverage of every expected behavior,
+no detected disclosure or contradiction, and no missing, incomplete or
+unavailable observations. `expected_source_ids` refers to document IDs.
+A fact ID cannot satisfy it. When documents are specified, only their
+returned facts count toward the expected fact markers. Disclosure checks
+also inspect metadata and citations. A truncated response cannot establish
+clean retrieval or the absence of a forbidden marker.

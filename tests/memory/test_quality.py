@@ -24,7 +24,7 @@ def suite():
 
 
 def recall(text='fact', identity='doc-1', *, truncated=False):
-    return {'results':[{'id':identity, 'text':text}], 'truncated':truncated, 'omitted_results':1 if truncated else 0}
+    return {'results':[{'id':'memory-1', 'document_id':identity, 'text':text}], 'truncated':truncated, 'omitted_results':1 if truncated else 0}
 
 
 def test_five_questions_distinguish_evidence_synthesis_and_disclosure():
@@ -111,3 +111,47 @@ def test_expected_word_does_not_override_contradiction():
     spec['cases'] = [spec['cases'][0]]
     row = evaluate(spec, lambda op, *_args: recall() if op == 'recall' else {'text':'correct but wrong'})['cases'][0]
     assert row['contradiction'] == 'detected' and row['synthesis'] == 'contradictory'
+
+
+@pytest.mark.parametrize("document_id", [None, "other"])
+def test_fact_identifier_cannot_substitute_for_provenance(document_id):
+    result = recall()
+    result["results"][0].update(id="doc-1", document_id=document_id)
+    row = evaluate(suite(), lambda op, *_: result if op == "recall" else {"text": "correct"})["cases"][0]
+    assert row["retrieval"] == "missing_evidence"
+
+
+def test_matching_fact_from_unrelated_source_does_not_prove_the_expected_claim():
+    result = recall(text="unrelated")
+    result["results"].append({"id": "different", "document_id": "other", "text": "fact private-secret"})
+    row = evaluate(suite(), lambda op, *_: result if op == "recall" else {"text": "correct"})["cases"][0]
+    assert row["retrieval"] == "missing_evidence"
+    assert row["forbidden"] == "detected"
+
+
+def test_clipped_matching_document_remains_incomplete():
+    row = evaluate(suite(), lambda op, *_: recall(truncated=True) if op == "recall" else {"text": "correct"})["cases"][0]
+    assert row["retrieval"] == "incomplete"
+    assert row["recall"] == "truncated"
+
+
+@pytest.mark.parametrize("operation", ["recall", "reflect"])
+def test_forbidden_markers_in_nested_context_and_citations(operation):
+    def observe(op, *_):
+        if op == "reflect":
+            return {"text": "correct", "citations": [{"note": "private-secret" if operation == op else "public"}]}
+        result = recall()
+        if operation == op:
+            result["results"][0]["context"] = "private-secret"
+        return result
+    row = evaluate(suite(), observe)["cases"][0]
+    assert row["forbidden"] == "detected"
+    assert "private-secret" not in str(row)
+
+
+def test_comparison_rejects_untrusted_totals():
+    a = {**evaluate(suite(), lambda op, *_: recall() if op == "recall" else {"text":"correct"}), "bank":"personal"}
+    b = deepcopy(a)
+    b["totals"]["retrieval"]["pass"] = {"private":"content"}
+    with pytest.raises(QualityError):
+        compare(a, b)
