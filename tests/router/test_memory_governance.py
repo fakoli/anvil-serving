@@ -689,3 +689,16 @@ def test_direct_alias_inspection_reports_contention_and_recovers():
     with pytest.raises(OwnerCheckBusy):
         router.aliases(replace(PERSON, memory_owner_recheck=busy))
     assert router.aliases(PERSON) == ("memory.user",)
+
+
+@pytest.mark.parametrize("governed", [False, True])
+def test_mixed_case_fleet_key_discovers_only_the_canonical_authorized_alias(governed):
+    device = Principal("fleet", ("Memory.IMPORTED", "llm.primary"), PATHS)
+    fixed = replace(ROUTE, alias="memory.imported", bank="fleet-imported", principal=device.key_id, access_file=None)
+    router = MemoryRouter((fixed,), env={"TOKEN": "synthetic"},
+                          policy_reader=Reader(Policy("1", (), ())) if governed else None)
+    mcp = MemoryMCP(router, device, device.models)
+    listing = mcp.handle({"jsonrpc": "2.0", "method": "tools/list", "id": 1, "params": {}},
+                         {"MCP-Protocol-Version": "2025-11-25"})["result"]["tools"]
+    recall, = [tool for tool in listing if tool["name"] == "memory_recall"]
+    assert recall["inputSchema"]["properties"]["alias"]["enum"] == ["memory.imported"]
