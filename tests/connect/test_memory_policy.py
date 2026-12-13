@@ -144,9 +144,12 @@ def test_connect_publish_retry_uses_current_withdrawal_state(environment, monkey
     original = lifecycle.publish_personal
     monkeypatch.setattr(lifecycle, "publish_personal", lambda *_args, **_kwargs: (_ for _ in ()).throw(StoreError("failed")))
     with pytest.raises(manage.ManageError):
-        user_memory.publish_grant(data, prepared, fence=FENCE, expected_revision=current_revision(config))
+        user_memory.publish_grant(data, prepared, fence=FENCE, expected_revision=current_revision(config), reenroll=True)
     monkeypatch.setattr(lifecycle, "publish_personal", original)
-    user_memory.publish_grant(data, prepared, fence=FENCE, expected_revision=current_revision(config))
+    with pytest.raises(manage.ManageError):
+        user_memory.publish_grant(data, prepared, fence=FENCE, expected_revision=current_revision(config))
+    assert store._document()["withdrawn"]
+    user_memory.publish_grant(data, prepared, fence=FENCE, expected_revision=current_revision(config), reenroll=True)
     assert store._document()["withdrawn"] == []
     withdraw_personal(config, USER, expected_revision=current_revision(config))
     revision = current_revision(config)
@@ -348,3 +351,21 @@ def test_router_cannot_use_unbound_human_with_real_policy_reader(environment):
     with pytest.raises(MemoryError):
         router.dispatch({"grant_id": "orphan", "operation": "recall", "arguments": {"query": "x"}}, principal=PERSON)
     assert not calls
+
+
+def test_fence_refuses_null_native_identity(monkeypatch):
+    from anvil_serving.connect import manage, users
+
+    monkeypatch.setattr(users, "_human_admin_read", lambda *_: {"found": True, "human": None})
+    with pytest.raises(manage.ManageError, match="Enabled native"):
+        users._memory_identity_fence({"gateway": {"gateway": {}}}, "unused", "user", USER, None)
+
+
+@pytest.mark.parametrize("key,value", [("principal", ""), ("fence", 1), ("starts_at", None), ("starts_at", "yesterday")])
+def test_invalid_personal_inputs_are_store_errors(environment, key, value):
+    _, store = environment
+    payload = {"principal": USER, "fence": FENCE, "starts_at": datetime.now(timezone.utc).isoformat(),
+               "operations": ["recall"], "bank": "personal", "grant_id": "home", "reenroll": False}
+    payload[key] = value
+    with pytest.raises(StoreError, match="invalid personal enrollment"):
+        store._transition(store._document(), "personal-publish", payload)

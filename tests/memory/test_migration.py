@@ -172,11 +172,43 @@ def test_old_mutation_without_detail_is_not_effective(operation):
     legacy["users"][USER]["banks"]["personal"].append(operation)
     policy = replace(POLICY, grants=(replace(GRANTS[0], operations=GRANTS[0].operations | {operation}), *GRANTS[1:]))
     report = comparison(legacy_policy=legacy, proposed_policy=policy)
-    assert any(change["change"] == "expansion" and change.get("operation") == operation
-               and change["legacy_principal"] == USER for change in report["changes"])
+    assert not any(change.get("operation") == operation and change["legacy_principal"] == USER
+                   for change in report["changes"])
     legacy["users"][USER]["banks"]["personal"].append("detail")
     report = comparison(legacy_policy=legacy, proposed_policy=policy)
-    assert not any(change.get("operation") == operation for change in report["changes"])
+    assert any(change["change"] == "loss" and change.get("operation") == operation
+               and change["legacy_principal"] == USER for change in report["changes"])
+
+
+@pytest.mark.parametrize("operation", ["invalidate", "restore"])
+def test_mutation_requires_active_detail_and_tracks_shorter_prerequisite(operation):
+    from copy import deepcopy
+    legacy = deepcopy(LEGACY)
+    legacy["users"][USER]["banks"]["personal"] += [operation, "detail"]
+    mutation = replace(GRANTS[0], operations=GRANTS[0].operations | {operation})
+    detail = Grant("detail", USER, "human", "personal", NOW, frozenset({"detail"}),
+                   expires_at=NOW + timedelta(hours=1))
+    policy = replace(POLICY, grants=(mutation, detail, *GRANTS[1:]))
+    report = comparison(legacy_policy=legacy, proposed_policy=policy)
+    assert any(change["change"] == "duration_reduction" and change.get("operation") == operation
+               and change["legacy_principal"] == USER for change in report["changes"])
+    report = comparison(legacy_policy=legacy, proposed_policy=policy, now=NOW + timedelta(hours=1))
+    assert any(change["change"] == "loss" and change.get("operation") == operation
+               and change["legacy_principal"] == USER for change in report["changes"])
+    policy = replace(policy, grants=(mutation, replace(detail, permanent=True, expires_at=None), *GRANTS[1:]))
+    assert not any(change.get("operation") == operation and change["legacy_principal"] == USER
+                   for change in comparison(legacy_policy=legacy, proposed_policy=policy)["changes"])
+
+
+def test_borrowed_native_and_unsupported_operations_are_not_exposed():
+    from copy import deepcopy
+    legacy = deepcopy(LEGACY)
+    legacy["users"][USER]["banks"]["shared"] += ["list", "detail"]
+    grant = replace(GRANTS[1], operations=frozenset({"recall", "list", "detail", "source", "publish"}))
+    report = comparison(legacy_policy=legacy, proposed_policy=replace(POLICY, grants=(GRANTS[0], grant, *GRANTS[2:])))
+    changes = [change for change in report["changes"] if change.get("legacy_principal") == USER
+               and change.get("bank") == "shared"]
+    assert {(change["operation"], change["change"]) for change in changes} == {("list", "loss"), ("detail", "loss")}
 
 
 @pytest.mark.parametrize("alias", ["Memory.Imported", " memory.imported", "memory.imported "])

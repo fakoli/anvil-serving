@@ -7,6 +7,7 @@ from typing import Any, Mapping, Sequence
 from ..control_plane.mcp import protocol
 from .config import normalize_model_alias
 from .memory import MemoryError, MemoryRouter, tool_schemas
+from .memory_governance import OwnerCheckBusy
 
 _LEGACY = "2025-11-25"
 _OPERATIONS = {
@@ -26,12 +27,13 @@ class MemoryMCP:
         self.aliases = tuple(aliases)
         self.tools = _tools(self.aliases, user_banks=getattr(principal, "owner", None) is not None)
 
-    def _grants(self) -> dict[str, list[str]]:
+    def _grants(self, *, raise_busy=False) -> dict[str, list[str]]:
         discover = getattr(self.memory, "granted_operations", None)
         if not callable(discover):
             return {}
         try:
-            grants = discover(self.principal)
+            grants = (discover(self.principal, raise_busy=raise_busy) if isinstance(self.memory, MemoryRouter)
+                      else discover(self.principal))
             if type(grants) is not dict:
                 return {}
             result = {}
@@ -43,6 +45,10 @@ class MemoryMCP:
                 if ids:
                     result[operation] = sorted(set(ids))
             return result
+        except OwnerCheckBusy:
+            if raise_busy:
+                raise
+            return {}
         except Exception:
             return {}
 
@@ -139,9 +145,13 @@ class MemoryMCP:
             grant_id = arguments["grant_id"]
             if "alias" in arguments or "bank" in arguments:
                 return {"ok": False, "code": "invalid_request", "message": "grant cannot be combined with alias or bank"}
-            if (type(grant_id) is not str or operation not in {"recall", "reflect", "retain"}
-                    or grant_id not in self._grants().get(operation, [])):
+            if type(grant_id) is not str or operation not in {"recall", "reflect", "retain"}:
                 return {"ok": False, "code": "memory_forbidden", "message": "memory grant is not available"}
+            try:
+                if grant_id not in self._grants(raise_busy=True).get(operation, []):
+                    return {"ok": False, "code": "memory_forbidden", "message": "memory grant is not available"}
+            except OwnerCheckBusy:
+                return {"ok": False, "code": "account_check_busy", "message": "Connect account check busy"}
             try:
                 result = self.memory.dispatch({"grant_id": grant_id, "operation": operation,
                     "arguments": {key: value for key, value in arguments.items() if key != "grant_id"}},

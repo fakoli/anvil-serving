@@ -206,9 +206,19 @@ def compare(legacy_policy: dict, fixed_routes: Sequence[MemoryRoute], *,
                 matching_grants = [grant for grant in proposed_policy.grants
                                    if grant.subject == actor.subject and grant.subject_kind == actor.kind
                                    and grant.bank_id == bank]
+                bank_owner = next((item for item in proposed_policy.banks if item.bank_id == bank), None)
+                human_home = (bank_owner is not None and actor.kind == "human"
+                              and (bank_owner.owner_subject, bank_owner.owner_kind) == (actor.subject, actor.kind))
+                supported = operation in memory_access.LEGACY_OPERATIONS or (
+                    human_home and operation in memory_access.NATIVE_OPERATIONS)
                 decisions = [decide(proposed_policy, actor, bank, operation, now=now, grant_id=grant.grant_id)
                              for grant in matching_grants]
-                active_grants = [grant for grant, decision in zip(matching_grants, decisions) if decision["allowed"]]
+                active_grants = [grant for grant, decision in zip(matching_grants, decisions)
+                                 if supported and decision["allowed"]]
+                detail_grants = [grant for grant in matching_grants if decide(
+                    proposed_policy, actor, bank, "detail", now=now, grant_id=grant.grant_id)["allowed"]]
+                if operation in {"invalidate", "restore"} and not detail_grants:
+                    active_grants = []
                 new = bool(active_grants)
                 if not old and not new:
                     continue
@@ -221,7 +231,8 @@ def compare(legacy_policy: dict, fixed_routes: Sequence[MemoryRoute], *,
                     change = {**row, "change": "expansion" if new else "loss"}
                     change["id"] = _digest({"snapshot": snapshot_id, "change": change})
                     changes.append(change)
-                elif old and new and not any(grant.permanent for grant in active_grants):
+                elif old and new and (not any(grant.permanent for grant in active_grants)
+                        or operation in {"invalidate", "restore"} and not any(grant.permanent for grant in detail_grants)):
                     change = {**row, "change": "duration_reduction"}
                     change["id"] = _digest({"snapshot": snapshot_id, "change": change})
                     changes.append(change)

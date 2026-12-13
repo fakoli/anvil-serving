@@ -418,14 +418,18 @@ class PolicyStore(PolicyReader):
         if action == "personal-publish" and type(payload) is dict:
             if set(payload) != {"principal", "fence", "bank", "operations", "grant_id", "starts_at", "reenroll"}:
                 raise StoreError("invalid personal enrollment")
-            subject = human_subject(payload["principal"], payload["fence"])
+            try:
+                subject = human_subject(payload["principal"], payload["fence"])
+                starts_at = datetime.fromisoformat(payload["starts_at"])
+            except (ValueError, TypeError, OverflowError) as exc:
+                raise StoreError("invalid personal enrollment") from exc
             bank, operations = payload["bank"], payload["operations"]
             if (type(bank) is not str or not memory_access.BANK.fullmatch(bank)
                     or type(operations) is not list or not operations or any(type(op) is not str for op in operations)
                     or len(operations) != len(set(operations)) or not set(operations) <= memory_access.OPERATIONS
                     or type(payload["reenroll"]) is not bool
                     or not _text(payload["grant_id"]) or any(g["grant_id"] == payload["grant_id"] for g in value["grants"])
-                    or not _utc(datetime.fromisoformat(payload["starts_at"]))):
+                    or not _utc(starts_at)):
                 raise StoreError("invalid personal enrollment")
             binding = next((item for item in value["humans"] if item["principal"] == payload["principal"]), None)
             if binding is None:
@@ -465,7 +469,7 @@ class PolicyStore(PolicyReader):
                 binding["home_grant"] = payload["grant_id"]
                 binding["resume_operations"] = []
             value["grants"].append(_canonical(asdict(Grant(payload["grant_id"], subject, "human", bank,
-                datetime.fromisoformat(payload["starts_at"]), frozenset(selected), permanent=True))))
+                starts_at, frozenset(selected), permanent=True))))
         elif action == "personal-withdraw" and type(payload) is dict and set(payload) == {"principal", "allow_unenrolled"}:
             if type(payload["allow_unenrolled"]) is not bool:
                 raise StoreError("invalid unenrolled policy")
