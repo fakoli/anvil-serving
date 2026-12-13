@@ -1344,7 +1344,7 @@ class KeyStore:
         return Actor("unattributed") if binding is None else Actor(*binding)
 
     def _caller_candidate(self, connection, key_id, now, *, snapshot=False):
-        """Read authority together; build bounded metadata only for tracked callers."""
+        """Read authority together and build a bounded caller snapshot on request."""
         row = connection.execute(
             "SELECT key_id,name,models,paths,rpm,created_at,expires_at,revoked_at FROM keys WHERE key_id=?",
             (key_id,),
@@ -1438,12 +1438,12 @@ class KeyStore:
     def workflow_bot_binding(self, principal, context):
         """Bind a verified bot key snapshot to its exact enrolled node and workflow."""
         from .identity import _digest
-        if type(principal) is not Principal or type(context) is not dict:
+        if type(principal) is not Principal or type(context) is not dict or principal.caller_snapshot is None:
             raise KeyStoreError("workflow credential unavailable")
         current = self._workflow_candidate(principal.key_id)
         if (not current.is_bot or (principal.models, principal.paths, principal.is_bot) !=
                 (current.models, current.paths, current.is_bot)
-                or principal.caller_snapshot is not None and principal.caller_snapshot != current.caller_snapshot):
+                or principal.caller_snapshot != current.caller_snapshot):
             raise KeyStoreError("workflow credential unavailable")
         return current.key_id + "." + _digest({"caller": current.caller_snapshot.to_dict(), "bot": context})
 
@@ -1564,7 +1564,7 @@ class KeyStore:
             return None
 
     def authenticate(self, token: str, *, check_owner=True, snapshot=False, include_tailscale=False) -> Principal | None:
-        """Authenticate complete grants; opt into bounded tracked metadata explicitly."""
+        """Authenticate complete grants and optionally return a bounded caller snapshot."""
         if type(snapshot) is not bool or type(include_tailscale) is not bool:
             raise KeyStoreError("invalid authentication request")
         if not isinstance(token, str) or not 40 <= len(token) <= 128:

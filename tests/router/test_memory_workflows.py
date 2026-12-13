@@ -1,6 +1,6 @@
 """Real local proposal custody and synthetic native evidence, without network I/O."""
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
@@ -18,7 +18,7 @@ from anvil_serving.memory.review import ReviewError
 from anvil_serving.observability.dashboard.access import ConnectAssertion, ConnectBinding
 from anvil_serving.router.config import MemoryRoute
 from anvil_serving.router.connect_keys import ConnectKeys, provision_memory_key
-from anvil_serving.router.keys import KeyStore
+from anvil_serving.router.keys import KeyStore, KeyStoreError
 from anvil_serving.router.memory import MemoryRouter
 from anvil_serving.router.memory_workflows import AssistantWorkflows
 from tests.router.key_fixtures import tmp_path as tmp_path
@@ -816,6 +816,21 @@ def bot_workflow(fixture):
     return bot, document, relation
 
 
+@pytest.mark.parametrize('state', ['absent', 'stale'])
+def test_workflow_bot_binding_requires_current_caller_snapshot(workflow, state):
+    from anvil_serving.router.identity import Actor
+
+    bot, _document, relation = bot_workflow(workflow)
+    context = {'enrollment': asdict(workflow['reader'].policy.bot_bindings[0]), 'workflow': asdict(relation)}
+    keys = workflow['keys']
+    binding = keys.workflow_bot_binding(bot, context)
+    assert keys.workflow_bot_author(binding, context).caller_snapshot == bot.caller_snapshot
+    snapshot = None if state == 'absent' else replace(
+        bot.caller_snapshot, actor=Actor('service', 'prior-binding', 1), attribution_state='owned_service')
+    with pytest.raises(KeyStoreError, match='workflow credential unavailable'):
+        keys.workflow_bot_binding(replace(bot, caller_snapshot=snapshot), context)
+
+
 def test_bot_mcp_to_human_review_and_protected_publication(workflow):
     from anvil_serving.router.memory_mcp import MemoryMCP
 
@@ -1078,6 +1093,21 @@ def test_bot_mcp_to_signed_connect_review_and_reader(workflow, monkeypatch):
     monkeypatch.setenv('TEST_BOT_REVIEW_CHECK', checker)
     monkeypatch.setattr(connect_keys, 'principal_checker', lambda *_: workflow['keys'].owner_check)
     monkeypatch.setattr(tailscale, '_root_peer', lambda connection: connection.family == socket.AF_UNIX)
+    snapshots, admissions = [], []
+    bind = KeyStore.workflow_bot_binding
+    admit = KeyStore.admit
+
+    def observe_binding(store, principal, context):
+        snapshots.append(principal.caller_snapshot)
+        return bind(store, principal, context)
+
+    def observe_admission(store, key, *args, **kwargs):
+        if key == bot.key_id or getattr(key, 'key_id', None) == bot.key_id:
+            admissions.append(key)
+        return admit(store, key, *args, **kwargs)
+
+    monkeypatch.setattr(KeyStore, 'workflow_bot_binding', observe_binding)
+    monkeypatch.setattr(KeyStore, 'admit', observe_admission)
     with tempfile.TemporaryDirectory(dir='/tmp') as directory:
         ingress = Path(directory) / 'serve.sock'
         policy = ServePolicy(str(ingress), {bot.key_id: bot.verified_tailscale})
@@ -1085,7 +1115,8 @@ def test_bot_mcp_to_signed_connect_review_and_reader(workflow, monkeypatch):
             connect_keys_env='TEST_BOT_REVIEW_SIGNER', connect_check_env='TEST_BOT_REVIEW_CHECK',
             connect_home_url='https://home.example.test', tailscale=policy)
         server = make_server('127.0.0.1', 0, StaticBackend(['ok']), auth_token=master,
-            model_routes=['llm.primary'], server_config=server_config, memory=workflows.memory)
+            model_routes=['llm.primary'], server_config=server_config, memory=workflows.memory,
+            usage_store=None, webui_bindings=())
         server.daemon_threads = False
         thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True)
         thread.start()
@@ -1112,6 +1143,8 @@ def test_bot_mcp_to_signed_connect_review_and_reader(workflow, monkeypatch):
             proposal = bot_call('memory_propose', {'action': 'publish', 'source_id': source['document_id'],
                 'source_revision': source['current_revision'], 'source_digest': source['digest'], 'proposed_text': 'draft'})
             assert proposal['ok'] and writer.data == {}
+            assert snapshots and all(snapshot == bot.caller_snapshot for snapshot in snapshots)
+            assert admissions and all(key == bot.key_id for key in admissions)
             def review_call(request, *, owner=OWNER, role='member'):
                 body = json.dumps(request).encode()
                 target = '/v1/connect/memory?body_sha256=' + sha256(body).hexdigest()
