@@ -596,3 +596,32 @@ A missing or mismatched witness blocks access pending recovery.
 This internal contract does not itself expose new tools or perform a write to
 Hindsight. A client integration must recheck authorization before showing
 evidence or applying a reviewed change.
+
+### Opting a bot into reviewed contributions
+
+A governed bot has no proposal workflow by default. An operator may explicitly
+bind its enrolled bot subject and home bank to one human reviewer and that
+reviewer's personal target bank in the protected router memory-policy settings:
+
+```toml
+[router.memory_policy]
+# Set the policy, witness and workflow directories and reader_gid as usual.
+bot_workflows = [{ bot_subject = "bot:example", source_bank = "bot-notes", reviewer_subject = "human:0000000000000000000000000000000000000000000000000000000000000000", target_bank = "personal-notes" }]
+```
+
+The binding is not a grant. The bot needs explicit governed access to its own
+bank; the reviewer needs explicit borrowed source and publish access to that
+bank and the required rights in the target bank. The reviewer identity is the
+fenced policy subject, not a login or an administrator role. A missing,
+ambiguous, withdrawn or expired binding, key, node or grant holds the workflow.
+A changed binding holds pending proposals from its prior incarnation; restoring
+the exact binding and key restores their eligibility, subject to current authorization.
+
+An admitted bot can explain its own authorized evidence and propose a correction
+or lesson through the existing memory MCP. The caller cannot select another
+bank, enumerate reviewers, approve its own proposal or write a lesson to the
+reviewer's bank. Connect review requires the designated human's current session
+and explicit source rights. A correction stays in the bot source bank; a lesson
+can reach the target only after human review, redaction and the protected
+publication receipt and readback. Backend writer installation and recovery
+qualification remain separate prerequisites; otherwise publication stays held.

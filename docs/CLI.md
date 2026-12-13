@@ -421,12 +421,13 @@ required operands, choices, and defaults.
 | `memory bank show` | Show bank status or an operation receipt. | `read` / `bounded` | `--bank`<br>`--receipt` |
 | `memory bank check` | Check a named set through a governed client. | `read` / `bounded` | `--set` |
 | `memory bank create` | Preview or confirm a personal bank creation. | `mutate` / `bounded` | `--principal`<br>`--receipt`<br>`--confirm` |
-| `memory notes` | Transfer a reviewed selection between trusted banks. | `read` / `bounded` | - |
-| `memory notes transfer` | Preview or confirm a reviewed transfer plan. | `mutate` / `bounded` | `--retire-copy`<br>`--plan`<br>`--receipt`<br>`--confirm` |
 | `memory access` | Inspect or change scoped memory access. | `read` / `bounded` | - |
 | `memory access show` | Show access or explain effective access. | `read` / `bounded` | `--bank`<br>`--principal` |
 | `memory access grant` | Preview or confirm a scoped grant. | `mutate` / `bounded` | `--bank`<br>`--principal`<br>`--for`<br>`--permanent`<br>`--operation`<br>`--receipt`<br>`--confirm` |
 | `memory access revoke` | Preview or confirm a grant revocation. | `mutate` / `bounded` | `--grant`<br>`--receipt`<br>`--confirm` |
+| `memory notes` | Publish or transfer a reviewed selection. | `read` / `bounded` | - |
+| `memory notes transfer` | Preview or confirm a reviewed transfer plan. | `mutate` / `bounded` | `--retire-copy`<br>`--plan`<br>`--receipt`<br>`--confirm` |
+| `memory notes publish` | Review or authorize a pinned publication recipe. | `mutate` / `bounded` | `--recipe`<br>`--disable`<br>`--receipt`<br>`--confirm` |
 | `fleet` | Cross-host visibility across the declared operator topology. | `read` / `bounded` | - |
 | `fleet workloads` | Read a bounded canonical workload snapshot from one fleet controller. | `read` / `bounded` | `--controller-url`<br>`--auth-env`<br>`--expected-node`<br>`--owner`<br>`--kind`<br>`--state`<br>`--host`<br>`--active-only`<br>`--recent-seconds`<br>`--limit` |
 | `fleet version` | Report anvil-serving version skew across declared fleet hosts. | `read` / `bounded` | `--host`<br>`--timeout` |

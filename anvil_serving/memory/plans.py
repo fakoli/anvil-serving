@@ -14,6 +14,10 @@ _ID = re.compile(r"[0-9a-f]{32}\Z")
 _MAX_BYTES = 64 * 1024
 
 
+class PlanNotFound(StoreError):
+    """A receipt without a policy-plan file may identify a separate job."""
+
+
 def _path(receipts, receipt):
     if not isinstance(receipts, ReceiptStore) or type(receipt) is not str or not _ID.fullmatch(receipt):
         raise StoreError("invalid policy receipt")
@@ -56,5 +60,7 @@ def load(receipts, receipt):
         if type(value) is not dict:
             raise StoreError("invalid policy plan")
         return value
+    except FileNotFoundError as exc:
+        raise PlanNotFound("policy plan unavailable") from exc
     except (OSError, ValueError, UnicodeError) as exc:
         raise StoreError("policy plan unavailable") from exc

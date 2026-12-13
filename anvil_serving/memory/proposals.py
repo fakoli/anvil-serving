@@ -97,6 +97,10 @@ class ProposalService:
                 if (reviewer.kind != "human" or
                         (reviewer.subject == author.subject and not record["author_assistant"])):
                     raise ValueError
+                binding_check = getattr(self.authority, 'review_binding', None)
+                if author.kind == 'bot' and (not callable(binding_check)
+                        or binding_check(deepcopy(record), reviewer) is not True):
+                    raise ValueError
                 reference = self.authority.grant_reference(reviewer, record["source_bank"], "source")
                 source_right = decide(snapshot, reviewer, record["source_bank"], "source", now=now, grant_id=reference)
                 target_operation = _OPERATIONS[record["action"]]

@@ -315,6 +315,18 @@ async function memoryRequest(operation, epoch) {
 function memoryMessage(message, isError=false) {
   const node=byID("memory-notice"); node.textContent=message; node.dataset.error=String(isError); node.setAttribute("role",isError?"alert":"status");
 }
+function memoryPublicationStatus(status){
+  switch(status){
+  case "held_for_writer":return "Publication writer unavailable";
+  case "held_for_recovery":return "Publication held for recovery";
+  case "preview":return "Publication pending";
+  case "unknown":return "Publication outcome unknown";
+  case "applied":return "Published";
+  case "not_applied":return "Publication did not apply";
+  default:return "";
+  }
+}
+
 function memoryAction(action) {
   switch(action) {
     case "correction": return "Correction";
@@ -340,10 +352,20 @@ async function loadMemory(preserveMessage=false) {
     memoryAvailable=true;
     const history=await memoryRequest({operation:"history"},epoch);
     if(epoch!==memoryEpoch || view!==memoryView) return;
+    if(!Array.isArray(history?.decisions) || history.decisions.some(item=>!item || typeof item!=="object" || Array.isArray(item))) throw new Error("Memory review is unavailable. Refresh and try again.");
     byID("memory-list").replaceChildren(...(result.proposals.length?result.proposals.map(memoryItem):[element("p","No proposals awaiting review.","memory-empty")]));
     const decisions=history.decisions.filter(item=>["approved","rejected"].includes(item.status) && ["correction","invalidate","restore","publish"].includes(item.action));
     byID("memory-history").replaceChildren(...(decisions.length?decisions.map(item=>{
-      const row=element("div",undefined,"memory-history-row"); row.append(element("strong",memoryAction(item.action)),element("span",item.status+" · "+item.id)); return row;
+      const publication=item.action==="publish" && item.status==="approved"?memoryPublicationStatus(item.publication_status):"";
+      const label=item.status+(publication?" · "+publication:"")+" · "+item.id;
+      const row=element("div",undefined,"memory-history-row"); row.append(element("strong",memoryAction(item.action)),element("span",label));
+      if(item.action==="publish" && item.status==="approved" && item.publication_status==="unknown"){
+        const check=element("button","Check publication");
+        check.type="button"; check.setAttribute("aria-label","Check publication "+item.id);
+        check.addEventListener("click",()=>checkPublication(item.id,check,row));
+        row.append(check);
+      }
+      return row;
     }):[element("p","No decisions yet.","memory-empty")]));
     if(!preserveMessage) memoryMessage(""); return true;
   } catch(error) {
@@ -354,6 +376,30 @@ async function loadMemory(preserveMessage=false) {
     }
     return false;
   } finally { if(epoch===memoryEpoch && refresh===memoryRefresh) button.disabled=false; }
+}
+async function checkPublication(id, button, row){
+  const epoch=memoryEpoch, view=memoryView;
+  button.disabled=true;
+  try {
+    const {publication}=await memoryRequest({operation:"reconcile_publication",proposal_id:id},epoch);
+    if(epoch!==memoryEpoch || !row.isConnected) return;
+    if(publication?.id!==id || publication?.status!=="applied") throw new Error("Publication could not be confirmed.");
+    if(view!==memoryView){
+      // A different proposal is open. Update this row without replacing the editor.
+      row.querySelector("span").textContent="approved · Published · "+id;
+      button.remove();
+      return;
+    }
+    memoryMessage("Publication confirmed.");
+    const refresh=loadMemory(true), refreshView=memoryView;
+    const refreshed=await refresh;
+    if(epoch===memoryEpoch && refreshView===memoryView && !refreshed)
+      memoryMessage("Publication confirmed. The review list could not be refreshed.",true);
+  } catch {
+    if(epoch===memoryEpoch && view===memoryView) memoryMessage("Publication could not be confirmed. Refresh to check its status.",true);
+  } finally {
+    if(epoch===memoryEpoch && button.isConnected) button.disabled=false;
+  }
 }
 async function openMemory(id) {
   const epoch=memoryEpoch, view=++memoryView, panel=byID("memory-review"); panel.replaceChildren(); memoryMessage("Loading proposal…");

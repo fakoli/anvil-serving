@@ -61,19 +61,24 @@ class MemoryMCP:
     def _workflow_operations(self, aliases=None, *, discovery=True):
         principal = self.principal
         workflows = getattr(self.memory, "workflows", None)
-        if (not isinstance(principal, Principal) or principal.category != "human" or principal.owner is None
-                or "memory.user" not in self.aliases or not principal.allows_model("memory.user")
+        if (not isinstance(principal, Principal) or principal.category not in {"human", "bot"}
                 or not principal.allows_path("POST", "/v1/memory/mcp")
-                or not callable(principal.memory_owner_recheck)
                 or not callable(getattr(workflows, "operations", None))
                 or not callable(getattr(workflows, "invoke", None))):
+            return ()
+        if principal.category == "human" and (principal.owner is None or "memory.user" not in self.aliases
+                or not principal.allows_model("memory.user") or not callable(principal.memory_owner_recheck)):
             return ()
         if isinstance(self.memory, MemoryRouter) and self.memory.governed:
             # Workflow-only rights do not advertise legacy memory operations.
             aliases = self.memory.configured_aliases(principal, include_connect=True)
         elif aliases is None:
             aliases = self.memory.aliases(principal)
-        if "memory.user" not in aliases or principal.memory_owner_recheck() is not True:
+        if principal.category == "human":
+            if "memory.user" not in aliases or principal.memory_owner_recheck() is not True:
+                return ()
+        elif not any(alias in self.aliases and alias != "memory.imported" and principal.allows_model(alias)
+                     for alias in aliases):
             return ()
         allowed = workflows.operations(principal, discovery=discovery)
         if type(allowed) is not tuple or any(type(name) is not str or name not in _WORKFLOWS for name in allowed):

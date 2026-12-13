@@ -345,3 +345,111 @@ def test_generation_revocation_in_ineligible_history_aborts_scan(fixture):
     with pytest.raises(ReviewError):
         review.dispatch(assertion, {'operation':'history'})
     assert reads == ['p-000']
+
+
+@pytest.fixture
+def bot_review(tmp_path):
+    from types import SimpleNamespace
+    from anvil_serving.memory.policy import BotBinding
+    receipts = ReceiptStore(tmp_path, initialize=True, clock=lambda:100)
+    store = ProposalStore(receipts, initialize=True)
+    auth = Authority()
+    reviewer = Principal(SUBJECT, 'human', True)
+    bot = Principal('bot:writer', 'bot', True, key_id='key', login='login', device_id='node',
+                    capability='capability', login_verified=True)
+    binding = SimpleNamespace(bot_subject=bot.subject, source_bank='bot-home', reviewer_subject=SUBJECT, target_bank='personal')
+    auth.policy = Policy('1', (Bank('personal', SUBJECT, 'human'), Bank('bot-home', bot.subject, 'bot')),
+        (Grant('human-home', SUBJECT, 'human', 'personal', NOW, frozenset({'source', 'publish', 'retain'}), permanent=True),
+         Grant('borrow', SUBJECT, 'human', 'bot-home', NOW, frozenset({'source', 'publish', 'retain'}), permanent=True),
+         Grant('bot-home-grant', bot.subject, 'bot', 'bot-home', NOW, frozenset({'source', 'publish', 'retain'}), permanent=True)),
+        (BotBinding(bot.subject, 'key', 'login', 'node', 'capability', 'bot-home'),))
+    auth.authenticate = lambda session: bot if session == 'bot' else reviewer
+    auth.resolve = lambda subject, kind: bot if (subject, kind) == (bot.subject, 'bot') else reviewer
+    auth.author_binding = lambda session: 'bound-bot' if session == 'bot' else 'human-binding'
+    auth.author_valid = lambda author, pin: (author == bot and pin == 'bound-bot') or (author == reviewer and pin == 'human-binding')
+    auth.interactive = lambda session: session == 'connect'
+    auth.is_assistant = lambda session: session == 'bot'
+    auth.grant_reference = lambda actor, bank, _op: 'borrow' if actor == reviewer and bank == 'bot-home' else None
+    auth.review_binding = lambda record, actor: (actor == reviewer and record['author'] == bot.subject
+        and record['source_bank'] == 'bot-home' and ((record['action'] == 'correction' and record['target_bank'] == 'bot-home')
+        or (record['action'] == 'publish' and record['target_bank'] == 'personal')))
+    auth.review_bindings = lambda _session, _bank: (binding,)
+    auth.generation = lambda:'generation-1'
+    auth.review_deadline = lambda *_:NOW + timedelta(minutes=5)
+    manager = ProposalService(store, receipts, auth)
+    def submit(action, target):
+        return manager.submit('bot', action=action, source_bank='bot-home', source_id='doc',
+            source_revision='revision-1', source_digest='a'*64, source_grant_id=None,
+            target_bank=target, audience=[SUBJECT], proposed_text='draft from bot')['id']
+    correction = submit('correction', 'bot-home')
+    lesson = submit('publish', 'personal')
+    assertion = ConnectAssertion(ConnectBinding(OWNER, 'b'*32, 1, 1, 'c'*64, 'member'), 300, 'member')
+    copies = []
+    def controlled_writer(_assertion, proposal_id, guard):
+        guard()
+        approved = manager.use('connect', proposal_id)
+        copies.append((approved['target_bank'], approved['reviewed_text']))
+        guard()
+    review = ReviewService(manager, lambda *_:True, lambda _:'connect', lambda _owner, _epoch:SUBJECT,
+                           clock=lambda:100, on_approved=controlled_writer)
+    return review, assertion, correction, lesson, auth, copies
+
+
+def test_bound_bot_correction_and_cross_bank_lesson_reach_reviewer(bot_review):
+    review, assertion, correction, lesson, _authority, copies = bot_review
+    listed = review.dispatch(assertion, {'operation':'list'})['proposals']
+    assert {item['id'] for item in listed} == {correction, lesson}
+    record = review.dispatch(assertion, {'operation':'review', 'proposal_id':lesson})['proposal']
+    assert record['proposed_text'] == 'draft from bot'
+    assert not copies
+    result = review.dispatch(assertion, {'operation':'decide', 'proposal_id':lesson, 'decision':'approve',
+        'expected_digest':record['digest'], 'reviewed_text':'redacted reusable lesson'})
+    assert result['proposal']['status'] == 'approved'
+    assert copies == [('personal', 'redacted reusable lesson')]
+    history = review.dispatch(assertion, {'operation':'history'})['decisions']
+    assert [row['id'] for row in history] == [lesson] and 'draft from bot' not in str(history)
+    assert review.dispatch(assertion, {'operation':'review', 'proposal_id':correction})['proposal']['action'] == 'correction'
+
+
+@pytest.mark.parametrize('missing', ['source', 'publish'])
+def test_revoked_borrowed_source_or_publish_hides_bot_and_blocks_direct_review(bot_review, missing):
+    review, assertion, _correction, lesson, authority, copies = bot_review
+    grants = list(authority.policy.grants)
+    grants[1] = replace(grants[1], operations=grants[1].operations - {missing})
+    authority.policy = replace(authority.policy, grants=tuple(grants))
+    assert review.dispatch(assertion, {'operation':'list'}) == {'proposals':[]}
+    with pytest.raises(ReviewError): review.dispatch(assertion, {'operation':'review', 'proposal_id':lesson})
+    assert copies == []
+
+
+def test_cross_bank_review_holds_when_binding_or_reviewer_changes(bot_review):
+    review, assertion, _correction, lesson, authority, copies = bot_review
+    authority.review_binding = lambda *_:False
+    assert review.dispatch(assertion, {'operation':'list'}) == {'proposals':[]}
+    with pytest.raises(ReviewError): review.dispatch(assertion, {'operation':'review', 'proposal_id':lesson})
+    assert copies == []
+
+
+def test_temporary_borrowed_grant_bounds_review_response(bot_review):
+    review, assertion, _correction, _lesson, authority, _copies = bot_review
+    grant = authority.policy.grants[1]
+    authority.policy = replace(authority.policy, grants=(authority.policy.grants[0],
+        replace(grant, permanent=False, expires_at=NOW + timedelta(seconds=2)), authority.policy.grants[2]))
+    clock = {'value':NOW}
+    authority.now = lambda:clock['value']
+    original = review.proposals.review
+    def expire(*args):
+        value = original(*args)
+        clock['value'] = NOW + timedelta(seconds=2)
+        return value
+    review.proposals.review = expire
+    with pytest.raises(ReviewError): review.dispatch(assertion, {'operation':'list'})
+
+
+def test_missing_bot_reviewer_binding_hides_even_an_authorized_source(bot_review):
+    review, assertion, _, lesson, authority, copies = bot_review
+    del authority.review_binding
+    assert review.dispatch(assertion, {'operation': 'list'}) == {'proposals': []}
+    with pytest.raises(ReviewError):
+        review.dispatch(assertion, {'operation': 'review', 'proposal_id': lesson})
+    assert copies == []
