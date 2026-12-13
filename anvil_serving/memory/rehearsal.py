@@ -104,9 +104,20 @@ def run(name):
         # Re-read the protected fixture to avoid reporting mixed revisions.
         if _fixture(name) != fixture:
             raise ValueError
-        errors = ('fact_missing', 'fact_unexpected', 'observation_missing', 'observation_unexpected')
-        regressed = (any(after[field] > before[field] for field in errors)
-                     or after['questions_correct'] < before['questions_correct'])
+        failures = {'fact_missing':0, 'fact_unexpected':0, 'observation_missing':0,
+                    'observation_unexpected':0, 'questions_incorrect':0}
+        for sample, old, new in zip(fixture['samples'], before_items, after_items):
+            expected_facts = set(sample['expected_facts'])
+            expected_observations = set(sample['expected_observations'])
+            failures['fact_missing'] += len((old[0] & expected_facts) - new[0])
+            failures['fact_unexpected'] += len((new[0] - expected_facts) - old[0])
+            failures['observation_missing'] += len((old[1] & expected_observations) - new[1])
+            failures['observation_unexpected'] += len((new[1] - expected_observations) - old[1])
+            failures['questions_incorrect'] += sum(
+                ((question['fact'] in old[0]) == question['expected']
+                 and (question['fact'] in new[0]) != question['expected'])
+                for question in sample['questions'])
+        regressed = any(failures.values())
         changed = sum(left != right for left, right in zip(before_items, after_items))
         observations_added = sum(len(right[1] - left[1]) for left, right in zip(before_items, after_items))
         observations_removed = sum(len(left[1] - right[1]) for left, right in zip(before_items, after_items))
@@ -114,7 +125,8 @@ def run(name):
                 'fixture':name, 'revision':fixture['revision'], 'fixture_digest':_hash(fixture),
                 'sample_count':len(fixture['samples']), 'before':before, 'after':after,
                 'changed_samples':changed, 'observations_added':observations_added,
-                'observations_removed':observations_removed, 'quality_regressed':regressed, 'recovery':'unverified',
+                'observations_removed':observations_removed, 'new_failures':failures,
+                'quality_regressed':regressed, 'recovery':'unverified',
                 'production_inspected':False, 'production_operations':0, 'external_delivery':False,
                 'next':'Owner review and independently verified recovery are required before production reprocessing.'}
     except Exception:

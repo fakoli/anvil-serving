@@ -80,3 +80,41 @@ def test_unsafe_rehearsal_name_never_reads_a_file(environment):
     _, _, module = environment
     module._private_file = lambda _path:pytest.fail('invalid fixture identifier reached file access')
     with pytest.raises(StoreError): rehearsal.run('../escape')
+
+
+def test_regression_not_hidden_by_gain_on_another_sample(environment):
+    _, _, module = environment
+    value = fixture()
+    value['before'] = [{'contains':'red', 'fact':'red-fact', 'observation':'red-observation'}]
+    value['after'] = [{'contains':'blue', 'fact':'blue-fact', 'observation':'blue-observation'}]
+    value['samples'] = [
+        {'id':'one', 'text':'red', 'expected_facts':['red-fact'], 'expected_observations':['red-observation'],
+         'questions':[{'id':'q1', 'fact':'red-fact', 'expected':True}]},
+        {'id':'two', 'text':'blue', 'expected_facts':['blue-fact'], 'expected_observations':['blue-observation'],
+         'questions':[{'id':'q2', 'fact':'blue-fact', 'expected':True}]},
+    ]
+    module._private_file = lambda _path:json.dumps(value).encode()
+    result = owner.run('bank create', rehearsal='fixture')
+    assert result['before']['fact_missing'] == result['after']['fact_missing'] == 1
+    assert result['before']['questions_correct'] == result['after']['questions_correct'] == 1
+    assert result['status'] == 'held_for_quality'
+    assert result['new_failures']['fact_missing'] == result['new_failures']['questions_incorrect'] == 1
+    assert result['new_failures']['observation_missing'] == 1
+
+
+def test_new_unexpected_fact_cannot_be_offset_by_removed_unexpected_fact(environment):
+    _, _, module = environment
+    value = fixture()
+    value['before'] = [{'contains':'red', 'fact':'old-false', 'observation':'old-false'}]
+    value['after'] = [{'contains':'red', 'fact':'new-false', 'observation':'new-false'}]
+    value['samples'] = [{'id':'one', 'text':'red', 'expected_facts':[], 'expected_observations':[],
+                         'questions':[{'id':'q1', 'fact':'old-false', 'expected':False},
+                                      {'id':'q2', 'fact':'new-false', 'expected':False}]}]
+    module._private_file = lambda _path:json.dumps(value).encode()
+    result = owner.run('bank create', rehearsal='fixture')
+    assert result['before']['fact_unexpected'] == result['after']['fact_unexpected'] == 1
+    assert result['before']['questions_correct'] == result['after']['questions_correct'] == 1
+    assert result['status'] == 'held_for_quality'
+    assert result['new_failures']['fact_unexpected'] == 1
+    assert result['new_failures']['observation_unexpected'] == 1
+    assert result['new_failures']['questions_incorrect'] == 1

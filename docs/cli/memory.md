@@ -22,7 +22,9 @@ rules run: the fixture cannot supply code, endpoints or external-delivery settin
 The report compares missing and unexpected facts and observations, correct
 question answers, changed sample counts, measured elapsed and CPU time, and
 external calls and model tokens. It does not return sample text. A regression
-holds for quality; otherwise recovery remains unverified and production work
+is detected for each fact, observation and question on each sample, even when
+an improvement elsewhere offsets aggregate totals. A regression holds for
+quality; otherwise recovery remains unverified and production work
 is held. This offline rule test does not benchmark a Hindsight deployment or
 inspect production inventory.
 
