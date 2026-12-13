@@ -421,7 +421,15 @@ def test_recovery_flags_are_exclusive_and_registered_preview_validates(successor
         assert cli.main(['router', action, '--dry-run']) == 0
 
 
-def test_current_stop_accepts_only_exact_protected_policy_pair(successor, monkeypatch):
+_ROOT_MOUNTINFO = b'12 1 8:1 / / rw - ext4 /dev/example rw\n'
+
+
+@pytest.fixture
+def ordinary_policy_mountinfo(monkeypatch):
+    monkeypatch.setattr(bootstrap, '_mountinfo', lambda: _ROOT_MOUNTINFO)
+
+
+def test_current_stop_accepts_only_exact_protected_policy_pair(successor, monkeypatch, ordinary_policy_mountinfo):
     f = successor
     f.config.write_text(f.config.read_text() + '''
 [router.memory_policy]
@@ -452,7 +460,8 @@ reader_gid=1000
 
 @pytest.mark.parametrize('damage', ['writable', 'missing', 'extra', 'target-shadow', 'source-shadow',
                                    'same-source', 'other-config', 'policy-replacement', 'autocreate'])
-def test_policy_mount_delta_rejects_unrelated_or_unsafe_changes(successor, monkeypatch, damage):
+def test_policy_mount_delta_rejects_unrelated_or_unsafe_changes(successor, monkeypatch, damage,
+                                                              ordinary_policy_mountinfo):
     f = successor
     f.config.write_text(f.config.read_text() + '''
 [router.memory_policy]
@@ -485,7 +494,7 @@ reader_gid=1000
             bootstrap._policy_mount_delta(f.old, f.candidate, 'router')
 
 
-def test_policy_mount_delta_allows_exact_inverse(successor, monkeypatch):
+def test_policy_mount_delta_allows_exact_inverse(successor, monkeypatch, ordinary_policy_mountinfo):
     f = successor
     f.router_config.write_text(f.router_config.read_text() + '''
 [router.memory_policy]
@@ -520,7 +529,7 @@ def test_policy_source_checks_directory_and_ancestry(monkeypatch, damage):
 
 
 @pytest.mark.parametrize('alias', ['same', 'nested', 'other-bind'])
-def test_policy_custody_rejects_physical_aliases(successor, monkeypatch, alias):
+def test_policy_custody_rejects_physical_aliases(successor, monkeypatch, alias, ordinary_policy_mountinfo):
     f = successor
     f.config.write_text(f.config.read_text() + '''
 [router.memory_policy]
@@ -540,3 +549,73 @@ reader_gid=1000
         monkeypatch.setattr(router_manage, '_storage_lineage', lambda path: (path, ((11, 10, 0),)))
     with pytest.raises(ValueError):
         bootstrap._policy_mount_delta(f.old, f.candidate, 'router')
+
+
+@pytest.mark.parametrize('layout', ['sibling-aliases', 'nested-alias', 'embedded-mount',
+                                   'old-resolved-alias', 'new-resolved-alias'])
+def test_policy_delta_rejects_aliases_and_boundaries_in_either_compose(successor, monkeypatch, layout):
+    f = successor
+    f.config.write_text(f.config.read_text() + '''
+[router.memory_policy]
+directory="/run/anvil-policy"
+witness_directory="/run/anvil-witness"
+reader_gid=1000
+''')
+    f.candidate['services']['router']['volumes'].extend([
+        {'type':'bind', 'source':'/protected/policy', 'target':'/run/anvil-policy', 'read_only':True},
+        {'type':'bind', 'source':'/protected/witness', 'target':'/run/anvil-witness', 'read_only':True},
+    ])
+    mountinfo = {
+        'sibling-aliases': b'13 12 8:1 /forest/one /protected/policy rw - ext4 /dev/example rw\n'
+                           b'14 12 8:1 /forest/two /protected/witness rw - ext4 /dev/example rw\n',
+        'nested-alias': b'13 12 8:1 /forest /protected/policy rw - ext4 /dev/example rw\n'
+                        b'14 12 8:1 /forest/child /protected/witness rw - ext4 /dev/example rw\n',
+        'embedded-mount': b'13 12 8:2 / /protected/policy/child rw - ext4 /dev/child rw\n',
+        'old-resolved-alias': b'13 12 8:1 /forest/configs /config\\040alias rw - ext4 /dev/example rw\n',
+        'new-resolved-alias': b'13 12 8:1 /forest/configs /config\\040alias rw - ext4 /dev/example rw\n',
+    }[layout]
+    special = {'old-resolved-alias': str(f.router_config), 'new-resolved-alias': str(f.config)}.get(layout)
+
+    def lineage(source):
+        resolved = '/config alias/router.toml' if source == special else source
+        return resolved, ((2, source, 0),)
+
+    calls = []
+    monkeypatch.setattr(bootstrap, '_mountinfo', lambda: calls.append(1) or _ROOT_MOUNTINFO + mountinfo)
+    monkeypatch.setattr(bootstrap, '_protected_policy_source', lambda source, gid: ((source, 1, source),))
+    monkeypatch.setattr(router_manage, '_storage_lineage', lineage)
+    with pytest.raises(ValueError):
+        bootstrap._policy_mount_delta(f.old, f.candidate, 'router')
+    assert calls == [1]
+
+
+def test_policy_mountinfo_accepts_root_filesystems_and_decodes_kernel_escapes(monkeypatch):
+    data = (b'13 12 8:2 / /data\\040with\\134slash\\011tab\\012line rw shared:1 - xfs /dev/data rw\n'
+            b'14 12 0:4 net:[4026531833] /run/netns/fixture rw - nsfs nsfs rw\n')
+    monkeypatch.setattr(bootstrap, '_mountinfo', lambda: _ROOT_MOUNTINFO + data)
+    source = '/data with\\slash\ttab\nline/policy'
+    proof = bootstrap._ordinary_bind_sources([source, '/protected/witness'])
+    assert proof[0][0] == source
+    assert [mount[0] for mount in proof[0][1]] == ['13', '12']
+    assert [mount[0] for mount in proof[1][1]] == ['12']
+    with pytest.raises(ValueError):
+        bootstrap._ordinary_bind_sources(['/run/netns/fixture/child'])
+
+
+@pytest.mark.parametrize('raw', [b'', b'bad\n', b'13 12 8:2 / /data\\05Z rw - xfs /dev/data rw\n',
+                                 b'13 12 8:2 / / rw - xfs /dev/data rw\n'])
+def test_policy_mountinfo_refuses_unknown_or_stacked_mounts(monkeypatch, raw):
+    data = _ROOT_MOUNTINFO + raw if raw else raw
+    monkeypatch.setattr(bootstrap, '_mountinfo', lambda: data)
+    with pytest.raises(ValueError):
+        bootstrap._ordinary_bind_sources(['/protected/policy'])
+
+
+def test_policy_mountinfo_refuses_unavailable_or_oversized_table(monkeypatch):
+    monkeypatch.setattr(bootstrap, 'sys', SimpleNamespace(platform='darwin'))
+    with pytest.raises(ValueError):
+        bootstrap._ordinary_bind_sources(['/protected/policy'])
+    monkeypatch.setattr(bootstrap, '_MAX_MOUNTINFO_BYTES', len(_ROOT_MOUNTINFO) - 1)
+    monkeypatch.setattr(bootstrap, '_mountinfo', lambda: _ROOT_MOUNTINFO)
+    with pytest.raises(ValueError):
+        bootstrap._ordinary_bind_sources(['/protected/policy'])

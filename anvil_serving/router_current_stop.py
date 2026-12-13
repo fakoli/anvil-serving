@@ -1,8 +1,12 @@
 """Host-only bootstrap from one completed, acknowledged current-owner stop."""
+from bisect import bisect_left
 import hashlib
 from copy import deepcopy
+import os
 from pathlib import Path, PurePosixPath
+import re
 import stat
+import sys
 import time
 import tempfile
 import tomllib
@@ -13,6 +17,61 @@ from .observability.dashboard.contracts import strict_json
 from .operator_config import _read_bounded
 from .router.container_owner import digest, docker_identity, hex_id, require, validate
 from .router.maintenance import authorization, _current_observation, _current_successor
+
+
+_MAX_MOUNTINFO_BYTES = 4 * 1024**2
+
+
+def _mountinfo():
+    require(sys.platform == 'linux')
+    with Path('/proc/self/mountinfo').open('rb') as stream:
+        return stream.read(_MAX_MOUNTINFO_BYTES + 1)
+
+
+def _ordinary_bind_sources(sources):
+    """Prove path ancestry is meaningful across the policy rebase's host binds."""
+    def unescape(match):
+        require(match[1] is not None)
+        return bytes((int(match[1], 8),))
+
+    def mount_name(field):
+        return os.fsdecode(re.sub(rb'\\(040|011|012|134)?', unescape, field))
+
+    raw = _mountinfo()
+    require(0 < len(raw) <= _MAX_MOUNTINFO_BYTES and raw.endswith(b'\n'))
+    lines = raw[:-1].split(b'\n')
+    require(len(lines) <= 16384)
+    mounts, ids = {}, set()
+    for line in lines:
+        left, sep, right = line.partition(b' - ')
+        fields = left.split(b' ')
+        filesystem = right.split(b' ')
+        require(sep and len(fields) >= 6 and all(fields) and len(filesystem) == 3 and all(filesystem)
+                and all(fields[index].isdigit() for index in (0, 1))
+                and re.fullmatch(rb'[0-9]+:[0-9]+', fields[2]) is not None
+                and fields[0] not in ids)
+        ids.add(fields[0])
+        # Namespace roots may be opaque labels such as net:[4026531833].
+        root, target_name = mount_name(fields[3]), mount_name(fields[4])
+        target = PurePosixPath(target_name)
+        require(target.is_absolute() and str(target) == target_name and '..' not in target.parts
+                and '\x00' not in target_name and len(target.parts) <= 256)
+        mount_id, parent_id, device = (field.decode('ascii') for field in fields[:3])
+        mounts.setdefault(target, []).append((mount_id, parent_id, device, root, target_name))
+
+    require(PurePosixPath('/') in mounts)
+    targets = sorted(str(target) for target in mounts)
+    proof = []
+    for source in sorted(set(sources)):
+        path = PurePosixPath(source)
+        require(path.is_absolute() and path not in mounts)
+        prefix = source + '/'
+        index = bisect_left(targets, prefix)
+        require(index == len(targets) or not targets[index].startswith(prefix))
+        covering = [mounts[parent] for parent in path.parents if parent in mounts]
+        require(covering and all(len(rows) == 1 and rows[0][3] == '/' for rows in covering))
+        proof.append((source, tuple(rows[0] for rows in covering)))
+    return tuple(proof)
 
 
 def _protected_policy_source(source, gid):
@@ -69,6 +128,7 @@ def _policy_mount_delta(old, new, service):
     other_mounts = volumes + unmounted['services'][service]['volumes']
     identities = {m['source']: tuple(entry[1:3] for entry in chain)
                   for m, chain in zip(chosen, custody)}
+    resolved = {source: source for source in identities}
     for mount in chosen:
         own = identities[mount['source']]
         for other in other_mounts:
@@ -80,11 +140,12 @@ def _policy_mount_delta(old, new, service):
             source = other['source']
             require(not overlap(mount['source'], source))
             if source not in identities:
-                _, ancestry = lifecycle._storage_lineage(source)
+                resolved[source], ancestry = lifecycle._storage_lineage(source)
                 identities[source] = tuple(entry[:2] for entry in ancestry)
             lineage = identities[source]
             require(own[0] not in lineage and lineage[0] not in own)
-    return mounted is new, chosen, tuple(custody)
+    mount_custody = _ordinary_bind_sources(resolved.values())
+    return mounted is new, chosen, (tuple(custody), mount_custody)
 
 
 def completed_receipt(path, stopped=None):

@@ -1222,11 +1222,15 @@ the disabled declaration, the helper reports `route_prefill_declaration_required
 and preserves the authority. Keep the declaration to retain that history.
 Adding or retargeting an offload is refused.
 An independent rebase can add or remove the validated `[router.memory_policy]`
-table with the same stopped receipt and confirmed plan. The policy and witness
-directories must be root-owned with mode 0750 and the configured reader GID.
-Use distinct physical directories with no overlap with other binds, including
-through aliases. On addition, mount both read-only in the successor. Review
-the custody digest in the plan. A directory replacement requires a new preview.
+table after a clean `current-instrumented-stop`. The failed-startup path
+refuses memory-policy changes. The policy and witness directories must be
+root-owned with mode 0750 and the configured reader GID. Use distinct physical
+directories with no overlap with other binds. Linux mount information must
+show that every bind source in both Compose declarations is outside any
+subdirectory bind alias and has no mount boundary at or beneath it. On
+addition, mount both policy directories read-only in the successor. The plan
+binds the relevant mount identities and directory custody. A change requires
+a new preview.
 After confirming the rebase and verifying state, preview the exact successor
 with `router up --compose SUCCESSOR --current-stop-receipt RECEIPT --dry-run`
 and the same environment. Replace `--dry-run` with `--confirm` to start closed.

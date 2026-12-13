@@ -146,13 +146,19 @@ def test_reverse_rebase_requires_original_stopped_owner_and_unconsumed_death(mon
             expected_state_sha256='a'*64, reverse_current_stop=True, dry_run=True)
 
 
-def test_validated_inputs_links_distinct_predecessor_to_aborted_successor(tmp_path, monkeypatch):
+@pytest.mark.parametrize('policy_delta', [None, 'unchanged', 'add', 'remove', 'replace'])
+def test_validated_inputs_links_distinct_predecessor_to_aborted_successor(tmp_path, monkeypatch, policy_delta):
     old_config = tmp_path / "old.toml"; new_config = tmp_path / "new.toml"
     predecessor_compose = tmp_path / "old-compose.json"; successor_compose = tmp_path / "new-compose.json"
     config = ('[server]\nauth_env = "ROUTER_TOKEN"\napi_keys_path = "/var/lib/anvil-router/keys.sqlite"\n'
               'admission_state_path = "/var/lib/anvil-router/admission.json"\n'
               'route_state_path = "/var/lib/anvil-router/routes.json"\n[router]\n')
-    old_config.write_text(config); new_config.write_text(config)
+    policy = ('\n[router.memory_policy]\ndirectory="/run/policy"\n'
+              'witness_directory="/run/witness"\nreader_gid=1000\n')
+    old_policy = policy if policy_delta in {'unchanged', 'remove', 'replace'} else ''
+    new_policy = policy.replace('1000', '1001') if policy_delta in {'add', 'replace'} else ''
+    old_config.write_text(config + old_policy)
+    new_config.write_text(config + (policy if policy_delta == 'unchanged' else new_policy))
     for path in (old_config, new_config): path.chmod(0o600)
     predecessor_compose.write_text("old"); successor_compose.write_text("new")
     old_sha, new_sha = (hashlib.sha256(path.read_bytes()).hexdigest() for path in (old_config, new_config))
@@ -196,9 +202,17 @@ def test_validated_inputs_links_distinct_predecessor_to_aborted_successor(tmp_pa
         if argv[:2] == ["docker", "inspect"]:
             return SimpleNamespace(returncode=0, stdout='"%s:%s"' % (os.getuid(), os.getgid()))
         return SimpleNamespace(returncode=0, stdout="/synthetic/router-state\n")
-    values = router_route_rebase._validated_inputs(old_config=str(old_config), new_config=str(new_config),
+    inputs = dict(old_config=str(old_config), new_config=str(new_config),
         compose=str(successor_compose), env_file=None, startup_abort_config="abort", current_stop_receipt="stop",
         helper_image_id="sha256:" + "4" * 64, _run=run)
+    if policy_delta in {'add', 'remove', 'replace'}:
+        def unexpected_receipt(*_args, **_kwargs):
+            pytest.fail('startup-abort receipt must not be used to rebase memory policy')
+        monkeypatch.setattr(router_route_rebase.router_startup_abort, 'completed_receipt', unexpected_receipt)
+        with pytest.raises(ValueError):
+            router_route_rebase._validated_inputs(**inputs)
+        return
+    values = router_route_rebase._validated_inputs(**inputs)
     assert values["stopped"]["container_id"] == successor_id != predecessor_id
     assert values["old_raw"] == old_config.read_bytes() and values["new_raw"] == new_config.read_bytes()
     assert values["new_mount"]["destination"] == router_manage.DEFAULT_INSTALLED_CONFIG

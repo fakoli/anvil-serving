@@ -208,6 +208,9 @@ def _validated_inputs(*, old_config, new_config, compose, env_file, startup_abor
                     helper_custody=helper_custody, state_path=str(state_target))
 
     require(helper_image_id is not None)
+    old_document, new_document = (tomllib.loads(raw.decode()) for raw in (old_raw, new_raw))
+    require(old_document.get('router', {}).get('memory_policy')
+            == new_document.get('router', {}).get('memory_policy'))
     abort_declaration, abort_receipt = router_startup_abort.completed_receipt(
         startup_abort_config, expected_stopped=stopped)
     require(abort_declaration["compose"] == compose)
@@ -244,7 +247,7 @@ def _validated_inputs(*, old_config, new_config, compose, env_file, startup_abor
     inspected = _run(["docker", "image", "inspect", "--format", "{{.Id}}", image], capture_output=True,
                      text=True, encoding="utf-8", timeout=10)
     require(inspected.returncode == 0 and inspected.stdout.strip() == stopped["image_id"])
-    settings = _parse_server_config(tomllib.loads(new_raw.decode()), str(new_path), container_paths=True)
+    settings = _parse_server_config(new_document, str(new_path), container_paths=True)
     require(settings.route_state_path is not None)
     state_target = PurePosixPath(settings.route_state_path)
     route_mount = _covering_mount(rendered, service, state_target)
