@@ -130,8 +130,11 @@ def _valid_policy(policy: object) -> bool:
 
 def decide(policy: Policy | None, principal: Principal, bank_id: str, operation: str, *,
            now: datetime | None, grant_id: str | None = None,
-           emergency: EmergencyRead | None = None) -> dict:
+           emergency: EmergencyRead | None = None, recall_scope: str = "facts") -> dict:
     """Decide one bank operation, binding borrowed access to its grant ID.
+
+    Recall returns facts only. Raw material requires a distinct source decision,
+    even when the selected grant includes both operations.
 
     A reference selects exactly one grant: revoked or expired references cannot
     fall through to overlapping rights. Without a reference only explicit grants
@@ -163,6 +166,10 @@ def decide(policy: Policy | None, principal: Principal, bank_id: str, operation:
     if not _text(bank_id) or not isinstance(operation, str) or operation not in OPERATIONS:
         result["reason"] = "invalid_request"
         return result
+    if type(recall_scope) is not str or recall_scope != "facts":
+        result["reason"] = "unsupported_recall_scope"
+        return result
+    result["constraints"] = {"recall_scope": "facts"} if operation == "recall" else {}
     bank = next((bank for bank in policy.banks if bank.bank_id == bank_id), None)
     if bank is None:
         result["reason"] = "not_granted"
