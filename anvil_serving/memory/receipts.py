@@ -270,8 +270,12 @@ class ReceiptStore:
         except sqlite3.Error as exc:
             raise ReceiptError("receipt storage unavailable") from exc
 
-    def reconcile(self, receipt_id: str, scope: Scope, *, outcome: str) -> None:
-        """Record an independently established outcome; never reopen a receipt."""
+    def reconcile(self, receipt_id: str, scope: Scope, *, outcome: str, precommit=None) -> None:
+        """Record an independently established outcome; never reopen a receipt.
+
+        A supplied precommit guard runs under the receipt write lock and must
+        not recursively access this store. Refusal leaves the receipt unknown.
+        """
         if (type(receipt_id) is not str or not re.fullmatch(r"[0-9a-f]{32}", receipt_id)
                 or type(scope) is not Scope or outcome not in {"applied", "not_applied"}):
             raise ReceiptError("invalid reconciliation")
@@ -284,6 +288,12 @@ class ReceiptStore:
                     (outcome, receipt_id, *(getattr(scope, name) for name in _FIELDS)))
                 if result.rowcount != 1:
                     raise ReceiptError("receipt cannot be reconciled")
+                if precommit is not None:
+                    try:
+                        if not callable(precommit) or precommit() is not True:
+                            raise ValueError
+                    except Exception:
+                        raise ReceiptError("receipt reconciliation authorization changed") from None
                 if outcome == "applied":
                     connection.execute("""UPDATE receipts SET status = 'stale'
                         WHERE target = ? AND target_revision = ? AND status = 'preview'""",
@@ -315,6 +325,20 @@ class ReceiptStore:
     def require_unknown(self, receipt_id: str, scope: Scope) -> None:
         """Require a dispatched, unresolved receipt for exactly this review."""
         self._require_status(receipt_id, scope, "unknown")
+
+    def require_target_clear(self, target: str) -> None:
+        """Fail closed if the stable target has an unresolved dispatch."""
+        if type(target) is not str or not _IDENTIFIER.fullmatch(target):
+            raise ReceiptError("invalid receipt target")
+        try:
+            with closing(self._connect()) as connection:
+                self._checked_transaction(connection, write=False)
+                row = connection.execute("SELECT 1 FROM receipts WHERE target = ? AND status = 'unknown' LIMIT 1",
+                                         (target,)).fetchone()
+        except sqlite3.Error as exc:
+            raise ReceiptError("receipt storage unavailable") from exc
+        if row is not None:
+            raise ReceiptError("target has unresolved work")
 
     def _require_status(self, receipt_id: str, scope: Scope, status: str) -> None:
         if type(receipt_id) is not str or not re.fullmatch(r"[0-9a-f]{32}", receipt_id) or type(scope) is not Scope:

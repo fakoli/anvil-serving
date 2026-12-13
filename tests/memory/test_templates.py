@@ -28,6 +28,7 @@ class TemplateAuthority:
         self.banks = {}
         self.calls = []
         self.fail = False
+        self.source_revision = 'source1'
     def generation(self): return self.epoch
     def now(self): return self.clock
     def deadline(self): return NOW + timedelta(minutes=10)
@@ -40,17 +41,19 @@ class TemplateAuthority:
     def author_valid(self, _actor, binding): return self.allowed and binding == 'binding1'
     def resolve(self, subject, kind): return Principal(subject, kind, True)
     def snapshot(self): return self.store.snapshot()
-    def source(self, *_args): return {'revision':'source1', 'digest':'a'*64}
+    def source(self, *_args): return {'revision':self.source_revision, 'digest':'a'*64}
     def can_read(self, *_args): return self.allowed
     def grant_reference(self, *_args): return None
     def may_review(self, *_args): return self.allowed
     def review_current(self, record, reviewer, snapshot):
         return (self.allowed and reviewer.subject == SUBJECT and snapshot == self.store.snapshot()
-                and record['source_revision'] == 'source1')
+                and record['source_revision'] == self.source_revision)
     def screen(self, _definition): return self.safe
     def inspect(self, bank): return self.banks.get(bank)
-    def create(self, plan, definition, generation, deadline):
+    def create(self, plan, definition, generation, deadline, *, precommit):
         assert self.generation() == generation and self.now() < deadline and plan['bank'] not in self.banks
+        if precommit() is not True:
+            raise ValueError
         self.calls.append(plan['bank'])
         self.banks[plan['bank']] = {'bank':plan['bank'], 'instructions':definition['instructions'],
             'questions':definition['questions'], 'documents':0, 'facts':0, 'grants':0,
@@ -142,9 +145,76 @@ def test_stale_authority_and_sensitive_changes_block_confirmation(setup, drift):
 
 def test_uncertain_creation_is_never_retried(setup):
     store, writer, _ = setup
-    view = owner.run('bank create', template=approval(setup))
+    template = approval(setup)
+    view = owner.run('bank create', template=template)
+    competing = owner.run('bank create', template=template)
     writer.fail = True
     with pytest.raises(StoreError): owner.run('bank create', confirm=True, receipt=view['receipt'])
     assert store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'unknown'
     with pytest.raises(StoreError): owner.run('bank create', confirm=True, receipt=view['receipt'])
+    with pytest.raises(StoreError): owner.run('bank create', template=template)
+    with pytest.raises(StoreError): owner.run('bank create', confirm=True, receipt=competing['receipt'])
+    assert len(writer.calls) == 1
+
+
+@pytest.mark.parametrize('change', ['source', 'reviewer', 'screen', 'expiry'])
+def test_atomic_backend_rechecks_authority_at_commit(setup, change):
+    store, writer, _ = setup
+    view = owner.run('bank create', template=approval(setup))
+    original = writer.create
+    def delayed(*args, **kwargs):
+        if change == 'source': writer.source_revision = 'source2'
+        elif change == 'reviewer': writer.allowed = False
+        elif change == 'screen': writer.safe = False
+        else: writer.clock = NOW + timedelta(seconds=300)
+        return original(*args, **kwargs)
+    writer.create = delayed
+    with pytest.raises(StoreError): owner.run('bank create', confirm=True, receipt=view['receipt'])
+    assert not writer.calls and not writer.banks
+    assert store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'unknown'
+
+
+def test_policy_lock_rechecks_deadline_before_publishing(setup, monkeypatch):
+    store, writer, _ = setup
+    view = owner.run('bank create', template=approval(setup))
+    before = store.snapshot()
+    original = store.receipts.begin
+    def delayed(receipt, scope):
+        original(receipt, scope)
+        if scope.action == 'add-bank':
+            writer.clock = NOW + timedelta(seconds=300)
+    monkeypatch.setattr(store.receipts, 'begin', delayed)
+    with pytest.raises(StoreError): owner.run('bank create', confirm=True, receipt=view['receipt'])
+    assert store.snapshot() == before
+    assert len(writer.calls) == 1 and store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'unknown'
+
+
+def test_final_receipt_lock_rechecks_deadline(setup, monkeypatch):
+    store, writer, _ = setup
+    view = owner.run('bank create', template=approval(setup))
+    original_reconcile = store.receipts.reconcile
+    original_transaction = store.receipts._checked_transaction
+    def reconcile(receipt, scope, **kwargs):
+        if scope.action == 'role-create':
+            def delayed(connection, *, write=True):
+                original_transaction(connection, write=write)
+                if write: writer.clock = NOW + timedelta(seconds=300)
+            with monkeypatch.context() as patch:
+                patch.setattr(store.receipts, '_checked_transaction', delayed)
+                return original_reconcile(receipt, scope, **kwargs)
+        return original_reconcile(receipt, scope, **kwargs)
+    monkeypatch.setattr(store.receipts, 'reconcile', reconcile)
+    with pytest.raises(StoreError): owner.run('bank create', confirm=True, receipt=view['receipt'])
+    assert store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'unknown'
+    assert len(writer.calls) == 1
+
+
+def test_writer_must_invoke_atomic_guard_before_acknowledgement(setup):
+    store, writer, _ = setup
+    view = owner.run('bank create', template=approval(setup))
+    def ignores_guard(plan, definition, generation, deadline, *, precommit):
+        writer.calls.append(plan['bank'])
+    writer.create = ignores_guard
+    with pytest.raises(StoreError): owner.run('bank create', confirm=True, receipt=view['receipt'])
+    assert store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'unknown'
     assert len(writer.calls) == 1

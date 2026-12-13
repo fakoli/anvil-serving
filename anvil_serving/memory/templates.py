@@ -1,8 +1,8 @@
 """Create an empty role bank from a protected, human-reviewed template.
 
 The installed owner transport is metadata-only. A separately qualified writer
-must bind the exact policy generation, proposal, bank identity, deadline and
-create-only empty-bank write atomically; absent that capability this holds.
+must call the supplied precommit guard under the same lock as authority, source,
+screening and create-only write. Absent that capability this holds.
 Its review_current must independently revalidate the original author binding,
 reviewer, source revision and digest, object access and proposal audience; its
 screen must positively classify the entire template as safe to reuse. Its
@@ -106,7 +106,28 @@ def _review(store, snapshot, template_id, writer):
 
 
 def _scope(actor, plan):
-    return Scope(actor.subject, 'role-create', plan['bank'], plan['policy'], plan['generation'], _hash(plan))
+    return Scope(actor.subject, 'role-create', 'role-template-' + plan['template'],
+                 plan['policy'], plan['bank'], _hash(plan))
+
+
+def _guard(store, snapshot, plan, writer, generation, deadline, definition, *, require_absent):
+    """Recheck protected review and sample clock after every callback."""
+    try:
+        if (writer.generation() != generation or store.snapshot() != snapshot
+                or writer.available() is not True or writer.recovered('role_create') is not True
+                or (require_absent and writer.inspect(plan['bank']) is not None)):
+            return False
+        reviewed, digest, reviewer, review_deadline = _review(store, snapshot, plan['template'], writer)
+        if (reviewed != definition or digest != plan['approval_digest'] or reviewer != plan['reviewer']
+                or _hash(reviewed) != plan['definition_digest'] or review_deadline < deadline):
+            return False
+        final_generation = writer.generation()
+        final_snapshot = store.snapshot()
+        final_time = writer.now()
+        return (_utc(final_time) and final_time < deadline and final_generation == generation
+                and final_snapshot == snapshot)
+    except Exception:
+        return False
 
 
 def _fence(store, actor, snapshot, plan, writer):
@@ -158,6 +179,7 @@ def create(store, actor, snapshot, now, backend, *, template=None, confirm=False
                     raise ValueError
             return {'status':'held_for_recovery', 'applied':False, 'missing':['role_create']}
         if not confirm:
+            store.receipts.require_target_clear('role-template-' + template)
             definition, digest, reviewer, _ = _review(store, snapshot, template, writer)
             generation = writer.generation()
             plan = {'action':'role-template', 'template':template, 'approval_digest':digest,
@@ -172,6 +194,7 @@ def create(store, actor, snapshot, now, backend, *, template=None, confirm=False
             plans.save(store.receipts, receipt, plan)
             if _fence(store, actor, snapshot, plan, writer) != (gen, deadline, checked):
                 raise ValueError
+            store.receipts.require_target_clear(_scope(actor, plan).target)
             return {'status':'preview', 'applied':False, 'receipt':receipt, 'bank':plan['bank'],
                     'template':template, 'reviewer':reviewer, 'template_digest':plan['definition_digest'],
                     'instructions':definition['instructions'], 'questions':definition['questions'],
@@ -184,10 +207,19 @@ def create(store, actor, snapshot, now, backend, *, template=None, confirm=False
         if generation != plan['generation'] or writer.now() >= deadline:
             raise ValueError
         store.receipts.begin(receipt, scope)
+        if not _guard(store, snapshot, plan, writer, generation, deadline, definition, require_absent=True):
+            store.receipts.reconcile(receipt, scope, outcome='not_applied')
+            raise ValueError
         # Atomic create-only writer must recheck the exact protected review,
         # identity, current policy, no inherited data and deadline at commit.
+        guard_calls = []
+        def precommit():
+            guard_calls.append(True)
+            return _guard(store, snapshot, plan, writer, generation, deadline, definition, require_absent=True)
         dispatched = True
-        writer.create(deepcopy(plan), deepcopy(definition), generation, deadline)
+        writer.create(deepcopy(plan), deepcopy(definition), generation, deadline, precommit=precommit)
+        if len(guard_calls) != 1:
+            raise ValueError
         observed = deepcopy(writer.readback(plan['bank']))
         if observed != {'bank':plan['bank'], 'instructions':definition['instructions'],
                         'questions':definition['questions'], 'documents':0, 'facts':0,
@@ -202,12 +234,20 @@ def create(store, actor, snapshot, now, backend, *, template=None, confirm=False
         bank = Bank(plan['bank'], plan['owner'], 'service')
         policy_receipt, policy_scope = store.preview(actor, 'add-bank', bank, expected_revision=snapshot.revision,
                                                     expires_at=min(expiry, int(deadline.timestamp())))
-        store.apply(actor, 'add-bank', bank, receipt=policy_receipt, scope=policy_scope, now=writer.now())
+        store.apply(actor, 'add-bank', bank, receipt=policy_receipt, scope=policy_scope, now=writer.now(),
+                    precommit=lambda: _guard(store, snapshot, plan, writer, generation, deadline, definition,
+                                             require_absent=False))
         current = store.snapshot()
         if (bank not in current.banks or any(g.bank_id == bank.bank_id for g in current.grants)
                 or writer.readback(bank.bank_id) != observed or writer.now() >= deadline):
             raise ValueError
-        store.receipts.reconcile(receipt, scope, outcome='applied')
+        def current_before_commit():
+            now_at_commit = writer.now()
+            return _utc(now_at_commit) and now_at_commit < deadline
+        store.receipts.reconcile(receipt, scope, outcome='applied', precommit=current_before_commit)
+        final_time = writer.now()
+        if not _utc(final_time) or final_time >= deadline:
+            raise ValueError
         return {'status':'verified', 'applied':True, 'receipt':receipt, 'bank':bank.bank_id,
                 'policy_revision':current.revision, 'empty':True, 'starter_content':False}
     except _ReviewRequired:
