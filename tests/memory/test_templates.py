@@ -153,6 +153,7 @@ def test_uncertain_creation_is_never_retried(setup):
     assert store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'unknown'
     with pytest.raises(StoreError): owner.run('bank create', confirm=True, receipt=view['receipt'])
     with pytest.raises(StoreError): owner.run('bank create', template=template)
+    writer.screen = lambda _definition: pytest.fail('unresolved work must block screening')
     with pytest.raises(StoreError): owner.run('bank create', confirm=True, receipt=competing['receipt'])
     assert len(writer.calls) == 1
 
@@ -259,3 +260,32 @@ def test_unauthorized_review_never_discloses_template_classification(setup, drif
         owner.run('bank create', template=template)
     assert bool(screened) is (drift == 'withdrawn_during_screen')
     assert not writer.calls
+
+
+@pytest.mark.parametrize('change', ['expired', 'generation'])
+@pytest.mark.parametrize('when', ['before', 'during'])
+def test_confirmation_does_not_disclose_screening_after_preview_drift(setup, change, when):
+    store, writer, _ = setup
+    view = owner.run('bank create', template=approval(setup))
+    screened = []
+
+    def drift():
+        if change == 'expired':
+            writer.clock = NOW + timedelta(seconds=300)
+        else:
+            writer.epoch = 'generation2'
+
+    def screen(_definition):
+        screened.append(True)
+        if when == 'during':
+            drift()
+        return False
+
+    writer.screen = screen
+    if when == 'before':
+        drift()
+    with pytest.raises(StoreError):
+        owner.run('bank create', confirm=True, receipt=view['receipt'])
+    assert bool(screened) is (when == 'during')
+    assert not writer.calls
+    assert store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'preview'

@@ -53,7 +53,7 @@ def _definition(text):
     return value
 
 
-def _review(store, snapshot, template_id, writer):
+def _review(store, snapshot, template_id, writer, *, confirmation_guard=lambda: None):
     from .owner import _subject
     if type(template_id) is not str or not _IDENTIFIER.fullmatch(template_id):
         raise ValueError
@@ -93,12 +93,14 @@ def _review(store, snapshot, template_id, writer):
             deadline = min(deadline, datetime.fromisoformat(item['valid_until']))
 
     def check_review():
+        confirmation_guard()
         if writer.review_current(deepcopy(record), reviewer, snapshot) is not True:
             raise ValueError
         current = writer.deadline()
         end = writer.now()
         if not _utc(current) or not _utc(end) or not now <= end < min(current, deadline):
             raise ValueError
+        confirmation_guard()
 
     check_review()
     try:
@@ -138,7 +140,8 @@ def _guard(store, snapshot, plan, writer, generation, deadline, definition, *, r
         return False
 
 
-def _fence(store, actor, snapshot, plan, writer):
+def _fence(store, actor, snapshot, plan, writer, *, confirmation_guard=lambda: None):
+    confirmation_guard()
     started = writer.now()
     generation = writer.generation()
     deadline = writer.deadline()
@@ -150,7 +153,8 @@ def _fence(store, actor, snapshot, plan, writer):
             or any(bank.bank_id == plan['bank'] for bank in snapshot.banks)
             or any(grant.bank_id == plan['bank'] for grant in snapshot.grants)):
         raise ValueError
-    definition, digest, reviewer, review_deadline = _review(store, snapshot, plan['template'], writer)
+    definition, digest, reviewer, review_deadline = _review(
+        store, snapshot, plan['template'], writer, confirmation_guard=confirmation_guard)
     deadline = min(deadline, review_deadline)
     if (digest != plan['approval_digest'] or reviewer != plan['reviewer']
             or _hash(definition) != plan['definition_digest'] or writer.inspect(plan['bank']) is not None
@@ -160,6 +164,7 @@ def _fence(store, actor, snapshot, plan, writer):
     end = writer.now()
     if not _utc(end) or not started <= end < deadline:
         raise ValueError
+    confirmation_guard()
     return generation, deadline, definition
 
 
@@ -209,8 +214,17 @@ def create(store, actor, snapshot, now, backend, *, template=None, confirm=False
                     'grants':[], 'keys':[], 'starter_content':False, 'expires_at':expires}
         scope = _scope(actor, plan)
         store.receipts.require_preview(receipt, scope)
-        generation, deadline, definition = _fence(store, actor, snapshot, plan, writer)
         expiry = store.receipts.show(receipt, actor=actor.subject)['expires_at']
+        def confirmation_guard():
+            store.receipts.require_preview(receipt, scope)
+            store.receipts.require_target_clear(scope.target)
+            current_time = writer.now()
+            if (writer.generation() != plan['generation'] or store.snapshot() != snapshot
+                    or not _utc(current_time) or current_time.timestamp() >= expiry
+                    or store.receipts._now() >= expiry or writer.generation() != plan['generation']):
+                raise ValueError
+        generation, deadline, definition = _fence(
+            store, actor, snapshot, plan, writer, confirmation_guard=confirmation_guard)
         deadline = min(deadline, datetime.fromtimestamp(expiry, timezone.utc))
         if generation != plan['generation'] or writer.now() >= deadline:
             raise ValueError

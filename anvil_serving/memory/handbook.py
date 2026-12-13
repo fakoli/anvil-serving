@@ -17,7 +17,7 @@ from .receipts import ReceiptStore
 _MAX_QUESTIONS = 32
 _MAX_HISTORY = 20
 _MAX_TEXT = 16384
-_MAX_BUNDLE = 65536
+_MAX_BUNDLE = recipes._MAX_TEXT
 
 
 class HandbookError(ValueError):
@@ -231,9 +231,9 @@ def _matches(record, view):
         expected = {key: record[key] for key in ('source_digest', 'output_digest', 'scope_digest', 'destination_id')}
         expected['destination_digest'] = recipes._digest(record['text'])
         same_selection = (record.get('published_selection') == view['selection_digest']
-                          and view['published_pointer_digest'] == recipes._digest(expected)
-                          and all(item['status'] == 'current' for item in view['statuses']))
-    return (record.get('context') == _context(view) and same_selection
+                          and view['published_pointer_digest'] == recipes._digest(expected))
+    return (all(item['status'] == 'current' for item in view['statuses'])
+            and record.get('context') == _context(view) and same_selection
             and record['recipe_id'] == view['recipe_id'] and record['source_id'] == view['source_id']
             and record['text'] == view['markdown'] and record['audience'] == view['audience'])
 

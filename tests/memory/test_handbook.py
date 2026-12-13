@@ -122,6 +122,25 @@ def test_markdown_is_escaped_and_complete_bundle_is_screened(setup):
     with pytest.raises(HandbookError): preview('guide', 'human-session', authority)
 
 
+def test_rendered_bundle_shares_recipe_byte_limit(setup):
+    from anvil_serving.memory.recipes import _MAX_TEXT
+
+    authority, _, _ = setup
+    initial = preview('guide', 'human-session', authority)
+    overhead = len(initial['markdown'].encode()) - len(authority.refresh_value['text'].encode())
+    answer_bytes = _MAX_TEXT - overhead
+    authority.refresh_value['text'] = 'é' * (answer_bytes // 2) + 'x' * (answer_bytes % 2)
+
+    boundary = preview('guide', 'human-session', authority)
+    assert len(boundary['markdown'].encode()) == _MAX_TEXT
+    authority.source_value['fields']['text'] = boundary['markdown']
+    assert preview('guide', 'human-session', authority)['publishable']
+
+    authority.refresh_value['text'] += 'x'
+    with pytest.raises(HandbookError):
+        preview('guide', 'human-session', authority)
+
+
 def test_expired_or_changed_evidence_holds_at_dispatch_and_serve(setup):
     authority, receipts, records = setup
     receipt = prepare('guide', 'human-session', authority, receipts, records,
@@ -170,6 +189,31 @@ def test_unknown_publication_reconciles_without_repeating_write(setup):
     authority.readable = False
     with pytest.raises(HandbookError): reconcile('guide', receipt, 'human-session', authority, receipts, records)
     authority.readable = True
+    assert reconcile('guide', receipt, 'human-session', authority, receipts, records)['status'] == 'applied'
+    assert authority.calls == 1
+
+
+def test_unknown_publication_with_stale_citation_cannot_settle_before_pointer_update(setup):
+    from anvil_serving.memory.handbook import reconcile
+
+    authority, receipts, records = setup
+    receipt = prepare('guide', 'human-session', authority, receipts, records,
+                      expires_at=int(NOW.timestamp()) + 60)['receipt']
+    authority.lost = True
+    with pytest.raises(HandbookError):
+        publish('guide', receipt, 'human-session', authority, receipts, records)
+    assert authority.publication('recipe', 'one') is None
+
+    authority.current = False
+    assert preview('guide', 'human-session', authority)['statuses'] == [
+        {'question': 'q1', 'status': 'stale'}]
+    with pytest.raises(HandbookError):
+        reconcile('guide', receipt, 'human-session', authority, receipts, records)
+    assert records.get(receipt)['status'] == 'pending'
+    assert receipts.show(receipt, actor='human:owner')['status'] == 'unknown'
+    assert authority.publication('recipe', 'one') is None
+
+    authority.current = True
     assert reconcile('guide', receipt, 'human-session', authority, receipts, records)['status'] == 'applied'
     assert authority.calls == 1
 
