@@ -920,9 +920,37 @@ def test_no_writer_status_withheld_if_grant_expires_in_final_principal_check(wor
         with pytest.raises(ReviewError):
             workflows.publication_status(workflow['assertion'], proposal_id)
     else:
-        result = workflows.dispatch(workflow['assertion'], {'operation': 'history'})
-        assert 'publication_status' not in result['decisions'][0]
+        with pytest.raises(ReviewError):
+            workflows.dispatch(workflow['assertion'], {'operation': 'history'})
     assert called == [True]
+
+
+def test_signed_no_writer_history_hides_decision_when_reviewer_grant_expires(workflow, monkeypatch):
+    workflows = workflow['workflows']
+    proposal_id = submit_publication(workflow)
+    decide_publication(workflow, proposal_id)
+    grant = workflow['reader'].policy.grants[0]
+    deadline = workflows.memory._clock() + timedelta(seconds=20)
+    workflow['reader'].policy = replace(workflow['reader'].policy, grants=(
+        replace(grant, permanent=False, expires_at=deadline),))
+    sample = workflows._sample_publication_writer
+    called = []
+
+    def final_sample(authority):
+        principal_check = workflows.principal_check
+        def expire(*args):
+            called.append(True)
+            workflows.memory._clock = lambda: deadline
+            return principal_check(*args)
+        with monkeypatch.context() as patch:
+            patch.setattr(workflows, 'principal_check', expire)
+            return sample(authority)
+
+    monkeypatch.setattr(workflows, '_sample_publication_writer', final_sample)
+    with signed_publication_calls(workflow, monkeypatch) as call:
+        status, _, raw = call({'operation': 'history'})
+    assert called == [True] and status == 503
+    assert proposal_id.encode() not in raw and b'held_for_writer' not in raw
 
 
 def test_bot_correction_requires_explicit_human_review(workflow):

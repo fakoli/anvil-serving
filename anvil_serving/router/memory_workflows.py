@@ -222,8 +222,9 @@ class AssistantWorkflows:
 
             def current():
                 writer, generation, now, receipt_now, native_now, failed = sample()
-                if (failed or writer is not current_writer or writer is not self.publication_writer
-                        or native_now >= review_deadline):
+                if native_now >= review_deadline:
+                    raise PermissionError
+                if failed or writer is not current_writer or writer is not self.publication_writer:
                     return False
                 if writer is None:
                     return True
