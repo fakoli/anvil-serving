@@ -27,7 +27,7 @@ def mount(source, target='/fixture-target', *, readonly=False, kind='bind'):
 def row(identity, *mounts):
     return {'id': identity, 'status': 'running', 'mounts': list(mounts), 'pid': 10,
             'privileged': False, 'readonly': True, 'cap_drop': ['ALL'], 'cap_add': None,
-            'security_opt': ['no-new-privileges'], 'user': '2002:2002'}
+            'security_opt': ['no-new-privileges:true'], 'user': 'nobody'}
 
 
 @pytest.fixture
@@ -223,3 +223,9 @@ def test_running_writer_requires_exact_physical_source(roster):
     roster.rows = [row(WRITER, mount(alias, target))]
     with pytest.raises(ValueError):
         proof(roster, allowed_id=WRITER, allowed_target=target)
+
+
+@pytest.mark.parametrize('user', [None, 'observer', '0:1', '1:0', '1:4294967295', '1' * 5000 + ':1'])
+def test_workflow_identity_requires_nonroot_numeric_user_and_group(user):
+    with pytest.raises(ValueError, match='router container custody unavailable'):
+        bootstrap._workflow_service_identity(user)

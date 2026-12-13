@@ -76,6 +76,11 @@ def _ordinary_bind_proof(source, mounts, targets):
     return tuple(rows[0] for rows in covering)
 
 
+def _bind_receipt(ancestry):
+    # Preserve the original five-field receipt. Filesystem type is local proof only.
+    return tuple(entry[:5] for entry in ancestry)
+
+
 def _ordinary_bind_sources(sources):
     """Prove path ancestry is meaningful across the policy rebase's host binds."""
     mounts, targets = _host_mount_table()
@@ -83,7 +88,7 @@ def _ordinary_bind_sources(sources):
     for source in sorted(set(sources)):
         ancestry = _ordinary_bind_proof(source, mounts, targets)
         require(ancestry is not None)
-        proof.append((source, tuple(entry[:5] for entry in ancestry)))
+        proof.append((source, _bind_receipt(ancestry)))
     return tuple(proof)
 
 
@@ -177,6 +182,14 @@ def _protected_workflow_source(source, uid, gid):
     return tuple(lineage)
 
 
+def _workflow_service_identity(user):
+    # Require a fixed non-root numeric identity before inspecting host paths.
+    require(type(user) is str and re.fullmatch(r'[1-9][0-9]{0,9}:[1-9][0-9]{0,9}', user) is not None)
+    uid, gid = map(int, user.split(':'))
+    require(max(uid, gid) < 2**32 - 1)
+    return uid, gid
+
+
 def _workflow_mount_delta(old, new, service):
     """Bind one workflow-only settings delta to exact protected host mounts."""
     from .router.config import _parse_memory_policy
@@ -193,9 +206,8 @@ def _workflow_mount_delta(old, new, service):
     require(old_path is None or new_path is None or old_path == new_path)
     old_service, new_service = old['services'][service], new['services'][service]
     user = old_service.get('user')
-    require(type(user) is str and re.fullmatch(r'[1-9][0-9]*:[1-9][0-9]*', user) is not None
-            and new_service.get('user') == user)
-    uid, gid = map(int, user.split(':'))
+    uid, gid = _workflow_service_identity(user)
+    require(new_service.get('user') == user)
     old_mounts, new_mounts = old_service['volumes'], new_service['volumes']
 
     def mount(volumes, target, *, readonly):
@@ -263,7 +275,8 @@ def _disjoint_workflow_mount_proof(source, lineage, workflow_lineage, workflow_m
     workflow_device = stat_device(workflow_lineage)
     require(device(workflow_mounts[0]) == workflow_device)
     path = PurePosixPath(source)
-    covering = next(mounts[parent] for parent in (path, *path.parents) if parent in mounts)
+    covering = next((mounts[parent] for parent in (path, *path.parents) if parent in mounts), None)
+    require(bool(covering))
     require(stat_device(lineage) in {device(entry) for entry in covering})
     intersecting = list(covering)
     prefix = source + '/'
@@ -392,7 +405,7 @@ def _workflow_writer_roster(source, *, _run, execution_env, allowed_id=None, all
             and all(lifecycle._storage_lineage(path) == value for path, value in observed.items()))
     require(mount_proofs() == mount_proof)
     proof = {'writer': allowed_id, 'lineage': (resolved, protected),
-             'mount_proof': ((resolved, tuple(entry[:5] for entry in mount_proof[0])),)}
+             'mount_proof': ((resolved, _bind_receipt(mount_proof[0])),)}
     if observer_proof:
         proof['observers'] = observer_proof
     return proof
@@ -510,7 +523,7 @@ def _snapshot(path, compose, service, container, stopped, *, _run, env_file, exe
             allowed_target = _parse_memory_policy(new_policy).workflow_directory if allowed_id is not None else None
             roster = _workflow_writer_roster(workflow_source, _run=_run, execution_env=execution_env,
                                              allowed_id=allowed_id, allowed_target=allowed_target,
-                                             service_uid=int(selected['user'].split(':', 1)[0]))
+                                             service_uid=_workflow_service_identity(selected.get('user'))[0])
             policy_custody = (*policy_custody, roster)
         else:
             added, policy_mounts, policy_custody = _policy_mount_delta(old['rendered'], candidate, service)

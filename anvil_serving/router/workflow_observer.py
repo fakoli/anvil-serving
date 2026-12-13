@@ -14,8 +14,10 @@ _PSEUDO_FILESYSTEMS = {'/proc': b'proc', '/sys': b'sysfs'}
 
 
 def _read_proc(process_fd, name, limit):
-    fd = os.open(name, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW, dir_fd=process_fd)
-    with os.fdopen(fd, 'rb') as stream:
+    def open_relative(path, flags):
+        return os.open(path, flags | os.O_CLOEXEC | os.O_NOFOLLOW, dir_fd=process_fd)
+
+    with open(name, 'rb', opener=open_relative) as stream:
         data = stream.read(limit + 1)
     require(0 < len(data) <= limit and data.endswith(b'\n'))
     return data
