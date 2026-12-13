@@ -69,7 +69,7 @@ and Anthropic SDK examples, and fixes for 401, 404, and 403 responses.
 
 ## Product families
 
-Beyond the gateway, Anvil Serving is one local-first product with ten
+Beyond the gateway, Anvil Serving is one local-first product with eleven
 families that share one package, CLI, topology, safety contract, evidence
 policy, and release line while keeping explicit authority boundaries. Anvil
 Forge, Anvil Voice, Anvil Media, Anvil Scribe and Anvil Agent are first-class domains inside
@@ -88,6 +88,7 @@ endpoint.
 | **Anvil Media** | Run bounded named image/video workflows with durable artifacts. | `media` |
 | **Anvil Scribe** | Record dictation first, then rewrite it on demand with saved profiles. | `scribe` |
 | **Anvil Agent** | Talk to your own agents from smart glasses, and let them drive the HUD. | `agent` |
+| **[Anvil Memory](docs/HINDSIGHT.md#owner-commands)** | Enroll people and bots, inspect bank health and manage scoped access. | `memory` |
 | **Anvil Connect** | Publish local browser surfaces through one self-hosted, authenticated edge. | `connect` |
 | **Control Plane & Fleet** | Resolve ownership and operate declared hosts and integrations. | `topology`, `controller`, `mcp`, `fleet`, `host` |
 

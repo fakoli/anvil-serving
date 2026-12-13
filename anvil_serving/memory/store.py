@@ -8,7 +8,7 @@ files on each request; any uncertain publication or rollback fails closed.
 from __future__ import annotations
 
 from contextlib import suppress
-from dataclasses import asdict, is_dataclass
+from dataclasses import asdict, is_dataclass, replace
 from datetime import datetime
 import hashlib
 import json
@@ -24,6 +24,8 @@ except ImportError:  # Read-only imports remain available on non-POSIX clients.
 
 from .policy import Bank, BotBinding, EmergencyRead, Grant, Policy, Principal, _utc, _valid_policy
 from .receipts import ReceiptError, ReceiptStore, Scope
+from .identity import human_subject
+from .. import memory_access
 
 SCHEMA = "anvil-memory-policy-store/v1"
 _OWNER_UID = 0
@@ -112,8 +114,10 @@ def _atomic(path, payload, gid, *, create=False):
     temporary = path.parent / (".memory-" + secrets.token_hex(16))
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
-        os.fchown(fd, _OWNER_UID, gid)
-        os.fchmod(fd, 0o640)
+        # Receipt plans have no group reader. Policy snapshots and witnesses do.
+        if gid is not None:
+            os.fchown(fd, _OWNER_UID, gid)
+        os.fchmod(fd, 0o600 if gid is None else 0o640)
         with os.fdopen(fd, "wb") as out:
             fd = -1
             out.write(payload)
@@ -150,7 +154,8 @@ def _decode(raw):
 
 def _policy(document):
     try:
-        if (type(document) is not dict or set(document) != {"schema", "revision", "owner", "banks", "grants", "bots", "emergencies", "withdrawn"}
+        fields = {"schema", "revision", "owner", "banks", "grants", "bots", "emergencies", "withdrawn"}
+        if (type(document) is not dict or set(document) not in (fields, fields | {"humans"})
                 or document["schema"] != SCHEMA or type(document["revision"]) is not int
                 or document["revision"] < 1 or not _text(document["owner"])
                 or any(type(document[k]) is not list for k in ("banks", "grants", "bots", "emergencies", "withdrawn"))
@@ -175,6 +180,24 @@ def _policy(document):
             raise ValueError
         if any(not grant.revoked and grant.subject in document["withdrawn"] for grant in policy.grants):
             raise ValueError
+        humans = document.get("humans", [])
+        if type(humans) is not list:
+            raise ValueError
+        human_ids, human_banks = set(), set()
+        for binding in humans:
+            if (type(binding) is not dict or set(binding) != {"principal", "fence", "subject", "bank", "home_grant", "resume_operations"}
+                    or binding["subject"] != human_subject(binding["principal"], binding["fence"])
+                    or binding["principal"] in human_ids or binding["bank"] in human_banks
+                    or type(binding["resume_operations"]) is not list
+                    or len(binding["resume_operations"]) != len(set(binding["resume_operations"]))
+                    or not set(binding["resume_operations"]) <= memory_access.OPERATIONS
+                    or not any(bank.bank_id == binding["bank"] and bank.owner_subject == binding["subject"]
+                               and bank.owner_kind == "human" for bank in policy.banks)
+                    or not any(grant.grant_id == binding["home_grant"] and grant.bank_id == binding["bank"]
+                               and grant.subject == binding["subject"] and grant.subject_kind == "human" for grant in policy.grants)):
+                raise ValueError
+            human_ids.add(binding["principal"])
+            human_banks.add(binding["bank"])
         ids = set()
         for item in document["emergencies"]:
             if (type(item) is not dict or set(item) != {"audit_id", "actor_subject", "bank_id", "reason", "starts_at", "expires_at"}
@@ -196,7 +219,11 @@ class PolicyReader:
 
     def __init__(self, directory, witness_directory, *, reader_gid):
         self.directory, self.witness_directory = Path(directory), Path(witness_directory)
-        if self.directory == self.witness_directory or type(reader_gid) is not int or reader_gid < 0:
+        if (not self.directory.is_absolute() or not self.witness_directory.is_absolute()
+                or '..' in self.directory.parts or '..' in self.witness_directory.parts
+                or self.directory.is_relative_to(self.witness_directory)
+                or self.witness_directory.is_relative_to(self.directory)
+                or type(reader_gid) is not int or reader_gid < 0):
             raise StoreError("separate witness directory is required")
         self.gid = reader_gid
 
@@ -216,7 +243,17 @@ class PolicyReader:
         return document
 
     def snapshot(self):
-        return _policy(self._document())
+        document = self._document()
+        policy = _policy(document)
+        subjects = {binding["subject"] for binding in document.get("humans", [])}
+        # Unbound human-shaped records are inert at the actual application
+        # boundary. Pure Policy/decide fixtures remain usable independently.
+        withdrawn = set(document["withdrawn"])
+        return replace(policy,
+                       grants=tuple(grant for grant in policy.grants
+                                    if grant.subject_kind != "human" or grant.subject in subjects),
+                       bot_bindings=tuple(binding for binding in policy.bot_bindings
+                                          if binding.subject not in withdrawn))
 
 
 class PolicyStore(PolicyReader):
@@ -379,7 +416,97 @@ class PolicyStore(PolicyReader):
     @staticmethod
     def _transition(doc, action, payload):
         value = _decode(_bytes(doc))
-        if action == "add-bank" and isinstance(payload, Bank):
+        value.setdefault("humans", [])
+        if action == "personal-publish" and type(payload) is dict:
+            if set(payload) != {"principal", "fence", "bank", "operations", "grant_id", "starts_at", "reenroll"}:
+                raise StoreError("invalid personal enrollment")
+            try:
+                subject = human_subject(payload["principal"], payload["fence"])
+                starts_at = datetime.fromisoformat(payload["starts_at"])
+            except (ValueError, TypeError, OverflowError) as exc:
+                raise StoreError("invalid personal enrollment") from exc
+            bank, operations = payload["bank"], payload["operations"]
+            if (type(bank) is not str or not memory_access.BANK.fullmatch(bank)
+                    or type(operations) is not list or not operations or any(type(op) is not str for op in operations)
+                    or len(operations) != len(set(operations)) or not set(operations) <= memory_access.OPERATIONS
+                    or type(payload["reenroll"]) is not bool
+                    or not _text(payload["grant_id"]) or any(g["grant_id"] == payload["grant_id"] for g in value["grants"])
+                    or not _utc(starts_at)):
+                raise StoreError("invalid personal enrollment")
+            binding = next((item for item in value["humans"] if item["principal"] == payload["principal"]), None)
+            if binding is None:
+                if payload["reenroll"]:
+                    raise StoreError("personal identity binding unavailable")
+                if (any(grant["subject"] == subject for grant in value["grants"])
+                        or any(item["owner_subject"] == subject for item in value["banks"])):
+                    raise StoreError("unbound historical identity requires reconciliation")
+                if any(item["bank_id"] == bank for item in value["banks"]):
+                    raise StoreError("refusing to adopt existing bank")
+                value["banks"].append(asdict(Bank(bank, subject, "human")))
+                binding = {"principal": payload["principal"], "fence": payload["fence"], "subject": subject,
+                           "bank": bank, "home_grant": payload["grant_id"], "resume_operations": []}
+                value["humans"].append(binding)
+                selected = operations
+            else:
+                if (binding["subject"], binding["fence"], binding["bank"]) != (subject, payload["fence"], bank):
+                    raise StoreError("personal identity or bank changed")
+                existing = next(g for g in value["grants"] if g["grant_id"] == binding["home_grant"])
+                if subject not in value["withdrawn"]:
+                    if payload["reenroll"]:
+                        raise StoreError("personal identity is not withdrawn")
+                    if existing["revoked"]:
+                        raise StoreError("personal grant was revoked")
+                    if set(existing["operations"]) == set(operations):
+                        _policy(value)
+                        return value
+                    existing["revoked"] = True
+                    selected = operations
+                else:
+                    if not payload["reenroll"]:
+                        raise StoreError("explicit re-enrollment is required")
+                    selected = sorted(set(operations) & set(binding["resume_operations"]))
+                    if not selected:
+                        raise StoreError("no previously authorized personal operations")
+                    value["withdrawn"].remove(subject)
+                binding["home_grant"] = payload["grant_id"]
+                binding["resume_operations"] = []
+            value["grants"].append(_canonical(asdict(Grant(payload["grant_id"], subject, "human", bank,
+                starts_at, frozenset(selected), permanent=True))))
+        elif action == "personal-withdraw" and type(payload) is dict and set(payload) == {"principal", "allow_unenrolled"}:
+            if type(payload["allow_unenrolled"]) is not bool:
+                raise StoreError("invalid unenrolled policy")
+            binding = next((item for item in value["humans"] if item["principal"] == payload["principal"]), None)
+            if binding is None:
+                if not payload["allow_unenrolled"]:
+                    raise StoreError("personal identity binding unavailable")
+                _policy(value)
+                return value
+            subject = binding["subject"]
+            if subject not in value["withdrawn"]:
+                personal = next(g for g in value["grants"] if g["grant_id"] == binding["home_grant"])
+                binding["resume_operations"] = [] if personal["revoked"] else list(personal["operations"])
+                for grant in value["grants"]:
+                    if grant["subject"] == subject:
+                        grant["revoked"] = True
+                value["withdrawn"].append(subject)
+        elif action == "bot-publish" and type(payload) is dict and set(payload) == {"bank", "binding", "grant"}:
+            bank, binding, grant = payload["bank"], payload["binding"], payload["grant"]
+            if (not isinstance(bank, Bank) or not isinstance(binding, BotBinding) or not isinstance(grant, Grant)
+                    or bank.owner_kind != "bot" or binding.subject != bank.owner_subject
+                    or binding.home_bank != bank.bank_id or grant.subject != bank.owner_subject
+                    or grant.subject_kind != "bot" or grant.bank_id != bank.bank_id
+                    or grant.revoked or not grant.permanent or bank.owner_subject in value["withdrawn"]):
+                raise StoreError("invalid bot enrollment")
+            if (any(b["bank_id"] == bank.bank_id or b["owner_subject"] == bank.owner_subject for b in value["banks"])
+                    or any(b["subject"] == binding.subject or b["key_id"] == binding.key_id
+                           or b["device_id"] == binding.device_id or b["capability"] == binding.capability
+                           for b in value["bots"])
+                    or any(g["subject"] == grant.subject or g["grant_id"] == grant.grant_id for g in value["grants"])):
+                raise StoreError("bot identity or bank already exists")
+            value["banks"].append(asdict(bank))
+            value["bots"].append(asdict(binding))
+            value["grants"].append(_canonical(grant))
+        elif action == "add-bank" and isinstance(payload, Bank):
             if any(bank["bank_id"] == payload.bank_id for bank in value["banks"]):
                 raise StoreError("bank already exists")
             value["banks"].append(asdict(payload))
@@ -397,11 +524,17 @@ class PolicyStore(PolicyReader):
                 raise StoreError("grant or subject unavailable")
             for grant in matches:
                 grant["revoked"] = True
+            for binding in value["humans"]:
+                if (action == "withdraw" and binding["subject"] == payload
+                        or action == "revoke" and binding["home_grant"] == payload):
+                    binding["resume_operations"] = []
             if action == "withdraw" and payload not in value["withdrawn"]:
                 value["withdrawn"].append(payload)
         elif action == "resume" and _text(payload):
             if payload not in value["withdrawn"]:
                 raise StoreError("subject is not withdrawn")
+            if any(binding["subject"] == payload for binding in value["humans"]):
+                raise StoreError("personal identity requires explicit Connect re-enrollment")
             value["withdrawn"].remove(payload)
         elif action == "emergency" and type(payload) is dict and set(payload) == {"audit_id", "actor_subject", "bank_id", "reason", "starts_at", "expires_at"}:
             value["emergencies"].append(_canonical(payload))

@@ -48,12 +48,13 @@ def _origin(url):
     return parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
 
 
-def _inspect(bank, verifier):
+def _inspect(bank, verifier, *, legacy=False):
     key_id = _tailscale_key_id(verifier)
     alias = "memory." + bank
     custody = router_manage._restart_custody(CONTAINER, subprocess.run)
     raw = router_manage._mounted_router_boot_config(CONTAINER, _run=subprocess.run)
     router, server = _parse_snapshot(raw, router_manage.DEFAULT_INSTALLED_CONFIG, container_paths=True)
+    _require(not legacy or router.memory_policy is None)
     path = server.api_keys_path
     _require(path and server.tailscale and bank != "user")
     container = _container_id(CONTAINER, path)
@@ -81,6 +82,35 @@ def _inspect(bank, verifier):
                  and set(row["paths"]) == {"/v1/models", *PATHS} and row["rpm"] == 60
                  and row["revoked_at"] is None and row["expires_at"] is None)
     return binding, container, path, hashlib.sha256(raw).digest(), admin_access, bool(matches)
+
+
+def verify_readonly_directory(custody, destination, source):
+    destination = Path(destination)
+    mounts = [m for m in custody["mounts"] if Path(m["destination"]).is_relative_to(destination)]
+    _require(len(mounts) == 1 and Path(mounts[0]["destination"]) == destination
+             and mounts[0]["type"] == "bind" and mounts[0]["read_only"] is True
+             and Path(mounts[0]["source"]) == source)
+
+
+def verify_policy_mounts(store, policy, custody):
+    _require(policy is not None and policy.reader_gid == store.gid)
+    verify_readonly_directory(custody, policy.directory, store.directory)
+    verify_readonly_directory(custody, policy.witness_directory, store.witness_directory)
+
+
+def inspect_governed(bank, verifier, store):
+    """Bind enrollment to the mounted policy authority and exact router rule."""
+    from .memory import MemoryRouter
+    initial = _inspect(bank, verifier)
+    custody = router_manage._restart_custody(CONTAINER, subprocess.run)
+    raw = router_manage._mounted_router_boot_config(CONTAINER, _run=subprocess.run)
+    _require(custody["container_id"] == initial[1] and hashlib.sha256(raw).digest() == initial[3])
+    router, server = _parse_snapshot(raw, router_manage.DEFAULT_INSTALLED_CONFIG, container_paths=True)
+    verify_policy_mounts(store, router.memory_policy, custody)
+    _require(len({MemoryRouter._authority(route) for route in router.memory_routes
+                  if route.backend == "hindsight" and route.alias != "memory.imported"}) == 1)
+    rule = server.tailscale.keys[initial[0]["key_id"]]
+    return initial, rule
 
 
 def _owner_reply(program, binding, action):
@@ -149,8 +179,9 @@ def enroll(bank, program, key_file, *, confirm=False):
         return receipt
 
 
-def _process(bank, program, key_file, verifier, receipt, confirm):
-    initial = _inspect(bank, verifier)
+def _process(bank, program, key_file, verifier, receipt, confirm, *, expected_initial=None, expected_ready=None, on_verified=None):
+    initial = _inspect(bank, verifier, legacy=expected_initial is None)
+    _require(expected_initial is None or initial == expected_initial)
     binding, container, path, _, admin_access, active = initial
     fingerprint = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
     receipt.update(binding=binding, binding_sha256=fingerprint, phase="bank", grant_present=active,
@@ -158,6 +189,11 @@ def _process(bank, program, key_file, verifier, receipt, confirm):
                    next="Check the approved capture release, bank ownership, journal and protection.")
     ready = _owner(program, binding, "preview")
     _require(not active or ready)
+    _require(expected_ready is None or ready is expected_ready)
+    if on_verified is not None:
+        _require(confirm and callable(on_verified) and _prepared_verifier(str(key_file)) == verifier
+                 and _inspect(bank, verifier) == initial)
+        on_verified()
     if not confirm and not active:
         return {**receipt, "status": "preview", "bank_verified": ready,
                 "next": "Enroll key." if ready else "Create protected bank, verify, then enroll key."}

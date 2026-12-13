@@ -1,0 +1,51 @@
+---
+name: anvil-serving-memory
+description: Inspect Anvil Memory health, enroll a person or bot, or preview and verify temporary grants and revocation on a managed serving host. Use when the serving owner needs to govern Hindsight memory across the fleet.
+---
+
+# Operate Anvil Memory
+
+Use the [journey catalog](../../../docs/journeys/anvil-memory.md) and the
+installed CLI's focused help. The management host must verify the serving
+owner's direct sudo login. A Connect admin role alone grants no bank access.
+
+## Inspect first
+
+Run `sudo anvil-serving memory bank show`. For a particular bank, use
+`--bank BANK`. Report queue state, failed jobs and recovery evidence separately.
+Unavailable metadata leaves status unknown. Check active and residual grants
+with `sudo anvil-serving memory access show --principal ID --bank BANK`.
+A policy decision alone cannot prove a credential works.
+
+## Choose the authorized change
+
+- For enrollment, use `sudo anvil-serving memory bank create --principal ID`.
+  Follow [installation prerequisites](../../../docs/cli/memory.md). Verify
+  the existing Connect identity or the [bot device and capability](../anvil-serving-bot-memory/SKILL.md#prepare-a-fresh-deployment).
+  Compare subject, bank, readers, operations and required protection.
+  Keep handoff material in protected storage. Never send keys through chat.
+- For two hours of recall, preview
+  `sudo anvil-serving memory access grant --principal ID --bank BANK --for 2h`.
+  This covers the whole bank. For a subset, choose a separately curated bank.
+  Require specific authorization for additional operations or permanent access.
+  Check existing grants and the UTC deadline.
+- For revocation, preview
+  `sudo anvil-serving memory access revoke --grant GRANT_ID`. Check which
+  rights remain through other grants. Preserve the bank and its contents.
+
+## Confirm and verify
+
+Use existing authorization for the exact reviewed scope. Run the same command
+with only `--confirm --receipt RECEIPT` after the action name. A hold or
+a changed selection needs investigation and a fresh preview. Inspect
+`sudo anvil-serving memory bank show --receipt RECEIPT` after an interruption.
+Reconcile the native inventory, creation record, key and journal before a new
+attempt. Never force adoption or restore an old policy over newer revocations.
+
+Recheck access from the intended client. Verify REST and MCP agree, disallowed
+operations stay denied and the home bank stays unchanged. Check expiry or
+revocation with a fresh discovery and a previously valid call. Expiry cannot
+retract disclosed information. Verify the unchanged `memory.imported` client
+and Connect sign-in before reporting a cutover. Report source, installed,
+client and recovery results separately. Keep credentials and memory contents
+out of evidence.
