@@ -531,9 +531,8 @@ class PolicyStore(PolicyReader):
         elif action == "resume" and _text(payload):
             if payload not in value["withdrawn"]:
                 raise StoreError("subject is not withdrawn")
-            for binding in value["humans"]:
-                if binding["subject"] == payload:
-                    binding["resume_operations"] = []
+            if any(binding["subject"] == payload for binding in value["humans"]):
+                raise StoreError("personal identity requires explicit Connect re-enrollment")
             value["withdrawn"].remove(payload)
         elif action == "emergency" and type(payload) is dict and set(payload) == {"audit_id", "actor_subject", "bank_id", "reason", "starts_at", "expires_at"}:
             value["emergencies"].append(_canonical(payload))
