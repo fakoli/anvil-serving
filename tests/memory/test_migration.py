@@ -177,3 +177,21 @@ def test_old_mutation_without_detail_is_not_effective(operation):
     legacy["users"][USER]["banks"]["personal"].append("detail")
     report = comparison(legacy_policy=legacy, proposed_policy=policy)
     assert not any(change.get("operation") == operation for change in report["changes"])
+
+
+@pytest.mark.parametrize("alias", ["Memory.Imported", " memory.imported", "memory.imported "])
+def test_noncanonical_imported_routes_cannot_evade_comparison(alias):
+    route = replace(ROUTE, alias=alias)
+    key = (alias, KEY, ROUTE.bank)
+    with pytest.raises(ValueError):
+        comparison(fixed_routes=[route], fixed_route_activity={key: True})
+    with pytest.raises(ValueError):
+        comparison(proposed_fixed_routes=frozenset({key}))
+
+
+def test_one_alias_and_principal_cannot_select_two_fixed_banks():
+    other = replace(ROUTE, bank="shared")
+    with pytest.raises(ValueError, match="duplicate fixed route"):
+        comparison(fixed_routes=[ROUTE, other])
+    with pytest.raises(ValueError, match="duplicate fixed route"):
+        comparison(proposed_fixed_routes=frozenset({ROUTE_KEY, (ROUTE.alias, KEY, other.bank)}))
