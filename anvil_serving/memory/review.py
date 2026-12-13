@@ -25,12 +25,13 @@ class ReviewService:
     visibility changes; review_deadline is the earliest UTC expiry for any
     permission or session contributing to that bank's visible review set.
     """
-    def __init__(self, proposals, principal_check, session_factory, subject_projection, *, clock):
+    def __init__(self, proposals, principal_check, session_factory, subject_projection, *, clock, on_approved=None):
         self.proposals = proposals
         self.principal_check = principal_check
         self.session_factory = session_factory
         self.subject_projection = subject_projection
         self.clock = clock
+        self.on_approved = on_approved
 
     def _context(self, assertion):
         generation = self.proposals.authority.generation()
@@ -186,6 +187,9 @@ class ReviewService:
                     receipt=plan['receipt'], expected_digest=digest,
                     precommit=lambda: self._precommit(assertion, context, record))
                 self._check(assertion, context, record)
+                if decision == "approved" and record["action"] == "publish" and self.on_approved is not None:
+                    self.on_approved(assertion, proposal_id, lambda: self._check(assertion, context, record))
+                    self._check(assertion, context, record)
                 return {'proposal': result}
             raise ValueError
         except Exception:

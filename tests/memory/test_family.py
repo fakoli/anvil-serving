@@ -7,7 +7,7 @@ from anvil_serving.product_families import PRODUCT_FAMILIES, family_for_id, fami
 from anvil_serving.router.memory_mcp import _tools
 
 ROOT = Path(__file__).resolve().parents[2]
-LEAVES = {"memory bank show": "read", "memory bank check": "read", "memory bank create": "mutate", "memory access show": "read",
+LEAVES = {"memory notes publish": "mutate", "memory bank show": "read", "memory bank check": "read", "memory bank create": "mutate", "memory access show": "read",
           "memory access grant": "mutate", "memory access revoke": "mutate"}
 
 

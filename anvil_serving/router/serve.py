@@ -2649,6 +2649,12 @@ def build_server(
                 memory = MemoryRouter(config.memory_routes, env=environ)
             else:
                 memory = MemoryRouter(config.memory_routes, env=environ, policy_reader=policy_reader)
+            if config.memory_policy is not None and config.memory_policy.workflow_directory is not None:
+                try:
+                    from .memory_workflows import AssistantWorkflows
+                    memory.workflows = AssistantWorkflows(memory, config.memory_policy.workflow_directory)
+                except Exception:
+                    raise ConfigError("[router.memory_policy].workflow_directory is unavailable or invalid") from None
         gateway: Optional[ProtocolGateway] = None
         media_worker: Optional[MediaReconciliationLoop] = None
         if server_config.media_principal is not None:

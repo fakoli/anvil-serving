@@ -588,7 +588,8 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                   server_config=None, api_keys=None, connect_keys=None, connect_verifier=None,
                   usage_store=None, usage_run_id=None, usage_authority=None, webui_bindings=(), usage_domain_id=None, usage_metrics=None, router_admission=None,
                   media_signed_downloads: str | None = None, route_manager=None,
-                  bind_host: str = "127.0.0.1", realtime: Optional[RealtimeGateway] = None):
+                  bind_host: str = "127.0.0.1", realtime: Optional[RealtimeGateway] = None,
+                  memory_review_service=None):
     if gateway is not None:
         signed_downloads = (os.environ.get("ANVIL_MEDIA_SIGNED_DOWNLOADS", "0")
                             if media_signed_downloads is None else media_signed_downloads)
@@ -778,7 +779,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                              and self.connection.family == getattr(socket, "AF_UNIX", None))
             if bound_ingress:
                 # The auxiliary listener offers no Connect, operator or health exceptions.
-                if api_keys is None or path in {_HEALTHZ_PATH, "/v1/connect/keys"}:
+                if api_keys is None or path in {_HEALTHZ_PATH, "/v1/connect/keys", "/v1/connect/memory"}:
                     self._device_error(403, "key_access_denied", "bound device key required")
                     return False
             elif api_keys is None or (self.command == "GET" and path == _HEALTHZ_PATH):
@@ -786,6 +787,11 @@ def _make_handler(backend: Backend, timeout: Optional[float],
             if self.path == "/v1/connect/keys" and connect_keys is not None:
                 if self.command == "POST":
                     return True  # Dedicated assertion validation precedes the bounded body read.
+                self._device_error(401, "authentication_error", "invalid service credential")
+                return False
+            if path == "/v1/connect/memory" and memory_review_service is not None:
+                if self.command == "POST":
+                    return True
                 self._device_error(401, "authentication_error", "invalid service credential")
                 return False
             supplied = _extract_operator_token(self.headers)
@@ -3011,10 +3017,62 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 return
             self._json(200, result, extra_headers={"Cache-Control": "no-store"})
 
+        def _connect_memory(self):
+            self.close_connection = True
+            if not self._admit_key_store():
+                return
+            if not connect_slots.acquire(blocking=False):
+                self._device_error(503, "server_busy", "review unavailable")
+                return
+            self._respond_after_release(connect_slots, self._connect_memory_inner)
+
+        def _connect_memory_inner(self):
+            from ..observability.dashboard.contracts import ObservatoryError
+            from .memory_review import MemoryReviewError, dispatch
+
+            try:
+                with self._anvil_key_permit.bind():
+                    assertion = connect_verifier.verify(self.headers, method="POST", target=self.path, consume_replay=False)
+                if assertion.role != "member" or assertion.binding.role != "member":
+                    raise ObservatoryError("denied", "invalid Connect assertion", 401)
+            except ObservatoryError:
+                self._device_error(401, "authentication_error", "invalid Connect assertion")
+                return
+            lengths = self.headers.get_all("Content-Length") or []
+            types = self.headers.get_all("Content-Type") or []
+            if (self.headers.get_all("Transfer-Encoding") or self.headers.get_all("Content-Encoding")
+                    or len(lengths) != 1 or len(lengths[0]) > 10 or not _DIGIT_RE.fullmatch(lengths[0])
+                    or len(types) != 1 or types[0].lower() != "application/json"):
+                self._device_error(400, "invalid_request", "invalid review request")
+                return
+            length = int(lengths[0])
+            if length > 128 * 1024:
+                self._device_error(413, "payload_too_large", "review request too large")
+                return
+            self.connection.settimeout(5)
+            try:
+                body = self.rfile.read(length)
+                if len(body) != length:
+                    raise ValueError
+                with self._anvil_key_permit.bind():
+                    result = dispatch(connect_verifier, self.headers, self.path, body, memory_review_service)
+                if type(result) is not dict:
+                    raise ValueError
+                # Ensure serialization cannot fail after beginning the response.
+                if len(json.dumps(result, allow_nan=False).encode("utf-8")) > 192 * 1024:
+                    raise ValueError
+            except (MemoryReviewError, ValueError, TypeError, OSError):
+                self._device_error(503, "service_unavailable", "personal review unavailable")
+                return
+            self._json(200, result, extra_headers={"Cache-Control": "no-store"})
+
         @router_entry
         def do_POST(self) -> None:
             if self.path == "/v1/connect/keys" and connect_keys is not None:
                 self._connect_keys()
+                return
+            if memory_review_service is not None and self.path.split("?", 1)[0].rstrip("/") == "/v1/connect/memory":
+                self._connect_memory()
                 return
             if api_keys is None:
                 self._reset_request_correlation()
@@ -3803,6 +3861,14 @@ def make_server(host: str, port: int,
         if memory is not None:
             owned_models += list(memory.connect_aliases())
         connect_keys = ConnectKeys(api_keys, owned_models)
+    workflows = getattr(memory, "workflows", None) if memory is not None else None
+    memory_review_service = None
+    if workflows is not None:
+        if connect_verifier is None or api_keys is None or api_keys.owner_check is None:
+            raise ValueError("memory review requires configured Connect identity and account checks")
+        memory_review_service = workflows.review_service(api_keys, api_keys.owner_check)
+        if memory_review_service is None or not callable(getattr(memory_review_service, "dispatch", None)):
+            raise ValueError("memory review service unavailable")
     if memory is not None and memory.governed and memory.connect_aliases() and (api_keys is None or api_keys.owner_check is None):
         raise ValueError("governed Connect memory requires a configured account checker")
     if webui_bindings is None:
@@ -3830,6 +3896,7 @@ def make_server(host: str, port: int,
             server_config, api_keys, connect_keys, connect_verifier,
             usage_store, usage_run_id, usage_authority, webui_bindings, usage_domain_id, usage_metrics, router_admission,
                     media_signed_downloads, route_manager, bind_host=host, realtime=realtime,
+                    memory_review_service=memory_review_service,
         ),
     )
     if server_config is not None and server_config.tailscale is not None:

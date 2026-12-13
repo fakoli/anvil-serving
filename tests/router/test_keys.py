@@ -337,3 +337,68 @@ def test_chat_alias_uniqueness_is_case_insensitive_while_exact_routes_preserve_c
     rt_meta, _ = store.create("rt", ["voice"], ["/v1/realtime"])
     granted = store.grant_models(rt_meta["key_id"], ["Voice"], ["voice"], frozenset({"Voice"}))
     assert granted["models_after"] == ["voice", "Voice"]
+
+
+def test_workflow_binding_tracks_current_connect_snapshot_and_revocation(tmp_path):
+    import re
+    import secrets
+    from dataclasses import replace
+    from anvil_serving.router.connect_keys import ConnectKeys, provision_memory_key
+
+    store = _store(tmp_path)
+    ConnectKeys(store, ["memory.user"])
+    actor = ("human:" + "a" * 64, "1", "e" * 64)
+    store.owner_check = lambda *value: value == actor
+    secret = "ask_" + secrets.token_urlsafe(32)
+    key = provision_memory_key(store, actor, secret=secret, apply=True)
+    principal = store.authenticate(secret, snapshot=True)
+    binding = store.workflow_binding(principal)
+    assert re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", binding)
+    assert binding.startswith(key["key_id"] + ".") and secret not in binding
+    assert store.workflow_author(binding) == principal
+    store.owner_check = lambda *_: pytest.fail("local workflow lookup must not invoke native account checks")
+    assert store.workflow_author(binding).memory_owner_recheck is None
+    store.owner_check = lambda *value: value == actor
+    assert store.workflow_binding(replace(principal, caller_snapshot=None)) == binding
+    with pytest.raises(KeyStoreError):
+        store.workflow_binding(replace(principal, models=("memory.other",)))
+    with pytest.raises(KeyStoreError):
+        store.workflow_author(binding + "x")
+    # A change to the approved account invalidates the full frozen snapshot,
+    # even if the key's own model/path grants remain unchanged.
+    with store._write() as db:
+        db.execute("UPDATE connect_accounts SET rpm=rpm+1 WHERE owner=?", (actor[0],))
+    with pytest.raises(KeyStoreError):
+        store.workflow_author(binding)
+    with pytest.raises(KeyStoreError):
+        store.workflow_binding(principal)
+    fresh = store.authenticate(secret, snapshot=True)
+    new_binding = store.workflow_binding(fresh)
+    assert new_binding != binding
+    assert store.workflow_author(new_binding) == fresh
+    assert store.revoke(key["key_id"])
+    with pytest.raises(KeyStoreError):
+        store.workflow_author(new_binding)
+
+
+def test_workflow_binding_rejects_unowned_and_non_memory_credentials(tmp_path):
+    import secrets
+    from anvil_serving.router.connect_keys import ConnectKeys, provision_memory_key
+
+    store = _store(tmp_path)
+    ConnectKeys(store, ["memory.user"])
+    actor = ("human:" + "b" * 64, "1", "d" * 64)
+    store.owner_check = lambda *value: value == actor
+    metadata, secret = _key(store)
+    with pytest.raises(KeyStoreError):
+        store.workflow_binding(store.authenticate(secret, snapshot=True))
+    memory_secret = "ask_" + secrets.token_urlsafe(32)
+    memory_key = provision_memory_key(store, actor, secret=memory_secret, apply=True)
+    valid = store.authenticate(memory_secret, snapshot=True)
+    with store._write() as db:
+        db.execute("UPDATE keys SET paths=? WHERE key_id=?", (json.dumps(["/v1/memory"]), memory_key["key_id"]))
+    with pytest.raises(KeyStoreError):
+        store.workflow_binding(valid)
+    with pytest.raises(KeyStoreError):
+        store.workflow_binding(store.authenticate(memory_secret, snapshot=True))
+    assert metadata["key_id"] != memory_key["key_id"]
