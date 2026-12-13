@@ -443,3 +443,27 @@ Keep receipts private. They contain no key material.
 
 See the repository skill `anvil-serving-bot-memory`
 for client acceptance, revocation and rollback.
+
+## Reviewed memory changes
+
+The proposal service stages corrections, invalidations, restorations and
+publication requests in protected storage. Staging grants no destination
+access and changes no source. Each request names one versioned source, an
+action, a target and an audience. The author must retain source access.
+
+Only an interactive human reviewer with current authority can decide a
+proposal. A client key associated with a human account cannot serve as the
+interactive approval. The reviewer must be able to inspect the source and
+authorize the target operation. Publishing also requires explicit publication
+rights at the source. A borrowed read alone is insufficient.
+
+Approval binds the reviewed text, proposal digest, reviewer and policy revision
+to a single-use receipt. A change to the source or policy blocks reuse. A
+rejected proposal leaves the source unchanged. If a decision was interrupted,
+check the receipt and the stored decision before taking further action.
+Keep the proposal database and its independent witness in owner-only storage.
+A missing or mismatched witness blocks access pending recovery.
+
+This internal contract does not itself expose new tools or perform a write to
+Hindsight. A client integration must recheck authorization before showing
+evidence or applying a reviewed change.
