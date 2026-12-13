@@ -323,6 +323,21 @@ class MemoryRouter:
         except PermissionError:
             raise MemoryError(403, "memory_forbidden", "memory bank is not available to this user") from None
         except BackendClientError as exc:
+            try:
+                if bot_imported:
+                    self._check_bot_identity(principal)
+                if governed:
+                    if operation == "banks":
+                        if self._owned_inventory(principal)["default_bank"] != bank:
+                            raise PermissionError()
+                    else:
+                        self._owned_check(principal, bank, operation)
+                        if operation in {"invalidate", "restore"}:
+                            self._owned_check(principal, bank, "detail")
+            except PermissionError:
+                raise MemoryError(403, "memory_forbidden", "memory bank is not available to this user") from None
+            except Exception:
+                raise MemoryError(503, "memory_unavailable", "memory access policy is unavailable") from None
             if native_path and exc.status == 404:
                 raise MemoryError(404, "memory_not_found", "memory record is not available in this bank") from None
             if exc.status in {400, 413, 422}:
@@ -362,6 +377,8 @@ class MemoryRouter:
     def _verify_authority(self):
         governed = [(route, token) for (alias, _key), (route, token) in self._routes.items()
                     if route.backend == "hindsight" and alias != "memory.imported"]
+        if not governed:
+            raise PermissionError("governed memory authority is unavailable")
         if len({self._authority(route) for route, _ in governed}) != 1:
             raise PermissionError("governed memory authorities differ")
 
@@ -411,7 +428,7 @@ class MemoryRouter:
             raise PermissionError("memory grant unavailable")
         return grant.bank_id
 
-    def granted_operations(self, principal) -> dict:
+    def granted_operations(self, principal, *, raise_busy=False) -> dict:
         """Advertise only current opaque grants usable by this authenticated key."""
         try:
             self._governed_transport(principal)
@@ -429,6 +446,10 @@ class MemoryRouter:
                     if decide(snapshot, actor, grant.bank_id, operation, now=now, grant_id=grant.grant_id)["allowed"]:
                         result.setdefault(operation, []).append(grant.grant_id)
             return {operation: sorted(ids) for operation, ids in result.items()}
+        except memory_governance.OwnerCheckBusy:
+            if raise_busy:
+                raise
+            return {}
         except Exception:
             return {}
 
@@ -442,6 +463,8 @@ class MemoryRouter:
         try:
             route, token = self._governed_transport(principal)
             bank = self._grant(principal, grant_id, operation)
+        except memory_governance.OwnerCheckBusy:
+            raise MemoryError(503, "account_check_busy", "Connect account check busy") from None
         except Exception:
             raise MemoryError(403, "memory_forbidden", "memory grant is unavailable") from None
         if not self._limit.acquire(blocking=False):
@@ -486,6 +509,8 @@ class MemoryRouter:
             try:
                 if self._grant(principal, grant_id, operation) != bank:
                     raise PermissionError()
+            except memory_governance.OwnerCheckBusy:
+                raise MemoryError(503, "account_check_busy", "Connect account check busy") from None
             except Exception:
                 raise MemoryError(403, "memory_forbidden", "memory grant is unavailable") from None
             if exc.status in {400, 413, 422}:

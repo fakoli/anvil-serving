@@ -234,11 +234,11 @@ def publish_grant(data, prepared, *, fence=None, expected_revision=None, reenrol
             raise ValueError("governed projection must be personal only")
         try:
             required = personal_reenrollment_required(data["memory"], principal, fence,
-                                                      expected_revision=expected_revision)
-            if required and not reenroll:
-                raise ValueError("withdrawn enrollment cannot be resumed")
+                                                       expected_revision=expected_revision)
+            if required and reenroll is not True:
+                raise ValueError("explicit personal re-enrollment required")
             published = publish_personal(data["memory"], principal, fence, bank, grant["banks"][bank],
-                                         expected_revision=expected_revision, reenroll=reenroll)
+                                         expected_revision=expected_revision, reenroll=required)
         except Exception:
             raise manage.ManageError("Governed memory publication failed; access remains held.") from None
         operations = published["operations"]

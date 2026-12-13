@@ -11,7 +11,8 @@ import pytest
 from anvil_serving.memory.identity import human_subject
 from anvil_serving.memory.policy import Bank, BotBinding, Grant, Policy
 from anvil_serving.router.config import MemoryRoute
-from anvil_serving.router.keys import Principal
+from anvil_serving.router.keys import Principal, _tailscale_key_id
+from anvil_serving.router.memory_governance import OwnerCheckBusy
 from anvil_serving.router.memory import MemoryError, MemoryRouter
 from anvil_serving.router.memory_mcp import MemoryMCP
 from anvil_serving.router.tailscale import Requirement
@@ -87,6 +88,19 @@ def test_real_mcp_rechecks_stale_grant_before_call():
     assert router.granted_operations(PERSON) == {}
 
 
+def test_mcp_call_reports_busy_owner_check_without_exposing_revoked_grant():
+    router, reader, _, calls = setup_router()
+    def busy():
+        raise OwnerCheckBusy()
+    mcp = MemoryMCP(router, replace(PERSON, memory_owner_recheck=busy), ("memory.user",))
+    result = mcp._call("memory_recall", {"grant_id": "borrow", "query": "x"})
+    assert result["ok"] is False and result["code"] == "account_check_busy" and not calls
+    reader.policy = replace(reader.policy, grants=(GRANTS[0], replace(GRANTS[1], revoked=True)))
+    mcp = MemoryMCP(router, PERSON, ("memory.user",))
+    result = mcp._call("memory_recall", {"grant_id": "borrow", "query": "x"})
+    assert result["ok"] is False and result["code"] == "memory_forbidden" and not calls
+
+
 def test_late_revocation_hides_upstream_result():
     router, reader, _, _ = setup_router()
     def revoke_during_call(_url, **_kwargs):
@@ -133,7 +147,8 @@ def test_memory_owner_rechecks_share_bounded_slots_and_release_on_error():
         futures = [pool.submit(_bounded_memory_owner_check, slots, slow, PERSON.owner) for _ in range(4)]
         try:
             assert all_entered.wait(5)
-            assert _bounded_memory_owner_check(slots, slow, PERSON.owner) is False
+            with pytest.raises(OwnerCheckBusy):
+                _bounded_memory_owner_check(slots, slow, PERSON.owner)
             assert maximum[0] == 4
         finally:
             release.set()
@@ -163,10 +178,54 @@ def test_memory_owner_recheck_permission_error_is_forbidden_not_unavailable():
     assert home_error.value.status == 403 and home_error.value.code == "memory_forbidden"
 
 
+@pytest.mark.parametrize("failure_at", [1, 2, 3])
+def test_busy_owner_check_is_unavailable_before_dispatch_and_result(failure_at):
+    router, _, _, calls = setup_router()
+    checks = []
+    def recheck():
+        checks.append(True)
+        if len(checks) == failure_at:
+            raise OwnerCheckBusy()
+        return True
+    with pytest.raises(MemoryError) as error:
+        router.dispatch(request(), principal=replace(PERSON, memory_owner_recheck=recheck))
+    assert error.value.status == 503
+    assert len(calls) == (1 if failure_at == 3 else 0)
+
+
+def test_busy_owner_check_on_home_route_is_unavailable():
+    router, _, _, calls = setup_router()
+    def busy():
+        raise OwnerCheckBusy()
+    principal = replace(PERSON, memory_owner_recheck=busy)
+    with pytest.raises(MemoryError) as error:
+        router.dispatch({"alias": "memory.user", "operation": "recall", "arguments": {"query": "x"}}, principal=principal)
+    assert error.value.status == 503 and not calls
+
+
+def test_governed_human_routes_require_owner_checker_at_server_start(tmp_path):
+    from anvil_serving.router.config import ServerConfig
+    from anvil_serving.router.front_door import make_server
+    from anvil_serving.router.keys import KeyStore
+    from tests.router.helpers import StaticBackend
+
+    path = tmp_path / "keys.sqlite3"
+    KeyStore.initialize(path)
+    server_config = ServerConfig(api_keys_path=str(path))
+    router, _, _, _ = setup_router()
+    with pytest.raises(ValueError, match="account checker"):
+        make_server("127.0.0.1", 0, StaticBackend([]), auth_token="synthetic", server_config=server_config, memory=router)
+    # A bot-only governed router does not require Connect account checking.
+    route = replace(ROUTE, alias="memory.bot", principal="device", bank="bot", access_file=None)
+    bot_router = MemoryRouter((route,), env={"TOKEN": "synthetic"}, policy_reader=Reader(Policy("1", (), ())))
+    server = make_server("127.0.0.1", 0, StaticBackend([]), auth_token="synthetic", server_config=server_config, memory=bot_router)
+    server.server_close()
+
+
 def test_bot_binding_requires_key_login_and_node_specific_capability():
     capability = "example.test/node-one"
     req = Requirement("login", capability, "bot")
-    bot = Principal("key_ts_1234567890123456", ("memory.bot",), PATHS, is_bot=True,
+    bot = Principal(_tailscale_key_id(bytes(32)), ("memory.bot",), PATHS, is_bot=True,
                     verified_tailscale=req, verified_device_id="100.64.0.10")
     binding = BotBinding("bot:one", bot.key_id, "login", "100.64.0.10", capability, "bot-home")
     policy = Policy("1", (Bank("bot-home", "bot:one", "bot"), Bank("shared", "human:other", "human")),
@@ -239,6 +298,67 @@ def test_borrowed_rejection_after_revocation_does_not_disclose_result():
     with pytest.raises(MemoryError) as caught:
         router.dispatch(request(), principal=PERSON)
     assert caught.value.status == 403 and caught.value.code == "memory_forbidden"
+
+
+@pytest.mark.parametrize("revoke", [False, True])
+@pytest.mark.parametrize("operation", ["recall", "invalidate", "restore"])
+def test_home_upstream_error_rechecks_current_access(revoke, operation):
+    from anvil_serving.router.internal import BackendClientError
+
+    router, reader, _, _ = setup_router()
+    home = replace(GRANTS[0], operations=frozenset({"recall", "detail", "invalidate", "restore"}))
+    reader.policy = replace(reader.policy, grants=(home, GRANTS[1]))
+    def reject(_url, **_kwargs):
+        if revoke:
+            # Revoking detail alone must also suppress native mutation errors.
+            ops = frozenset({"recall", "invalidate", "restore"}) if operation != "recall" else frozenset({"detail"})
+            reader.policy = replace(reader.policy, grants=(replace(home, operations=ops), GRANTS[1]))
+        raise BackendClientError(404 if operation != "recall" else 422, "private", "private response")
+    router._transport = reject
+    arguments = {"query": "x"} if operation == "recall" else {"id": "00000000-0000-0000-0000-000000000001"}
+    if operation == "invalidate":
+        arguments["reason"] = "correction"
+    with pytest.raises(MemoryError) as error:
+        router.dispatch({"alias": "memory.user", "operation": operation, "arguments": arguments}, principal=PERSON)
+    assert error.value.status == (403 if revoke else 422 if operation == "recall" else 404)
+
+
+def test_imported_bot_upstream_error_after_withdrawal_is_forbidden():
+    from anvil_serving.router.internal import BackendClientError
+
+    key = _tailscale_key_id(bytes(32))
+    capability = "example.test/node-one"
+    principal = Principal(key, ("memory.imported",), PATHS, is_bot=True,
+                          verified_tailscale=Requirement("login", capability, "bot"), verified_device_id="100.64.0.10")
+    binding = BotBinding("bot:one", key, "login", "100.64.0.10", capability, "bot-home")
+    reader = Reader(Policy("1", (Bank("bot-home", "bot:one", "bot"),), (), (binding,)))
+    route = MemoryRoute("memory.imported", key, "hindsight", "fleet-imported", "http://127.0.0.1:9010", "TOKEN")
+    def reject(_url, **_kwargs):
+        reader.policy = replace(reader.policy, bot_bindings=())
+        raise BackendClientError(422, "private", "private response")
+    router = MemoryRouter((route,), env={"TOKEN": "synthetic"}, policy_reader=reader, clock=lambda: NOW, transport=reject)
+    with pytest.raises(MemoryError) as error:
+        router.dispatch({"alias": "memory.imported", "operation": "recall", "arguments": {"query": "x"}}, principal=principal)
+    assert error.value.status == 403 and error.value.code == "memory_forbidden"
+
+
+def test_home_patch_error_after_detail_revocation_is_forbidden():
+    from anvil_serving.router.internal import BackendClientError
+
+    reader = Reader(Policy("1", BANKS, (replace(GRANTS[0], operations=frozenset({"detail", "invalidate"})),)))
+    record = {"id": "00000000-0000-4000-8000-000000000001", "text": "fact", "type": "world", "state": "valid"}
+    calls = []
+    def transport(_url, **kwargs):
+        calls.append(kwargs)
+        if kwargs.get("method") == "PATCH":
+            reader.policy = replace(reader.policy, grants=(replace(reader.policy.grants[0], operations=frozenset({"invalidate"})),))
+            raise BackendClientError(422, "private", "private response")
+        return json.dumps(record).encode()
+    router = MemoryRouter((ROUTE,), env={"TOKEN": "synthetic"}, policy_reader=reader, clock=lambda: NOW, transport=transport)
+    with pytest.raises(MemoryError) as error:
+        router.dispatch({"alias": "memory.user", "operation": "invalidate",
+                         "arguments": {"id": record["id"], "reason": "correction"}}, principal=PERSON)
+    assert error.value.status == 403 and len(calls) == 2
 
 
 def test_no_policy_means_new_grant_denied():
@@ -333,7 +453,7 @@ def test_imported_fixed_route_survives_mixed_governed_authorities():
 
 
 def test_imported_bot_requires_enrolled_node_without_home_grant():
-    key = "key_ts_1234567890123456"
+    key = _tailscale_key_id(bytes(32))
     capability = "example.test/node-one"
     bot = Principal(key, ("memory.imported",), PATHS, is_bot=True,
                     verified_tailscale=Requirement("login", capability, "bot"), verified_device_id="100.64.0.10")
@@ -365,7 +485,7 @@ def test_imported_bot_requires_enrolled_node_without_home_grant():
 
 
 def test_imported_bot_binding_withdrawal_during_call_hides_result():
-    key = "key_ts_1234567890123456"
+    key = _tailscale_key_id(bytes(32))
     capability = "example.test/node-one"
     bot = Principal(key, ("memory.imported",), PATHS, is_bot=True,
                     verified_tailscale=Requirement("login", capability, "bot"), verified_device_id="100.64.0.10")
@@ -406,7 +526,7 @@ def test_real_policy_withdrawal_holds_inflight_imported_bot_but_not_device(tmp_p
                                         expires_at=110)
         return writer.apply(owner, action, value, receipt=receipt, scope=scope, now=NOW)
 
-    key, device_key, capability = "key_ts_1234567890123456", "key-device", "example.test/node-one"
+    key, device_key, capability = _tailscale_key_id(bytes(32)), "key-device", "example.test/node-one"
     binding = BotBinding("bot:one", key, "login", "100.64.0.10", capability, "bot-home")
     change("add-bank", Bank("bot-home", binding.subject, "bot"))
     change("bind-bot", binding)

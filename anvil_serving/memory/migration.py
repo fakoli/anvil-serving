@@ -12,7 +12,7 @@ import json
 from collections.abc import Mapping, Sequence
 
 from .. import memory_access
-from ..router.config import MemoryRoute
+from ..router.config import MemoryRoute, normalize_model_alias
 from .policy import OPERATIONS, Policy, Principal, _utc, _valid_policy, decide
 
 SCHEMA = "anvil-memory-migration-comparison/v1"
@@ -96,12 +96,16 @@ def compare(legacy_policy: dict, fixed_routes: Sequence[MemoryRoute], *,
         routes[identifier] = route
     def valid_binding(value):
         return (type(value) is tuple and len(value) == 3
-                and all(type(part) is str and part.strip() for part in value))
+                and all(type(part) is str and part and part.strip() == part for part in value)
+                and value[0] == normalize_model_alias(value[0]))
     if (any(not valid_binding(key) or type(value) is not bool for key, value in fixed_route_activity.items())
             or any(not valid_binding(key) for key in proposed_fixed_routes)
             or any(not valid_binding(key) for key in routes)
             or set(fixed_route_activity) - set(routes)):
         raise ValueError("invalid route activity or binding")
+    for inventory in (routes, proposed_fixed_routes):
+        if len({(alias, key) for alias, key, _ in inventory}) != len(inventory):
+            raise ValueError("duplicate fixed route")
     if not inventory_complete:
         unresolved.append("bank_inventory_incomplete")
     if not revocations_complete:
@@ -202,9 +206,19 @@ def compare(legacy_policy: dict, fixed_routes: Sequence[MemoryRoute], *,
                 matching_grants = [grant for grant in proposed_policy.grants
                                    if grant.subject == actor.subject and grant.subject_kind == actor.kind
                                    and grant.bank_id == bank]
+                bank_owner = next((item for item in proposed_policy.banks if item.bank_id == bank), None)
+                human_home = (bank_owner is not None and actor.kind == "human"
+                              and (bank_owner.owner_subject, bank_owner.owner_kind) == (actor.subject, actor.kind))
+                supported = operation in memory_access.LEGACY_OPERATIONS or (
+                    human_home and operation in memory_access.NATIVE_OPERATIONS)
                 decisions = [decide(proposed_policy, actor, bank, operation, now=now, grant_id=grant.grant_id)
                              for grant in matching_grants]
-                active_grants = [grant for grant, decision in zip(matching_grants, decisions) if decision["allowed"]]
+                active_grants = [grant for grant, decision in zip(matching_grants, decisions)
+                                 if supported and decision["allowed"]]
+                detail_grants = [grant for grant in matching_grants if decide(
+                    proposed_policy, actor, bank, "detail", now=now, grant_id=grant.grant_id)["allowed"]]
+                if operation in {"invalidate", "restore"} and not detail_grants:
+                    active_grants = []
                 new = bool(active_grants)
                 if not old and not new:
                     continue
@@ -217,7 +231,8 @@ def compare(legacy_policy: dict, fixed_routes: Sequence[MemoryRoute], *,
                     change = {**row, "change": "expansion" if new else "loss"}
                     change["id"] = _digest({"snapshot": snapshot_id, "change": change})
                     changes.append(change)
-                elif old and new and not any(grant.permanent for grant in active_grants):
+                elif old and new and (not any(grant.permanent for grant in active_grants)
+                        or operation in {"invalidate", "restore"} and not any(grant.permanent for grant in detail_grants)):
                     change = {**row, "change": "duration_reduction"}
                     change["id"] = _digest({"snapshot": snapshot_id, "change": change})
                     changes.append(change)

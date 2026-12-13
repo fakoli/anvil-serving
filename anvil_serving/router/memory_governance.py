@@ -5,6 +5,10 @@ from .keys import Principal
 from .tailscale import Requirement
 
 
+class OwnerCheckBusy(Exception):
+    """The bounded Connect identity check cannot currently be admitted."""
+
+
 def actor(snapshot, principal):
     if not isinstance(principal, Principal):
         raise PermissionError("authenticated principal required")

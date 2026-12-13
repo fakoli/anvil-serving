@@ -97,6 +97,7 @@ from .identity import (IdentityError, configured_scope_caller, legacy_caller, lo
 from .usage_store import UsageError, UsageQuery, AuthorityScope
 from ..observability.dashboard.contracts import strict_json
 from .memory import MemoryError, MemoryRouter
+from .memory_governance import OwnerCheckBusy
 from .memory_mcp import MemoryMCP
 from .realtime import REALTIME_PATH, RealtimeError, RealtimeGateway, is_websocket_upgrade
 from .tailscale import forwarded_device_id
@@ -565,7 +566,7 @@ def _response_headers(request) -> dict[str, str]:
 def _bounded_memory_owner_check(slots, check, owner_identity):
     """Share the admission budget without waiting while holding a slot."""
     if not slots.acquire(blocking=False):
-        return False
+        raise OwnerCheckBusy("Connect account check busy")
     try:
         return check(*owner_identity)
     finally:
@@ -3809,6 +3810,8 @@ def make_server(host: str, port: int,
         if memory is not None:
             owned_models += list(memory.connect_aliases())
         connect_keys = ConnectKeys(api_keys, owned_models)
+    if memory is not None and memory.governed and memory.connect_aliases() and (api_keys is None or api_keys.owner_check is None):
+        raise ValueError("governed Connect memory requires a configured account checker")
     if webui_bindings is None:
         webui_bindings = load_webui_bindings(server_config.webui_identity if server_config else ())
     for dispatcher in (backend, purpose, audio, memory):

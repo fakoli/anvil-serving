@@ -541,7 +541,7 @@ def _prepare_user_memory(data, username, subject, account, grants):
     return prepared
 
 
-def _set_user_access(data, manifest, username, subject, account, grants, runner, result):
+def _set_user_access(data, manifest, username, subject, account, grants, runner, result, reenroll=False):
     prepared = _prepare_user_memory(data, username, subject, account, grants) if "memory" in data else None
     if grants is not None or "router" in data.get("memory", {}):
         _human_set(data, manifest, username, subject, grants or {}, runner)
@@ -549,7 +549,7 @@ def _set_user_access(data, manifest, username, subject, account, grants, runner,
         from . import user_memory
         fence = _memory_identity_fence(data, manifest, username, prepared["principal"], runner) if "policy" in data["memory"] else None
         result["memory"] = user_memory.publish_grant(data, prepared, fence=fence,
-                                                     expected_revision=prepared.get("expected_revision"))
+                                                     expected_revision=prepared.get("expected_revision"), reenroll=reenroll)
         if "router" in data["memory"]:
             from .user_memory_key import provision
             try:
@@ -569,6 +569,8 @@ def _memory_identity(data, manifest, username, principal, runner):
     operation = "operator-inspect" if principal in operators else "human-inspect"
     native = _human_admin_read(data, manifest, {"operation": operation, "principal": principal}, runner)
     human = native.get("human", {})
+    if type(human) is not dict:
+        raise manage.ManageError("Enabled native account identity is required for memory access")
     generation = human.get("generation")
     if (native.get("operation") != operation or native.get("found") is not True
             or human.get("id") != principal or human.get("username") != username
@@ -975,7 +977,7 @@ def operate(manifest: str, operation: str, username: str | None, *, email: str |
                 if human["disabled"]:
                     raise _invalid("Account is disabled; this command does not enable accounts or grant access.")
                 grant_map = _grant_map([resource + ":" + role for resource, role in human["application_roles"].items()], data)
-            _set_user_access(data, manifest, username, subject, users[username], grant_map, runner, result)
+            _set_user_access(data, manifest, username, subject, users[username], grant_map, runner, result, operation == "memory")
         return {**result, "applied": True, "grants_changed": operation == "access", "existing_connect_sessions_revoked": True,
                 "principal": _principal(data["gateway"]["oidc"]["issuer"], subject)}
     with manage._deployment_lock(root):
@@ -1148,7 +1150,7 @@ def operate(manifest: str, operation: str, username: str | None, *, email: str |
                 from . import user_memory
                 fence = _memory_identity_fence(data, manifest, username, resume_memory["principal"], runner) if "policy" in data["memory"] else None
                 result["memory"] = user_memory.publish_grant(data, resume_memory, fence=fence,
-                    expected_revision=resume_memory.get("expected_revision"))
+                    expected_revision=resume_memory.get("expected_revision"), reenroll=True)
                 if "router" in data["memory"]:
                     from .user_memory_key import provision
                     result["memory"]["api_key"] = provision(data, manifest, username, resume_subject, apply=True, runner=runner)
