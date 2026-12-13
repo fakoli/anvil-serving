@@ -10,6 +10,7 @@ from __future__ import annotations
 from .admission import owned_dispatch
 
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import json
 import os
 import re
@@ -27,6 +28,8 @@ from .request_control import RequestControl, RequestControlError
 from .keys import Principal
 from .. import memory_access
 from . import memory_browser
+from . import memory_governance
+from ..memory.policy import decide
 
 
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -101,9 +104,13 @@ class MemoryRouter:
         *,
         env: Optional[Mapping[str, str]] = None,
         transport: Optional[Transport] = None,
+        policy_reader=None,
+        clock=None,
     ) -> None:
         environ: Mapping[str, str] = os.environ if env is None else env
         self._transport: Transport = transport or _memory_transport
+        self._policy_reader = policy_reader
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._routes: dict[tuple[str, str], tuple[MemoryRoute, Optional[str]]] = {}
         self._aliases: set[str] = set()
         for route in routes:
@@ -135,6 +142,8 @@ class MemoryRouter:
         key_id = principal.key_id if isinstance(principal, Principal) else principal
         if not isinstance(key_id, str) or not key_id.strip():
             raise MemoryError(401, "authentication_required", "memory authentication is required")
+        if isinstance(body, Mapping) and "grant_id" in body:
+            return self._dispatch_granted(body, principal)
         if (not isinstance(body, Mapping) or not {"alias", "operation", "arguments"} <= set(body)
                 or set(body) - {"alias", "operation", "arguments", "bank"}):
             raise MemoryError(422, "invalid_request", "memory request must contain alias, operation, and arguments")
@@ -186,18 +195,34 @@ class MemoryRouter:
             payload = _payload(operation, arguments)
         bank = route.bank
         grant = None
+        governed = self._policy_reader is not None and (bool(route.access_file) or
+                    (isinstance(principal, Principal) and principal.category == "bot" and alias != "memory.imported"))
         if route.access_file:
             try:
                 if not isinstance(principal, Principal) or principal.owner is None:
                     raise PermissionError()
-                bank, grant = memory_access.resolve(route.access_file, principal.owner[0],
-                    operation, body.get("bank"))
+                if governed:
+                    legacy = memory_access.read(route.access_file)["users"].get(principal.owner[0])
+                    if legacy is None:
+                        raise PermissionError()
+                    bank = body.get("bank", legacy["default_bank"])
+                    grant = self._owned_inventory(principal, bank)
+                    if operation != "banks":
+                        self._owned_check(principal, bank, operation)
+                else:
+                    bank, grant = memory_access.resolve(route.access_file, principal.owner[0],
+                        operation, body.get("bank"))
             except PermissionError:
                 raise MemoryError(403, "memory_forbidden", "memory bank is not available to this user") from None
             except Exception:
                 raise MemoryError(503, "memory_unavailable", "memory access policy is unavailable") from None
         elif "bank" in body:
             raise MemoryError(422, "invalid_request", "fixed memory routes do not accept bank selection")
+        elif governed:
+            try:
+                self._owned_check(principal, bank, operation)
+            except Exception:
+                raise MemoryError(403, "memory_forbidden", "memory bank is unavailable") from None
         if route.backend == "hermes":
             raise MemoryError(501, "unsupported_backend", "selected memory backend is not available")
         if route.backend != "hindsight" or token is None:
@@ -206,7 +231,12 @@ class MemoryRouter:
             raise MemoryError(503, "memory_busy", "selected memory route is busy")
         try:
             # Re-read the protected grants at the dispatch boundary, including MCP.
-            if route.access_file:
+            if governed:
+                if operation == "banks":
+                    grant = self._owned_inventory(principal, bank)
+                else:
+                    self._owned_check(principal, bank, operation)
+            elif route.access_file:
                 try:
                     bank, grant = memory_access.resolve(route.access_file, principal.owner[0],
                         operation, body.get("bank"))
@@ -231,15 +261,22 @@ class MemoryRouter:
                 invocation.dispatch()
             if operation in {"invalidate", "restore"}:
                 # Independently granted detail is required for safe preflight and reconciliation.
-                memory_access.resolve(route.access_file, principal.owner[0], "detail", bank)
+                if governed:
+                    self._owned_check(principal, bank, "detail")
+                else:
+                    memory_access.resolve(route.access_file, principal.owner[0], "detail", bank)
                 before = self._transport(route.base_url.rstrip("/") + "/v1/default/banks/" + quote(bank, safe="") + native_path,
                     data=None, headers={"Authorization": f"Bearer {token}"}, timeout=route.timeout, max_bytes=_MAX_RESPONSE_BYTES)
                 current = memory_browser.project_record(json.loads(before), expected_id=arguments["id"])
                 if current["type"] == "observation":
                     raise MemoryError(422, "memory_rejected", "derived observations must be curated through their source facts")
                 # Recheck permission after preflight; no stale authority can authorize PATCH.
-                memory_access.resolve(route.access_file, principal.owner[0], operation, bank)
-                memory_access.resolve(route.access_file, principal.owner[0], "detail", bank)
+                if governed:
+                    self._owned_check(principal, bank, operation)
+                    self._owned_check(principal, bank, "detail")
+                else:
+                    memory_access.resolve(route.access_file, principal.owner[0], operation, bank)
+                    memory_access.resolve(route.access_file, principal.owner[0], "detail", bank)
             raw = self._transport(
                 route.base_url.rstrip("/") + "/v1/default/banks" + (
                     "?limit=" + str(page_limit) + "&offset=" + str(offset) if operation == "banks"
@@ -253,6 +290,8 @@ class MemoryRouter:
             result = json.loads(raw.decode("utf-8"))
             if not isinstance(result, dict):
                 raise ValueError("response is not an object")
+            if governed and operation != "banks":
+                self._owned_check(principal, bank, operation)
             if operation == "list":
                 result = memory_browser.project_list(result, arguments)
             elif operation in {"detail", "invalidate", "restore"}:
@@ -285,17 +324,151 @@ class MemoryRouter:
         """Catalog only routes whose bank grants come from a Connect account."""
         return tuple(sorted({alias for (alias, _), (route, _) in self._routes.items() if route.access_file}))
 
+    def _governed_transport(self, principal):
+        if not isinstance(principal, Principal) or not any(principal.allows_path("POST", path) for path in ("/v1/memory", "/v1/memory/mcp")):
+            raise PermissionError("memory endpoint not granted")
+        bindings = [(route, token) for (alias, key), (route, token) in self._routes.items()
+                    if (key == principal.key_id or (key == "connect" and principal.category == "human"))
+                    and principal.allows_model(alias) and route.backend == "hindsight" and token is not None]
+        if len(bindings) != 1:
+            raise PermissionError("memory transport is ambiguous or unavailable")
+        return bindings[0]
+
+    def _owned_check(self, principal, bank, operation):
+        snapshot = self._policy_reader.snapshot()
+        actor = memory_governance.actor(snapshot, principal)
+        if not decide(snapshot, actor, bank, operation, now=self._clock())["allowed"]:
+            raise PermissionError("memory bank unavailable")
+
+    def _owned_inventory(self, principal, default_bank):
+        snapshot = self._policy_reader.snapshot()
+        actor = memory_governance.actor(snapshot, principal)
+        now = self._clock()
+        banks = {}
+        for bank in snapshot.banks:
+            operations = [operation for operation in sorted(memory_access.OPERATIONS)
+                          if decide(snapshot, actor, bank.bank_id, operation, now=now)["allowed"]]
+            if operations:
+                banks[bank.bank_id] = operations
+        if default_bank not in banks:
+            raise PermissionError("default bank unavailable")
+        return {"admin": False, "default_bank": default_bank, "banks": banks}
+
+    def _grant(self, principal, grant_id, operation):
+        if self._policy_reader is None:
+            raise PermissionError("memory policy unavailable")
+        snapshot = self._policy_reader.snapshot()
+        actor = memory_governance.actor(snapshot, principal)
+        grants = [grant for grant in snapshot.grants if grant.grant_id == grant_id]
+        if len(grants) != 1 or not memory_access.BANK.fullmatch(grants[0].bank_id):
+            raise PermissionError("memory grant unavailable")
+        grant = grants[0]
+        decision = decide(snapshot, actor, grant.bank_id, operation, now=self._clock(), grant_id=grant_id)
+        if not decision["allowed"]:
+            raise PermissionError("memory grant unavailable")
+        return grant.bank_id
+
+    def granted_operations(self, principal) -> dict:
+        """Advertise only current opaque grants usable by this authenticated key."""
+        try:
+            self._governed_transport(principal)
+            snapshot = self._policy_reader.snapshot()
+            actor = memory_governance.actor(snapshot, principal)
+            now = self._clock()
+            result = {}
+            for grant in snapshot.grants:
+                if not memory_access.BANK.fullmatch(grant.bank_id):
+                    continue
+                bank = next((item for item in snapshot.banks if item.bank_id == grant.bank_id), None)
+                if bank is not None and (bank.owner_subject, bank.owner_kind) == (actor.subject, actor.kind):
+                    continue
+                for operation in sorted(grant.operations & _PATHS.keys()):
+                    if decide(snapshot, actor, grant.bank_id, operation, now=now, grant_id=grant.grant_id)["allowed"]:
+                        result.setdefault(operation, []).append(grant.grant_id)
+            return {operation: sorted(ids) for operation, ids in result.items()}
+        except Exception:
+            return {}
+
+    def _dispatch_granted(self, body, principal):
+        if set(body) != {"grant_id", "operation", "arguments"}:
+            raise MemoryError(422, "invalid_request", "grant requests cannot select an alias or bank")
+        grant_id, operation = body["grant_id"], body["operation"]
+        if type(grant_id) is not str or not 1 <= len(grant_id) <= 256 or not isinstance(operation, str) or operation not in _PATHS:
+            raise MemoryError(422, "invalid_request", "invalid memory grant request")
+        payload = _payload(operation, body["arguments"])
+        try:
+            route, token = self._governed_transport(principal)
+            bank = self._grant(principal, grant_id, operation)
+        except Exception:
+            raise MemoryError(403, "memory_forbidden", "memory grant is unavailable") from None
+        if not self._limit.acquire(blocking=False):
+            raise MemoryError(503, "memory_busy", "selected memory route is busy")
+        try:
+            if self._grant(principal, grant_id, operation) != bank:
+                raise PermissionError()
+            invocation = getattr(self._tracking, "invocation", None)
+            if invocation is not None:
+                from .usage_store import RouteAssociation
+                invocation.route = RouteAssociation(route_id=route.alias)
+                invocation.dispatch()
+            raw = self._transport(route.base_url.rstrip("/") + "/v1/default/banks/" + quote(bank, safe="") + _PATHS[operation],
+                                  data=json.dumps(payload, separators=(",", ":")).encode(),
+                                  headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+                                  timeout=route.timeout, max_bytes=_MAX_RESPONSE_BYTES)
+            result = json.loads(raw.decode("utf-8"))
+            if not isinstance(result, dict):
+                raise ValueError("invalid response")
+            if self._grant(principal, grant_id, operation) != bank:
+                raise PermissionError()
+            if operation == "recall":
+                bounded = _recall_result(result)
+                result = {"results": [{"text": fact["text"]} for fact in bounded["results"]],
+                          "truncated": bounded["truncated"], "omitted_results": bounded["omitted_results"]}
+            elif operation == "reflect":
+                if not isinstance(result.get("text"), str):
+                    raise ValueError("invalid reflection")
+                raw_text = result["text"].encode("utf-8")
+                result = {"text": raw_text[:_MAX_RECALL_BYTES].decode("utf-8", errors="ignore"),
+                          "truncated": len(raw_text) > _MAX_RECALL_BYTES}
+            else:
+                if result.get("success") is not True or result.get("bank_id") != bank:
+                    raise ValueError("retain acknowledgement unavailable")
+                result = {"accepted": True}
+            return {"grant_id": grant_id, "operation": operation, "result": result}
+        except PermissionError:
+            raise MemoryError(403, "memory_forbidden", "memory grant is unavailable") from None
+        except (RequestControlError, RelayTimeoutError, TimeoutError):
+            raise MemoryError(504, "memory_timeout", "selected memory route timed out") from None
+        except Exception:
+            raise MemoryError(503, "memory_unavailable", "selected memory route is unavailable") from None
+        finally:
+            self._limit.release()
+
     def aliases(self, principal: str | Principal) -> tuple[str, ...]:
         """Return the configured aliases available to one authenticated principal."""
         key_id = principal.key_id if isinstance(principal, Principal) else principal
         if not isinstance(key_id, str) or not key_id.strip():
             return ()
         aliases = {alias for alias, route_principal in self._routes if route_principal == key_id}
+        if self._policy_reader is not None and isinstance(principal, Principal) and principal.category == "bot":
+            for alias in tuple(aliases):
+                if alias == "memory.imported":
+                    continue
+                route, _ = self._routes[(alias, key_id)]
+                try:
+                    snapshot = self._policy_reader.snapshot()
+                    actor = memory_governance.actor(snapshot, principal)
+                    if not any(decide(snapshot, actor, route.bank, op, now=self._clock())["allowed"] for op in _PATHS):
+                        aliases.discard(alias)
+                except Exception:
+                    aliases.discard(alias)
         if isinstance(principal, Principal) and principal.category == "human":
             for (alias, _), (route, _) in self._routes.items():
                 if route.access_file:
                     try:
-                        if principal.owner[0] in memory_access.read(route.access_file)["users"]:
+                        legacy = memory_access.read(route.access_file)["users"].get(principal.owner[0])
+                        if legacy is not None and (self._policy_reader is None or
+                                                   self._owned_inventory(principal, legacy["default_bank"])):
                             aliases.add(alias)
                     except Exception:
                         pass  # Invalid or missing policy grants nothing.

@@ -802,6 +802,8 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 if principal is None:
                     self._device_error(401, "authentication_error", "invalid or missing API key")
                     return False
+                if principal.owner is not None and api_keys.owner_check is not None:
+                    principal = replace(principal, memory_owner_recheck=lambda: api_keys.owner_check(*principal.owner))
                 self._anvil_device = principal
                 self._anvil_client_id = principal.key_id
                 self._start_request_correlation()
@@ -810,6 +812,8 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                     if policy is None or not policy.allows(principal.key_id, self.connection, self.headers):
                         self._device_error(403, "key_access_denied", "device identity required")
                         return False
+                    principal = replace(principal, verified_tailscale=policy.keys[principal.key_id])
+                    self._anvil_device = principal
                     if memory is None or memory.aliases(principal) != principal.models:
                         self._device_error(403, "key_access_denied", "fixed memory route required")
                         return False

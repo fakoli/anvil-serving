@@ -26,6 +26,30 @@ class MemoryMCP:
         self.aliases = tuple(aliases)
         self.tools = _tools(self.aliases, user_banks=getattr(principal, "owner", None) is not None)
 
+    def _grants(self) -> dict[str, list[str]]:
+        discover = getattr(self.memory, "granted_operations", None)
+        if not callable(discover):
+            return {}
+        try:
+            grants = discover(self.principal)
+            if type(grants) is not dict:
+                return {}
+            result = {}
+            for operation in ("recall", "reflect", "retain"):
+                ids = grants.get(operation, [])
+                if (type(ids) is not list or len(ids) > 256 or any(
+                        type(item) is not str or not 1 <= len(item) <= 256 for item in ids)):
+                    return {}
+                if ids:
+                    result[operation] = sorted(set(ids))
+            return result
+        except Exception:
+            return {}
+
+    def _current_tools(self):
+        return _tools(self.aliases, user_banks=getattr(self.principal, "owner", None) is not None,
+                      grants=self._grants())
+
     def handle(self, request: Mapping[str, Any], headers) -> dict | None:
         if not isinstance(request, dict):
             return protocol.jsonrpc_error(None, -32600, "invalid JSON-RPC request")
@@ -38,6 +62,7 @@ class MemoryMCP:
             return protocol.jsonrpc_error(None, -32600, "invalid JSON-RPC request")
         if "id" not in request:
             return None
+        self.tools = self._current_tools()
         version = headers.get("MCP-Protocol-Version")
         if version == _LEGACY or (version is None and self._legacy_request(request)):
             response = self._legacy(request)
@@ -70,11 +95,21 @@ class MemoryMCP:
                 {"supportedVersions": [protocol.PROTOCOL_VERSION], "capabilities": {"tools": {}},
                  "instructions": "Supplemental memory only; existing harness memory remains authoritative. No transcript ingestion occurs automatically."},
                 server_info=protocol.SERVER_INFO, cacheable=True)}
-        return protocol.handle_request(
-            request, tools=self.tools, protocol_version=protocol.PROTOCOL_VERSION,
+        # Known legacy names retain their structured denial for callers whose
+        # current catalog is empty; _call rechecks every grant before dispatch.
+        callable_tools = _tools(self.aliases, user_banks=getattr(self.principal, "owner", None) is not None,
+                                include_empty_alias_tools=True)
+        callable_tools.update(self.tools)
+        response = protocol.handle_request(
+            request, tools=callable_tools, protocol_version=protocol.PROTOCOL_VERSION,
             server_info=protocol.SERVER_INFO, list_tools=lambda: list(self.tools.values()),
             call_tool=self._call, target_context=lambda _value: {},
         ) or {"jsonrpc": "2.0", "id": request.get("id"), "result": {}}
+        if request.get("method") == "tools/list" and any(
+                "grant_id" in tool["inputSchema"]["properties"] for tool in self.tools.values()):
+            response.get("result", {}).pop("ttlMs", None)
+            response.get("result", {}).pop("cacheScope", None)
+        return response
 
     def _legacy(self, request: dict) -> dict:
         method, request_id = request.get("method"), request.get("id")
@@ -100,6 +135,20 @@ class MemoryMCP:
             return {"ok": False, "code": "unknown_tool", "message": "unknown memory tool"}
         if not isinstance(arguments, dict):
             return {"ok": False, "code": "invalid_request", "message": "tool arguments must be an object"}
+        if "grant_id" in arguments:
+            grant_id = arguments["grant_id"]
+            if "alias" in arguments or "bank" in arguments:
+                return {"ok": False, "code": "invalid_request", "message": "grant cannot be combined with alias or bank"}
+            if (type(grant_id) is not str or operation not in {"recall", "reflect", "retain"}
+                    or grant_id not in self._grants().get(operation, [])):
+                return {"ok": False, "code": "memory_forbidden", "message": "memory grant is not available"}
+            try:
+                result = self.memory.dispatch({"grant_id": grant_id, "operation": operation,
+                    "arguments": {key: value for key, value in arguments.items() if key != "grant_id"}},
+                    principal=self.principal)
+                return {"ok": True, **result}
+            except MemoryError as exc:
+                return {"ok": False, "code": exc.code, "message": exc.message}
         alias = arguments.get("alias")
         if isinstance(alias, str):
             alias = normalize_model_alias(alias)
@@ -118,8 +167,9 @@ class MemoryMCP:
             return {"ok": False, "code": exc.code, "message": exc.message}
 
 
-def _tools(aliases: Sequence[str], *, user_banks=False) -> dict[str, dict]:
-    return {
+def _tools(aliases: Sequence[str], *, user_banks=False, grants=None,
+           include_empty_alias_tools=False) -> dict[str, dict]:
+    tools = {
         tool["function"]["name"]: {
             "name": tool["function"]["name"],
             "description": "Supplemental memory; existing harness memory remains authoritative.",
@@ -128,3 +178,24 @@ def _tools(aliases: Sequence[str], *, user_banks=False) -> dict[str, dict]:
         }
         for tool in tool_schemas(aliases, user_banks=user_banks)
     }
+    grants = grants or {}
+    for name, operation in _OPERATIONS.items():
+        ids = grants.get(operation, [])
+        if not aliases and not ids and not include_empty_alias_tools:
+            tools.pop(name, None)
+            continue
+        if not ids or operation == "banks":
+            continue
+        schema = tools[name]["inputSchema"]
+        schema["properties"]["grant_id"] = {"type": "string", "enum": ids}
+        if aliases:
+            schema["required"] = [item for item in schema["required"] if item != "alias"]
+            schema["oneOf"] = [
+                {"required": ["alias"], "not": {"required": ["grant_id"]}},
+                {"required": ["grant_id"], "not": {"anyOf": [{"required": ["alias"]}, {"required": ["bank"]}]}},
+            ]
+        else:
+            schema["properties"].pop("alias", None)
+            schema["properties"].pop("bank", None)
+            schema["required"] = ["grant_id" if item == "alias" else item for item in schema["required"]]
+    return tools

@@ -22,7 +22,7 @@ import sys
 import time
 import unicodedata
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
@@ -180,6 +180,8 @@ class Principal:
     owner: tuple[str, str, str] | None = None
     caller_snapshot: CallerSnapshot | None = None
     is_bot: bool = False
+    verified_tailscale: object | None = field(default=None, compare=False, repr=False)
+    memory_owner_recheck: object | None = field(default=None, compare=False, repr=False)
 
     @property
     def category(self) -> str:

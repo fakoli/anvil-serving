@@ -50,7 +50,7 @@ bank grants and the per-user policy unchanged.
 
 The following limits also apply to per-user routes described below.
 
-The REST body contains exactly `alias`, `operation`, and `arguments`:
+A fixed-route REST body contains exactly `alias`, `operation`, and `arguments`.
 
 ```json
 {"alias":"memory.supplemental","operation":"recall","arguments":{"query":"What is the release checklist?"}}
@@ -85,6 +85,48 @@ permit, including when an upstream drips bytes. This is separate from model
 admission and the device key's request budget. No automatic retry or fallback
 occurs; an interrupted retain has an uncertain outcome.
 
+## Time-limited access to another bank
+
+Use a grant when another person or a bot needs to consult an entire bank.
+For a subset, publish the selected facts to a separate curated bank. Expiry
+stops future access. It cannot retract an answer already returned.
+
+The serving owner enables this on a router with a provisioned policy. Mount
+both root-owned directories read-only and use the actual reader group ID.
+Keep the witness outside the policy restore set. The router verifies both
+at startup and reopens them for authorization. A missing or stale witness
+prevents borrowed access. Omitting the section disables grant references.
+
+```toml
+[router.memory_policy]
+directory = "/run/anvil-memory/policy"
+witness_directory = "/run/anvil-memory/witness"
+reader_gid = 2000
+```
+
+Send an authorized grant ID **instead of** an alias or bank. A borrowed
+request uses the authenticated key's existing Hindsight connection. The
+server must resolve exactly one permitted connection. For example, a client
+with permission to recall facts can send this body to `POST /v1/memory`.
+
+```json
+{"grant_id":"example-grant","operation":"recall","arguments":{"query":"Which maintenance window was approved?"}}
+```
+
+A grant ID is a reference, never a credential. Connect verifies the current
+account and generation. The account binding survives sign-out and changes
+on recreation or recovery. A bound bot still needs its key, verified
+Tailscale login and a unique app capability granted to its node. Keep
+the capability scoped to that node in tailnet policy.
+
+Borrowed recall returns bounded fact text without source references.
+Synthesis and retention each need their own permission. MCP advertises
+active references per operation in the existing tools. A stale catalog
+cannot authorize a call after revocation or the UTC deadline. To verify,
+repeat discovery and the original call after revocation. The reference
+must disappear and the call must fail. The fixed `memory.imported` route
+continues to select only `fleet-imported` and never accepts a bank override.
+
 ## MCP clients
 
 The stateless JSON MCP endpoint exposes only `memory_retain`, `memory_recall`,
@@ -112,6 +154,11 @@ membership grants access to the router memory endpoint.
 ## Deployment and recovery
 
 ### Per-user banks
+
+The administrator-wide behavior below describes legacy deployments without
+`[router.memory_policy]`. With the policy enabled, dynamic routes use the
+account’s explicit home permissions. Connect administrator roles confer no
+additional router content access. Borrowed access uses a grant reference.
 
 A dynamic route resolves the authenticated Connect owner through a protected
 bank policy. API keys must still grant the alias and both endpoint paths.
