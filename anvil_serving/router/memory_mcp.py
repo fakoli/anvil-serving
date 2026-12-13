@@ -117,8 +117,8 @@ class MemoryMCP:
             server_info=protocol.SERVER_INFO, list_tools=lambda: list(self.tools.values()),
             call_tool=self._call, target_context=lambda _value: {},
         ) or {"jsonrpc": "2.0", "id": request.get("id"), "result": {}}
-        if request.get("method") == "tools/list" and any(
-                "grant_id" in tool["inputSchema"]["properties"] for tool in self.tools.values()):
+        if request.get("method") == "tools/list" and (getattr(self.memory, "governed", False) or any(
+                "grant_id" in tool["inputSchema"]["properties"] for tool in self.tools.values())):
             response.get("result", {}).pop("ttlMs", None)
             response.get("result", {}).pop("cacheScope", None)
         return response
