@@ -64,7 +64,7 @@ from .audio import (
     TRANSCRIPTIONS_PATH,
     audio_purpose_for_path,
 )
-from .config import PURPOSE_EMBEDDING, PURPOSE_RERANK, normalize_model_alias
+from .config import PURPOSE_EMBEDDING, PURPOSE_RERANK
 from .front_door_runtime import ClientAdmission, DeliveryWorker
 from .model_metadata import device_model_capabilities, device_router_status
 from .request_control import RequestControl, RequestControlError, RequestDeadlineExceeded
@@ -97,8 +97,10 @@ from .identity import (IdentityError, configured_scope_caller, legacy_caller, lo
 from .usage_store import UsageError, UsageQuery, AuthorityScope
 from ..observability.dashboard.contracts import strict_json
 from .memory import MemoryError, MemoryRouter
+from .memory_governance import OwnerCheckBusy
 from .memory_mcp import MemoryMCP
 from .realtime import REALTIME_PATH, RealtimeError, RealtimeGateway, is_websocket_upgrade
+from .tailscale import forwarded_device_id
 from ..control_plane.authorization import (
     AuthorizationPolicy,
     INFERENCE_USE,
@@ -561,6 +563,16 @@ def _response_headers(request) -> dict[str, str]:
     return headers
 
 
+def _bounded_memory_owner_check(slots, check, owner_identity):
+    """Share the admission budget without waiting while holding a slot."""
+    if not slots.acquire(blocking=False):
+        raise OwnerCheckBusy("Connect account check busy")
+    try:
+        return check(*owner_identity)
+    finally:
+        slots.release()
+
+
 def _make_handler(backend: Backend, timeout: Optional[float],
                   model_routes: Iterable[str], exhaustion_status: int = 503,
                   auth_token: Optional[str] = None,
@@ -802,15 +814,33 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 if principal is None:
                     self._device_error(401, "authentication_error", "invalid or missing API key")
                     return False
+                if principal.owner is not None and api_keys.owner_check is not None:
+                    owner_identity = principal.owner
+                    principal = replace(principal, memory_owner_recheck=lambda: _bounded_memory_owner_check(
+                        owner_check_slots, api_keys.owner_check, owner_identity))
                 self._anvil_device = principal
                 self._anvil_client_id = principal.key_id
                 self._start_request_correlation()
                 if principal.key_id.startswith("key_ts_"):
-                    policy = server_config.tailscale
+                    policy = server_config.tailscale if server_config is not None else None
                     if policy is None or not policy.allows(principal.key_id, self.connection, self.headers):
                         self._device_error(403, "key_access_denied", "device identity required")
                         return False
-                    if memory is None or memory.aliases(principal) != principal.models:
+                    requirement = policy.keys[principal.key_id]
+                    governed_memory = memory is not None and memory.governed
+                    device_id = None
+                    if governed_memory and principal.category == "bot":
+                        if not requirement.login or not requirement.capability:
+                            self._device_error(403, "key_access_denied", "device identity required")
+                            return False
+                        device_id = forwarded_device_id(self.headers)
+                        if device_id is None:
+                            self._device_error(403, "key_access_denied", "device identity required")
+                            return False
+                    principal = replace(principal, verified_tailscale=requirement, verified_device_id=device_id)
+                    self._anvil_device = principal
+                    if memory is None or (memory.configured_aliases(principal) if governed_memory else
+                                          memory.aliases(principal)) != principal.models:
                         self._device_error(403, "key_access_denied", "fixed memory route required")
                         return False
                 elif bound_ingress:
@@ -876,6 +906,13 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 if self._anvil_device.allows_model(alias)
             )
 
+        def _catalog_device(self):
+            principal = self._anvil_device
+            if (principal is not None and principal.category == "bot"
+                    and memory is not None and memory.governed):
+                return replace(principal, models=self._memory_aliases())
+            return principal
+
         def _memory_header_override(self) -> bool:
             forbidden = {"x-bank-id", "x-consumer-id", "x-memory-bank", "x-memory-principal"}
             return any(name.lower() in forbidden for name in self.headers)
@@ -892,7 +929,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 self._error(400, "invalid_request", "memory route overrides are not allowed")
                 return
             if path == MEMORY_MCP_PATH:
-                result = MemoryMCP(memory, self._anvil_device, self._memory_aliases()).handle(
+                result = MemoryMCP(memory, self._anvil_device, self._anvil_device.models).handle(
                     body, self.headers
                 )
                 if result is None:
@@ -903,13 +940,6 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                     if self._anvil_usage is not None and ("error" in result or result.get("result", {}).get("isError")):
                         self._anvil_usage.capture(None, "rejected" if self._anvil_usage.dispatched is False else "error")
                     self._json(200, result, extra_headers={"Cache-Control": "no-store"})
-                return
-            alias = body.get("alias")
-            if isinstance(alias, str):
-                alias = normalize_model_alias(alias)
-            configured = memory.aliases(self._anvil_device)
-            if isinstance(alias, str) and alias in configured and not self._anvil_device.allows_model(alias):
-                self._error(403, "key_access_denied", "API key does not grant this model")
                 return
             try:
                 self._json(200, memory.dispatch(body, principal=self._anvil_device),
@@ -2691,14 +2721,15 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                     if not callable(metadata_fn):
                         self._json(200, {"object": "list", "data": []})
                         return
-                    if self._anvil_device is not None and any(
-                            not self._anvil_device.allows_model(alias) for alias in query.get("model", [])):
+                    catalog_device = self._catalog_device()
+                    if catalog_device is not None and any(
+                            not catalog_device.allows_model(alias) for alias in query.get("model", [])):
                         self._error(404, "model_not_found", "unknown configured model")
                         return
                     try:
                         metadata = metadata_fn(query)
-                        if self._anvil_device is not None:
-                            metadata = device_model_capabilities(metadata, self._anvil_device)
+                        if catalog_device is not None:
+                            metadata = device_model_capabilities(metadata, catalog_device)
                     except KeyError:
                         self._error(
                             404, "model_not_found", "unknown configured model"
@@ -2728,9 +2759,10 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                         self._error(404, "not_found", f"no route {route}")
                         return
                     status = status_fn()
-                    if self._anvil_device is not None:
+                    catalog_device = self._catalog_device()
+                    if catalog_device is not None:
                         try:
-                            status = device_router_status(status, self._anvil_device)
+                            status = device_router_status(status, catalog_device)
                         except ValueError:
                             self._error(503, "metadata_unavailable", "router catalog metadata unavailable")
                             return
@@ -2866,9 +2898,10 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                         routing = getattr(self.server, "anvil_routing", None)
                         discovery_fn = getattr(routing, "model_discovery", None)
                     payload = discovery_fn() if callable(discovery_fn) else models_payload(model_routes)
-                    if self._anvil_device is not None:
+                    catalog_device = self._catalog_device()
+                    if catalog_device is not None:
                         payload = {**payload, "data": [entry for entry in payload["data"]
-                            if self._anvil_device.allows_model(entry["id"])]}
+                            if catalog_device.allows_model(entry["id"])]}
                     self._json(200, payload, extra_headers={"Cache-Control": "no-store"})
                 elif route == DECISION_SUMMARY_ENDPOINT:
                     query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -3770,6 +3803,8 @@ def make_server(host: str, port: int,
         if memory is not None:
             owned_models += list(memory.connect_aliases())
         connect_keys = ConnectKeys(api_keys, owned_models)
+    if memory is not None and memory.governed and memory.connect_aliases() and (api_keys is None or api_keys.owner_check is None):
+        raise ValueError("governed Connect memory requires a configured account checker")
     if webui_bindings is None:
         webui_bindings = load_webui_bindings(server_config.webui_identity if server_config else ())
     for dispatcher in (backend, purpose, audio, memory):

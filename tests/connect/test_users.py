@@ -833,3 +833,101 @@ def test_pending_authelia_upgrade_blocks_confirmed_account_operations_before_act
 
     assert database.read_bytes() == before
     assert state["calls"] == []
+
+@pytest.mark.parametrize("failure", ["fence", "publication", "key"])
+def test_governed_resume_reports_recovery_for_exact_failed_phase(environment, monkeypatch, failure):
+    from anvil_serving.connect import user_memory, user_memory_key
+
+    run, database, _, _ = environment
+    stored = json.loads(database.read_text())
+    stored["users"]["owner"]["disabled"] = True
+    database.write_text(json.dumps(stored))
+    data = users.read_manifest("unused")
+    data["memory"] = {"policy": {}, "router": {}}
+    data["gateway"] = {"oidc": {"issuer": "https://auth.example.test"},
+                       "gateway": {"resources": [{"rule": {"id": "workbench", "access": "browser"}}]}}
+    monkeypatch.setattr(users, "_oidc_subject", lambda *_args, **_kwargs: "subject")
+    monkeypatch.setattr(users, "_prepare_user_memory", lambda *_: {"principal": "principal", "expected_revision": "7"})
+    monkeypatch.setattr(users, "_human_set", lambda *_: {})
+    def fail(*_args, **_kwargs):
+        raise manage.ManageError("private error detail")
+    monkeypatch.setattr(users, "_memory_identity_fence", fail if failure == "fence" else lambda *_: "fence")
+    monkeypatch.setattr(user_memory, "publish_grant", fail if failure == "publication" else lambda *_a, **_k: {"ready": True})
+    monkeypatch.setattr(user_memory_key, "provision", fail)
+    with pytest.raises(manage.ManageError) as caught:
+        run("access", "owner", grants=["workbench:member"], apply=True)
+    assert caught.value.may_have_executed
+    assert not json.loads(database.read_text())["users"]["owner"]["disabled"]
+    assert "private error detail" not in str(caught.value) + str(caught.value.recovery)
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    if failure == "key":
+        assert "users memory-key" in str(caught.value)
+        assert "Bank access is ready" in str(caught.value)
+    else:
+        assert "policy and receipts" in str(caught.value)
+        assert "memory remains closed" not in str(caught.value)
+
+def test_governed_resume_unit_preflight_after_quarantine_reports_partial(environment, monkeypatch):
+    run, database, state, _ = environment
+    stored = json.loads(database.read_text())
+    stored["users"]["owner"]["disabled"] = True
+    database.write_text(json.dumps(stored))
+    data = users.read_manifest("unused")
+    data["memory"] = {"policy": {}}
+    data["gateway"] = {"oidc": {"issuer": "https://auth.example.test"},
+                       "gateway": {"resources": [{"rule": {"id": "workbench", "access": "browser"}}]}}
+    events = []
+    monkeypatch.setattr(users, "_oidc_subject", lambda *_args, **_kwargs: "subject")
+    monkeypatch.setattr(users, "_prepare_user_memory", lambda *_: events.append("quarantine") or {"principal": "principal"})
+    def fail(*_args, **_kwargs):
+        raise manage.ManageError("private unit failure")
+    monkeypatch.setattr(manage, "_verify_unit", fail)
+    with pytest.raises(manage.ManageError) as caught:
+        run("access", "owner", grants=["workbench:member"], apply=True)
+    assert events == ["quarantine"] and caught.value.may_have_executed
+    assert "policy and receipts" in str(caught.value) and "private unit failure" not in str(caught.value)
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    assert state["active"] and json.loads(database.read_text())["users"]["owner"]["disabled"]
+
+@pytest.mark.parametrize("failure_phase", ["unit_state", "users_read", "backup"])
+def test_inactive_governed_resume_after_quarantine_reports_partial(environment, monkeypatch, failure_phase):
+    from anvil_serving.connect import user_backup
+
+    run, database, state, private = environment
+    stored = json.loads(database.read_text())
+    stored["users"]["owner"]["disabled"] = True
+    database.write_text(json.dumps(stored))
+    before = database.read_bytes()
+    state["active"] = False
+    data = users.read_manifest("unused")
+    data["memory"] = {"policy": {}}
+    data["gateway"] = {"oidc": {"issuer": "https://auth.example.test"},
+                       "gateway": {"resources": [{"rule": {"id": "workbench", "access": "browser"}}]}}
+    marker = private / "quarantined"
+    original_state = manage._unit_state
+    state_calls = []
+    monkeypatch.setattr(users, "_oidc_subject", lambda *_args, **_kwargs: "subject")
+    def fail(*_args, **_kwargs):
+        raise manage.ManageError("private failure detail")
+    def prepare(*_args):
+        marker.write_text("quarantined")
+        if failure_phase == "users_read":
+            monkeypatch.setattr(users, "_read_users", fail)
+        if failure_phase == "backup":
+            monkeypatch.setattr(user_backup, "snapshot", fail)
+        return {"principal": "principal", "expected_revision": "7"}
+    def unit_state(*args):
+        state_calls.append(True)
+        if failure_phase == "unit_state" and len(state_calls) == 2:
+            fail()
+        return original_state(*args)
+    monkeypatch.setattr(users, "_prepare_user_memory", prepare)
+    monkeypatch.setattr(manage, "_unit_state", unit_state)
+    with pytest.raises(manage.ManageError) as caught:
+        run("access", "owner", grants=["workbench:member"], apply=True)
+    assert marker.read_text() == "quarantined"
+    assert caught.value.may_have_executed and "policy and receipts" in str(caught.value)
+    assert "private failure detail" not in str(caught.value) + str(caught.value.recovery)
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    assert not state["active"] and database.read_bytes() == before
+    assert not any(call[:2] == (manage._SYSTEMCTL, "stop") for call in state["calls"])
