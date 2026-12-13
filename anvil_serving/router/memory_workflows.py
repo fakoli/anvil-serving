@@ -69,12 +69,12 @@ class AssistantWorkflows:
     def check_projection(self, principal, name, projected, policy):
         authority = _Authority(self, principal)
         authority.authenticate(principal)
-        if authority.snapshot() != policy:
-            raise PermissionError
+        required = {"source"}
         if name == "memory_explain":
-            if not authority._allowed("detail") or (projected.get("source") is not None and not authority._allowed("source")):
-                raise PermissionError
-        elif not authority._allowed("source"):
+            required = {"detail"}
+            if projected.get("source") is not None:
+                required.add("source")
+        if not required <= authority.current_rights(policy):
             raise PermissionError
 
     def invoke(self, principal, name, arguments):
@@ -109,6 +109,9 @@ class _Authority:
         self.session = session
         self.memory = workflows.memory
         self.keys = workflows.keys
+        # Browser review has no bearer key. ProposalService._check first
+        # calls author_valid to bind the recorded assistant for each item.
+        self.current = None
         self.bindings = {}
         self.readers = {}
         self.started = time.monotonic()
@@ -138,7 +141,12 @@ class _Authority:
         elif self.bindings[binding] != principal:
             raise PermissionError
         self.current = binding
-        self.evidence = self.readers[binding]
+
+    @property
+    def evidence(self):
+        if self.current is None:
+            raise PermissionError
+        return self.readers[self.current]
 
     def now(self):
         if time.monotonic() - self.started > 10:
@@ -189,19 +197,34 @@ class _Authority:
     def _allowed(self, operation):
         return decide(self.snapshot(), self.actor, self.bank, operation, now=self.now())["allowed"]
 
+    def current_rights(self, policy):
+        # Finish all I/O before sampling the same instant for each decision.
+        # A temporary grant can expire without a policy revision change.
+        if self.generation() != policy.revision or self.snapshot() != policy:
+            raise PermissionError
+        now = self.now()
+        return {operation for operation in ("source", "detail", "publish", "retain")
+                if decide(policy, self.actor, self.bank, operation, now=now)["allowed"]}
+
+    @staticmethod
+    def _catalog(rights):
+        names = []
+        if "detail" in rights:
+            names.append("memory_explain")
+        if "source" in rights and rights.intersection({"retain", "publish"}):
+            names.append("memory_propose")
+        return tuple(names)
+
     def operations(self):
         if not self.assistant:
             return ()
         self.authenticate(self.session)
-        names = []
-        if self._allowed("detail"):
-            names.append("memory_explain")
-        if self._allowed("source") and (self._allowed("retain") or self._allowed("publish")):
-            names.append("memory_propose")
-        if names:
-            self.evidence.deployment()
-            self.generation()
-        return tuple(names)
+        policy = self.snapshot()
+        initial = self.current_rights(policy)
+        if not self._catalog(initial):
+            return ()
+        self.evidence.deployment()
+        return self._catalog(initial & self.current_rights(policy))
 
     def author_binding(self, session):
         if not self.is_assistant(session):
@@ -214,7 +237,7 @@ class _Authority:
         return self.actor
 
     def author_valid(self, author, binding):
-        if author != self.actor or self.assistant and binding != self.binding:
+        if author != self.actor or (self.assistant and binding != self.binding):
             return False
         self._bind(binding)
         return True
@@ -234,7 +257,7 @@ class _Authority:
 
     def can_read(self, actor, bank, *selection):
         operation = "detail" if len(selection) == 2 and selection[0] == "memory" else "source"
-        return (actor == self.actor and bank == self.bank and self._allowed(operation)
+        return (self.current is not None and actor == self.actor and bank == self.bank and self._allowed(operation)
                 and self.keys.workflow_author(self.current) == self.bindings[self.current])
 
     def _read(self, kind, bank, selection, read):

@@ -186,3 +186,36 @@ def test_final_discovery_cannot_disclose_a_withdrawn_source(workflow, monkeypatc
     result = adapter._call_workflow("memory_explain", {"memory_id": MEMORY})
     assert len(calls) == 2 and any("/documents/" in call[0] for call in workflow["calls"])
     assert not result["ok"] and "source" not in result
+
+
+@pytest.mark.parametrize("operation", ["detail", "source"])
+def test_discovery_and_disclosure_use_post_callback_time(workflow, operation, monkeypatch):
+    from datetime import timedelta
+    workflows = workflow["workflows"]
+    memory = workflows.memory
+    reader = workflow["reader"]
+    grant = reader.policy.grants[0]
+    deadline = grant.starts_at + timedelta(minutes=2)
+    initial = memory._clock
+    reader.policy = replace(reader.policy, grants=(
+        replace(grant, operations=grant.operations - {operation}),
+        replace(grant, grant_id="short", operations=frozenset({operation}), permanent=False, expires_at=deadline)))
+    transport = memory._transport
+
+    def expire_during_probe(*args, **kwargs):
+        memory._clock = lambda: deadline
+        return transport(*args, **kwargs)
+
+    memory._transport = expire_during_probe
+    names = workflows.operations(workflow["principal"])
+    assert names == (("memory_propose",) if operation == "detail" else ("memory_explain",))
+    memory._clock = initial
+    principal = workflow["principal"]
+
+    def expire_before_disclosure():
+        memory._clock = lambda: deadline
+        return True
+
+    with pytest.raises(PermissionError):
+        workflows.check_projection(replace(principal, memory_owner_recheck=expire_before_disclosure),
+                                   "memory_explain", {"source": {"passage": "withhold"}}, reader.policy)
