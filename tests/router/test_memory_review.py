@@ -110,6 +110,7 @@ def test_http_review_holds_unavailable_service_and_invalid_projection(request, m
     with running(review_portal, monkeypatch, memory=memory) as (address, secret, _check, master):
         body=b'{}';target='/v1/connect/memory?body_sha256='+hashlib.sha256(body).hexdigest()
         assert send_http(address,target,body,{'Authorization':'Bearer '+master})[0] == 404
+        assert send_http(address,target,body,{'Authorization':'Bearer unrelated'})[0] == 401
     class Workflows:
         def review_service(self, _store, _checker):
             class Review:
