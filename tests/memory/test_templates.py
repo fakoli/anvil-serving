@@ -105,7 +105,8 @@ def test_reviewed_template_creates_clean_bank_through_owner(setup):
     with pytest.raises(StoreError): owner.run('bank create', confirm=True, receipt=view['receipt'])
 
 
-@pytest.mark.parametrize('extra', [{'credentials':'secret'}, {'history':[]}, {'webhooks':['example']}, {'instructions':'send to user@example.test'}])
+@pytest.mark.parametrize('extra', [{'instructions':'pass\u200bword'}, {'instructions':'example\x7f'},
+                                  {'credentials':'secret'}, {'history':[]}, {'webhooks':['example']}, {'instructions':'send to user@example.test'}])
 def test_sensitive_or_inherited_template_is_held(setup, extra):
     _, writer, _ = setup
     template = approval(setup, {'schema':'anvil-role-template/v1', 'instructions':'Basic role',

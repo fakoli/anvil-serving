@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 import json
 import re
 import secrets
+import unicodedata
 
 from . import plans
 from .policy import Bank, _utc, decide
@@ -46,7 +47,7 @@ def _definition(text):
         raise ValueError
     for item in [value['instructions'], *value['questions']]:
         if (type(item) is not str or not item.strip() or len(item.encode('utf-8')) > 2048
-                or any(ord(c) < 32 and c not in '\n\t' for c in item) or _SENSITIVE.search(item)):
+                or any(unicodedata.category(c) in {'Cc', 'Cf'} and c not in '\n\t' for c in item) or _SENSITIVE.search(item)):
             raise ValueError
     if len(set(value['questions'])) != len(value['questions']):
         raise ValueError
