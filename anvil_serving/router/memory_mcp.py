@@ -53,7 +53,13 @@ class MemoryMCP:
             return {}
 
     def _current_tools(self):
-        return _tools(self.aliases, user_banks=getattr(self.principal, "owner", None) is not None,
+        try:
+            available = self.memory.aliases(self.principal)
+            aliases = tuple(alias for alias in self.aliases if alias in available and (
+                not callable(getattr(self.principal, "allows_model", None)) or self.principal.allows_model(alias)))
+        except Exception:
+            aliases = ()
+        return _tools(aliases, user_banks=getattr(self.principal, "owner", None) is not None,
                       grants=self._grants())
 
     def handle(self, request: Mapping[str, Any], headers) -> dict | None:

@@ -673,6 +673,8 @@ def _memory_policy(memory: dict[str, Any], config_root: str, *,
         raise _error(path + ".owner", "must be a receipt scope identifier")
     if "router" not in memory:
         raise _error(path, "requires memory.router")
+    for name in ("key_directory", "store_path"):
+        _paths_disjoint({**directories, name: memory["router"][name]}, path)
     if memory["default_banks"]:
         raise _error("$.memory.default_banks", "shared defaults are unavailable with memory.policy")
     # Provisioning checks that each opt-in matches the account's creation receipt.

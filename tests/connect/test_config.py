@@ -114,6 +114,21 @@ def test_memory_policy_paths_cannot_overlap_other_roles(governed_manifest, field
         validate_manifest(governed_manifest)
 
 
+@pytest.mark.parametrize("policy_field", ["directory", "witness_directory", "receipt_directory"])
+@pytest.mark.parametrize("router_field", ["key_directory", "store_path"])
+@pytest.mark.parametrize("relationship", ["same", "router_child", "policy_child"])
+def test_memory_policy_and_router_paths_must_be_disjoint(governed_manifest, policy_field, router_field, relationship):
+    memory = governed_manifest["memory"]
+    original = memory["policy"][policy_field]
+    if relationship == "policy_child":
+        memory["router"][router_field] = original
+        memory["policy"][policy_field] = original + "/nested"
+    else:
+        memory["router"][router_field] = original + ("/nested" if relationship == "router_child" else "")
+    with pytest.raises(ManifestError, match=r"\$\.memory\.policy: .*must be disjoint paths"):
+        validate_manifest(governed_manifest)
+
+
 def test_memory_policy_refuses_shared_default(governed_manifest):
     governed_manifest["memory"]["default_banks"] = {"member": PERSONAL_BANK}
     with pytest.raises(ManifestError, match=r"\$\.memory\.default_banks: shared defaults"):
