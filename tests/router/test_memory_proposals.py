@@ -17,7 +17,7 @@ class Workflows:
         self.calls = []
         self.on_call = lambda: None
 
-    def operations(self, principal):
+    def operations(self, principal, *, discovery):
         return () if self.reader is not None and self.reader.policy.grants[0].revoked else self.allowed
 
     def check_projection(self, principal, name, projected, policy, *, action=None):
@@ -134,7 +134,7 @@ def test_result_is_copied_before_final_authority_check():
     router.workflows = Workflows()
     result = {'evidence':[{'text':'permitted'}]}
     count = 0
-    def operations(_principal):
+    def operations(_principal, *, discovery):
         nonlocal count
         count += 1
         if count == 2:
