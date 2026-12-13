@@ -109,9 +109,9 @@ byID("next-users").addEventListener("click", () => loadUsers(cursor).catch(error
 byID("logout").addEventListener("click", async () => {
   try {
     const response = await fetch(settings.logout_path, {method:"POST",credentials:"same-origin",redirect:"manual"});
-    if (!response.ok && response.type !== "opaqueredirect") throw new Error("Sign-out failed. Try again.");
+    if (!response.ok && response.status !== 401 && response.type !== "opaqueredirect") throw new Error("Sign-out failed. Try again.");
     homeSignedOut=true; clearKeySecret(); clearMemory(); byID("key-confirm").close("cancel"); byID("router-keys").hidden=true; byID("key-list").replaceChildren(); byID("router-accounts").replaceChildren();
-    byID("services").replaceChildren(); byID("service-count").textContent="0 enabled"; byID("administration").hidden=true; byID("manage-access-link").hidden=true; byID("logout").disabled=true; notice("Signed out of Connect. Your account provider may still have an active sign-in.");
+    byID("services").replaceChildren(); byID("service-count").textContent="0 enabled"; byID("administration").hidden=true; byID("manage-access-link").hidden=true; byID("logout").disabled=true; notice(response.status===401?"Your Connect session has expired. Reload this page to sign in again.":"Signed out of Connect. Your account provider may still have an active sign-in.");
   } catch(error) { notice(error.message); }
 });
 (async () => {
@@ -296,8 +296,8 @@ async function memoryRequest(operation, epoch) {
   const pending=memorySerial.then(async()=>{
     if(epoch!==memoryEpoch || homeSignedOut || document.hidden) throw new Error("Session changed.");
     const response=await fetch(home+"/memory",{credentials:"same-origin",cache:"no-store",...(operation?{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":memoryCSRF},body:JSON.stringify(operation)}:{})});
-    if(response.status===401) { clearMemory(); throw new Error("Your session changed. Reload this page to sign in again."); }
     if(epoch!==memoryEpoch || homeSignedOut || document.hidden) throw new Error("Session changed.");
+    if(response.status===401) { clearMemory(); throw new Error("Your session changed. Reload this page to sign in again."); }
     if(!response.ok) throw new Error("Memory review is unavailable or this proposal changed. Refresh and review it again before deciding.");
     memoryCSRF=response.headers.get("X-CSRF-Token")||memoryCSRF;
     const result=await response.json();

@@ -14,14 +14,14 @@ test.beforeAll(async()=>{
     if(name==='logo.png'){res.setHeader('Content-Type','image/png');res.end(await readFile(new URL(name,root)));return;}
     if(['home.js','home.css'].includes(name)){res.setHeader('Content-Type',name.endsWith('js')?'text/javascript':'text/css');res.end(assets[name]);return;}
     if(req.url===path+'/data'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({services:[],router_keys:true,account_url:'#',passkeys_url:'#',logout_path:'/logout'}));return;}
-    if(req.url==='/logout'){state.lost=true;res.writeHead(204);res.end();return;}
+    if(req.url==='/logout'){state.lost=true;res.writeHead(state.logoutStatus||204);res.end();return;}
     if(req.url===path+'/router-keys'){state.keyCalls++;if(state.holdKeys) await new Promise(resolve=>{state.releaseKeys=resolve;});res.setHeader('Content-Type','application/json');res.setHeader('X-CSRF-Token','fixture-key-csrf');res.end(JSON.stringify({account:null,keys:[],usage:[],usage_totals:{requests:0,errors:0,rate_limited:0},usage_window:'',accounts:null,models:[],paths:[]}));return;}
     if(req.url===path+'/memory'){
       state.memoryCalls++;
       if(state.lost){res.writeHead(401);res.end();return;}
       if(state.failRefresh && !state.pending){res.writeHead(state.failRefresh===401?401:503);res.end();return;}
       res.setHeader('Content-Type','application/json');res.setHeader('X-CSRF-Token','fixture-csrf');
-      if(req.method==='GET'){if(state.holdList) await new Promise(resolve=>{state.releaseList=resolve;});res.end(JSON.stringify({proposals:state.pending?[{id:'proposal-1',digest,action:state.action||'correction'}]:[]}));return;}
+      if(req.method==='GET'){if(state.holdList) {await new Promise(resolve=>{state.releaseList=resolve;});if(state.heldListUnauthorized){res.writeHead(401);res.end();return;}}res.end(JSON.stringify({proposals:state.pending?[{id:'proposal-1',digest,action:state.action||'correction'}]:[]}));return;}
       if(req.headers['x-csrf-token']!=='fixture-csrf'){res.writeHead(403);res.end();return;}
       const chunks=[];for await(const chunk of req)chunks.push(chunk);const op=JSON.parse(Buffer.concat(chunks));state.operations.push(op);
       if(op.operation==='history'){res.end(JSON.stringify({decisions:state.history}));return;}
@@ -198,6 +198,30 @@ test('refresh releases its button when a review supersedes the view',async({page
   await page.getByRole('button',{name:'Close review'}).click();
   await expect(page.locator('#memory-refresh')).toBeEnabled();
   await page.locator('#memory-refresh').click();
+  await expect(page.getByRole('button',{name:'Review proposal-1'})).toBeVisible();
+  await expect(page.locator('#memory-refresh')).toBeEnabled();
+});
+
+test('expired session on sign-out clears private content and blocks reactivation',async({page})=>{
+  await page.goto(base);await page.getByRole('button',{name:'Review proposal-1'}).click();
+  await expect(page.getByText('Earlier personal fact')).toBeVisible();
+  await page.locator('#key-secret').evaluate(node=>{node.value='synthetic-key';});state.logoutStatus=401;
+  await page.getByRole('button',{name:'Sign out of Connect'}).click();
+  await expect(page.locator('#memory')).toBeHidden();await expect(page.locator('#memory-review')).toBeEmpty();
+  await expect(page.locator('#key-secret')).toHaveValue('');await expect(page.locator('#notice')).toContainText('session has expired');
+  const count=state.memoryCalls;state.lost=false;
+  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));Object.defineProperty(document,'hidden',{configurable:true,value:false});document.dispatchEvent(new Event('visibilitychange'));});
+  await page.waitForTimeout(150);expect(state.memoryCalls).toBe(count);
+  expect(await page.locator('html').evaluate(node=>node.outerHTML)).not.toContain('Earlier personal fact');
+});
+
+test('an old 401 cannot cancel a fresh visibility re-admission',async({page})=>{
+  await page.goto(base);await expect(page.getByRole('button',{name:'Review proposal-1'})).toBeVisible();
+  state.holdList=true;state.heldListUnauthorized=true;await page.locator('#memory-refresh').click();
+  await expect.poll(()=>typeof state.releaseList).toBe('function');
+  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));Object.defineProperty(document,'hidden',{configurable:true,value:false});document.dispatchEvent(new Event('visibilitychange'));});
+  const response=page.waitForResponse(response=>response.url().endsWith('/memory')&&response.status()===401);
+  state.holdList=false;state.releaseList();await response;
   await expect(page.getByRole('button',{name:'Review proposal-1'})).toBeVisible();
   await expect(page.locator('#memory-refresh')).toBeEnabled();
 });
