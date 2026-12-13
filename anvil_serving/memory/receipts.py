@@ -310,6 +310,13 @@ class ReceiptStore:
 
     def require_applied(self, receipt_id: str, scope: Scope) -> None:
         """Require a durable applied receipt matching the entire reviewed scope."""
+        self._require_status(receipt_id, scope, "applied")
+
+    def require_unknown(self, receipt_id: str, scope: Scope) -> None:
+        """Require a dispatched, unresolved receipt for exactly this review."""
+        self._require_status(receipt_id, scope, "unknown")
+
+    def _require_status(self, receipt_id: str, scope: Scope, status: str) -> None:
         if type(receipt_id) is not str or not re.fullmatch(r"[0-9a-f]{32}", receipt_id) or type(scope) is not Scope:
             raise ReceiptError("invalid receipt")
         try:
@@ -317,9 +324,9 @@ class ReceiptStore:
                 self._checked_transaction(connection, write=False)
                 row = connection.execute("""SELECT 1 FROM receipts WHERE id = ? AND actor = ?
                     AND action = ? AND target = ? AND policy_revision = ? AND target_revision = ?
-                    AND selection_digest = ? AND status = 'applied'""",
-                    (receipt_id, *(getattr(scope, name) for name in _FIELDS))).fetchone()
+                    AND selection_digest = ? AND status = ?""",
+                    (receipt_id, *(getattr(scope, name) for name in _FIELDS), status)).fetchone()
         except sqlite3.Error as exc:
             raise ReceiptError("receipt storage unavailable") from exc
         if row is None:
-            raise ReceiptError("applied receipt unavailable")
+            raise ReceiptError(f"{status} receipt unavailable")
