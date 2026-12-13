@@ -563,3 +563,26 @@ A missing or mismatched witness blocks access pending recovery.
 This internal contract does not itself expose new tools or perform a write to
 Hindsight. A client integration must recheck authorization before showing
 evidence or applying a reviewed change.
+
+### Reviewed living handbooks
+
+A living handbook can combine approved recurring questions with their current
+refresh evidence and visible, reviewed history. The handbook preview identifies
+stale and failed refreshes separately and shows a bounded Markdown diff. It
+checks that every intended reader may see each cited revision; inaccessible
+current evidence holds the preview, and hidden history is omitted. The entire
+rendered bundle and diff are screened before review. A candidate can proceed
+only when the approved publication recipe produces that exact bundle and the
+human reviews the recipe selection.
+
+The handbook library uses the existing recipe publication receipt, destination
+readback and reconciliation flow. It does not add an owner command or grant an
+assistant publishing authority. Serving a published bundle requires a current
+receipt, audience membership and independent authorization for every included
+revision and history entry. Access expiry or a changed source holds the result.
+An uncertain write must be reconciled rather than repeated.
+
+This source-level workflow requires an installed trusted handbook adapter for
+approved questions, refreshes, history, screening and reader authorization.
+The bundled synthetic tests exercise that contract; they do not establish that
+an adapter or a user-facing handbook view is installed in a deployment.
