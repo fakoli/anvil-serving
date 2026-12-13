@@ -10,6 +10,7 @@ import json
 import re
 from typing import Protocol
 
+from . import policy
 from .explain import ExplainError, _DETAIL, _SOURCE
 from ..router.memory_browser import record_id
 
@@ -71,6 +72,7 @@ def dated_handoff(explainer, *, since, until, candidate_ids, provenance_reader: 
     truncated = False
     inaccessible = False
     outside_revision = False
+    contributor_after_cutoff = False
     for identity in identities:
         try:
             explanation = explainer.explain(identity)
@@ -78,6 +80,11 @@ def dated_handoff(explainer, *, since, until, candidate_ids, provenance_reader: 
             inaccessible = True
             continue
         memory = explanation["memory"]
+        if any(any((instant := _optional_instant(fact[field])) is not None and instant > end
+                   for field in ("event_date", "memory_date", "updated_at"))
+               for fact in explanation["contributing_facts"]):
+            contributor_after_cutoff = True
+            continue
         provenance = None
         source = explanation["source"]
         if provenance_reader is not None and source is not None:
@@ -136,8 +143,26 @@ def dated_handoff(explainer, *, since, until, candidate_ids, provenance_reader: 
             authorized = False
         if not authorized:
             raise ExplainError("evidence unavailable")
-    for operation, kind, identity, capability in checked:
-        explainer._require(operation, kind, identity, capability)
+    if checked:
+        try:
+            snapshot, now = explainer.policy_snapshot(), explainer.clock()
+            decisions = [policy.decide(snapshot, explainer.principal, explainer.bank, operation,
+                                       now=now, grant_id=explainer.grant_id)
+                         for operation in {item[0] for item in checked}]
+            if not all(decision["allowed"] for decision in decisions):
+                raise ValueError
+            for operation, kind, identity, capability in checked:
+                explainer._require(operation, kind, identity, capability)
+            if explainer.policy_snapshot().revision != snapshot.revision:
+                raise ValueError
+            end_time = explainer.clock()
+            if (not policy._utc(end_time) or end_time < now
+                    or any(decision["valid_until"] is not None
+                           and end_time >= datetime.fromisoformat(decision["valid_until"])
+                           for decision in decisions)):
+                raise ValueError
+        except Exception:
+            raise ExplainError("evidence unavailable") from None
     result = {"schema": "anvil-memory-handoff/v1", "since": start.isoformat(),
             "until": end.isoformat(), "entries": results, "incomplete": True,
             "inaccessible_evidence": inaccessible,
@@ -146,6 +171,8 @@ def dated_handoff(explainer, *, since, until, candidate_ids, provenance_reader: 
         result["gaps"].extend(["ingestion_date", "decisions_and_open_issues", "supersession_relationships"])
     if outside_revision:
         result["gaps"].append("updated_after_cutoff")
+    if contributor_after_cutoff:
+        result["gaps"].append("contributor_after_cutoff")
     if truncated:
         result["gaps"].append("output_limit_truncated_entries")
     return result

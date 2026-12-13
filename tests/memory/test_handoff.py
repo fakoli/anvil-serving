@@ -179,3 +179,33 @@ def test_current_revision_after_end_cannot_reconstruct_older_event(service):
     assert not result["entries"] and "updated_after_cutoff" in result["gaps"]
     with pytest.raises(ValueError):
         dated_handoff(explainer, since="2026-01-01T01:00:00+01:91", until="2026-01-03", candidate_ids=[])
+
+
+def test_future_contributor_withholds_dependent_observation(service):
+    explainer, adapter, _, _ = service
+    observation = adapter.records[IDS[0]]
+    observation.update(type="observation", text="derived future fact", source_memory_ids=[IDS[1]])
+    adapter.records[IDS[1]]["updated_at"] = "2026-01-04"
+    result = dated_handoff(explainer, since="2026-01-01", until="2026-01-03", candidate_ids=IDS[:1])
+    assert result["entries"] == []
+    assert "contributor_after_cutoff" in result["gaps"]
+    assert IDS[1] not in json.dumps(result) and "derived future fact" not in json.dumps(result)
+
+
+def test_grant_expiring_during_final_adapter_check_fails_closed(service):
+    from datetime import timedelta
+    explainer, adapter, snapshot, grant = service
+    snapshot[0] = replace(snapshot[0], grants=(replace(grant, permanent=False, expires_at=NOW + timedelta(seconds=1)),))
+    current = [NOW]
+    explainer.clock = lambda: current[0]
+    original = adapter.can_read
+    calls = [0]
+    def expire_on_final_check(*args):
+        calls[0] += 1
+        if calls[0] == 4:
+            current[0] = NOW + timedelta(seconds=1)
+        return original(*args)
+    adapter.can_read = expire_on_final_check
+    with pytest.raises(ExplainError):
+        dated_handoff(explainer, since="2026-01-01", until="2026-01-03", candidate_ids=IDS[:1])
+    assert calls[0] == 4
