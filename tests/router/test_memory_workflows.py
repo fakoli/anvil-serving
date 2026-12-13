@@ -253,3 +253,33 @@ def test_workflow_contention_is_not_an_empty_catalog(workflow):
     principal = replace(workflow["principal"], memory_owner_recheck=busy)
     with pytest.raises(OwnerCheckBusy):
         workflow["workflows"].operations(principal)
+
+
+def test_author_expires_after_final_generation_read_in_home(workflow, monkeypatch):
+    from anvil_serving.router.memory_workflows import _Authority
+
+    proposal_id = submit(workflow)
+    expiry = workflow["principal"].caller_snapshot.grant.expires_at
+    deadline = datetime.fromtimestamp(expiry, timezone.utc)
+    workflow["assertion"] = replace(workflow["assertion"], session_exp=int(expiry) + 3600)
+    original = _Authority.generation
+
+    samples = []
+    final = None
+
+    def expire_after_read(authority):
+        revision = original(authority)
+        samples.append(bool(authority.bindings))
+        if len(samples) == final:
+            authority.memory._clock = lambda: deadline
+        return revision
+
+    monkeypatch.setattr(_Authority, "generation", expire_after_read)
+    request = {"operation": "review", "proposal_id": proposal_id}
+    workflow["service"].dispatch(workflow["assertion"], request)
+    assert samples[-1]
+    final = len(samples)
+    samples.clear()
+    with pytest.raises(ReviewError):
+        workflow["service"].dispatch(workflow["assertion"], {"operation": "review", "proposal_id": proposal_id})
+    assert workflow["workflows"].memory._clock() == deadline

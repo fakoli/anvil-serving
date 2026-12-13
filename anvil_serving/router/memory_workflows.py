@@ -154,7 +154,9 @@ class _Authority:
     def now(self):
         if time.monotonic() - self.started > 10:
             raise PermissionError
-        return self.memory._clock()
+        now = self.memory._clock()
+        self._check_key_expiry(now)
+        return now
 
     def snapshot(self):
         policy = self.memory._policy_reader.snapshot()
@@ -169,7 +171,7 @@ class _Authority:
             if self.keys.workflow_author(binding) != expected:
                 raise PermissionError
         revision = self.snapshot().revision
-        self._check_key_expiry(self.now())
+        self.now()
         return revision
 
     def review_deadline(self, session, bank):
@@ -214,7 +216,6 @@ class _Authority:
         if self.generation() != policy.revision or self.snapshot() != policy:
             raise PermissionError
         now = self.now()
-        self._check_key_expiry(now)
         return {operation for operation in ("source", "detail", "publish", "retain")
                 if decide(policy, self.actor, self.bank, operation, now=now)["allowed"]}
 
