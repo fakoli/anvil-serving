@@ -24,7 +24,7 @@ class MemoryMCP:
     def __init__(self, memory: MemoryRouter, principal: str, aliases: Sequence[str]):
         self.memory = memory
         self.principal = principal
-        self.aliases = tuple(aliases)
+        self.aliases = tuple(dict.fromkeys(normalize_model_alias(alias) for alias in aliases))
         self.tools = _tools(self.aliases, user_banks=getattr(principal, "owner", None) is not None)
 
     def _grants(self, *, raise_busy=False) -> dict[str, list[str]]:
