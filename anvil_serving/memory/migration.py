@@ -207,14 +207,24 @@ def compare(legacy_policy: dict, fixed_routes: Sequence[MemoryRoute], *,
                                    if grant.subject == actor.subject and grant.subject_kind == actor.kind
                                    and grant.bank_id == bank]
                 bank_owner = next((item for item in proposed_policy.banks if item.bank_id == bank), None)
-                human_home = (bank_owner is not None and actor.kind == "human"
-                              and (bank_owner.owner_subject, bank_owner.owner_kind) == (actor.subject, actor.kind))
+                owned = (bank_owner is not None and
+                         (bank_owner.owner_subject, bank_owner.owner_kind) == (actor.subject, actor.kind))
+                homes = [item for item in proposed_policy.banks
+                         if (item.owner_subject, item.owner_kind) == (actor.subject, actor.kind)]
+                human_home = owned and actor.kind == "human" and len(homes) == 1
+                bot_home = (owned and actor.kind == "bot" and any(
+                    binding.subject == actor.subject and binding.home_bank == bank
+                    for binding in proposed_policy.bot_bindings))
+                # Owned grant references are rejected by the borrowed route.
+                # A human home also needs the unique personal-view binding;
+                # a bot home must match its verified device binding.
+                reachable = not owned or human_home or bot_home or actor.kind == "service"
                 supported = operation in memory_access.LEGACY_OPERATIONS or (
                     human_home and operation in memory_access.NATIVE_OPERATIONS)
                 decisions = [decide(proposed_policy, actor, bank, operation, now=now, grant_id=grant.grant_id)
                              for grant in matching_grants]
                 active_grants = [grant for grant, decision in zip(matching_grants, decisions)
-                                 if supported and decision["allowed"]]
+                                 if reachable and supported and decision["allowed"]]
                 detail_grants = [grant for grant in matching_grants if decide(
                     proposed_policy, actor, bank, "detail", now=now, grant_id=grant.grant_id)["allowed"]]
                 if operation in {"invalidate", "restore"} and not detail_grants:
