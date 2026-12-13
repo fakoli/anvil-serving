@@ -1399,6 +1399,7 @@ def _dispatch(
         error = UsageError("Invalid memory command arguments; use focused help.", code="memory_invalid_arguments")
         if execution_meta is not None:
             execution_meta["error"] = error
+            execution_meta["data"] = None
         if not output_options.json_mode:
             print(error.message, file=sys.stderr)
         return error.exit_code

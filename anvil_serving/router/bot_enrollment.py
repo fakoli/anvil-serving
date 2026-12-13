@@ -100,12 +100,15 @@ def verify_policy_mounts(store, policy, custody):
 
 def inspect_governed(bank, verifier, store):
     """Bind enrollment to the mounted policy authority and exact router rule."""
+    from .memory import MemoryRouter
     initial = _inspect(bank, verifier)
     custody = router_manage._restart_custody(CONTAINER, subprocess.run)
     raw = router_manage._mounted_router_boot_config(CONTAINER, _run=subprocess.run)
     _require(custody["container_id"] == initial[1] and hashlib.sha256(raw).digest() == initial[3])
     router, server = _parse_snapshot(raw, router_manage.DEFAULT_INSTALLED_CONFIG, container_paths=True)
     verify_policy_mounts(store, router.memory_policy, custody)
+    _require(len({MemoryRouter._authority(route) for route in router.memory_routes
+                  if route.backend == "hindsight" and route.alias != "memory.imported"}) == 1)
     rule = server.tailscale.keys[initial[0]["key_id"]]
     return initial, rule
 

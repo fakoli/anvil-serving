@@ -63,11 +63,13 @@ def _inputs(profile, store, actor, now):
         store._actor(actor, document)
         binding = BotBinding(profile["principal"], initial[0]["key_id"], rule.login, profile["device_id"],
                              rule.capability, profile["bank"])
-        identity = {"profile": profile, "program_sha256": program_digest, "verifier_sha256": hashlib.sha256(verifier).hexdigest(),
-                    "binding": asdict(binding), "router_sha256": initial[3].hex(), "policy": str(store.directory),
+        identity = {"profile": profile, "route": initial[0], "verifier_sha256": hashlib.sha256(verifier).hexdigest(),
+                    "binding": asdict(binding), "policy": str(store.directory),
                     "witness": str(store.witness_directory), "gid": store.gid}
         digest = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-        return initial, binding, verifier, digest, document
+        # Keep the durable identity stable across unrelated configuration changes.
+        deployment = hashlib.sha256(initial[3] + program_digest.encode()).hexdigest()
+        return initial, binding, verifier, digest, deployment, document
     except (OSError, ValueError, TypeError, KeyError) as exc:
         raise StoreError("bot enrollment prerequisites unavailable") from exc
 
@@ -89,9 +91,9 @@ def _already(document, payload):
 
 
 def prepare(profile, store, actor, now):
-    initial, binding, _verifier, digest, document = _inputs(profile, store, actor, now)
+    initial, binding, _verifier, digest, deployment, document = _inputs(profile, store, actor, now)
     prepared = {"bank": binding.home_bank, "subject": binding.subject, "operations": sorted(profile["operations"]),
-                "identity_sha256": digest, "revision": str(document["revision"]),
+                "identity_sha256": digest, "deployment_sha256": deployment, "revision": str(document["revision"]),
                 "grant_id": "bot-" + digest[:32], "starts_at": now.isoformat()}
     existing = next((g for g in document["grants"] if g["grant_id"] == prepared["grant_id"]), None)
     if existing is not None:
@@ -109,15 +111,15 @@ def prepare(profile, store, actor, now):
 
 
 def activate(profile, prepared, store, actor, now, expected_revision, *, on_verified=None):
-    if type(prepared) is not dict or set(prepared) != {"bank", "subject", "operations", "identity_sha256", "revision", "grant_id", "starts_at", "bank_verified", "grant_present"}:
+    if type(prepared) is not dict or set(prepared) != {"bank", "subject", "operations", "identity_sha256", "deployment_sha256", "revision", "grant_id", "starts_at", "bank_verified", "grant_present"}:
         raise StoreError("invalid bot enrollment plan")
-    initial, binding, verifier, digest, document = _inputs(profile, store, actor, now)
+    initial, binding, verifier, digest, deployment, document = _inputs(profile, store, actor, now)
     ready = bot_enrollment._owner(Path(profile["program"]), initial[0], "preview")
     if (type(prepared["bank_verified"]) is not bool or type(prepared["grant_present"]) is not bool
             or (initial[-1] and not ready) or prepared["bank_verified"] != ready
             or prepared["grant_present"] != initial[-1]):
         raise StoreError("bot enrollment protections changed")
-    if (prepared["identity_sha256"] != digest or prepared["bank"] != binding.home_bank
+    if (prepared["deployment_sha256"] != deployment or prepared["identity_sha256"] != digest or prepared["bank"] != binding.home_bank
             or prepared["subject"] != binding.subject or prepared["operations"] != sorted(profile["operations"])
             or prepared["grant_id"] != "bot-" + digest[:32] or str(document["revision"]) != expected_revision):
         raise StoreError("stale bot enrollment plan")
@@ -139,8 +141,8 @@ def activate(profile, prepared, store, actor, now, expected_revision, *, on_veri
                                          on_verified=on_verified)
         if result.get("status") != "grant_present":
             raise StoreError("bot bank or key unavailable")
-        checked, binding2, _verifier, digest2, document = _inputs(profile, store, actor, now)
-        if digest2 != digest or binding2 != binding or not checked[-1] or str(document["revision"]) != expected_revision:
+        checked, binding2, _verifier, digest2, deployment2, document = _inputs(profile, store, actor, now)
+        if deployment2 != deployment or digest2 != digest or binding2 != binding or not checked[-1] or str(document["revision"]) != expected_revision:
             raise StoreError("bot enrollment inputs changed")
         if not already:
             receipt, scope = store.preview(actor, "bot-publish", payload, expected_revision=expected_revision,

@@ -28,7 +28,7 @@ def staged(environment, tmp_path, monkeypatch):
     monkeypatch.setattr(bot, "_prepared_verifier", lambda _: bytes(32))
     rule = SimpleNamespace(login="member@example.test", capability="example.test/read")
     def inspect(*_):
-        return ({"key_id": "key"}, "container", "path", bytes(32), False, state["key"]), rule
+        return ({"key_id": "key"}, "container", "path", state.get("router", bytes(32)), False, state["key"]), rule
     def provision(*_, **kwargs):
         if kwargs.get('on_verified'):
             kwargs['on_verified']()
@@ -144,3 +144,21 @@ def test_missing_enrolled_resource_requires_reconciliation(staged, lost):
     state[lost] = False
     assert preview()["status"] == "hold"
     assert not state[lost]
+
+
+def test_router_and_program_updates_require_new_preview_but_preserve_identity(staged, monkeypatch):
+    store, _, _, state = staged
+    plan = preview()
+    state["router"] = b"r" * 32
+    with pytest.raises(StoreError):
+        apply(plan)
+    assert not state["banks"]
+    state["interrupt"] = True
+    with pytest.raises(StoreError):
+        apply(preview())
+    state["interrupt"] = False
+    state["router"] = b"s" * 32
+    result = apply(preview())
+    monkeypatch.setattr(bot, "_protected", lambda *a, **kw: "b" * 64)
+    assert apply(preview())["revision"] == result["revision"]
+    assert state["banks"] == 1 and len(store.snapshot().grants) == 2

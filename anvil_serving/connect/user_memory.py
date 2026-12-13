@@ -17,6 +17,43 @@ DEFENSE = {"enabled": True, "rules": [{"on": "sensitive_data", "action": "block"
 PERSONAL_BANK = re.compile(r"user-[0-9a-f]{48}")
 
 
+def governed_enrollment(data, subject):
+    """Read witnessed enrollment and reject incomplete creation intents."""
+    from ..memory.lifecycle import _store
+    from .users import _principal
+    try:
+        config = data["memory"]
+        principal = _principal(data["gateway"]["oidc"]["issuer"], subject)
+        store, actor = _store(config)
+        store._root()
+        document = store._document()
+        store._actor(actor, document)
+        binding = next((item for item in document.get("humans", []) if item["principal"] == principal), None)
+        access = Path(config["access_file"])
+        manage._safe_root_ancestors(access)
+        info = access.parent.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_gid != config["reader_gid"] or stat.S_IMODE(info.st_mode) != 0o750):
+            raise ValueError("unsafe memory projection directory")
+        receipt = access.parent / ("." + principal.removeprefix("human:") + ".creation.json")
+        receipt_exists = os.path.lexists(receipt)
+        if (binding is None) != (not receipt_exists):
+            raise ValueError("incomplete personal enrollment")
+        if binding is not None:
+            saved = manage._strict_json(read_private_auth_file(str(receipt), max_bytes=4096), "invalid creation receipt")
+            if (type(saved) is not dict or saved.get("schema") not in {"anvil-memory-creation/v1", "anvil-memory-creation/v2"}
+                    or set(saved) != ({"schema", "principal", "bank", "name", "fence"}
+                                      if saved.get("schema") == "anvil-memory-creation/v2"
+                                      else {"schema", "principal", "bank", "name"})
+                    or saved.get("principal") != principal or saved.get("bank") != binding["bank"]
+                    or saved.get("name") != "anvil-connect:" + principal
+                    or (saved["schema"] == "anvil-memory-creation/v2" and saved.get("fence") != binding["fence"])):
+                raise ValueError("personal creation receipt differs")
+        return binding is not None, str(document["revision"])
+    except Exception:
+        raise manage.ManageError("Governed memory enrollment is unavailable; inspect policy and receipts before retrying.") from None
+
+
 def provision(data: dict, username: str, subject: str, *, admin: bool, publish: bool = True,
               bank_id: str | None = None, identity_fence: str | None = None,
               preview: bool = False, existing_binding: bool = False) -> dict:

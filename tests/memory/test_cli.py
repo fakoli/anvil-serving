@@ -101,3 +101,10 @@ def test_plain_output_uses_owner_result(owner, capsys):
     output = capsys.readouterr()
     assert json.loads(output.out) == {"status": "ok"} and not output.err
     assert owner == [("bank show", {})]
+
+
+def test_resolution_options_keep_typed_error_in_json_mode(owner, capsys):
+    assert cli.main(["memory", "bank", "show", "--transport", "local", "--json"]) != 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["error"]["code"] == "memory_invalid_arguments"
+    assert result["data"] is None and not owner

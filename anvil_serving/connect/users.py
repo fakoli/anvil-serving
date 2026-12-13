@@ -527,23 +527,26 @@ def _prepare_user_memory(data, username, subject, account, grants):
     from . import user_memory
     # Deny first while native authority rotates the account generation.
     if "policy" in data["memory"]:
+        enrolled, revision = user_memory.governed_enrollment(data, subject)
         user_memory.quarantine_projection(data, _principal(data["gateway"]["oidc"]["issuer"], subject))
+        if not enrolled:
+            return None
     else:
         user_memory.quarantine(data, subject)
     prepared = user_memory.provision(data, username, subject, publish=False,
         admin=("admins" in account["groups"] or (grants or {}).get("hindsight-ui") == "admin"))
     if "policy" in data["memory"]:
-        from ..memory.lifecycle import current_revision
-        try:
-            prepared["expected_revision"] = current_revision(data["memory"])
-        except Exception:
-            raise manage.ManageError("Governed memory policy is unavailable; access remains held.") from None
+        prepared["expected_revision"] = revision
     return prepared
 
 
 def _set_user_access(data, manifest, username, subject, account, grants, runner, result, reenroll=False):
     prepared = _prepare_user_memory(data, username, subject, account, grants) if "memory" in data else None
-    if grants is not None or "router" in data.get("memory", {}):
+    if prepared is None and "policy" in data.get("memory", {}):
+        if reenroll:
+            raise manage.ManageError("Personal memory is not enrolled; use the owner memory bank create command.")
+        result["memory"] = {"enrolled": False}
+    if grants is not None or "router" in data.get("memory", {}) or "policy" in data.get("memory", {}):
         _human_set(data, manifest, username, subject, grants or {}, runner)
     if prepared is not None:
         from . import user_memory

@@ -41,7 +41,7 @@ def _mounted_route(data, store):
         # namespace is insufficient evidence of a common backend.
         network = subprocess.run(["docker", "inspect", "--format", "{{.HostConfig.NetworkMode}}", identity],
                                  timeout=5, capture_output=True, text=True, check=True)
-        if network.stdout.strip() != "host" or "host.docker.internal" in route.base_url:
+        if network.stdout.strip() != "host" or "host.docker.internal" in route.base_url.lower():
             raise ValueError
         bot_enrollment.verify_policy_mounts(store, router.memory_policy, custody)
         access = Path(memory["access_file"])

@@ -115,7 +115,7 @@ def test_governed_reprovision_uses_verified_identity_and_keeps_borrowed_grants(p
     fixture.data["gateway"]["gateway"] = {}
     fixture.data["memory"].update(policy={}, router={})
     calls = []
-    monkeypatch.setattr(lifecycle, "current_revision", lambda _: calls.append("revision") or "7")
+    monkeypatch.setattr(user_memory, "governed_enrollment", lambda *_: (calls.append("revision") or True, "7"))
     monkeypatch.setattr(users, "_human_set", lambda *_: calls.append("human-set"))
 
     def read(_data, _manifest, payload, _runner):
@@ -147,6 +147,47 @@ def test_governed_reprovision_uses_verified_identity_and_keeps_borrowed_grants(p
 
 
 @connect_native
+def test_unenrolled_account_sets_identity_without_provisioning_and_stale_intent_holds(personal_memory, tmp_path, monkeypatch):
+    from anvil_serving.memory import lifecycle, store as policy_module
+    from anvil_serving.memory.receipts import ReceiptStore
+    from anvil_serving.memory.store import PolicyStore
+    from anvil_serving.connect import user_memory_key
+
+    fixture = personal_memory
+    fixture.receipt.unlink()
+    state, witness, receipts = (tmp_path / name for name in ('state', 'witness', 'receipts'))
+    for path in (state, witness):
+        path.mkdir(mode=0o750); path.chmod(0o750)
+    receipts.mkdir(mode=0o700)
+    monkeypatch.setattr(policy_module, '_OWNER_UID', os.geteuid())
+    monkeypatch.setattr(PolicyStore, '_root', lambda self: None)
+    receipt_store = ReceiptStore(receipts, initialize=True)
+    store = PolicyStore(state, witness, reader_gid=os.getegid(), receipts=receipt_store)
+    store.initialize('owner')
+    fixture.data['memory'].update(policy={'directory':str(state), 'witness_directory':str(witness),
+        'receipt_directory':str(receipts), 'owner':'owner'}, router={})
+    monkeypatch.setattr(lifecycle, '_store', lambda _memory: (store, policy_module.Principal('owner', 'management', True)))
+    calls = []
+    monkeypatch.setattr(users, '_human_set', lambda *_: calls.append('human-set'))
+    monkeypatch.setattr(user_memory, 'provision', lambda *_a, **_k: pytest.fail('unexpected bank provisioning'))
+    monkeypatch.setattr(user_memory_key, 'provision', lambda *_a, **_k: pytest.fail('unexpected key issuance'))
+    result = {}
+    users._set_user_access(fixture.data, 'unused', 'owner', fixture.subject, {'groups':[]}, None, None, result)
+    assert calls == ['human-set'] and result['memory'] == {'enrolled': False}
+    assert fixture.principal not in memory_access.read(fixture.data['memory']['access_file'])['users']
+    assert not fixture.receipt.exists() and store._document().get('humans', []) == []
+    fixture.receipt.write_text('{"stale":true}'); fixture.receipt.chmod(0o600)
+    with pytest.raises(manage.ManageError, match='inspect policy and receipts'):
+        users._set_user_access(fixture.data, 'unused', 'owner', fixture.subject, {'groups':[]}, {}, None, {})
+    assert calls == ['human-set'] and store._document().get('humans', []) == []
+    lifecycle.publish_personal(fixture.data['memory'], fixture.principal, 'a' * 64, fixture.bank,
+                               ['recall'], expected_revision=store.snapshot().revision)
+    with pytest.raises(manage.ManageError, match='inspect policy and receipts'):
+        users._set_user_access(fixture.data, 'unused', 'owner', fixture.subject, {'groups':[]}, {}, None, {})
+    assert calls == ['human-set']
+
+
+@connect_native
 def test_governed_publication_refuses_shared_override_and_stale_identity(personal_memory, monkeypatch):
     from anvil_serving.memory import lifecycle
 
@@ -157,7 +198,7 @@ def test_governed_publication_refuses_shared_override_and_stale_identity(persona
     with pytest.raises(manage.ManageError, match="bank access remains closed"):
         user_memory.provision(fixture.data, "owner", fixture.subject, admin=True, publish=False)
     fixture.data["memory"]["shared_banks"] = {}
-    monkeypatch.setattr(lifecycle, "current_revision", lambda _: "7")
+    monkeypatch.setattr(user_memory, "governed_enrollment", lambda *_: (True, "7"))
     monkeypatch.setattr(users, "_human_set", lambda *_: None)
     def stale(_data, _manifest, payload, _runner):
         if payload["operation"] == "human-inspect":

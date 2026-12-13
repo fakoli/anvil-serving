@@ -66,12 +66,14 @@ def _subject(document, snapshot, principal):
     return Principal(bot.subject, "bot", True, bot.key_id, bot.login, bot.device_id, bot.capability, True)
 
 
-def _rows(document, snapshot, now, *, bank=None, principal=None):
+def _rows(document, snapshot, now, *, bank=None, principal=None, history=False):
     rows = []
     for grant in snapshot.grants:
         if bank is not None and grant.bank_id != bank:
             continue
         if principal is not None and grant.subject != principal:
+            continue
+        if not history and (grant.revoked or (grant.expires_at is not None and grant.expires_at <= now)):
             continue
         try:
             actor = _subject(document, snapshot, grant.subject)
@@ -87,7 +89,7 @@ def _rows(document, snapshot, now, *, bank=None, principal=None):
                      "permanent": grant.permanent, "revoked": grant.revoked,
                      "policy_binding_present": bound, "policy_effective_operations": active,
                      "credential_status": "unverified"})
-    rows.sort(key=lambda row: row["grant_id"])
+    rows.sort(key=lambda row: (not row["policy_effective_operations"], row["grant_id"]))
     return rows
 
 
@@ -135,12 +137,11 @@ def _confirmation(store, actor, command, receipt, now):
         if revoked is None or not revoked.revoked:
             raise StoreError("revocation readback unavailable")
         rows = _rows(document, snapshot, now, bank=revoked.bank_id, principal=revoked.subject)
-        if len(rows) > _LIMIT:
-            raise StoreError("too many grants for complete readback")
         residual = [row["grant_id"] for row in rows if row["policy_effective_operations"]]
     return {"applied": True, "receipt": receipt, "revision": result["revision"],
             "grant_id": payload.grant_id if action == "grant" else payload,
-            "residual_grant_ids": residual, "credential_status": "unverified", "warning": _WARNING}
+            "residual_grant_ids": residual[:_LIMIT], "residual_truncated": len(residual) > _LIMIT,
+            "credential_status": "unverified", "warning": _WARNING}
 
 
 def run(command, **options):
@@ -192,7 +193,7 @@ def run(command, **options):
                 raise StoreError("principal is not uniquely enrolled")
             principal = subjects[0]
             result.update(principal=principal, withdrawn=principal in document["withdrawn"])
-        rows = _rows(document, snapshot, now, bank=bank_id, principal=principal)
+        rows = _rows(document, snapshot, now, bank=bank_id, principal=principal, history=True)
         return {**result, "grants": rows[:_LIMIT], "truncated": len(rows) > _LIMIT}
     if options.get("confirm") is True:
         if set(options) != {"confirm", "receipt"}:
@@ -221,7 +222,7 @@ def run(command, **options):
                         frozenset(operations), expires_at=deadline, permanent=permanent)
         existing = _rows(document, snapshot, now, bank=bank_id, principal=principal.subject)
         remaining = [] if permanent else _rows(document, snapshot, deadline, bank=bank_id, principal=principal.subject)
-        if len(existing) > _LIMIT or len(remaining) > _LIMIT:
+        if len(existing) >= _LIMIT:
             raise StoreError("too many existing grants for a complete preview")
         result = {"grant_id": payload.grant_id, "bank": bank_id, "principal": principal.subject,
                   "operations": sorted(operations), "expires_at": None if deadline is None else deadline.isoformat(),
@@ -237,10 +238,10 @@ def run(command, **options):
         if matches[0].bank_id == "fleet-imported":
             raise StoreError("fleet import access is protected")
         existing = _rows(document, snapshot, now, bank=matches[0].bank_id, principal=matches[0].subject)
-        if len(existing) > _LIMIT:
-            raise StoreError("too many existing grants for a complete preview")
-        result = {"grant_id": payload, "existing": existing[:_LIMIT],
-                  "after_revoke": [row for row in existing if row["grant_id"] != payload][:_LIMIT], "warning": _WARNING}
+        remaining = [row for row in existing if row["grant_id"] != payload]
+        result = {"grant_id": payload, "existing": existing[:_LIMIT], "truncated": len(existing) > _LIMIT,
+                  "after_revoke": remaining[:_LIMIT], "after_revoke_truncated": len(remaining) > _LIMIT,
+                  "warning": _WARNING}
         action = "revoke"
     receipt, scope = store.preview(actor, action, payload, expected_revision=snapshot.revision,
                                    expires_at=int(now.timestamp()) + 300)

@@ -162,3 +162,24 @@ def test_inspection_reports_withdrawal_without_allowing_a_new_grant(environment,
     assert "member@example.test" not in str(result)
     with pytest.raises(StoreError):
         owner.run("access grant", bank="shared", principal=selector, duration="1h")
+
+
+def test_revoke_remains_available_at_capacity_and_history_does_not_consume_quota(environment, monkeypatch):
+    _, change, _ = environment
+    monkeypatch.setattr(owner, "_LIMIT", 1)
+    change("grant", Grant("old", SUBJECT, "human", "shared", NOW, expires_at=NOW.replace(minute=1)))
+    monkeypatch.setattr(owner, "_now", lambda: NOW.replace(minute=1))
+    preview = owner.run("access grant", bank="shared", principal=RAW, permanent=True)
+    assert preview["existing"] == []
+    assert owner.run("access grant", confirm=True, receipt=preview["receipt"])["applied"]
+    with pytest.raises(StoreError, match="complete preview"):
+        owner.run("access grant", bank="shared", principal=RAW, permanent=True)
+    for name in ("second", "third"):
+        change("grant", Grant(name, SUBJECT, "human", "shared", NOW, permanent=True))
+    for grant in ("second", "third", preview["grant_id"]):
+        revoke = owner.run("access revoke", grant=grant)
+        result = owner.run("access revoke", confirm=True, receipt=revoke["receipt"])
+        assert result["residual_truncated"] == (grant == "second")
+        assert len(result["residual_grant_ids"]) <= 1
+    assert owner.run("access grant", bank="shared", principal=RAW, duration="1h")["existing"] == []
+    assert owner.run("access show", bank="shared")["truncated"]

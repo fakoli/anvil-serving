@@ -81,3 +81,20 @@ def test_changed_device_or_stale_revision_refuses_before_key_activation(setup):
     with pytest.raises(StoreError, match="stale"):
         bot.activate(profile, plan, store, owner, now, "100")
     assert not state.active
+
+
+def test_inconsistent_governed_origins_are_held_before_provisioning(monkeypatch):
+    import hashlib
+    adapter = bot.bot_enrollment
+    raw = b"config"
+    initial = ({"key_id": "key"}, "worker", "/path", hashlib.sha256(raw).digest(), False, False)
+    monkeypatch.setattr(adapter, "_inspect", lambda *_: initial)
+    monkeypatch.setattr(adapter.router_manage, "_restart_custody", lambda *_: {"container_id": "worker"})
+    monkeypatch.setattr(adapter.router_manage, "_mounted_router_boot_config", lambda *_, **kw: raw)
+    monkeypatch.setattr(adapter, "verify_policy_mounts", lambda *_: None)
+    routes = [SimpleNamespace(backend="hindsight", alias="memory." + name, auth_env=name, base_url="https://example.test")
+              for name in ("one", "two")]
+    router = SimpleNamespace(memory_policy=object(), memory_routes=routes)
+    monkeypatch.setattr(adapter, "_parse_snapshot", lambda *_, **kw: (router, None))
+    with pytest.raises(ValueError, match="precondition"):
+        adapter.inspect_governed("one", b"", None)

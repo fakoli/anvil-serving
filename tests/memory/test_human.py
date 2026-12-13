@@ -239,3 +239,13 @@ def test_unsettled_creation_cannot_be_adopted_on_retry(enrollment, personal_memo
     assert not issued and not store.snapshot().banks
     assert principal not in memory_access.read(personal_memory.data["memory"]["access_file"])["users"]
     assert personal_memory.calls.count(("/anvil/protected-banks/" + PROFILE["bank"], "PUT")) == 1
+
+
+def test_docker_alias_cannot_establish_common_origin(enrollment, personal_memory):
+    store, _, identity, issued = enrollment
+    origin = "http://HOST.DOCKER.INTERNAL:8888"
+    identity["route"].base_url = origin
+    personal_memory.data["memory"]["base_url"] = origin
+    with pytest.raises(storage.StoreError, match="authorities"):
+        human.prepare(PROFILE, store, MANAGER, NOW)
+    assert not issued and not store.snapshot().grants
