@@ -1,5 +1,15 @@
 # RTX PRO 6000 benchmark view
 
+## Hardware note — system memory since 2026-12-13
+
+`Primary Node` now has `256 GB` of system memory (`8 x 32 GB` ECC DDR5 at
+`5600 MT/s`, all eight channels populated, about `246.6 GiB` OS-usable). The
+GPUs are unchanged. Every entry below dated before 2026-12-13 was measured with
+`128 GB` (about `122.7 GiB` usable, four channels populated). Their memory
+margins, including the 2026-12-05 `keep 128 GB` result, describe that earlier
+configuration and are not current limits. No result on this page has been
+re-measured with the larger memory.
+
 ## 2026-12-09 — Qwen4-35B-A3B-FP8 one-GPU limited benchmark
 
 One RTX PRO 6000 Blackwell Max-Q (`97,887 MiB`) ran the exact FP8 revision through a `1,048,448`-input-token boundary probe plus a `128`-token reserve. A warm shared-cache C4 natural-output cell (`n=4`) measured `417.54` aggregate output tok/s. That C4 cell is not comparable to cold or unique-cache results, nor to a multi-GPU lane. `no-promotion`: absent restoration and BF16-control identity mean this is not a qualification. [Finding](../../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu.md).
