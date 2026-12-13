@@ -6,8 +6,40 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-13
+
 ### Added
 
+- **Anvil Memory** is a product family (`anvil-memory`,
+  `anvil-serving product journey anvil-memory`). The serving owner enrolls
+  people and bots with verified banks, previews and confirms time-bounded
+  grants, inspects effective access and bank health, and withdraws a grant,
+  all through `anvil-serving memory`. Managing access does not itself read
+  bank content. Personal banks are isolated per device, fleet memory routes
+  and import checkpoints are protected, and emergency access is audited. See
+  [owner commands](https://github.com/fakoli/anvil-serving/blob/main/docs/HINDSIGHT.md#owner-commands)
+  and the [command reference](https://github.com/fakoli/anvil-serving/blob/main/docs/cli/memory.md).
+- Memory review and publication: an assistant can explain which memories it
+  was authorized to use and bind a proposal to human review by the signed-in
+  Connect member; reviewed corrections and reversible fact changes reconcile;
+  scoped publication recipes, reviewed lesson jobs, governed role templates
+  and knowledge workflows are authorized by the owner; and bounded, cited
+  handoffs are built from authorized records only. Retrieval and answer
+  quality can be checked through a separate device credential.
+- A receipt-bound memory policy cutover and a Memory workflow configuration
+  change can each be applied to a stopped router, with protected mount
+  custody; workflow storage isolation is verified on monitored Linux hosts.
+- A direct tier's `[router.tiers.prefill_offload]` declaration accepts
+  `enabled`. An operator can switch a declared prefill endpoint on a live
+  route through route preview and apply; in-flight requests finish on their
+  original configuration, and the switch persists across restart. A stopped
+  router can also remove one tier's retired prefill endpoint through the
+  existing route-state rebase.
+- Anvil Scribe accepts native 16 kHz mono PCM16 WAV recordings, keeps the raw
+  recording, and returns formatted drafts from stateless authenticated
+  previews while recording continues.
+- Anvil Workbench pins the pi-web 0.21.0 host bridge and adds a Training
+  section for adapter experiments and exercises.
 - Linux routers can require a Tailscale Serve login, app capability or both
   alongside a newly issued device key. Existing Connect credentials retain
   their current authorization policy.
@@ -20,6 +52,11 @@ All notable changes to this project are documented here. The format is based on
   listener or a path that is not a socket. A managed router now makes this
   check before it registers ownership, so an unusable socket path no longer
   strands a registered run.
+- Memory discovery works again for a fresh MCP session on the fixed fleet
+  path with governance enabled.
+- Anvil Scribe keeps spoken corrections scoped to the requested task-list
+  items, keeps a single task list after a conversational aside, and keeps
+  task deadlines out of the action when it returns a single checklist.
 
 ### Security
 
@@ -3328,7 +3365,8 @@ The `harness-router` PRD (all 18 tasks, milestones M0–M3) landed in this relea
 - **The T017 traffic fixture is synthetic.** Traffic-metrics behavior is exercised against a
   synthetic fixture, not yet against real routed production traffic.
 
-[Unreleased]: https://github.com/fakoli/anvil-serving/compare/v3.4.0...HEAD
+[Unreleased]: https://github.com/fakoli/anvil-serving/compare/v3.5.0...HEAD
+[3.5.0]: https://github.com/fakoli/anvil-serving/compare/v3.4.0...v3.5.0
 [3.4.0]: https://github.com/fakoli/anvil-serving/compare/v3.3.0...v3.4.0
 [3.3.0]: https://github.com/fakoli/anvil-serving/compare/v3.2.1...v3.3.0
 [3.2.1]: https://github.com/fakoli/anvil-serving/compare/v3.2.0...v3.2.1
