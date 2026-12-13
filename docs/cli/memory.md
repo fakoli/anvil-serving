@@ -45,7 +45,15 @@ sensitive or malformed template is held for review. A missing qualified
 create and recovery adapter returns a recovery hold; the current metadata-only
 owner transport does not create role banks. A verified result means the bank
 was independently checked empty of documents, facts, grants, keys, history and
-webhooks. Starter content is a separate reviewed publication.
+webhooks. The author's original source grant and the reviewer's permissions
+must remain current through creation. Starter content is a separate reviewed
+publication.
+
+If confirmation returns an uncertain outcome, inspect the original receipt
+with `sudo anvil-serving memory bank show --receipt RECEIPT`. A bank may
+already exist. An unresolved receipt blocks further use of that template
+even after expiry. Require independent recovery of both the backend bank
+and policy before settling it. Never repeat creation to resolve uncertainty.
 
 ## Check a governed client
 

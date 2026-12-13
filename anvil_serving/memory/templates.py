@@ -73,7 +73,11 @@ def _review(store, snapshot, template_id, writer, *, confirmation_guard=lambda: 
     if scope != expected:
         raise ValueError
     store.receipts.require_applied(record['receipt'], scope)
-    reviewer = _subject(store._document(), snapshot, record['reviewer'])
+    document = store._document()
+    author = _subject(document, snapshot, record['author'])
+    if (author.subject, author.kind) != (record['author'], record['author_kind']):
+        raise ValueError
+    reviewer = _subject(document, snapshot, record['reviewer'])
     if reviewer.kind != 'human' or reviewer.authenticated is not True:
         raise ValueError
     now = writer.now()
@@ -84,6 +88,8 @@ def _review(store, snapshot, template_id, writer, *, confirmation_guard=lambda: 
                  for bank, operation in ((record['source_bank'], 'source'),
                                          (record['source_bank'], 'publish'),
                                          (record['target_bank'], 'publish'))]
+    decisions.append(decide(snapshot, author, record['source_bank'], 'source', now=now,
+                            grant_id=record['source_grant_id']))
     if not all(item['allowed'] for item in decisions):
         raise ValueError
     deadline = writer.deadline()

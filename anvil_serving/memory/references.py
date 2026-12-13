@@ -195,6 +195,7 @@ def original(session, authority, bank, document_id, revision):
         if not _id(document_id) or not _id(revision):
             raise ValueError
         state = _begin(session, authority, bank, 'original')
+        _guard(session, authority, bank, state)
         _object(authority, state['actor'], 'original', bank, document_id, revision)
         if state['owner'] is not True:
             raise ValueError
@@ -213,7 +214,9 @@ def original(session, authority, bank, document_id, revision):
                                   state['generation'], state['deadline'])
         if type(data) is not bytes or len(data) > _MAX_FILE:
             raise ValueError
+        _guard(session, authority, bank, state)
         _object(authority, state['actor'], 'original', bank, document_id, revision)
+        _guard(session, authority, bank, state)
         if authority.document_revision(state['actor'], bank, document_id, state['generation'], state['deadline']) != revision:
             raise ValueError
         _object(authority, state['actor'], 'original', bank, document_id, revision)
@@ -241,8 +244,9 @@ def propose_linked_note(session, authority, proposals, bank, *, text):
         # of owner permissions. It only stages an independently reviewed note.
         missing = [label for label, operation in [('knowledge_search', _SEARCH), ('document_revision', _DOCUMENT)]
                    if not _capability(state['deployment'], operation, owner=True)]
-        if not missing or proposals._actor(session) != state['actor']:
+        if not missing or proposals._actor(session, human=True) != state['actor']:
             raise ValueError
+        _guard(session, authority, bank, state)
         link = deepcopy(authority.linked_source(state['actor'], bank))
         if (type(link) is not dict or set(link) != {'document_id', 'revision', 'digest', 'label'}
                 or not _id(link['document_id']) or not _id(link['revision'])
@@ -254,8 +258,10 @@ def propose_linked_note(session, authority, proposals, bank, *, text):
         def authorize_locked():
             _guard(session, authority, bank, state)
             if (authority.interactive(session) is not True or authority.is_assistant(session) is not False
-                    or proposals._actor(session) != state['actor']
-                    or authority.linked_source(state['actor'], bank) != link):
+                    or proposals._actor(session, human=True) != state['actor']):
+                return False
+            _guard(session, authority, bank, state)
+            if authority.linked_source(state['actor'], bank) != link:
                 return False
             _object(authority, state['actor'], 'linked_source', bank, link['document_id'], link['revision'])
             _guard(session, authority, bank, state)

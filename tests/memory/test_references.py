@@ -346,3 +346,51 @@ def test_passage_rejects_hidden_controls(control):
     authority.hits[0]['passage'] += control
     with pytest.raises(ReferenceError):
         search('human', authority, 'source', 'manual')
+
+
+@pytest.mark.parametrize('late', [False, True])
+def test_linked_note_requires_human_session_in_both_authorities(tmp_path, late):
+    if os.name != 'posix':
+        pytest.skip('protected receipt storage requires POSIX')
+    receipts = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
+    store = ProposalStore(receipts, initialize=True)
+    proposal_authority = ProposalAuthority()
+    proposals = ProposalService(store, receipts, proposal_authority)
+    authority = Authority()
+    authority.operations.clear()
+    calls = []
+
+    def assistant(_session):
+        calls.append(True)
+        return not late or len(calls) >= 3
+
+    proposal_authority.is_assistant = assistant
+    with pytest.raises(ReferenceError):
+        propose_linked_note('human', authority, proposals, 'source', text='note')
+    assert not store.pending()
+
+
+def test_original_checks_expiry_before_object_lookup_and_after_file_read():
+    for event in ('initial', 'after_file'):
+        authority = Authority()
+        allowed, read = authority.allowed, authority.original
+        objects = []
+
+        def allow(actor, operation, bank, identity, revision):
+            if identity is not None:
+                objects.append(identity)
+            elif event == 'initial':
+                authority.clock = authority.until
+            return allowed(actor, operation, bank, identity, revision)
+
+        def expire(*args):
+            authority.clock = authority.until
+            return read(*args)
+
+        authority.allowed, authority.original = allow, expire
+        with pytest.raises(ReferenceError):
+            original('human', authority, 'source', 'manual', 'revision-1')
+        if event == 'initial':
+            assert not objects
+        else:
+            assert authority.calls.count('revision') == 1

@@ -74,13 +74,13 @@ def setup(environment, monkeypatch):
     return store, authority, proposals
 
 
-def approval(setup, definition=None):
+def approval(setup, definition=None, *, source_grant_id=None):
     _, _, proposals = setup
     value = definition or {'schema':'anvil-role-template/v1', 'instructions':'Help with planning.',
                            'questions':['What changed?', 'What remains?']}
     text = json.dumps(value, separators=(',', ':'))
     item = proposals.submit('assistant', action='publish', source_bank='personal', source_id='template-source',
-                            source_revision='source1', source_digest='a'*64, source_grant_id=None,
+                            source_revision='source1', source_digest='a'*64, source_grant_id=source_grant_id,
                             target_bank='personal', audience=['reader'], proposed_text=text)
     preview = proposals.preview('human', item['id'], decision='approved', reviewed_text=text,
                                 expires_at=int(NOW.timestamp())+60)
@@ -409,3 +409,20 @@ def test_applied_receipt_survives_clock_tick_after_commit(setup, monkeypatch):
     assert result['status'] == 'verified' and result['applied']
     assert store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'applied'
     assert writer.calls == [view['bank']]
+
+
+def test_template_preserves_specific_author_grant_expiry(setup, environment):
+    _, change, _ = environment
+    _, writer, _ = setup
+    deadline = NOW + timedelta(seconds=15)
+    change('grant', Grant('short-source', SUBJECT, 'human', 'personal', NOW,
+                          frozenset({'source'}), expires_at=deadline))
+    template = approval(setup, source_grant_id='short-source')
+    preview = owner.run('bank create', template=template)
+    assert preview['expires_at'] == int(deadline.timestamp())
+    writer.clock = deadline
+    with pytest.raises(StoreError):
+        owner.run('bank create', template=template)
+    with pytest.raises(StoreError):
+        owner.run('bank create', confirm=True, receipt=preview['receipt'])
+    assert not writer.calls
