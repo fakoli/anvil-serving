@@ -437,6 +437,8 @@ PRODUCT_FAMILIES = (
                         "The owner reviews an exact receipt before confirmation."),
             JourneyStep("revoke", "Preview withdrawal of a grant.", "sudo anvil-serving memory access revoke --grant <ID>",
                         "The owner reviews an exact receipt before confirmation."),
+            JourneyStep("transfer", "Preview a reviewed same-trust transfer.", "sudo anvil-serving memory notes transfer --plan <ID>",
+                        "Recovery qualification can hold the transfer before export."),
         ),
     ),
     ProductFamily(
