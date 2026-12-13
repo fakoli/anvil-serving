@@ -257,6 +257,40 @@ def test_decision_authority_is_rechecked_even_after_empty_search():
     assert authority.calls == ['search']
 
 
+def test_search_does_not_read_decision_after_document_revision_guard_drifts():
+    authority = Authority()
+    read_revision = authority.document_revision
+
+    def expire_before_decision(*args):
+        revision = read_revision(*args)
+        authority.clock = authority.until
+        return revision
+
+    authority.document_revision = expire_before_decision
+    with pytest.raises(ReferenceError):
+        search('human', authority, 'source', 'query', decision_id='decision-1')
+    assert authority.calls == ['search', 'revision']
+
+
+def test_search_does_not_recheck_decision_after_document_revision_guard_drifts():
+    authority = Authority()
+    read_revision = authority.document_revision
+    reads = 0
+
+    def expire_before_recheck_decision(*args):
+        nonlocal reads
+        reads += 1
+        revision = read_revision(*args)
+        if reads == 2:
+            authority.clock = authority.until
+        return revision
+
+    authority.document_revision = expire_before_recheck_decision
+    with pytest.raises(ReferenceError):
+        search('human', authority, 'source', 'query', decision_id='decision-1')
+    assert authority.calls == ['search', 'revision', 'decision', 'revision']
+
+
 def test_original_uses_independent_purpose_and_shorter_deadline():
     authority = Authority()
     original_deadline = NOW + timedelta(seconds=5)
@@ -304,3 +338,11 @@ def test_original_identifies_missing_revision_capability():
     authority.operations.remove(_DOCUMENT)
     assert original('human', authority, 'source', 'manual', 'revision-1')['missing'] == ['document_revision']
     assert 'original' not in authority.calls
+
+
+@pytest.mark.parametrize('control', ['\x00', '\u202e'])
+def test_passage_rejects_hidden_controls(control):
+    authority = Authority()
+    authority.hits[0]['passage'] += control
+    with pytest.raises(ReferenceError):
+        search('human', authority, 'source', 'manual')

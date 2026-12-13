@@ -148,7 +148,7 @@ class ProposalService:
                     or type(audience) is not list or not 1 <= len(audience) <= 32
                     or any(not _identifier(item) for item in audience) or len(set(audience)) != len(audience)
                     or not _text(proposed_text) or not _identifier(author_binding)
-                    or type(author_assistant) is not bool):
+                    or type(author_assistant) is not bool or precommit is not None and not callable(precommit)):
                 raise ValueError
             if action != "publish" and source_bank != target_bank:
                 raise ValueError
@@ -161,7 +161,9 @@ class ProposalService:
             def authorize_locked():
                 if self._check(record, session) != revision:
                     return False
-                return precommit is None or (callable(precommit) and precommit() is True)
+                if precommit is not None and precommit() is not True:
+                    return False
+                return self._check(record, session) == revision
             self.store.create(record["id"], record, precommit=authorize_locked)
             return {"id": record["id"], "status": "pending"}
         except ProposalError:

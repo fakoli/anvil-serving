@@ -7,6 +7,7 @@ backend callbacks must enforce that generation and deadline at dispatch.
 """
 from copy import deepcopy
 import re
+import unicodedata
 
 from . import capabilities
 from .policy import Principal, _utc
@@ -27,7 +28,8 @@ class ReferenceError(ValueError):
 
 
 def _text(value, size):
-    return type(value) is str and bool(value.strip()) and len(value.encode('utf-8')) <= size
+    return (type(value) is str and bool(value.strip()) and len(value.encode('utf-8')) <= size
+            and not any(unicodedata.category(ch) in {'Cc', 'Cf'} and ch not in '\n\t' for ch in value))
 
 
 def _deployment(value):
@@ -133,10 +135,12 @@ def search(session, authority, bank, query, *, decision_id=None):
             _guard(session, authority, bank, state)
             if authority.document_revision(state['actor'], bank, identity, state['generation'], state['deadline']) != revision:
                 raise ValueError
+            _guard(session, authority, bank, state)
             _object(authority, state['actor'], 'passage', bank, identity, revision)
             result = {'kind': 'manual', **hit}
             if decision_id is not None:
                 _object(authority, state['actor'], 'decision', bank, decision_id, None)
+                _guard(session, authority, bank, state)
                 decision = deepcopy(authority.decision(state['actor'], bank, decision_id,
                                                        state['generation'], state['deadline']))
                 if (type(decision) is not dict or set(decision) != {'id', 'revision', 'text'}
@@ -144,6 +148,7 @@ def search(session, authority, bank, query, *, decision_id=None):
                         or not _text(decision['text'], _MAX_PASSAGE)):
                     raise ValueError
                 _object(authority, state['actor'], 'decision', bank, decision_id, decision['revision'])
+                _guard(session, authority, bank, state)
                 conflict = authority.reviewed_conflict(state['actor'], deepcopy(hit), deepcopy(decision))
                 if conflict is not None and type(conflict) is not bool:
                     raise ValueError
@@ -154,14 +159,18 @@ def search(session, authority, bank, query, *, decision_id=None):
         for item in visible:
             identity, revision = item['document_id'], item['revision']
             _object(authority, state['actor'], 'passage', bank, identity, revision)
+            _guard(session, authority, bank, state)
             if authority.document_revision(state['actor'], bank, identity, state['generation'], state['deadline']) != revision:
                 raise ValueError
+            _guard(session, authority, bank, state)
             comparison = item.get('comparison')
             if comparison is not None:
                 _object(authority, state['actor'], 'decision', bank, comparison['id'], comparison['revision'])
+                _guard(session, authority, bank, state)
                 current = authority.decision(state['actor'], bank, comparison['id'], state['generation'], state['deadline'])
                 if current != {key: comparison[key] for key in ('id', 'revision', 'text')}:
                     raise ValueError
+                _guard(session, authority, bank, state)
                 relationship = authority.reviewed_conflict(state['actor'],
                     {key: item[key] for key in ('document_id', 'revision', 'passage', 'location')}, current)
                 if ('not_assessed' if relationship is None else 'conflicts' if relationship is True else

@@ -343,3 +343,68 @@ def test_no_screening_after_confirmation_drift(setup, monkeypatch, phase, drift)
     assert len(writer.calls) == (0 if phase == 'before_write' else 1)
     status = store.receipts.show(preview['receipt'], actor=MANAGER.subject)['status']
     assert status == ('not_applied' if phase == 'before_write' else 'unknown')
+
+
+@pytest.mark.parametrize('drift', ['generation', 'recovery', 'availability', 'policy'])
+def test_preview_does_not_disclose_classification_after_drift(setup, monkeypatch, drift):
+    store, writer, _ = setup
+    template = approval(setup)
+
+    def screen(_definition):
+        if drift == 'generation':
+            writer.epoch = 'generation2'
+        elif drift == 'policy':
+            monkeypatch.setattr(store, 'snapshot', lambda: None)
+        elif drift == 'availability':
+            writer.enabled = False
+        else:
+            writer.recovered = lambda _action: False
+        return False
+
+    writer.screen = screen
+    with pytest.raises(StoreError):
+        owner.run('bank create', template=template)
+    assert not writer.calls
+
+
+@pytest.mark.parametrize('drift', ['expired', 'scope', 'unresolved'])
+def test_recovery_hold_cannot_mask_invalid_template_receipt(setup, monkeypatch, drift):
+    store, writer, _ = setup
+    template = approval(setup)
+    view = owner.run('bank create', template=template)
+    if drift == 'expired':
+        monkeypatch.setattr(store.receipts, 'clock', lambda: view['expires_at'])
+    elif drift == 'scope':
+        from anvil_serving.memory import plans
+        load_plan = plans.load
+        monkeypatch.setattr(plans, 'load', lambda *args: {**load_plan(*args), 'bank': 'different'})
+    else:
+        other = owner.run('bank create', template=template)
+        writer.fail = True
+        with pytest.raises(StoreError):
+            owner.run('bank create', confirm=True, receipt=other['receipt'])
+    writer.enabled = False
+    with pytest.raises(StoreError):
+        owner.run('bank create', confirm=True, receipt=view['receipt'])
+    if drift == 'unresolved':
+        with pytest.raises(StoreError):
+            owner.run('bank create', template=template)
+    assert store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'preview'
+
+
+def test_applied_receipt_survives_clock_tick_after_commit(setup, monkeypatch):
+    store, writer, _ = setup
+    view = owner.run('bank create', template=approval(setup))
+    reconcile = store.receipts.reconcile
+
+    def advance_after_commit(receipt, scope, **kwargs):
+        reconcile(receipt, scope, **kwargs)
+        if scope.action == 'role-create':
+            writer.clock = NOW + timedelta(seconds=300)
+            monkeypatch.setattr(store.receipts, 'clock', lambda: view['expires_at'])
+
+    monkeypatch.setattr(store.receipts, 'reconcile', advance_after_commit)
+    result = owner.run('bank create', confirm=True, receipt=view['receipt'])
+    assert result['status'] == 'verified' and result['applied']
+    assert store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'applied'
+    assert writer.calls == [view['bank']]

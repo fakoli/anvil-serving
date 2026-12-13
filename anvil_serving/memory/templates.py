@@ -188,46 +188,63 @@ def create(store, actor, snapshot, now, backend, *, template=None, confirm=False
                 raise ValueError
             plan = None
         writer = getattr(backend, 'template_writer', None)
-        if writer is None or writer.available() is not True or writer.recovered('role_create') is not True:
+        ready = writer is not None and writer.available() is True and writer.recovered('role_create') is True
+        if confirm:
+            scope = _scope(actor, plan)
+            expiry = store.receipts.show(receipt, actor=actor.subject)['expires_at']
+            target = scope.target
+        else:
+            target = 'role-template-' + template
+
+        def require_current_request():
+            store.receipts.require_target_clear(target)
             if confirm:
-                state = store.receipts.show(receipt, actor=actor.subject)['status']
-                if state != 'preview':
+                store.receipts.require_preview(receipt, scope)
+                if plan['policy'] != snapshot.revision or store.receipts._now() >= expiry:
                     raise ValueError
+            if store.snapshot() != snapshot:
+                raise ValueError
+
+        require_current_request()
+        if not ready:
             return {'status':'held_for_recovery', 'applied':False, 'missing':['role_create']}
+        generation = plan['generation'] if confirm else writer.generation()
+
+        def check_screening():
+            if writer.available() is not True or writer.recovered('role_create') is not True:
+                raise ValueError
+            if writer.generation() != generation:
+                raise ValueError
+            if confirm:
+                current_time = writer.now()
+                if not _utc(current_time) or current_time.timestamp() >= expiry:
+                    raise ValueError
+            require_current_request()
+            if writer.generation() != generation:
+                raise ValueError
+
         if not confirm:
-            store.receipts.require_target_clear('role-template-' + template)
-            definition, digest, reviewer, _ = _review(store, snapshot, template, writer)
-            generation = writer.generation()
+            definition, digest, reviewer, _ = _review(
+                store, snapshot, template, writer, confirmation_guard=check_screening)
             plan = {'action':'role-template', 'template':template, 'approval_digest':digest,
                     'reviewer':reviewer, 'definition_digest':_hash(definition), 'policy':snapshot.revision,
                     'bank':'role-' + secrets.token_hex(16), 'owner':'service:' + secrets.token_hex(16),
                     'generation':generation}
-            gen, deadline, checked = _fence(store, actor, snapshot, plan, writer)
+            gen, deadline, checked = _fence(store, actor, snapshot, plan, writer, confirmation_guard=check_screening)
             if gen != generation or checked != definition:
                 raise ValueError
             expires = min(int(deadline.timestamp()), int(store.receipts._now())+300)
             receipt = store.receipts.create(_scope(actor, plan), expires_at=expires)
             plans.save(store.receipts, receipt, plan)
-            if _fence(store, actor, snapshot, plan, writer) != (gen, deadline, checked):
+            if _fence(store, actor, snapshot, plan, writer, confirmation_guard=check_screening) != (gen, deadline, checked):
                 raise ValueError
             store.receipts.require_target_clear(_scope(actor, plan).target)
             return {'status':'preview', 'applied':False, 'receipt':receipt, 'bank':plan['bank'],
                     'template':template, 'reviewer':reviewer, 'template_digest':plan['definition_digest'],
                     'instructions':definition['instructions'], 'questions':definition['questions'],
                     'grants':[], 'keys':[], 'starter_content':False, 'expires_at':expires}
-        scope = _scope(actor, plan)
-        store.receipts.require_preview(receipt, scope)
-        expiry = store.receipts.show(receipt, actor=actor.subject)['expires_at']
-        def confirmation_guard():
-            store.receipts.require_preview(receipt, scope)
-            store.receipts.require_target_clear(scope.target)
-            current_time = writer.now()
-            if (writer.generation() != plan['generation'] or store.snapshot() != snapshot
-                    or not _utc(current_time) or current_time.timestamp() >= expiry
-                    or store.receipts._now() >= expiry or writer.generation() != plan['generation']):
-                raise ValueError
         generation, deadline, definition = _fence(
-            store, actor, snapshot, plan, writer, confirmation_guard=confirmation_guard)
+            store, actor, snapshot, plan, writer, confirmation_guard=check_screening)
         deadline = min(deadline, datetime.fromtimestamp(expiry, timezone.utc))
         if generation != plan['generation'] or writer.now() >= deadline:
             raise ValueError
@@ -268,10 +285,8 @@ def create(store, actor, snapshot, now, backend, *, template=None, confirm=False
             return (_utc(now_at_commit) and now_at_commit < deadline
                     and store.receipts._now() < deadline.timestamp())
         store.receipts.reconcile(receipt, scope, outcome='applied', precommit=current_before_commit)
-        final_time = writer.now()
-        if (not _utc(final_time) or final_time >= deadline
-                or store.receipts._now() >= deadline.timestamp()):
-            raise ValueError
+        # The commit is the deadline boundary. A later clock tick must
+        # not turn a verified, recorded creation into an apparent failure.
         return {'status':'verified', 'applied':True, 'receipt':receipt, 'bank':bank.bank_id,
                 'policy_revision':current.revision, 'empty':True, 'starter_content':False}
     except _ReviewRequired:

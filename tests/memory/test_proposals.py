@@ -108,6 +108,21 @@ def test_assistant_proposal_requires_interactive_review_and_explicit_publish_gra
         approve(manager, proposal_id, text="changed after approval")
 
 
+def test_submit_rechecks_authority_after_precommit_callback(service):
+    manager, store, _, auth = service
+
+    def revoke_publish_authority():
+        auth.binding_live = False
+        return True
+
+    with pytest.raises(ProposalError):
+        manager.submit('assistant', action='publish', source_bank='source', source_id='document-1',
+                       source_revision='revision-1', source_digest='a' * 64, source_grant_id=None,
+                       target_bank='destination', audience=['team'], proposed_text='draft lesson',
+                       precommit=revoke_publish_authority)
+    assert store.pending() == []
+
+
 def test_borrowed_source_read_is_not_publish_authority(service):
     manager, _, _, auth = service
     proposal_id = submit(manager)["id"]
