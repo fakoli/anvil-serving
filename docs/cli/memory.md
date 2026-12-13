@@ -150,6 +150,14 @@ It must acknowledge the SHA-256 of the accepted `X-Anvil-Transfer-Guard`
 header. Ordinary Hindsight 1.2.1 alone cannot meet these conditions. The
 client refuses it and never falls back to unguarded requests.
 
+For an isolated backend, use `TransferGuard.admit` at the queue boundary.
+Bind the digest to a trusted selection with the exact banks, document IDs,
+download path and screened archive hash. The backend must serialize changes
+to that selection, authority, policy and bank revision with the synchronous
+enqueue under one lock. The acknowledgment covers admission only. The
+included TLS rehearsal uses a synthetic queue. Installing the client alone
+leaves native transfer on hold.
+
 Keep each file root-owned at mode 0600. A copied profile alone cannot establish
 recovery. The command checks the installed evidence, not the restore itself.
 

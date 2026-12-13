@@ -14,6 +14,8 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from anvil_serving.memory.transfer_native import NativeTransfer, NativeTransferError
+from anvil_serving.memory.transfer_guard import TransferGuard, TransferGuardError
+from tests.memory.test_transfer_archive import sample_archive
 
 JOB = '11111111-1111-4111-8111-111111111111'
 FILE_ID = '22222222-2222-4222-8222-222222222222'
@@ -45,6 +47,7 @@ def grant():
 def backend(certificate):
     state = {'requests':[], 'version':'1.2.1', 'banks':{'source','target'}, 'documents':{'source':{'one','two'},'target':{'two'}},
              'jobs':{}, 'instance':'isolated-1', 'guarded':True, 'ack':'valid', 'expire_queue':False, 'revision':'d1', 'headers':[], 'export_status':'completed', 'size':len(ARCHIVE), 'key':f'tenants/public/banks/source/exports/{FILE_ID}/transfer.zip', 'redirect':False}
+    state.update(admission=None, archive=ARCHIVE, acknowledgments=[], copied={})
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args): pass
         def reply(self, status, value, content='application/json'):
@@ -53,9 +56,10 @@ def backend(certificate):
             self.send_header('Content-Type', content)
             self.send_header('Content-Length', str(len(data)))
             guard = self.headers.get('X-Anvil-Transfer-Guard')
-            if guard and state['ack'] != 'missing':
+            if guard and status in (200, 202) and state['ack'] != 'missing':
                 ack = hashlib.sha256(guard.encode('ascii')).hexdigest() if state['ack'] == 'valid' else '0'*64
                 self.send_header('X-Anvil-Transfer-Guard-SHA256', ack)
+                state['acknowledgments'].append(ack)
             self.end_headers()
             self.wfile.write(data)
         def do_GET(self):
@@ -84,7 +88,12 @@ def backend(certificate):
             if self.path.startswith('/v1/default/files/download/'):
                 if state['redirect']:
                     self.send_response(302); self.send_header('Location', 'http://example.test/'); self.end_headers(); return
-                self.reply(200, ARCHIVE, 'application/zip'); return
+                if state['admission']:
+                    try:
+                        state['admission'].admit('GET', self.path, None, b'', self.headers.get('X-Anvil-Transfer-Guard'), lambda: None)
+                    except TransferGuardError:
+                        self.reply(409, {'detail':'denied'}); return
+                self.reply(200, state['archive'], 'application/zip'); return
             self.reply(404, {'detail':'missing'})
         def do_POST(self):
             raw = self.rfile.read(int(self.headers.get('Content-Length','0')))
@@ -96,7 +105,20 @@ def backend(certificate):
             if guard.get('instance') != state['instance'] or guard.get('deadline', 0) <= time.time():
                 self.reply(409, {'detail':'guard denied'}); return
             operation = 'export_documents' if '/transfer/export?' in self.path else 'import_documents'
-            state['jobs'][JOB] = {'type':operation,'status':state['export_status'] if operation == 'export_documents' else 'completed'}
+            def enqueue():
+                state['jobs'][JOB] = {'type':operation,'status':state['export_status'] if operation == 'export_documents' else 'completed'}
+                if operation == 'import_documents' and state['admission']:
+                    with ZipFile(BytesIO(state['archive'])) as archive:
+                        item = json.loads(archive.read('documents/000000.json'))
+                        state['copied'][item['id']] = item['original_text']
+            if state['admission']:
+                try:
+                    state['admission'].admit('POST', self.path, self.headers.get('Content-Type'), raw,
+                                             self.headers.get('X-Anvil-Transfer-Guard'), enqueue)
+                except TransferGuardError:
+                    self.reply(409, {'detail':'denied'}); return
+            else:
+                enqueue()
             self.reply(202, {'operation_id':JOB,'status':'pending'})
     class FixtureServer(ThreadingHTTPServer):
         def handle_error(self, *_args): pass
@@ -289,3 +311,56 @@ def test_changed_export_binding_never_downloads(backend):
         client.export('source', ['one'], before_dispatch=changed)
     assert len(calls) == 2
     assert not any('/files/download/' in row[1] for row in state['requests'])
+
+
+def test_managed_tls_admission_refuses_drift_and_copies_exact_subset(backend):
+    client, state = backend
+    raw, source, documents = sample_archive()
+    state['archive'], state['size'] = raw, len(raw)
+    state['documents'] = {'source': set(documents), 'target': set()}
+    binding = grant()
+    lock = threading.RLock()
+    selection = {'source': source, 'destination':'target', 'documents':documents,
+                 'archive_sha256':hashlib.sha256(raw).hexdigest(),
+                 'download_path':'/v1/default/files/download/' + state['key']}
+    authority = {**{key: binding[key] for key in ('generation', 'instance', 'policy_revision',
+                                                    'destination_revision', 'selection_digest')},
+                 'deadline':binding['deadline'], 'authorized': True, 'selection': selection}
+    state['admission'] = TransferGuard(lock, lambda: authority)
+    for key, changed in [('authorized', False), ('policy_revision', 'p2'),
+                         ('destination_revision', 'd2'), ('generation', 'g2')]:
+        with lock:
+            prior, authority[key] = authority[key], changed
+        before = len(state['acknowledgments'])
+        with pytest.raises(NativeTransferError):
+            client.export(source, sorted(documents), before_dispatch=lambda:binding)
+        assert len(state['acknowledgments']) == before and not state['jobs']
+        with lock:
+            authority[key] = prior
+    with lock:
+        selection['documents'] = {'other': next(iter(documents.values()))}
+    before = len(state['acknowledgments'])
+    with pytest.raises(NativeTransferError):
+        client.export(source, sorted(documents), before_dispatch=lambda:binding)
+    assert len(state['acknowledgments']) == before and not state['jobs']
+    with lock:
+        selection['documents'] = documents
+    exported = client.export(source, sorted(documents), before_dispatch=lambda:binding)
+    assert exported == raw
+    with lock:
+        selection['archive_sha256'] = '0' * 64
+    before = len(state['acknowledgments'])
+    with pytest.raises(NativeTransferError):
+        client.merge('target', exported, before_dispatch=lambda:binding)
+    assert len(state['acknowledgments']) == before and not state['copied']
+    with lock:
+        selection['archive_sha256'] = hashlib.sha256(raw).hexdigest()
+        authority['authorized'] = False
+    with pytest.raises(NativeTransferError):
+        client.merge('target', exported, before_dispatch=lambda:binding)
+    assert len(state['acknowledgments']) == before and not state['copied']
+    with lock:
+        authority['authorized'] = True
+    assert client.merge('target', exported, before_dispatch=lambda:binding) == JOB
+    assert state['copied'] == {'note-1':'A reusable note.'}
+    assert client.status('target', JOB) == 'completed'
