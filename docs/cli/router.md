@@ -701,6 +701,19 @@ requests through the ledger's recovery operation, preserves committed rows and
 registers the real successor. The old closure stays durable through that
 verification; transfer persists a new closed generation with a new barrier.
 Live, foreign, incomparable or unknown old runs refuse before transfer.
+
+The store binding is the protected `router-store-owner/v1` record beside the key
+store. It names the owner, the admission state path, and the key store and
+writer gate files by inode, with the device number each file had when the
+binding was written. Linux numbers block devices in probe order, so one
+filesystem can carry another device number after a reboot. A recorded device
+number is therefore never compared with the current one. The binding matches
+when both inodes match and the two files share a device now exactly when they
+did at bind time. A replaced or copied key store or gate has another inode
+and refuses. So does a re-created one, unless the filesystem hands out the
+same inode number again. The record is written once and never rewritten;
+custody records carry its digest, so any edit to it refuses recovery.
+
 The default `server.router_owner_backend="native-process"` requires the same
 verified boot, PID/user namespaces and unrestricted procfs view. A replacement
 namespace remains UNKNOWN in that mode. The opt-in `managed-container` mode uses
@@ -1070,6 +1083,31 @@ local requests retain interrupted/unknown outcomes. Remote work remains UNKNOWN
 and `drained` remains false. Readmission still needs its separate fresh machine
 preview and phase authorization.
 
+A reboot can also give the filesystem that holds the key store another device
+number, for example when two NVMe drives probe in the other order. Runtimes up
+to and including 3.4.0 compared that number. After such a boot the router
+refused to start, and every native command, `recovery-status` included,
+refused with a changed-ownership or unavailable-custody error until a later
+boot happened to restore the old number. Later runtimes accept the renumbered
+device without an operator step and keep the binding record as written. The
+router logs `event=store_binding_device_renumbered recorded_device=N
+current_device=N` once at each start in that state. The values are the decimal
+device numbers that `stat -c %d` prints.
+
+For a host that is refusing for this reason, upgrade the host tool and use the
+fixed router image as the pinned successor, then follow the reboot recovery
+above. The host tool and the image both read the binding, so both need the
+fix. Plain `recovery-status` accepts the binding as soon as the host tool is
+upgraded. `reboot-stop` checks the binding with the code inside the pinned
+successor image, so it also needs the fixed image pinned as the successor.
+`recovery-status --ledger` reads the ledger with the code inside the running
+router's image, so it keeps refusing while that image is 3.4.0 or older, until
+the fixed image has replaced it. Do not edit, delete or
+re-create the binding record, and do not reboot to roll the number back. A
+refusal that remains once both the host tool and the image carry the fix means an inode,
+the owner, the state path or a custody digest differs. Treat that as a
+replaced or copied store, not as a renumbered device.
+
 ## Live route updates
 
 After the one-time managed install initializes `[server].route_state_path`, an
@@ -1315,7 +1353,8 @@ newest rollback snapshot:
 anvil-serving router keys migrate --compose router-worker.json --backup-out /var/lib/anvil-serving/router-keys/pre-wal.sqlite3 --journal-mode WAL --offline --confirm
 ```
 
-WAL conversion binds a protected mode record to the actual database inode. A
+WAL conversion binds a protected mode record to the actual database inode. The
+record follows that inode when a reboot renumbers the device. A
 pending or unsupported policy refuses rather than being guessed or downgraded.
 Read leases exclude conversion; the native helper can read through only its
 own still-held exclusive gate. Default checkpoint behavior stays enabled.
