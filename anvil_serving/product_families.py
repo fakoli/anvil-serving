@@ -418,6 +418,24 @@ PRODUCT_FAMILIES = (
         ),
     ),
     ProductFamily(
+        id="anvil-memory",
+        name="Anvil Memory",
+        promise="Inspect protected memory banks and manage scoped access.",
+        boundary="The serving owner controls grants; management does not itself grant access to bank content.",
+        commands=("memory",),
+        docs_anchor="docs/HINDSIGHT.md#owner-commands",
+        journey=(
+            JourneyStep("inspect", "Inspect banks and recovery state.", "anvil-serving memory bank show",
+                        "The owner receives bounded bank and receipt metadata."),
+            JourneyStep("access", "Inspect effective grants.", "anvil-serving memory access show",
+                        "Access is explained without exposing memory contents."),
+            JourneyStep("grant", "Preview a bounded grant.", "anvil-serving memory access grant --bank <ID> --principal <ID> --for 2h",
+                        "The owner reviews an exact receipt before confirmation."),
+            JourneyStep("revoke", "Preview withdrawal of a grant.", "anvil-serving memory access revoke --grant <ID>",
+                        "The owner reviews an exact receipt before confirmation."),
+        ),
+    ),
+    ProductFamily(
         id="anvil-connect",
         name="Anvil Connect",
         promise=(
@@ -545,6 +563,7 @@ _ALIASES = {
     "media": "anvil-media",
     "scribe": "anvil-scribe",
     "agent": "anvil-agent",
+    "memory": "anvil-memory",
     "connect": "anvil-connect",
     "control": "control-plane-fleet",
     "fleet": "control-plane-fleet",

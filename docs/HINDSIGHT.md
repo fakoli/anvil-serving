@@ -442,3 +442,47 @@ Keep receipts private. They contain no key material.
 
 See the repository skill `anvil-serving-bot-memory`
 for client acceptance, revocation and rollback.
+
+## Owner commands
+
+On the management host, use the installed CLI as the serving owner with
+root privileges. Run `anvil-serving memory bank show` to find a bank ID.
+Use `anvil-serving memory bank show --bank project` to check one bank.
+Unavailable metadata does not establish an empty queue or a successful
+recovery. Routine checks return no memory text.
+
+To give an enrolled bot two hours of recall, first inspect existing rights.
+Replace the sample IDs with exact identifiers from this installation.
+
+```sh
+anvil-serving memory access show --bank project --principal bot:reader
+anvil-serving memory access grant --bank project --principal bot:reader --for 2h
+```
+
+Check the absolute UTC deadline and remaining rights after expiry. Recall
+covers facts from the entire bank. For a smaller scope, use a curated bank.
+Add each operation explicitly with `--operation` when more permissions are
+needed. Choose `--permanent` only for deliberately ongoing access.
+
+Confirm the preview within five minutes using its receipt. Hand the grantee
+the grant ID, keeping the management receipt private. Revocation uses a
+separate preview and receipt.
+
+```sh
+anvil-serving memory access grant --receipt RECEIPT --confirm
+anvil-serving memory access revoke --grant GRANT_ID
+anvil-serving memory access revoke --receipt REVOCATION_RECEIPT --confirm
+```
+
+Inspect `anvil-serving memory bank show --receipt RECEIPT` after interruption.
+Resolve an unknown outcome against current access before trying again.
+Removing a grant preserves bank contents and other explicit grants. Expiry
+cannot retract earlier responses. These commands leave the fixed fleet import
+route unchanged. Append `--json` for machine-readable output.
+
+Installation pins the local login UID, host identity digest, protected policy,
+witness and receipt directories, reader group, private backend origin and
+authentication file in root-owned, mode 0600 `/etc/anvil-serving/memory.json`.
+Use a protected owner login with a kernel audit login UID. An unconfigured
+installation refuses management commands. Neither a Connect administrator
+role nor a client key authorizes these operations.
