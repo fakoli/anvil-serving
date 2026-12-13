@@ -13,7 +13,7 @@ import re
 import secrets
 
 from .policy import Principal, _utc, decide
-from .proposal_store import record_digest
+from .proposal_store import ProposalPreWriteError, record_digest
 from .receipts import ReceiptError, Scope
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
@@ -194,13 +194,26 @@ class ProposalService:
         scope = self._scope(record, reviewer, decision, reviewed_text, revision)
         try:
             self.receipts.begin(receipt, scope)
-            if self._check(record, session, reviewer) != revision:
-                raise ValueError
-            if precommit is not None and (not callable(precommit) or precommit() is not True):
+            receipt_state = self.receipts.show(receipt, actor=reviewer.subject)
+            if receipt_state["status"] != "unknown":
                 raise ValueError
             completed = _seal({**record, "status": decision, "reviewer": reviewer.subject,
                                "reviewed_text": reviewed_text, "receipt": receipt, "receipt_scope": asdict(scope)})
-            self.store.replace(proposal_id, record["digest"], completed)
+
+            def authorize_locked():
+                if self._check(record, session, reviewer) != revision:
+                    return False
+                if precommit is not None and (not callable(precommit) or precommit() is not True):
+                    return False
+                return self.receipts._now() < receipt_state["expires_at"]
+
+            try:
+                self.store.replace(proposal_id, record["digest"], completed, precommit=authorize_locked)
+            except ProposalPreWriteError:
+                # The store has proved the guarded transaction made no write.
+                # Any failure to record that fact leaves the receipt unknown.
+                self.receipts.reconcile(receipt, scope, outcome="not_applied")
+                raise
             self.receipts.reconcile(receipt, scope, outcome="applied")
             self.receipts.require_applied(receipt, scope)
         except Exception:

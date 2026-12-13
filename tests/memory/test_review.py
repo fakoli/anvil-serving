@@ -138,3 +138,65 @@ def test_ineligible_same_bank_proposals_do_not_consume_list_cap(fixture):
         review.proposals.store.create(hidden['id'], hidden)
     rows = review.dispatch(assertion, {'operation':'list'})['proposals']
     assert [row['id'] for row in rows] == [proposal_id]
+
+
+def test_expiry_while_waiting_for_write_lock_reconciles_and_allows_retry(fixture):
+    from concurrent.futures import ThreadPoolExecutor
+    import sqlite3
+    import threading
+
+    review, assertion, proposal_id, authority, _ = fixture
+    record = review.dispatch(assertion, {'operation':'review', 'proposal_id':proposal_id})['proposal']
+    request = {'operation':'decide', 'proposal_id':proposal_id, 'decision':'approve',
+               'expected_digest':record['digest'], 'reviewed_text':'safe'}
+    receipts = review.proposals.receipts
+    store = review.proposals.store
+    clock = {'now': NOW}
+    authority.now = lambda: clock['now']
+    captured = []
+    original_create, original_begin, original_connect = receipts.create, receipts.begin, store._connect
+    locked, attempted = threading.Event(), threading.Event()
+    blocker = sqlite3.connect(store.path, isolation_level=None, check_same_thread=False)
+    def create(*args, **kwargs):
+        result = original_create(*args, **kwargs)
+        captured.append(result)
+        return result
+    def begin(*args):
+        original_begin(*args)
+        blocker.execute('BEGIN EXCLUSIVE')
+        locked.set()
+    def connect():
+        if locked.is_set(): attempted.set()
+        return original_connect()
+    receipts.create, receipts.begin, store._connect = create, begin, connect
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(review.dispatch, assertion, request)
+            assert locked.wait(5) and attempted.wait(5)
+            clock['now'] = NOW + timedelta(minutes=5)
+            blocker.execute('ROLLBACK')
+            with pytest.raises(ReviewError): future.result(timeout=10)
+    finally:
+        blocker.close()
+        receipts.begin, store._connect = original_begin, original_connect
+    assert store.get(proposal_id)['status'] == 'pending'
+    assert receipts.show(captured[0], actor=SUBJECT)['status'] == 'not_applied'
+    clock['now'] = NOW
+    assert review.dispatch(assertion, request)['proposal']['status'] == 'approved'
+
+
+@pytest.mark.parametrize('expired', ['authority', 'session'])
+def test_expiry_in_final_generation_callback_blocks_context(fixture, expired):
+    review, assertion, _, authority, _ = fixture
+    current = {'authority': NOW, 'session': 100, 'calls': 0}
+    authority.now = lambda: current['authority']
+    review.clock = lambda: current['session']
+    def generation():
+        current['calls'] += 1
+        if current['calls'] == 2:
+            if expired == 'authority': current['authority'] = NOW + timedelta(minutes=5)
+            else: current['session'] = assertion.session_exp
+        return 'generation-1'
+    authority.generation = generation
+    with pytest.raises(ValueError): review._context(assertion)
+    assert current['calls'] == 2

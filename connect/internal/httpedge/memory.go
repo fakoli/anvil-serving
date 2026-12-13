@@ -126,7 +126,7 @@ func (h *Home) memory(w http.ResponseWriter, r *http.Request, cookies browserCoo
 		return
 	}
 	admitted, _, ok := h.admission(cookies.session)
-	if !ok {
+	if !ok || !time.Now().Before(admitted.ExpiresAt) {
 		browserFailure(w, http.StatusUnauthorized)
 		return
 	}
@@ -178,6 +178,10 @@ func (h *Home) memory(w http.ResponseWriter, r *http.Request, cookies browserCoo
 		}
 		return
 	}
+	if current, _, valid := h.admission(cookies.session); !valid || !sameAdmission(current, admitted) || !time.Now().Before(admitted.ExpiresAt) {
+		browserFailure(w, 401)
+		return
+	}
 	body, err := json.Marshal(operation)
 	if err != nil {
 		browserFailure(w, 503)
@@ -198,6 +202,10 @@ func (h *Home) memory(w http.ResponseWriter, r *http.Request, cookies browserCoo
 	}
 	upstream.Header.Set(browseridentity.Header, assertion)
 	upstream.Header.Set("Content-Type", "application/json")
+	if current, _, valid := h.admission(cookies.session); !valid || !sameAdmission(current, admitted) || !time.Now().Before(admitted.ExpiresAt) {
+		browserFailure(w, 401)
+		return
+	}
 	response, err := h.router.client.Do(upstream)
 	if err != nil {
 		browserFailure(w, 503)
@@ -230,6 +238,10 @@ func (h *Home) memory(w http.ResponseWriter, r *http.Request, cookies browserCoo
 		}
 		return
 	}
+	if current, _, valid := h.admission(cookies.session); !valid || !sameAdmission(current, admitted) || !time.Now().Before(admitted.ExpiresAt) {
+		browserFailure(w, 401)
+		return
+	}
 	if response.StatusCode != http.StatusOK {
 		status := response.StatusCode
 		if status != 400 && status != 403 && status != 409 && status != 429 {
@@ -241,6 +253,10 @@ func (h *Home) memory(w http.ResponseWriter, r *http.Request, cookies browserCoo
 	projected, err := memoryResult(raw, operation)
 	if err != nil {
 		browserFailure(w, 503)
+		return
+	}
+	if !time.Now().Before(admitted.ExpiresAt) {
+		browserFailure(w, 401)
 		return
 	}
 	h.headers(w)

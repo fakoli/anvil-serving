@@ -27,6 +27,10 @@ class ProposalStoreError(ValueError):
     """Proposal state is invalid, stale, or unavailable."""
 
 
+class ProposalPreWriteError(ProposalStoreError):
+    """The locked transaction proved no decision write was attempted."""
+
+
 def _json_bytes(value):
     try:
         raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
@@ -241,7 +245,7 @@ class ProposalStore:
         except (OSError, sqlite3.Error, ReceiptError) as exc:
             raise ProposalStoreError("proposal storage unavailable") from exc
 
-    def replace(self, proposal_id, expected_digest, new_record):
+    def replace(self, proposal_id, expected_digest, new_record, *, precommit=None):
         raw = _record(proposal_id, new_record)
         if type(expected_digest) is not str or not _DIGEST.fullmatch(expected_digest):
             raise ProposalStoreError("invalid proposal digest")
@@ -252,7 +256,7 @@ class ProposalStore:
                 self._begin(connection, write=True)
                 row = connection.execute("SELECT status, digest, record FROM proposals WHERE id = ?", (proposal_id,)).fetchone()
                 if row is None or row["status"] != "pending" or row["digest"] != expected_digest:
-                    raise ProposalStoreError("proposal is stale or finalized")
+                    raise ProposalPreWriteError("proposal is stale or finalized")
                 original = json.loads(row["record"])
                 if _record(proposal_id, original) != row["record"] or original["digest"] != row["digest"]:
                     raise ProposalStoreError("invalid stored proposal")
@@ -260,6 +264,12 @@ class ProposalStore:
                 if (any(key not in new_record for key in immutable)
                         or _json_bytes(immutable) != _json_bytes({key: new_record[key] for key in immutable})):
                     raise ProposalStoreError("proposal content changed during review")
+                if precommit is not None:
+                    try:
+                        if not callable(precommit) or precommit() is not True:
+                            raise ValueError
+                    except Exception:
+                        raise ProposalPreWriteError("proposal authorization changed") from None
                 changed = connection.execute("UPDATE proposals SET status = ?, digest = ?, record = ? WHERE id = ? AND status = 'pending' AND digest = ?",
                     (new_record["status"], new_record["digest"], raw, proposal_id, expected_digest))
                 if changed.rowcount != 1:

@@ -17,6 +17,55 @@ import (
 	"github.com/fakoli/anvil-serving/connect/internal/session"
 )
 
+type memoryDeadlineAuthority struct {
+	*routerHomeStub
+	checks        int
+	expireOnCheck int
+}
+
+func (s *memoryDeadlineAuthority) CheckRouterPrincipal(id string, generation uint64, epoch string) error {
+	s.checks++
+	if s.checks == s.expireOnCheck {
+		time.Sleep(time.Until(s.admitted.ExpiresAt) + time.Millisecond)
+	}
+	return s.routerHomeStub.CheckRouterPrincipal(id, generation, epoch)
+}
+
+func TestMemorySessionExpiresDuringAccountCheck(t *testing.T) {
+	for _, expireOnCheck := range []int{1, 2} {
+		t.Run(map[int]string{1: "before dispatch", 2: "before response"}[expireOnCheck], func(t *testing.T) {
+			declaration := browserDeclaration("none")
+			declaration.PortalHost = "home.example.test"
+			principal := "human:" + strings.Repeat("a", 64)
+			stub := &routerHomeStub{homeStub: &homeStub{&portalStub{browserAuthorityStub: newBrowserAuthorityStub(), human: session.Human{ID: principal, Generation: 1}}}}
+			stub.admitted = session.Admission{Principal: principal, PrincipalGeneration: 1, SessionID: strings.Repeat("1", 32), SessionGeneration: 1, Resource: homeSessionResource, Host: declaration.PortalHost, Epoch: strings.Repeat("e", 64), ExpiresAt: time.Now().Truncate(time.Second).Add(2 * time.Second)}
+			authority := &memoryDeadlineAuthority{routerHomeStub: stub, expireOnCheck: expireOnCheck}
+			calls := 0
+			broker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				_, _ = io.WriteString(w, `{"proposals":[{"id":"proposal-1","digest":"`+strings.Repeat("d", 64)+`","action":"publish"}]}`)
+			}))
+			defer broker.Close()
+			home, err := NewHome(declaration, authority)
+			if err != nil {
+				t.Fatal(err)
+			}
+			secret := base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("s", 32)))
+			if err := home.ConfigureRouterKeys(config.RouterKeys{URL: broker.URL, SecretEnv: "SIGNING", CheckEnv: "CHECK"}, secret, strings.Repeat("c", 43)); err != nil {
+				t.Fatal(err)
+			}
+			r := browserRequest("GET", memoryPath, nil)
+			r.Host = declaration.PortalHost
+			r.AddCookie(&http.Cookie{Name: BrowserSessionCookie, Value: "opaque-session"})
+			w := httptest.NewRecorder()
+			home.ServeHTTP(w, r)
+			if w.Code != http.StatusUnauthorized || strings.Contains(w.Body.String(), "proposal-1") || calls != expireOnCheck-1 {
+				t.Fatalf("status=%d calls=%d body=%q", w.Code, calls, w.Body.String())
+			}
+		})
+	}
+}
+
 func TestMemoryHomeBindsHumanDecisionAndRechecks(t *testing.T) {
 	declaration := browserDeclaration("none")
 	declaration.PortalHost = "home.example.test"

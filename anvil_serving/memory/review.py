@@ -54,11 +54,13 @@ class ReviewService:
         deadline = self.proposals.authority.review_deadline(session, owned[0])
         if self.principal_check(*owner) is not True:
             raise ValueError
+        final_generation = self.proposals.authority.generation()
         end = self.proposals.authority.now()
+        session_now = self.clock()
         if (type(generation) is not str or not _ID.fullmatch(generation)
                 or not _utc(now) or not _utc(end) or not _utc(deadline)
-                or end < now or end >= deadline or self.clock() >= assertion.session_exp
-                or self.proposals.authority.generation() != generation):
+                or end < now or end >= deadline or session_now >= assertion.session_exp
+                or final_generation != generation):
             raise ValueError
         return owner, session, owned[0], snapshot.revision, generation, deadline
 
