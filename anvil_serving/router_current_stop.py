@@ -191,7 +191,9 @@ def _workflow_mount_delta(old, new, service):
         item = matches[0]
         require(set(item) <= {'type', 'source', 'target', 'read_only', 'bind'}
                 and item.get('type') == 'bind' and item.get('read_only', False) is readonly
-                and item.get('bind', {}) in ({}, {'create_host_path': False})
+                and (item.get('bind', {}) in ({}, {'create_host_path': False}) if readonly
+                     else type(item.get('bind')) is dict and set(item['bind']) == {'create_host_path'}
+                          and item['bind']['create_host_path'] is False)
                 and type(item.get('source')) is str)
         return item
 
@@ -240,7 +242,7 @@ def _workflow_mount_delta(old, new, service):
 def _workflow_writer_roster(source, *, _run, execution_env, allowed_id=None, allowed_target=None):
     """Reject other active containers sharing a private workflow directory."""
     def read(argv):
-        result = _run(argv, capture_output=True, text=True, timeout=10, env=execution_env)
+        result = _run(argv, capture_output=True, text=True, encoding='utf-8', timeout=10, env=execution_env)
         require(result.returncode == 0 and len(result.stdout or '') <= lifecycle.MAX_COMPOSE_FILE_BYTES)
         return result.stdout or ''
 
@@ -290,7 +292,8 @@ def _workflow_writer_roster(source, *, _run, execution_env, allowed_id=None, all
     require(lifecycle._storage_lineage(source) == (resolved, protected)
             and all(lifecycle._storage_lineage(path) == value for path, value in observed.items()))
     mount_proof = _ordinary_bind_sources([resolved] + [item[0] for item in observed.values()])
-    return {'containers': tuple(ids), 'lineages': tuple(sorted(observed.items())), 'mount_proof': mount_proof}
+    return {'writer': allowed_id, 'lineage': (resolved, protected),
+            'mount_proof': tuple(item for item in mount_proof if item[0] == resolved)}
 
 
 def completed_receipt(path, stopped=None):

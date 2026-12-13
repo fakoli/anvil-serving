@@ -631,7 +631,7 @@ reader_gid=1000
     f.router_config.write_text(f.router_config.read_text() + policy)
     f.config.write_text(f.config.read_text() + policy + 'workflow_directory="/run/anvil-workflows"\n')
     for rendered in (f.old, f.candidate):
-        rendered['services']['router']['user'] = '1000:1000'
+        rendered['services']['router']['user'] = f'{os.geteuid()}:{os.getegid()}'
         rendered['services']['router']['volumes'].extend([
             {'type':'bind','source':'/protected/policy','target':'/run/anvil-policy','read_only':True},
             {'type':'bind','source':'/protected/witness','target':'/run/anvil-witness','read_only':True}])
@@ -662,7 +662,7 @@ def test_workflow_mount_delta_add_remove_and_binding_only(successor, monkeypatch
     assert changed == [] and len(custody[0]) == 3
 
 
-@pytest.mark.parametrize('damage', ['readonly_workflow', 'writable_policy', 'missing', 'autocreate',
+@pytest.mark.parametrize('damage', ['readonly_workflow', 'writable_policy', 'missing', 'autocreate', 'missing_bind', 'empty_bind', 'numeric_false',
                                    'source_overlap', 'target_overlap', 'changed_policy', 'changed_user',
                                    'replace_workflow', 'physical_alias'])
 def test_workflow_mount_delta_rejects_unsafe_or_unrelated_changes(successor, monkeypatch, damage,
@@ -673,10 +673,13 @@ def test_workflow_mount_delta_rejects_unsafe_or_unrelated_changes(successor, mon
     elif damage == 'writable_policy': mounts[-3]['read_only'] = False
     elif damage == 'missing': mounts.pop()
     elif damage == 'autocreate': mounts[-1]['bind'] = {'create_host_path': True}
+    elif damage == 'missing_bind': mounts[-1].pop('bind')
+    elif damage == 'empty_bind': mounts[-1]['bind'] = {}
+    elif damage == 'numeric_false': mounts[-1]['bind'] = {'create_host_path': 0}
     elif damage == 'source_overlap': mounts.append({'type':'bind','source':'/protected','target':'/extra','read_only':True})
     elif damage == 'target_overlap': mounts.append({'type':'bind','source':'/extra','target':'/run','read_only':True})
     elif damage == 'changed_policy': f.config.write_text(f.config.read_text().replace('reader_gid=1000', 'reader_gid=1001'))
-    elif damage == 'changed_user': f.candidate['services']['router']['user'] = '1001:1000'
+    elif damage == 'changed_user': f.candidate['services']['router']['user'] = f'{os.geteuid() + 1}:{os.getegid()}'
     elif damage == 'replace_workflow':
         f.router_config.write_text(f.router_config.read_text() + 'workflow_directory="/run/old-workflows"\n')
     else:
@@ -746,7 +749,7 @@ def test_workflow_roster_rejects_active_alias_and_changed_inventory(monkeypatch,
             return SimpleNamespace(returncode=0, stdout=identity + '\n')
         return SimpleNamespace(returncode=0, stdout=json.dumps(row) + '\n')
     proof = bootstrap._workflow_writer_roster('/protected/workflows', _run=run, execution_env=None)
-    assert proof['containers'] == (identity,)
+    assert proof['writer'] is None
     row['mounts'][0]['Source'] = '/alias'
     with pytest.raises(ValueError):
         bootstrap._workflow_writer_roster('/protected/workflows', _run=run, execution_env=None)
@@ -778,6 +781,29 @@ def test_workflow_roster_allows_only_exact_running_successor(monkeypatch, ordina
     with pytest.raises(ValueError):
         bootstrap._workflow_writer_roster('/protected/workflows', _run=run, execution_env=None,
                                           allowed_id=identity, allowed_target='/run/workflows')
+
+
+def test_workflow_roster_proof_ignores_exited_native_helper_churn(monkeypatch, ordinary_policy_mountinfo):
+    helper = 'b' * 64
+    ids = []
+    row = {'id': helper, 'status': 'exited', 'mounts': []}
+    monkeypatch.setattr(router_manage, '_storage_lineage', lambda path: (path, ((1, hash(path), 16384),)))
+
+    def run(argv, **kwargs):
+        assert kwargs['encoding'] == 'utf-8'
+        if argv[:2] == ['docker', 'ps']:
+            return SimpleNamespace(returncode=0, stdout=''.join(identity + '\n' for identity in ids))
+        return SimpleNamespace(returncode=0, stdout=json.dumps(row) + '\n')
+
+    before = bootstrap._workflow_writer_roster('/protected/workflows', _run=run, execution_env=None)
+    ids.append(helper)  # _native_container leaves an exited helper until cleanup.
+    after = bootstrap._workflow_writer_roster('/protected/workflows', _run=run, execution_env=None)
+    assert after == before
+    row.update(status='running', mounts=[{'Type':'bind', 'Source':'/unrelated',
+                                          'Destination':'/data', 'RW':True}])
+    assert bootstrap._workflow_writer_roster('/protected/workflows', _run=run, execution_env=None) == before
+    ids.clear()
+    assert bootstrap._workflow_writer_roster('/protected/workflows', _run=run, execution_env=None) == before
 
 
 def test_workflow_rebase_cannot_mix_a_new_image(successor, monkeypatch, ordinary_policy_mountinfo):
