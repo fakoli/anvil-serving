@@ -254,3 +254,62 @@ def test_generation_drift_at_reconciliation_commit_leaves_ack_unknown(setup, mon
         publish(receipt, 'human', proposals, authority, receipts)
     assert receipts.show(receipt, actor='human:alice')['status'] == 'unknown'
     assert authority.calls == ['redacted lesson']
+
+
+
+@pytest.mark.parametrize('withdrawal', ['reader', 'writer', 'generation', 'expiry', 'approval_receipt'])
+def test_status_rechecks_writer_permissions_and_time_after_receipt_wait(setup, monkeypatch, withdrawal):
+    from anvil_serving.memory.refresh_review import status
+
+    proposals, authority, receipts = setup
+    proposal_id, receipt = stage(setup)
+    publish(receipt, 'human', proposals, authority, receipts)
+    original = receipts._require_status
+    checks = 0
+
+    def blocked_check(receipt_id, scope, state):
+        nonlocal checks
+        result = original(receipt_id, scope, state)
+        if receipt_id == receipt:
+            checks += 1
+            if checks == 2:
+                if withdrawal == 'reader': authority.allowed = False
+                elif withdrawal == 'writer': authority.recovery = False
+                elif withdrawal == 'generation': authority.epoch = 'generation3'
+                elif withdrawal == 'expiry': authority.now = lambda: authority.until
+        elif withdrawal == 'approval_receipt' and checks == 2:
+            authority.allowed = False
+        return result
+
+    monkeypatch.setattr(receipts, '_require_status', blocked_check)
+    with pytest.raises(ValueError):
+        status(receipt, proposal_id, 'human', proposals, authority, receipts)
+    assert checks == 2 and authority.calls == ['redacted lesson']
+
+
+
+@pytest.mark.parametrize('drift', ['retain', 'detail', 'audience', 'reader', 'deadline', 'generation', 'recovery'])
+def test_recovery_hold_requires_current_target_authority(setup, drift):
+    proposals, authority, receipts = setup
+    proposal_id = submit(proposals)['id']
+    approve(proposals, proposal_id)
+    authority.recovery = False
+    if drift in {'retain', 'detail'}:
+        source, target = authority.policy.grants
+        authority.policy = replace(authority.policy, grants=(source, replace(target, operations=target.operations - {drift})))
+    elif drift == 'audience':
+        authority.audience = ['different']
+    elif drift == 'reader':
+        authority.allowed = False
+    elif drift == 'deadline':
+        authority.until = NOW
+    elif drift == 'generation':
+        generations = iter(('before', 'after'))
+        authority.generation = lambda: next(generations)
+    else:
+        recovery = iter((False, True))
+        authority.recovered = lambda _: next(recovery)
+
+    with pytest.raises(LessonPublicationError):
+        prepare(proposal_id, 'human', proposals, authority, receipts, expires_at=int(NOW.timestamp()) + 60)
+    assert authority.calls == []

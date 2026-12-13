@@ -7,6 +7,7 @@ invoke the supplied guard immediately before writing under that fence,
 create only the bound destination ID, and retain only the supplied text and
 minimal provenance. readback() must use an independently authorized reader.
 """
+from contextlib import suppress
 from copy import deepcopy
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -14,7 +15,7 @@ import re
 
 from . import plans
 from .policy import Principal, _utc, decide
-from .receipts import ReceiptStore, Scope
+from .receipts import ReceiptError, ReceiptStore, Scope
 from .recipes import _digest, _id
 
 _HASH = re.compile(r'[0-9a-f]{64}\Z')
@@ -30,7 +31,7 @@ def _scope(plan):
                  record['proposal_digest'], _digest(plan))
 
 
-def _fence(proposal_id, session, proposals, authority, expected=None):
+def _fence(proposal_id, session, proposals, authority, expected=None, *, recovery_ready=True):
     generation = authority.generation()
     now = authority.now()
     snapshot = authority.snapshot()
@@ -44,7 +45,8 @@ def _fence(proposal_id, session, proposals, authority, expected=None):
             or authority.interactive(session) is not True or authority.is_assistant(session) is not False
             or proposal.get('status') != 'approved' or proposal.get('reviewer') != actor.subject
             or proposal.get('action') != 'publish' or approved['action'] != 'publish'
-            or authority.recovered('retain') is not True or authority.available('retain') is not True
+            or (authority.recovered('retain') is True) != recovery_ready
+            or (recovery_ready and authority.available('retain') is not True)
             or proposals.authority.snapshot() != snapshot):
         raise ValueError
     deadline = authority.deadline(session, deepcopy(approved))
@@ -81,13 +83,14 @@ def _fence(proposal_id, session, proposals, authority, expected=None):
     # Each independent callback can observe a change. Never carry a stale
     # authorization across the return, even if no policy revision changed.
     end = authority.now()
-    if (not _utc(end) or not now <= end < deadline or authority.generation() != generation
-            or authority.snapshot() != snapshot or proposals.authority.snapshot() != snapshot or authority.authenticate(session) != actor
+    if (not _utc(end) or not now <= end < deadline
+            or proposals.use(session, proposal_id) != approved or proposals.store.get(proposal_id) != proposal
+            or authority.generation() != generation or authority.snapshot() != snapshot or proposals.authority.snapshot() != snapshot or authority.authenticate(session) != actor
             or authority.interactive(session) is not True or authority.is_assistant(session) is not False
-            or authority.recovered('retain') is not True or authority.available('retain') is not True
+            or (authority.recovered('retain') is True) != recovery_ready
+            or (recovery_ready and authority.available('retain') is not True)
             or authority.readers(actor, approved['target_bank']) != audience
-            or authority.can_read(actor, approved['target_bank']) is not True
-            or proposals.use(session, proposal_id) != approved or proposals.store.get(proposal_id) != proposal):
+            or authority.can_read(actor, approved['target_bank']) is not True):
         raise ValueError
     end2 = authority.now()
     if not _utc(end2) or not end <= end2 < deadline or authority.generation() != generation:
@@ -103,16 +106,10 @@ def prepare(proposal_id, session, proposals, authority, receipts, *, expires_at)
     try:
         if not _id(proposal_id) or not isinstance(receipts, ReceiptStore) or proposals.receipts is not receipts:
             raise ValueError
-        actor = authority.authenticate(session)
-        if (not isinstance(actor, Principal) or actor.kind != 'human' or actor.authenticated is not True
-                or authority.interactive(session) is not True or authority.is_assistant(session) is not False):
-            raise ValueError
-        approved = proposals.use(session, proposal_id)
-        if approved['action'] != 'publish' or proposals.store.get(proposal_id).get('reviewer') != actor.subject:
-            raise ValueError
-        if authority.recovered('retain') is not True:
+        ready = authority.recovered('retain') is True
+        record, generation, deadline, _ = _fence(proposal_id, session, proposals, authority, recovery_ready=ready)
+        if not ready:
             return {'status': 'held_for_recovery', 'missing': ['retain'], 'applied': False}
-        record, generation, deadline, _ = _fence(proposal_id, session, proposals, authority)
         existing = authority.destination(session, record['target_bank'], record['destination_id'], generation, deadline)
         if existing is not None or _fence(proposal_id, session, proposals, authority, record)[1:3] != (generation, deadline):
             raise ValueError
@@ -126,6 +123,13 @@ def prepare(proposal_id, session, proposals, authority, receipts, *, expires_at)
         return {'status': 'preview', 'receipt': receipt, 'applied': False}
     except Exception:
         raise LessonPublicationError('lesson publication unavailable or stale') from None
+
+
+def recovery_ready(proposal_id, session, proposals, authority):
+    """Check recovery under the same current destination authority as preview."""
+    ready = authority.recovered('retain') is True
+    _fence(proposal_id, session, proposals, authority, recovery_ready=ready)
+    return ready
 
 
 def _plan(receipts, receipt):
@@ -167,18 +171,22 @@ def status(receipt, proposal_id, session, proposals, authority, receipts):
         existing = authority.destination(session, record['target_bank'], record['destination_id'], generation, deadline)
         if state in {'preview', 'not_applied'} and existing is not None:
             raise ValueError
+    receipts._require_status(receipt, scope, state)
     if _fence(proposal_id, session, proposals, authority, record)[1:3] != (generation, deadline):
         raise ValueError
-    receipts._require_status(receipt, scope, state)
+    if state == 'preview' and receipts._now() >= observed_receipt['expires_at']:
+        raise ValueError
     return state
 
 
-def reconcile(receipt, session, proposals, authority, receipts, *, native_admission=None):
+def reconcile(receipt, session, proposals, authority, receipts, *, native_admission=None, expected_proposal_id=None):
     """Read back an unknown write; never send another retain."""
     try:
         plan = _plan(receipts, receipt)
         record = plan['record']
         proposal_id = record['proposal_id']
+        if expected_proposal_id is not None and proposal_id != expected_proposal_id:
+            raise ValueError
         _, generation, deadline, _ = _fence(proposal_id, session, proposals, authority, record)
         scope = _scope(plan)
         state = receipts.show(receipt, actor=record['reviewer'])['status']
@@ -197,6 +205,13 @@ def reconcile(receipt, session, proposals, authority, receipts, *, native_admiss
             # the scope; the generation now guards the verified destination.
             if native_admission is not None:
                 native_admission()
+            actor = authority.authenticate(session)
+            if (not isinstance(actor, Principal) or actor.kind != 'human' or actor.authenticated is not True
+                    or actor.subject != record['reviewer'] or authority.interactive(session) is not True
+                    or authority.is_assistant(session) is not False
+                    or authority.recovered('retain') is not True or authority.available('retain') is not True
+                    or authority.can_read(actor, record['target_bank']) is not True):
+                return False
             current_generation = authority.generation()
             now = authority.now()
             return current_generation == generation and _utc(now) and now < deadline
@@ -204,7 +219,11 @@ def reconcile(receipt, session, proposals, authority, receipts, *, native_admiss
         revision = _readback(session, authority, record, generation, deadline)
         if state == 'unknown':
             recheck()
-            receipts.reconcile(receipt, scope, outcome='applied', precommit=precommit)
+            try:
+                receipts.reconcile(receipt, scope, outcome='applied', precommit=precommit)
+            except ReceiptError:
+                # A concurrent authorized settlement may have applied it.
+                receipts.require_applied(receipt, scope)
         receipts.require_applied(receipt, scope)
         recheck()
         return {'status': 'applied', 'receipt': receipt, 'destination_id': record['destination_id'],
@@ -228,20 +247,6 @@ def publish(receipt, session, proposals, authority, receipts, *, native_admissio
             if _fence(proposal_id, session, proposals, authority, record)[1:3] != (generation, deadline):
                 raise ValueError
 
-        def retain_guard():
-            # The writer checks its own generation under its native write
-            # fence. Recheck the separate proposal authority without calling
-            # back into that writer while it holds the fence.
-            approved = proposals.use(session, proposal_id)
-            digest = proposals.store.get(proposal_id)['digest']
-            now = proposals.authority.now()
-            if (digest != record['proposal_digest']
-                    or approved['reviewed_text'] != text
-                    or not _utc(now) or now >= retain_deadline
-                    or receipts._now() >= receipt_state['expires_at']):
-                raise ValueError
-            return True
-
         recheck()
         scope = _scope(plan)
         receipts.begin(receipt, scope)
@@ -251,10 +256,28 @@ def publish(receipt, session, proposals, authority, receipts, *, native_admissio
             if receipt_state['status'] != 'unknown' or type(receipt_state['expires_at']) is not int:
                 raise ValueError
             retain_deadline = min(deadline, datetime.fromtimestamp(receipt_state['expires_at'], timezone.utc))
+
+            def retain_guard():
+                # The writer checks its own generation under its native write
+                # fence. Recheck the separate proposal authority without calling
+                # back into that writer while it holds the fence.
+                approved = proposals.use(session, proposal_id)
+                digest = proposals.store.get(proposal_id)['digest']
+                now = proposals.authority.now()
+                if (digest != record['proposal_digest']
+                        or approved['reviewed_text'] != text
+                        or not _utc(now) or now >= retain_deadline
+                        or receipts._now() >= receipt_state['expires_at']):
+                    raise ValueError
+                return True
+
             recheck()
             retain_guard()
         except Exception:
-            receipts.reconcile(receipt, scope, outcome='not_applied')
+            # If custody is unavailable, the receipt remains unknown and the
+            # original preflight failure still stops the dispatch.
+            with suppress(ReceiptError):
+                receipts.reconcile(receipt, scope, outcome='not_applied')
             raise
         authority.retain(session, record['target_bank'], record['destination_id'], text,
                          proposal_id, generation, retain_deadline, guard=retain_guard)

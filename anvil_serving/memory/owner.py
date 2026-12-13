@@ -154,12 +154,19 @@ def run(command, **options):
         raise StoreError("policy changed during inspection")
     now = _now()
     if command == "notes publish":
+        from . import publication_jobs
         from .refresh_owner import run_owner
+        if set(options) == {"confirm", "receipt"} and options["confirm"] is True:
+            try:
+                plans.load(store.receipts, options["receipt"])
+            except StoreError:
+                # A refresh job receipt is separate from the enablement
+                # preview. This path has no dispatch operation.
+                return publication_jobs.settle(store, actor, backend, options["receipt"])
         result = run_owner(store, actor, snapshot, now, **options)
         if result["status"] == "owner_authorized":
-            from .publication_jobs import dispatch
             try:
-                jobs = dispatch(store, actor, backend, result["receipt"])
+                jobs = publication_jobs.dispatch(store, actor, backend, result["receipt"])
             except Exception as error:
                 # Consent is durable even if the worker lost its acknowledgment.
                 jobs = {"status": "unresolved"}

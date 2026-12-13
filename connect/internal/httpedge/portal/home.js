@@ -317,7 +317,7 @@ function memoryMessage(message, isError=false) {
 }
 function memoryPublicationStatus(status){
   switch(status){
-  case "held_for_writer":return "Waiting for a publication writer";
+  case "held_for_writer":return "Publication writer unavailable";
   case "held_for_recovery":return "Publication held for recovery";
   case "preview":return "Publication pending";
   case "unknown":return "Publication outcome unknown";
@@ -358,7 +358,14 @@ async function loadMemory(preserveMessage=false) {
     byID("memory-history").replaceChildren(...(decisions.length?decisions.map(item=>{
       const publication=item.action==="publish" && item.status==="approved"?memoryPublicationStatus(item.publication_status):"";
       const label=item.status+(publication?" · "+publication:"")+" · "+item.id;
-      const row=element("div",undefined,"memory-history-row"); row.append(element("strong",memoryAction(item.action)),element("span",label)); return row;
+      const row=element("div",undefined,"memory-history-row"); row.append(element("strong",memoryAction(item.action)),element("span",label));
+      if(item.action==="publish" && item.status==="approved" && item.publication_status==="unknown"){
+        const check=element("button","Check publication");
+        check.type="button"; check.setAttribute("aria-label","Check publication "+item.id);
+        check.addEventListener("click",()=>checkPublication(item.id,check));
+        row.append(check);
+      }
+      return row;
     }):[element("p","No decisions yet.","memory-empty")]));
     if(!preserveMessage) memoryMessage(""); return true;
   } catch(error) {
@@ -369,6 +376,21 @@ async function loadMemory(preserveMessage=false) {
     }
     return false;
   } finally { if(epoch===memoryEpoch && refresh===memoryRefresh) button.disabled=false; }
+}
+async function checkPublication(id, button){
+  const epoch=memoryEpoch, view=memoryView;
+  button.disabled=true;
+  try {
+    const {publication}=await memoryRequest({operation:"reconcile_publication",proposal_id:id},epoch);
+    if(epoch!==memoryEpoch || view!==memoryView) return;
+    if(publication?.id!==id || publication?.status!=="applied") throw new Error("Publication could not be confirmed.");
+    memoryMessage("Publication confirmed.");
+    await loadMemory(true);
+  } catch {
+    if(epoch===memoryEpoch && view===memoryView) memoryMessage("Publication could not be confirmed. Refresh to check its status.",true);
+  } finally {
+    if(epoch===memoryEpoch && view===memoryView) button.disabled=false;
+  }
 }
 async function openMemory(id) {
   const epoch=memoryEpoch, view=++memoryView, panel=byID("memory-review"); panel.replaceChildren(); memoryMessage("Loading proposal…");

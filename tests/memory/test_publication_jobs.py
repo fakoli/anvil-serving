@@ -47,13 +47,16 @@ def test_owner_receives_and_inspects_lost_ack_receipt(setup, monkeypatch):
     result = owner.run('notes publish', receipt=preview['receipt'], confirm=True)
     assert result['jobs']['status'] == 'unresolved'
     job_receipt = result['jobs']['unresolved_receipt']
-    assert result['jobs']['receipt_status'] == 'unknown'
+    assert 'receipt_status' not in result['jobs']
     shown = owner.run('bank show', receipt=job_receipt)
-    assert shown['receipt']['id'] == job_receipt and shown['receipt']['status'] == 'unknown'
+    historical = {'id': job_receipt, 'custody': 'historical', 'settlement': 'withheld'}
+    assert shown['receipt'] == historical
     assert 'updated note' not in str(shown)
     disabled = owner.run('notes publish', recipe='recipe', disable=True)
     owner.run('notes publish', receipt=disabled['receipt'], confirm=True)
-    assert owner.run('bank show', receipt=job_receipt)['receipt']['status'] == 'unknown'
+    assert owner.run('bank show', receipt=job_receipt)['receipt'] == historical
+    with pytest.raises(ValueError):
+        owner.run('notes publish', receipt=job_receipt, confirm=True)
     monkeypatch.setattr(owner, '_environment', lambda:(store, Principal('different', 'management', True), backend,
                                                         {'revision':store.snapshot().revision}))
     with pytest.raises(ValueError): owner.run('bank show', receipt=job_receipt)
@@ -89,3 +92,50 @@ def test_batch_preserves_completed_receipt_if_later_source_fails(setup, monkeypa
                                        authority.owner_options['owner_receipt'])
     assert result['status'] == 'unresolved' and result['applied'] == 1 and result['receipts'] == [prior]
     assert records.get(prior)['status'] == 'approved'
+
+
+
+@pytest.mark.parametrize('changed', [None, 'source', 'reader', 'destination', 'recovery', 'writer', 'writer_during_readback'])
+def test_owner_cli_settles_only_exact_current_refresh_with_readback(setup, monkeypatch, changed):
+    from anvil_serving.memory.cli import dispatch
+
+    authority, receipts, records, prior = setup
+    store = authority.owner_options['owner_store']
+    actor = authority.owner_options['management_actor']
+    backend = SimpleNamespace(publication_writer=authority)
+    monkeypatch.setattr(owner, '_environment', lambda: (store, actor, backend, {'revision': store.snapshot().revision}))
+    monkeypatch.setattr(owner, '_now', lambda: NOW)
+    authority.latest_publication = lambda key: authority.latest if key == records.get(prior)['target_key'] else None
+    preview = owner.run('notes publish', recipe='recipe')
+    authority.lost = True
+    result = owner.run('notes publish', receipt=preview['receipt'], confirm=True)
+    receipt = result['jobs']['unresolved_receipt']
+    if changed == 'source':
+        authority.source_value['revision'] = 'v3'
+    elif changed == 'reader':
+        authority.can_read = lambda *_: False
+    elif changed == 'destination':
+        next(iter(authority.data.values()))['text'] = 'changed destination'
+    elif changed == 'recovery':
+        authority.recovery_ok = False
+    elif changed == 'writer':
+        backend.publication_writer = None
+    elif changed == 'writer_during_readback':
+        original = authority.refresh_readback
+        def withdraw(*args):
+            result = original(*args)
+            backend.publication_writer = None
+            return result
+        authority.refresh_readback = withdraw
+
+    args = ('notes', 'publish', '--confirm', '--receipt', receipt)
+    result = dispatch(args)
+    if changed:
+        assert result.error is not None
+        assert receipts.show(receipt, actor='human:owner')['status'] == 'unknown'
+    else:
+        expected = {'status': 'applied', 'receipt': receipt, 'content_written': False}
+        assert result.data == expected
+        assert dispatch(args).data == expected
+        assert receipts.show(receipt, actor='human:owner')['status'] == 'applied'
+    assert authority.calls == 2

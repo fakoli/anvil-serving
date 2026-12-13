@@ -7,12 +7,14 @@ refresh and a fresh independent query. No bare backend PATCH is sufficient.
 """
 from copy import deepcopy
 from dataclasses import replace
+from datetime import datetime, timezone
 from hashlib import sha256
 
-from . import capabilities, publication
+from . import capabilities, plans, publication
 from .policy import _utc
-from .proposals import _digest, _identifier, _seal
+from .proposals import _digest, _identifier
 from .receipts import Scope
+from .store import StoreError
 
 
 class CurationError(ValueError):
@@ -59,15 +61,22 @@ def _fence(service, session, record, *, writing):
         if not capability or capability["status"] != "available":
             raise ValueError
         service.use(session, record["id"])
-    if (service._actor(session, human=True).subject != record["reviewer"]
-            or service._get(record["id"]) != record
-            or authority.curation_deadline(session, deepcopy(record)) != deadline
-            or authority.generation() != generation):
-        raise ValueError
-    end = authority.now()
-    if not _utc(end) or not now <= end < deadline:
+    if service._get(record["id"]) != record or not _current(service, session, record, generation, deadline, since=now):
         raise ValueError
     return generation, deadline
+
+
+def _current(service, session, record, generation, deadline, *, since=None):
+    # Receipt reconciliation calls this under its write lock. Reauthorize
+    # through the trusted authority without accessing either local store.
+    authority = service.authority
+    if (service._actor(session, human=True).subject != record["reviewer"]
+            or authority.curation_allowed(session, deepcopy(record)) is not True
+            or authority.curation_deadline(session, deepcopy(record)) != deadline
+            or authority.generation() != generation):
+        return False
+    now = authority.now()
+    return _utc(now) and (since is None or since <= now) and now < deadline
 
 
 def _binding(fence):
@@ -79,15 +88,35 @@ def _bound(scope, binding):
     return replace(scope, selection_digest=_digest([scope.selection_digest, binding]))
 
 
+def _stored_binding(service, receipt):
+    try:
+        binding = plans.load(service.receipts, receipt)
+    except StoreError as error:
+        if not isinstance(error.__cause__, FileNotFoundError):
+            raise
+        # Accept only the old record shape when a prior preview used the
+        # proposal table. Every new preview uses protected plan storage.
+        legacy = service._get(receipt)
+        if set(legacy) != {"id", "status", "digest", "curation_binding"} or legacy["status"] != "pending":
+            raise ValueError
+        binding = legacy["curation_binding"]
+    if (type(binding) is not dict or set(binding) != {"generation", "deadline"}
+            or not _identifier(binding["generation"]) or type(binding["deadline"]) is not str
+            or not _utc(datetime.fromisoformat(binding["deadline"]))):
+        raise ValueError
+    return binding
+
+
 def prepare(service, session, proposal_id, *, expires_at):
     """Bind a second, single-use dispatch receipt to the approved decision."""
     try:
         record, scope = _approval(service, session, proposal_id)
         fence = _fence(service, session, record, writing=True)
         binding = _binding(fence)
-        receipt = service.receipts.create(_bound(scope, binding), expires_at=expires_at)
-        service.store.create(receipt, _seal({"id": receipt, "status": "pending",
-                                             "curation_binding": binding}))
+        if type(expires_at) is not int:
+            raise ValueError
+        receipt = service.receipts.create(_bound(scope, binding), expires_at=min(expires_at, int(fence[1].timestamp())))
+        plans.save(service.receipts, receipt, binding)
         if _fence(service, session, record, writing=True) != fence:
             raise ValueError
         return {"receipt": receipt, "action": record["action"], "applied": False}
@@ -101,7 +130,7 @@ def reconcile(service, session, proposal_id, receipt):
         record, scope = _approval(service, session, proposal_id)
         fence = _fence(service, session, record, writing=False)
         receipts = service.receipts
-        scope = _bound(scope, service._get(receipt)["curation_binding"])
+        scope = _bound(scope, _stored_binding(service, receipt))
         status = receipts.show(receipt, actor=scope.actor)["status"]
         if status == "unknown":
             receipts.require_unknown(receipt, scope)
@@ -119,7 +148,8 @@ def reconcile(service, session, proposal_id, receipt):
         if _fence(service, session, record, writing=False) != fence:
             raise ValueError
         if status == "unknown":
-            receipts.reconcile(receipt, scope, outcome="applied")
+            receipts.reconcile(receipt, scope, outcome="applied",
+                               precommit=lambda: _current(service, session, record, *fence))
         receipts.require_applied(receipt, scope)
 
         def source_guard():
@@ -144,24 +174,34 @@ def apply(service, session, proposal_id, receipt):
         record, scope = _approval(service, session, proposal_id)
         generation, deadline = _fence(service, session, record, writing=True)
         binding = _binding((generation, deadline))
-        if service._get(receipt)["curation_binding"] != binding:
+        if _stored_binding(service, receipt) != binding:
             raise ValueError
-        service.receipts.begin(receipt, _bound(scope, binding))
+        scope = _bound(scope, binding)
+        service.receipts.begin(receipt, scope)
     except Exception:
         raise CurationError("source change unavailable or stale") from None
     try:
+        service.receipts.require_unknown(receipt, scope)
+        state = service.receipts.show(receipt, actor=scope.actor)
+        expires_at = state["expires_at"]
+        if state["status"] != "unknown" or type(expires_at) is not int:
+            raise ValueError
+        dispatch_deadline = min(deadline, datetime.fromtimestamp(expires_at, timezone.utc))
         if _fence(service, session, record, writing=True) != (generation, deadline):
             raise ValueError
         dispatch = service.authority.apply_curation
         payload = deepcopy(record)
+        now = service.authority.now()
+        if not _utc(now) or now >= dispatch_deadline or service.receipts._now() >= expires_at:
+            raise ValueError
     except Exception:
         try:
-            service.receipts.reconcile(receipt, _bound(scope, binding), outcome="not_applied")
+            service.receipts.reconcile(receipt, scope, outcome="not_applied")
         except Exception:
             raise CurationError("dispatch withheld; receipt reconciliation unavailable") from None
         raise CurationError("source change withheld before dispatch") from None
     try:
-        dispatch(session, payload, receipt, generation=generation, deadline=deadline)
+        dispatch(session, payload, receipt, generation=generation, deadline=dispatch_deadline)
     except Exception:
         raise CurationError("source change uncertain; reconcile before retrying") from None
     return reconcile(service, session, proposal_id, receipt)

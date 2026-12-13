@@ -48,9 +48,6 @@ def dispatch(store, actor, backend, owner_receipt):
                     try:
                         projection = refresh.inspect_owner(error.receipt, store, actor)
                         result["unresolved_receipt"] = projection["id"]
-                        result["receipt_status"] = projection["status"]
-                        if projection["status"] in {"preview", "not_applied", "stale"}:
-                            result["status"] = "withheld"
                     except refresh.RefreshError:
                         pass
                 return result
@@ -61,3 +58,16 @@ def dispatch(store, actor, backend, owner_receipt):
                     "receipts": completed_receipts}
     except Exception:
         return {"status": "unresolved", **counts, "receipts": completed_receipts}
+
+
+
+def settle(store, actor, backend, receipt):
+    """Settle an exact owned refresh receipt through native readback only."""
+    refresh.inspect_owner(receipt, store, actor)
+    writer = getattr(backend, "publication_writer", None)
+    if writer is None:
+        raise StoreError("refresh settlement unavailable")
+    outcome = refresh.reconcile(receipt, writer, store.receipts, ProposalStore(store.receipts),
+                                owner_store=store, management_actor=actor,
+                                admit_writer=lambda: getattr(backend, "publication_writer", None) is writer)
+    return {"status": outcome["status"], "receipt": receipt, "content_written": False}

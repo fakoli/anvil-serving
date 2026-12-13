@@ -27,7 +27,7 @@ class ReviewService:
     permission or session contributing to that bank's visible review set.
     """
     def __init__(self, proposals, principal_check, session_factory, subject_projection, *,
-                 clock, on_approved=None, publication_status=None):
+                 clock, on_approved=None, publication_status=None, settle_publication=None):
         self.proposals = proposals
         self.principal_check = principal_check
         self.session_factory = session_factory
@@ -35,6 +35,7 @@ class ReviewService:
         self.clock = clock
         self.on_approved = on_approved
         self.publication_status = publication_status
+        self.settle_publication = settle_publication
 
     def _context(self, assertion):
         generation = self.proposals.authority.generation()
@@ -173,6 +174,17 @@ class ReviewService:
                         item['publication_status'] = status
                 self._check(assertion, context)
                 return {'decisions': [item for _, item in visible]}
+            if operation == 'reconcile_publication' and set(request) == {'operation', 'proposal_id'}:
+                proposal_id = request['proposal_id']
+                if self.settle_publication is None or type(proposal_id) is not str or not _ID.fullmatch(proposal_id):
+                    raise ValueError
+                record = self.proposals._get(proposal_id)
+                self._check(assertion, context, record)
+                status = self.settle_publication(session, record, lambda: self._check(assertion, context, record))
+                if status != 'applied':
+                    raise ValueError
+                self._check(assertion, context, record)
+                return {'publication': {'id': proposal_id, 'status': status}}
             if operation == 'review' and set(request) == {'operation', 'proposal_id'}:
                 if type(request['proposal_id']) is not str or not _ID.fullmatch(request['proposal_id']):
                     raise ValueError
@@ -204,7 +216,12 @@ class ReviewService:
                     precommit=lambda: self._precommit(assertion, context, record))
                 self._check(assertion, context, record)
                 if decision == "approved" and record["action"] == "publish" and self.on_approved is not None:
-                    self.on_approved(assertion, proposal_id, lambda: self._check(assertion, context, record))
+                    try:
+                        self.on_approved(assertion, proposal_id, lambda: self._check(assertion, context, record))
+                    except Exception:
+                        # Approval has already committed. Publication has its
+                        # own scoped receipt and may still require readback.
+                        pass
                     self._check(assertion, context, record)
                 return {'proposal': result}
             raise ValueError

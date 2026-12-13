@@ -154,6 +154,15 @@ can refresh automatically.
 A worker must independently verify the current human decision and the
 protected writer's recovery and conditional-write guarantees. The owner
 receipt cannot replace either check. A lesson needs its own human decision.
-A lost acknowledgment requires authorized readback before another dispatch.
+
+If a batch reports an unresolved job receipt, run
+`sudo anvil-serving memory notes publish --confirm --receipt JOB_RECEIPT`
+to read back that exact job under the current authorization and installed
+writer. This records an outcome only after the original write is verified
+and issues no retain. Bank show can acknowledge historical receipt custody.
+In Connect Home, select **Check publication** on an approved lesson with an
+unknown outcome to request the same readback. Viewing history only reads
+status.
+
 The isolated tests use a controlled writer. Ordinary Hindsight installations
 without that writer remain unable to apply these jobs.

@@ -62,7 +62,9 @@ class AssistantWorkflows:
                                     on_approved=lambda session, proposal_id, guard: self._publish(
                                         authority, session, proposal_id, guard),
                                     publication_status=lambda session, record, guard: self._publication_status(
-                                        authority, session, record, guard)["status"])
+                                        authority, session, record, guard)["status"],
+                                    settle_publication=lambda session, record, guard: self._publication_status(
+                                        authority, session, record, guard, settle=True)["status"])
             return service.dispatch(assertion, request)
         except Exception:
             raise ReviewError("personal review unavailable") from None
@@ -113,7 +115,7 @@ class AssistantWorkflows:
         except Exception:
             raise ReviewError("publication status unavailable") from None
 
-    def _publication_status(self, authority, session, record, guard):
+    def _publication_status(self, authority, session, record, guard, *, settle=False):
         try:
             guard()
             proposal_id = record["id"]
@@ -126,21 +128,37 @@ class AssistantWorkflows:
                     or link["decision_receipt"] != record["receipt"]):
                 raise ValueError
             current_writer = self.publication_writer
-            if link["status"] == "job" and current_writer is not None:
-                writer = _PublicationAuthority(current_writer, authority, guard)
-                link["status"] = refresh_review.status(link["job_receipt"], proposal_id, session,
-                                                       authority.service, writer, self.receipts)
-            elif link["job_receipt"] is not None:
-                raise ValueError
-            elif link["status"] == "held_for_recovery" and current_writer is not None:
-                writer = _PublicationAuthority(current_writer, authority, guard)
-                if writer.recovered("retain") is not False:
+
+            def check_writer():
+                guard()
+                if current_writer is not self.publication_writer:
                     raise ValueError
-            elif link["status"] != "held_for_writer" or current_writer is not None:
+
+            if link["status"] == "job":
+                if link["job_receipt"] is None:
+                    raise ValueError
+                if current_writer is None:
+                    if settle:
+                        raise ValueError
+                    link["status"] = "held_for_writer"
+                else:
+                    writer = _PublicationAuthority(current_writer, authority, check_writer)
+                    if settle:
+                        outcome = refresh_review.reconcile(link["job_receipt"], session, authority.service, writer,
+                            self.receipts, native_admission=check_writer, expected_proposal_id=proposal_id)
+                        link["status"] = outcome["status"]
+                    else:
+                        link["status"] = refresh_review.status(link["job_receipt"], proposal_id, session,
+                                                               authority.service, writer, self.receipts)
+            elif settle or link["job_receipt"] is not None or link["status"] not in {"held_for_writer", "held_for_recovery"}:
                 raise ValueError
-            guard()
-            if current_writer is not self.publication_writer:
-                raise ValueError
+            elif current_writer is None:
+                link["status"] = "held_for_writer"
+            elif link["status"] == "held_for_writer" or refresh_review.recovery_ready(
+                    proposal_id, session, authority.service, _PublicationAuthority(current_writer, authority, check_writer)):
+                # A historical hold produced no job and cannot be settled.
+                link["status"] = "not_applied"
+            check_writer()
             return link
         except Exception:
             raise ReviewError("publication status unavailable") from None
@@ -195,8 +213,11 @@ class _PublicationAuthority:
         self.writer, self.authority, self.guard = writer, authority, guard
 
     def deadline(self, session, approved):
-        return min(self.writer.deadline(session, approved),
-                   self.authority.review_deadline(session, approved["target_bank"]))
+        self.guard()
+        deadline = min(self.writer.deadline(session, approved),
+                       self.authority.review_deadline(session, approved["target_bank"]))
+        self.guard()
+        return deadline
 
     def retain(self, *args, guard):
         self.guard()
@@ -206,7 +227,6 @@ class _PublicationAuthority:
             return guard()
 
         self.writer.retain(*args, guard=native_guard)
-        self.guard()
 
     def destination(self, *args):
         self.guard()

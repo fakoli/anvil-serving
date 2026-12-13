@@ -29,6 +29,12 @@ test.beforeAll(async()=>{
       if(req.headers['x-csrf-token']!=='fixture-csrf'){res.writeHead(403);res.end();return;}
       const chunks=[];for await(const chunk of req)chunks.push(chunk);const op=JSON.parse(Buffer.concat(chunks));state.operations.push(op);
       if(op.operation==='history'){res.end(JSON.stringify({decisions:state.history}));return;}
+      if(op.operation==='reconcile_publication'){
+        const item=state.history.find(item=>item.id===op.proposal_id&&item.publication_status==='unknown');
+        if(!item){res.writeHead(409);res.end();return;}
+        item.publication_status='applied';
+        res.end(JSON.stringify({publication:{id:item.id,status:'applied'}}));return;
+      }
       if(op.operation==='review'){if(state.holdReview) await new Promise(resolve=>{state.releaseReview=resolve;});res.end(JSON.stringify({proposal:{id:'proposal-1',digest,action:'correction',source_id:'source-1',source_revision:'r1',source_digest:digest,audience:['personal'],proposed_text:'Updated personal fact',evidence:{...state.evidence,raw:'HIDDEN_RAW_EVIDENCE_SENTINEL'}}}));return;}
       if(op.operation==='decide'){
         if(state.stale){res.writeHead(409);res.end();return;}
@@ -312,4 +318,20 @@ test('Home shows bounded publication status only for approved publication',async
   await expect(history).toContainText('rejected · rejected');
   await expect(history).toContainText('approved · malformed');
   await expect(history).not.toContainText('PRIVATE_');
+});
+
+
+test('checking an unknown publication sends only its proposal and refreshes history',async({page})=>{
+  state.pending=false;
+  state.history=[{id:'publication-1',action:'publish',status:'approved',publication_status:'unknown'}];
+  await page.goto(base);
+  const check=page.getByRole('button',{name:'Check publication publication-1'});
+  await expect(check).toBeVisible();
+  expect(state.operations.every(operation=>operation.operation==='history')).toBe(true);
+  await check.click();
+  await expect(page.locator('#memory-history')).toContainText('approved · Published · publication-1');
+  await expect(check).toHaveCount(0);
+  expect(state.operations.filter(operation=>operation.operation!=='history')).toEqual([
+    {operation:'reconcile_publication',proposal_id:'publication-1'}
+  ]);
 });

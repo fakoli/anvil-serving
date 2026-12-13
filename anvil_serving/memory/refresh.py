@@ -30,7 +30,7 @@ def _stores(receipts, records):
 
 
 def inspect_owner(receipt, store, management_actor):
-    """Project a human-scoped refresh receipt to its authorizing owner only."""
+    """Acknowledge historical custody without projecting native settlement."""
     try:
         if (not isinstance(management_actor, Principal) or management_actor.kind != 'management'
                 or management_actor.authenticated is not True):
@@ -47,7 +47,7 @@ def inspect_owner(receipt, store, management_actor):
         store.receipts.require_applied(owner_receipt, refresh_owner._scope(management_actor, plan))
         projected = store.receipts.show(receipt, actor=record['actor'])
         store.receipts._require_status(receipt, _scope(record), projected['status'])
-        return projected
+        return {'id': receipt, 'custody': 'historical', 'settlement': 'withheld'}
     except Exception:
         raise RefreshError('refresh receipt unavailable') from None
 
@@ -190,7 +190,10 @@ def run(previous_receipt, authority, receipts, records, *, expires_at, owner_sto
                 raise ValueError
             receipts.begin(receipt, _scope(record))
             try:
-                if not _current(authority, deadline) or receipts._now() >= expires_at:
+                checked = _fence(authority, previous, recipe, decision, check_destination=True)
+                if (checked[0] != generation or checked[2:] != (source, text)
+                        or min(checked[1], datetime.fromtimestamp(owner_expiry, timezone.utc), receipt_expiry) != deadline
+                        or not _current(authority, deadline, generation) or receipts._now() >= expires_at):
                     raise ValueError
             except Exception:
                 receipts.reconcile(receipt, _scope(record), outcome='not_applied')
@@ -204,7 +207,7 @@ def run(previous_receipt, authority, receipts, records, *, expires_at, owner_sto
         raise RefreshError('refresh unavailable, stale, or unresolved', receipt=receipt) from None
 
 
-def reconcile(receipt, authority, receipts, records, *, owner_store, management_actor):
+def reconcile(receipt, authority, receipts, records, *, owner_store, management_actor, admit_writer=None):
     """Read back a dispatched copy; never dispatch or retry a write."""
     try:
         _stores(receipts, records)
@@ -212,12 +215,12 @@ def reconcile(receipt, authority, receipts, records, *, owner_store, management_
             raise ValueError
         record = _checked(records, receipt)
         with admission(owner_store, management_actor, record['refresh_recipe'], record['refresh_decision'], record['owner_receipt']) as owner_expiry:
-            return _reconcile_locked(receipt, record, authority, receipts, records, owner_expiry)
+            return _reconcile_locked(receipt, record, authority, receipts, records, owner_expiry, admit_writer)
     except Exception:
         raise RefreshError('refresh unavailable, stale, or unresolved') from None
 
 
-def _reconcile_locked(receipt, record, authority, receipts, records, owner_expiry):
+def _reconcile_locked(receipt, record, authority, receipts, records, owner_expiry, admit_writer):
     try:
         current = _checked(records, receipt)
         if any(current[key] != record[key] for key in ('refresh_recipe', 'refresh_decision', 'owner_receipt')):
@@ -229,9 +232,15 @@ def _reconcile_locked(receipt, record, authority, receipts, records, owner_expir
         state = receipts.show(receipt, actor=record['actor'])['status']
         if state not in {'unknown', 'applied'}:
             raise ValueError
+        receipts._require_status(receipt, _scope(record), state)
         generation, deadline, source, text = _fence(authority, previous, record['refresh_recipe'], record['refresh_decision'], check_destination=False)
         deadline = min(deadline, datetime.fromtimestamp(owner_expiry, timezone.utc))
-        if not _current(authority, deadline):
+
+        def admitted():
+            return ((admit_writer is None or admit_writer() is True)
+                    and _current(authority, deadline, generation))
+
+        if not admitted():
             raise ValueError
         if (source['revision'] != record['source_revision'] or _digest(source) != record['source_digest']
                 or text != record['text'] or _digest(text) != record['output_digest']):
@@ -245,27 +254,27 @@ def _reconcile_locked(receipt, record, authority, receipts, records, owner_expir
             raise ValueError
         if not _same_fence(_fence(authority, previous, record['refresh_recipe'], record['refresh_decision'], check_destination=False), generation, deadline, source, text, owner_expiry):
             raise ValueError
-        if not _current(authority, deadline):
+        if not admitted():
             raise ValueError
         if record['status'] == 'pending':
             final = dict(record, status='approved', destination_revision=observed['revision'],
                          destination_digest=_digest(observed['text']))
             final['digest'] = record_digest(final)
             records.replace(receipt, record['digest'], final,
-                            precommit=lambda: _current(authority, deadline))
+                            precommit=admitted)
             record = final
         elif (record['status'] != 'approved' or record['destination_revision'] != observed['revision']
               or record['destination_digest'] != _digest(observed['text'])):
             raise ValueError
         if state == 'unknown':
-            if not _current(authority, deadline):
+            if not admitted():
                 raise ValueError
             receipts.reconcile(receipt, _scope(record), outcome='applied',
-                               precommit=lambda: _current(authority, deadline))
+                               precommit=admitted)
         receipts.require_applied(receipt, _scope(record))
         if not _same_fence(_fence(authority, previous, record['refresh_recipe'], record['refresh_decision'], check_destination=False), generation, deadline, source, text, owner_expiry):
             raise ValueError
-        if not _current(authority, deadline):
+        if not admitted():
             raise ValueError
         return {'status':'applied', 'receipt':receipt, 'destination_id':record['destination_id'],
                 'destination_revision':record['destination_revision']}
@@ -278,8 +287,10 @@ def _same_fence(current, generation, deadline, source, text, owner_expiry):
             and min(current[1], datetime.fromtimestamp(owner_expiry, timezone.utc)) == deadline)
 
 
-def _current(authority, deadline):
+def _current(authority, deadline, generation=None):
     if authority.recovered('retain') is not True:
+        return False
+    if generation is not None and authority.generation() != generation:
         return False
     now = authority.now()
     return _utc(now) and now < deadline

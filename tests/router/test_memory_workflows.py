@@ -312,13 +312,18 @@ def test_publication_without_trusted_writer_has_protected_held_status(workflow):
     history = workflow['service'].dispatch(workflow['assertion'], {'operation': 'history'})
     assert history['decisions'][0]['publication_status'] == 'held_for_writer'
     assert status['decision_receipt'] not in json.dumps(history)
+    writer = publication_writer(workflow)
+    workflow['workflows'].publication_writer = writer
+    history = workflow['service'].dispatch(workflow['assertion'], {'operation': 'history'})
+    assert history['decisions'][0]['publication_status'] == 'not_applied'
+    assert writer.writes == []
     workflow['permitted'].clear()
     with pytest.raises(ReviewError):
         workflow['workflows'].publication_status(workflow['assertion'], proposal_id)
     assert all(call[1]['method'] == 'GET' for call in workflow['calls'])
 
 
-def publication_writer(workflow, *, withdraw=None):
+def publication_writer(workflow, *, withdraw=None, lost=False):
     from anvil_serving.memory.policy import Principal as Actor
     from copy import deepcopy
 
@@ -355,6 +360,8 @@ def publication_writer(workflow, *, withdraw=None):
             self.writes.append(text)
             self.data[identity] = {'id': identity, 'revision': 'revision-1', 'text': text, 'proposal_id': proposal_id}
             self.epoch = 'generation2'
+            if lost:
+                raise TimeoutError('lost native acknowledgment')
         def readback(self, session, bank, identity, generation, deadline):
             assert self.can_read(self.authenticate(session), bank)
             self.reads.append(identity)
@@ -542,3 +549,73 @@ def test_source_and_publish_only_support_proposal_and_human_review(workflow):
     detail = workflows.dispatch(assertion, {'operation': 'review', 'proposal_id': proposal_id})['proposal']
     assert workflows.dispatch(assertion, {'operation': 'decide', 'proposal_id': proposal_id,
         'decision': 'approve', 'expected_digest': detail['digest'], 'reviewed_text': 'approved'})['proposal']['status'] == 'approved'
+
+
+
+def test_signed_http_reconciles_exact_unknown_publication_without_retain(workflow, monkeypatch):
+    from anvil_serving.memory import plans
+    from tests.router.test_connect_keys import assertion, running, send_http
+
+    workflows = workflow['workflows']
+    proposal_id = submit_publication(workflow)
+    writer = publication_writer(workflow, lost=True)
+    workflows.publication_writer = writer
+    memory = workflows.memory
+    memory.workflows = workflows
+    portal = (ConnectKeys(workflow['keys'], ['memory.user']), workflow['permitted'])
+    workflows.keys = None
+    with running(portal, monkeypatch, memory=memory) as (address, secret, _check, _master):
+        def call(request, *, owner=OWNER):
+            body = json.dumps(request).encode()
+            target = '/v1/connect/memory?body_sha256=' + sha256(body).hexdigest()
+            return send_http(address, target, body,
+                             {'X-Anvil-Connect-Identity': assertion(secret, owner=owner, target=target)})
+        status, _, raw = call({'operation': 'review', 'proposal_id': proposal_id})
+        assert status == 200
+        digest = json.loads(raw)['proposal']['digest']
+        status, _, raw = call({'operation': 'decide', 'proposal_id': proposal_id, 'decision': 'approve',
+                               'expected_digest': digest, 'reviewed_text': 'redacted lesson'})
+        assert status == 200 and json.loads(raw) == {'proposal': {'id': proposal_id, 'status': 'approved'}}
+        assert b'redacted lesson' not in raw
+        decision = workflows.store.get(proposal_id)
+        receipt = plans.load(workflows.receipts, decision['receipt'])['job_receipt']
+        for _ in range(2):
+            status, _, raw = call({'operation': 'history'})
+            assert status == 200 and json.loads(raw)['decisions'][0]['publication_status'] == 'unknown'
+            assert workflows.receipts.show(receipt, actor=workflow['subject'])['status'] == 'unknown'
+        request = {'operation': 'reconcile_publication', 'proposal_id': proposal_id}
+        assert call(request, owner=OTHER)[0] != 200
+        assert call(dict(request, receipt=receipt))[0] != 200
+        workflows.publication_writer = None
+        status, _, raw = call({'operation': 'history'})
+        assert status == 200 and json.loads(raw)['decisions'][0]['publication_status'] == 'held_for_writer'
+        assert receipt.encode() not in raw and call(request)[0] != 200
+        workflows.publication_writer = writer
+        writer.reader_present = False
+        assert call(request)[0] != 200
+        assert workflows.receipts.show(receipt, actor=workflow['subject'])['status'] == 'unknown'
+        writer.reader_present = True
+        for _ in range(2):
+            status, headers, raw = call(request)
+            assert status == 200 and headers['Cache-Control'] == 'no-store'
+            assert json.loads(raw) == {'publication': {'id': proposal_id, 'status': 'applied'}}
+            assert receipt.encode() not in raw and b'redacted lesson' not in raw
+        status, _, raw = call({'operation': 'history'})
+        assert status == 200 and json.loads(raw)['decisions'][0]['publication_status'] == 'applied'
+    assert writer.writes == ['redacted lesson']
+
+
+
+def test_recovery_hold_history_withheld_when_writer_reader_is_withdrawn(workflow):
+    writer = publication_writer(workflow)
+    writer.recovered_retain = False
+    workflow['workflows'].publication_writer = writer
+    proposal_id = submit_publication(workflow)
+    assert decide_publication(workflow, proposal_id)['proposal']['status'] == 'approved'
+    history = workflow['service'].dispatch(workflow['assertion'], {'operation': 'history'})
+    assert history['decisions'][0]['publication_status'] == 'held_for_recovery'
+    writer.reader_present = False
+    history = workflow['service'].dispatch(workflow['assertion'], {'operation': 'history'})
+    assert history['decisions'][0]['id'] == proposal_id
+    assert 'publication_status' not in history['decisions'][0]
+    assert writer.writes == []

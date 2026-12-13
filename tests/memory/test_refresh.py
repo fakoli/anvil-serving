@@ -338,3 +338,46 @@ def test_temporary_grant_expires_while_receipt_reconcile_waits_for_lock(setup, m
         reconcile(caught.value.receipt, authority, receipts, records, owner_store=authority.owner_options['owner_store'],
                   management_actor=authority.owner_options['management_actor'])
     assert receipts.show(caught.value.receipt, actor='human:owner')['status'] == 'unknown'
+
+
+
+@pytest.mark.parametrize('stage', ['record', 'receipt'])
+def test_generation_drift_under_finalization_locks_leaves_refresh_unsettled(setup, monkeypatch, stage):
+    authority, receipts, records, _ = setup
+    authority.lost = True
+    with pytest.raises(RefreshError) as caught:
+        execute(setup)
+    receipt = caught.value.receipt
+    assert receipts.show(receipt, actor='human:owner')['status'] == 'unknown'
+    target, method = (records, 'replace') if stage == 'record' else (receipts, 'reconcile')
+    original = getattr(target, method)
+
+    def delayed(*args, precommit, **kwargs):
+        def guard():
+            authority.epoch = 'revoked-generation'
+            return precommit()
+        return original(*args, precommit=guard, **kwargs)
+
+    monkeypatch.setattr(target, method, delayed)
+    with pytest.raises(RefreshError):
+        reconcile(receipt, authority, receipts, records,
+                  owner_store=authority.owner_options['owner_store'],
+                  management_actor=authority.owner_options['management_actor'])
+    assert records.get(receipt)['status'] == ('pending' if stage == 'record' else 'approved')
+    assert receipts.show(receipt, actor='human:owner')['status'] == 'unknown'
+    assert authority.calls == 2
+
+
+def test_generation_drift_during_begin_withholds_without_dispatch(setup, monkeypatch):
+    authority, receipts, _, _ = setup
+    original = receipts.begin
+
+    def delayed(*args):
+        original(*args)
+        authority.epoch = 'changed-generation'
+
+    monkeypatch.setattr(receipts, 'begin', delayed)
+    with pytest.raises(RefreshError) as caught:
+        execute(setup)
+    assert receipts.show(caught.value.receipt, actor='human:owner')['status'] == 'not_applied'
+    assert authority.calls == 1

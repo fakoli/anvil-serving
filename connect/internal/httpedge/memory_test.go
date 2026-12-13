@@ -120,6 +120,12 @@ func TestMemoryHomeBindsHumanDecisionAndRechecks(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"proposal": value})
 		case "history":
 			_ = json.NewEncoder(w).Encode(map[string]any{"decisions": []any{map[string]string{"id": id, "action": "correction", "status": "approved", "source_revision": "r1"}}})
+		case "reconcile_publication":
+			value := map[string]string{"id": id, "status": "applied"}
+			if inject {
+				value["job_receipt"] = "private"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"publication": value})
 		case "decide":
 			if op.ReviewedText != expectedText {
 				t.Error("reviewed text was not preserved")
@@ -175,6 +181,28 @@ func TestMemoryHomeBindsHumanDecisionAndRechecks(t *testing.T) {
 	if got := request("POST", `{"operation":"history"}`, csrf, "https://home.example.test", "opaque-session"); got.Code != 200 || !strings.Contains(got.Body.String(), "approved") {
 		t.Fatalf("history: %d", got.Code)
 	}
+	settle := `{"operation":"reconcile_publication","proposal_id":"proposal-1"}`
+	const homeOrigin = "https://home.example.test"
+	if got := request("POST", settle, csrf, homeOrigin, "opaque-session"); got.Code != 200 || !strings.Contains(got.Body.String(), "applied") {
+		t.Fatalf("publication settlement: %d", got.Code)
+	}
+	beforeSettlement := calls
+	for _, payload := range []string{
+		`{"operation":"reconcile_publication"}`,
+		`{"operation":"reconcile_publication","proposal_id":"proposal-1","receipt":"private"}`,
+	} {
+		if got := request("POST", payload, csrf, homeOrigin, "opaque-session"); got.Code != 400 || calls != beforeSettlement {
+			t.Fatalf("invalid publication settlement: %d", got.Code)
+		}
+	}
+	if got := request("POST", settle, "wrong", homeOrigin, "opaque-session"); got.Code != 403 || calls != beforeSettlement {
+		t.Fatalf("publication settlement without CSRF: %d", got.Code)
+	}
+	inject = true
+	if got := request("POST", settle, csrf, homeOrigin, "opaque-session"); got.Code != 503 || strings.Contains(got.Body.String(), "private") {
+		t.Fatalf("publication settlement with private fields: %d", got.Code)
+	}
+	inject = false
 	if got := request("POST", `{"operation":"review","proposal_id":"foreign"}`, csrf, "https://home.example.test", "opaque-session"); got.Code != 403 {
 		t.Fatalf("foreign proposal: %d", got.Code)
 	}
