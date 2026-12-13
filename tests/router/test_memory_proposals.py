@@ -48,7 +48,10 @@ def test_personal_explain_and_proposal_discovery_and_dispatch(version):
     listed = request(mcp, version, 'tools/list', {})['result']
     tools = {item['name']:item for item in listed['tools']}
     assert {'memory_explain','memory_propose'} <= set(tools)
-    assert 'ttlMs' not in listed
+    if version == '2025-11-25':
+        assert 'ttlMs' not in listed and 'cacheScope' not in listed
+    else:
+        assert listed['ttlMs'] == 0 and listed['cacheScope'] == 'private'
     assert set(tools['memory_explain']['inputSchema']['properties']) == {'memory_id'}
     assert set(tools['memory_propose']['inputSchema']['properties']) == set(proposal())
     assert body(request(mcp, version, 'tools/call', {'name':'memory_explain',

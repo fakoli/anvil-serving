@@ -619,3 +619,21 @@ def test_recovery_hold_history_withheld_when_writer_reader_is_withdrawn(workflow
     assert history['decisions'][0]['id'] == proposal_id
     assert 'publication_status' not in history['decisions'][0]
     assert writer.writes == []
+
+
+def test_missing_workflow_directory_has_clean_error(workflow, tmp_path):
+    memory = workflow['workflows'].memory
+    with pytest.raises(ValueError, match='^workflow directory unavailable$') as error:
+        AssistantWorkflows(memory, tmp_path / 'missing')
+    assert error.value.__suppress_context__
+
+
+def test_workflow_directory_inode_alias_is_rejected(workflow, tmp_path):
+    memory = workflow['workflows'].memory
+    alias = tmp_path / 'policy-alias'
+    try:
+        alias.symlink_to(workflow['reader'].directory, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip('directory symlinks unavailable')
+    with pytest.raises(ValueError, match='^separate workflow directory required$'):
+        AssistantWorkflows(memory, alias)
