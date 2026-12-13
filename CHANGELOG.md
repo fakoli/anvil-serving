@@ -18,6 +18,19 @@ All notable changes to this project are documented here. The format is based on
   4.1.6 for GO-2026-6810, a denial of service when parsing JWKs with RSA keys.
   Connect reaches the affected code through credential key checks, OIDC
   sign-in and identity assertion parsing.
+- A managed router's credential store binding no longer depends on the
+  kernel's block device number. Linux can give one filesystem another number
+  at each boot; after such a boot the router and every native command refused
+  with a changed-ownership error until a later boot restored the number. The
+  binding now matches when the key store and writer gate inodes match and the
+  two files share a device exactly as they did at bind time. The WAL policy
+  record and the legacy maintenance frontier follow the inode in the same way.
+  Existing binding records are read as they are and never rewritten, so
+  custody digests stay valid and an older runtime can still read them. A
+  replaced or copied store still refuses. A block-level clone of the whole
+  filesystem is not told apart from the original; the old check noticed one
+  only when it appeared under another device number. See
+  [recovery after a host reboot](https://github.com/fakoli/anvil-serving/blob/main/docs/cli/router.md#recovery-after-a-host-reboot).
 
 ## [3.4.0] - 2026-12-05
 
