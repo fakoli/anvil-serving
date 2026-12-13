@@ -8,7 +8,7 @@ import re
 import stat
 
 from .receipts import ReceiptStore
-from .store import StoreError
+from .store import StoreError, _atomic
 
 _ID = re.compile(r"[0-9a-f]{32}\Z")
 _MAX_BYTES = 64 * 1024
@@ -27,15 +27,7 @@ def save(receipts, receipt, plan):
     raw = json.dumps(plan, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     if len(raw) > _MAX_BYTES:
         raise StoreError("policy plan too large")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    try:
-        with os.fdopen(fd, "wb", closefd=False) as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(fd)
-        receipts._sync_directory()
-    finally:
-        os.close(fd)
+    _atomic(path, raw, None, create=True)
 
 
 def load(receipts, receipt):

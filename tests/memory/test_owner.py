@@ -183,3 +183,22 @@ def test_revoke_remains_available_at_capacity_and_history_does_not_consume_quota
         assert len(result["residual_grant_ids"]) <= 1
     assert owner.run("access grant", bank="shared", principal=RAW, duration="1h")["existing"] == []
     assert owner.run("access show", bank="shared")["truncated"]
+
+
+def test_interrupted_intent_never_publishes_partial_marker(environment, monkeypatch):
+    from anvil_serving.memory import plans
+
+    store, _, _ = environment
+    marker = "1" * 32
+    path = plans._path(store.receipts, marker)
+    def fail_sync(_fd):
+        raise OSError("no space left")
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", fail_sync)
+        with pytest.raises(OSError):
+            plans.save(store.receipts, marker, {"attempt": 1})
+    assert not path.exists()
+    plans.save(store.receipts, marker, {"attempt": 2})
+    with pytest.raises(FileExistsError):
+        plans.save(store.receipts, marker, {"attempt": 3})
+    assert plans.load(store.receipts, marker) == {"attempt": 2}

@@ -114,8 +114,10 @@ def _atomic(path, payload, gid, *, create=False):
     temporary = path.parent / (".memory-" + secrets.token_hex(16))
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
-        os.fchown(fd, _OWNER_UID, gid)
-        os.fchmod(fd, 0o640)
+        # Receipt plans have no group reader. Policy snapshots and witnesses do.
+        if gid is not None:
+            os.fchown(fd, _OWNER_UID, gid)
+        os.fchmod(fd, 0o600 if gid is None else 0o640)
         with os.fdopen(fd, "wb") as out:
             fd = -1
             out.write(payload)

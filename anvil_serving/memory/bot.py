@@ -30,7 +30,8 @@ def _protected(path, *, private=False):
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1
                 or info.st_mode & (0o077 if private else 0o022) or not 0 < info.st_size <= 1024 * 1024):
             raise StoreError("unsafe bot enrollment file")
-        raw = os.read(fd, info.st_size + 1)
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            raw = stream.read(info.st_size + 1)
         if len(raw) != info.st_size:
             raise StoreError("bot enrollment file changed")
         return hashlib.sha256(raw).hexdigest()
