@@ -265,10 +265,12 @@ def create(store, actor, snapshot, now, backend, *, template=None, confirm=False
             raise ValueError
         def current_before_commit():
             now_at_commit = writer.now()
-            return _utc(now_at_commit) and now_at_commit < deadline
+            return (_utc(now_at_commit) and now_at_commit < deadline
+                    and store.receipts._now() < deadline.timestamp())
         store.receipts.reconcile(receipt, scope, outcome='applied', precommit=current_before_commit)
         final_time = writer.now()
-        if not _utc(final_time) or final_time >= deadline:
+        if (not _utc(final_time) or final_time >= deadline
+                or store.receipts._now() >= deadline.timestamp()):
             raise ValueError
         return {'status':'verified', 'applied':True, 'receipt':receipt, 'bank':bank.bank_id,
                 'policy_revision':current.revision, 'empty':True, 'starter_content':False}

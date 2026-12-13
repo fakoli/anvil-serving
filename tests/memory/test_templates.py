@@ -190,7 +190,8 @@ def test_policy_lock_rechecks_deadline_before_publishing(setup, monkeypatch):
     assert len(writer.calls) == 1 and store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'unknown'
 
 
-def test_final_receipt_lock_rechecks_deadline(setup, monkeypatch):
+@pytest.mark.parametrize('clock', ['writer', 'receipt'])
+def test_final_receipt_lock_rechecks_deadline(setup, monkeypatch, clock):
     store, writer, _ = setup
     view = owner.run('bank create', template=approval(setup))
     original_reconcile = store.receipts.reconcile
@@ -199,7 +200,11 @@ def test_final_receipt_lock_rechecks_deadline(setup, monkeypatch):
         if scope.action == 'role-create':
             def delayed(connection, *, write=True):
                 original_transaction(connection, write=write)
-                if write: writer.clock = NOW + timedelta(seconds=300)
+                if write:
+                    if clock == 'writer':
+                        writer.clock = NOW + timedelta(seconds=300)
+                    else:
+                        patch.setattr(store.receipts, 'clock', lambda: NOW.timestamp() + 300)
             with monkeypatch.context() as patch:
                 patch.setattr(store.receipts, '_checked_transaction', delayed)
                 return original_reconcile(receipt, scope, **kwargs)
