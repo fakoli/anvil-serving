@@ -134,8 +134,9 @@ class MemoryMCP:
         ) or {"jsonrpc": "2.0", "id": request.get("id"), "result": {}}
         if request.get("method") == "tools/list" and (getattr(self.memory, "governed", False) or any(
                 "grant_id" in tool["inputSchema"]["properties"] for tool in self.tools.values())):
-            response.get("result", {}).pop("ttlMs", None)
-            response.get("result", {}).pop("cacheScope", None)
+            # The modern bridge requires both fields, even for an empty catalog.
+            # Authority can change before the next request.
+            response.get("result", {}).update(ttlMs=0, cacheScope="private")
         return response
 
     def _legacy(self, request: dict) -> dict:
