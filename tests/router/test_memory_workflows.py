@@ -177,13 +177,13 @@ def test_final_discovery_cannot_disclose_a_withdrawn_source(workflow, monkeypatc
     reader = workflow["reader"]
     calls = []
 
-    def withdraw_on_final_discovery(principal):
+    def withdraw_on_final_discovery(principal, *, discovery):
         calls.append(True)
         if len(calls) == 2:
             grant = reader.policy.grants[0]
             reader.policy = replace(reader.policy, revision="2", grants=(replace(
                 grant, operations=grant.operations - {"source"}),))
-        return operations(principal)
+        return operations(principal, discovery=discovery)
 
     monkeypatch.setattr(workflows, "operations", withdraw_on_final_discovery)
     result = adapter._call_workflow("memory_explain", {"memory_id": MEMORY})
@@ -365,3 +365,34 @@ def test_workflow_directory_inode_alias_is_rejected(workflow, tmp_path):
         pytest.skip('directory symlinks unavailable')
     with pytest.raises(ValueError, match='^separate workflow directory required$'):
         AssistantWorkflows(memory, alias)
+
+
+def test_workflow_call_probes_version_once_and_rechecks_owner(workflow):
+    from anvil_serving.router.memory_mcp import MemoryMCP
+
+    workflows = workflow["workflows"]
+    memory = workflows.memory
+    memory.workflows = workflows
+    source = workflows.invoke(workflow["principal"], "memory_explain", {"memory_id": MEMORY})["source"]
+    checks = []
+    owner = workflow["principal"].memory_owner_recheck
+
+    def count_owner():
+        checks.append(len(workflow["calls"]))
+        return owner()
+
+    principal = replace(workflow["principal"], memory_owner_recheck=count_owner)
+    adapter = MemoryMCP(memory, principal, ("memory.user",))
+    workflow["calls"].clear()
+    result = adapter._call_workflow("memory_propose", {"action": "correction",
+        "source_id": source["document_id"], "source_revision": source["current_revision"],
+        "source_digest": source["digest"], "proposed_text": "reviewable correction"})
+    assert result["ok"]
+    assert checks[0] == 0 and checks[-1] == len(workflow["calls"])
+    assert len(checks) <= 9
+    assert sum(url.endswith("/version") for url, _ in workflow["calls"]) == 1
+
+
+def test_unknown_workflow_name_cannot_project_source(workflow):
+    with pytest.raises(PermissionError):
+        workflow["workflows"].check_projection(workflow["principal"], "memory_other", {}, workflow["reader"].policy)

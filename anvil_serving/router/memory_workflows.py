@@ -64,9 +64,14 @@ class AssistantWorkflows:
         except Exception:
             raise ReviewError("personal review unavailable") from None
 
-    def operations(self, principal):
+    def operations(self, principal, *, discovery=True):
         try:
-            return _Authority(self, principal).operations()
+            authority = _Authority(self, principal)
+            if discovery:
+                return authority.operations()
+            # MCP already checked the owner for this boundary. Recheck local
+            # rights here. Only invoke needs to probe the backend for a call.
+            return authority.permitted_operations()
         except OwnerCheckBusy:
             raise
         except Exception:
@@ -75,16 +80,17 @@ class AssistantWorkflows:
     def check_projection(self, principal, name, projected, policy, *, action=None):
         authority = _Authority(self, principal)
         authority.authenticate(principal)
-        required = {"source"}
         if name == "memory_explain":
             required = {"detail"}
             if projected.get("source") is not None:
                 required.add("source")
-        if name == "memory_propose":
+        elif name == "memory_propose":
             operation = {"publish": "publish", "correction": "retain"}.get(action)
             if operation is None:
                 raise PermissionError
-            required.add(operation)
+            required = {"source", operation}
+        else:
+            raise PermissionError
         if not required <= authority.current_rights(policy):
             raise PermissionError
 
@@ -102,7 +108,8 @@ class AssistantWorkflows:
                 source_id=arguments["source_id"], source_revision=arguments["source_revision"],
                 source_digest=arguments["source_digest"], source_bank=bank, source_grant_id=None,
                 target_bank=bank, audience=[authority.actor.subject], proposed_text=arguments["proposed_text"])
-        if name not in authority.operations():
+        authority.authenticate(principal)
+        if name not in authority.permitted_operations():
             raise PermissionError
         return result
 
@@ -239,6 +246,9 @@ class _Authority:
         if "source" in rights and rights.intersection({"retain", "publish"}):
             names.append("memory_propose")
         return tuple(names)
+
+    def permitted_operations(self):
+        return self._catalog(self.current_rights(self.snapshot())) if self.assistant else ()
 
     def operations(self):
         if not self.assistant:

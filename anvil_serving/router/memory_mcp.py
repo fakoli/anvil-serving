@@ -58,7 +58,7 @@ class MemoryMCP:
         except Exception:
             return {}
 
-    def _workflow_operations(self, aliases=None):
+    def _workflow_operations(self, aliases=None, *, discovery=True):
         principal = self.principal
         workflows = getattr(self.memory, "workflows", None)
         if (not isinstance(principal, Principal) or principal.category != "human" or principal.owner is None
@@ -75,7 +75,7 @@ class MemoryMCP:
             aliases = self.memory.aliases(principal)
         if "memory.user" not in aliases or principal.memory_owner_recheck() is not True:
             return ()
-        allowed = workflows.operations(principal)
+        allowed = workflows.operations(principal, discovery=discovery)
         if type(allowed) is not tuple or any(type(name) is not str or name not in _WORKFLOWS for name in allowed):
             return ()
         return tuple(dict.fromkeys(allowed))
@@ -267,7 +267,7 @@ class MemoryMCP:
         except (ValueError, TypeError, UnicodeError):
             return {"ok": False, "code": "invalid_request", "message": "invalid workflow arguments"}
         try:
-            if name not in self._workflow_operations():
+            if name not in self._workflow_operations(discovery=False):
                 raise PermissionError
             reader = self.memory._policy_reader if isinstance(self.memory, MemoryRouter) else None
             policy = reader.snapshot() if reader is not None else None
@@ -278,7 +278,7 @@ class MemoryMCP:
             if len(serialized.encode("utf-8")) > 65536:
                 raise ValueError
             projected = json.loads(serialized)
-            if name not in self._workflow_operations():
+            if name not in self._workflow_operations(discovery=False):
                 raise PermissionError
             if reader is not None:
                 # Catalog membership alone cannot authorize individual fields.
