@@ -78,13 +78,28 @@ def personal_view(snapshot, actor, now) -> dict:
 
 
 def personal_grant(settings, reader_gid, principal, fence) -> dict:
-    """Read-only enrollment check after native account verification."""
+    """Read the verified enrollment grant used for the static projection."""
     from datetime import datetime, timezone
 
     from .memory.identity import human_subject
-    from .memory.policy import Principal
-    from .memory.store import PolicyReader
+    from .memory.policy import Principal, decide
+    from .memory.store import PolicyReader, _policy
 
     reader = PolicyReader(settings["directory"], settings["witness_directory"], reader_gid=reader_gid)
     actor = Principal(human_subject(principal, fence), "human", True)
-    return personal_view(reader.snapshot(), actor, datetime.now(timezone.utc))
+    document = reader._document()
+    binding = next((item for item in document.get("humans", [])
+                    if item["principal"] == principal and item["fence"] == fence
+                    and item["subject"] == actor.subject), None)
+    if binding is None or actor.subject in document["withdrawn"]:
+        raise PermissionError("personal bank binding unavailable")
+    policy = _policy(document)
+    grant = next(item for item in policy.grants if item.grant_id == binding["home_grant"])
+    operations = sorted(grant.operations)
+    now = datetime.now(timezone.utc)
+    if (not grant.permanent or not operations or not set(operations) <= OPERATIONS
+            or any(not decide(policy, actor, binding["bank"], operation, now=now,
+                              grant_id=grant.grant_id)["allowed"] for operation in operations)):
+        raise PermissionError("personal access unavailable")
+    return {"admin": False, "default_bank": binding["bank"],
+            "banks": {binding["bank"]: operations}}
