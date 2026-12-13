@@ -69,9 +69,11 @@ def _authority(service, copy):
         raise ValueError
     if permission['valid_until']:
         deadline = min(deadline, datetime.fromisoformat(permission['valid_until']))
+    final_generation = adapter.generation()
+    final_snapshot = service.store.snapshot()
     end = adapter.now()
-    if (not _utc(end) or not started <= end < deadline or adapter.generation() != generation
-            or service.store.snapshot() != snapshot):
+    if (not _utc(end) or not started <= end < deadline or final_generation != generation
+            or final_snapshot != snapshot):
         raise ValueError
     return generation, deadline, base_deadline, snapshot, started
 
@@ -124,7 +126,13 @@ def _preview(store, actor, copy_receipt, copy, service):
     if _check(service, copy, state, proof) != (generation, deadline, state, proof) or store.receipts._now() >= expires:
         raise ValueError
     return {'status':'preview', 'receipt':receipt, 'copy_receipt':copy_receipt,
-            'verified_copy':True, 'source':'retained', 'operation':'reversible_invalidation', 'expires_at':expires}
+            'verified_copy':True, 'source':'retained', 'operation':'reversible_invalidation', 'expires_at':expires,
+            'selection_digest':_digest(record), 'policy_revision':record['policy'],
+            'source_revisions':[{'id':identity, 'revision':entry['revision'], 'digest':entry['digest']}
+                                for identity, entry in sorted(state['source'].items())],
+            'dependencies_digest':_digest(state['dependencies']), 'dependency_count':len(state['dependencies']),
+            'destination_revision':state['destination_revision'],
+            'destination_content_sha256':state['destination_content_sha256'], 'recovery_proof_sha256':proof}
 
 
 def _confirm(store, actor, receipt, record, service):
@@ -177,11 +185,20 @@ def _reconcile(store, actor, receipt, record, service):
             or service.adapter.retirement_proof(deepcopy(copy)) != record['proof']
             or service.adapter.recovered('source_retire') is not True):
         raise ValueError
+    now = service.adapter.now()
+    if not _utc(now) or now >= deadline:
+        raise ValueError
     if state == 'unknown':
-        store.receipts.reconcile(receipt, scope, outcome='applied')
+        def valid_at_commit():
+            current = service.adapter.now()
+            return _utc(current) and current < deadline
+        store.receipts.reconcile(receipt, scope, outcome='applied', precommit=valid_at_commit)
     store.receipts.require_applied(receipt, scope)
     if (_authority(service, copy)[:2] != (generation, deadline)
             or service.adapter.retirement_proof(deepcopy(copy)) != record['proof']):
+        raise ValueError
+    now = service.adapter.now()
+    if not _utc(now) or now >= deadline:
         raise ValueError
     return {'status':'retired', 'receipt':receipt, 'copy_receipt':record['copy_receipt'],
             'verified_copy':True, 'source':'invalidated', 'reversible':True}
