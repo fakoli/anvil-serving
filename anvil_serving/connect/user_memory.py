@@ -206,15 +206,26 @@ def quarantine(data, subject, *, allow_unenrolled=False, expected_revision=None)
 def quarantine_principal(data, principal, *, allow_unenrolled=False, expected_revision=None):
     if type(principal) is not str or not memory_access.HUMAN.fullmatch(principal):
         raise ValueError("invalid memory principal")
-    if "policy" in data["memory"]:
-        from ..memory.lifecycle import current_revision, withdraw_personal
-        try:
-            revision = current_revision(data["memory"]) if expected_revision is None else expected_revision
-            withdraw_personal(data["memory"], principal, expected_revision=revision,
-                              allow_unenrolled=allow_unenrolled)
-        except Exception:
-            raise manage.ManageError("Memory access withdrawal failed; account action is held.") from None
-    quarantine_projection(data, principal)
+    if "policy" not in data["memory"]:
+        quarantine_projection(data, principal)
+        return
+
+    from ..memory.lifecycle import current_revision, withdraw_personal
+    try:
+        revision = current_revision(data["memory"]) if expected_revision is None else expected_revision
+    except Exception:
+        raise manage.ManageError("Memory access withdrawal failed; account action is held.") from None
+    try:
+        withdraw_personal(data["memory"], principal, expected_revision=revision,
+                          allow_unenrolled=allow_unenrolled)
+    except Exception:
+        raise manage.ManageError("Memory access withdrawal may have changed policy; inspect policy and receipts before retrying.",
+                                 may_have_executed=True) from None
+    try:
+        quarantine_projection(data, principal)
+    except Exception:
+        raise manage.ManageError("Memory access was withdrawn but its derived view could not be cleared; inspect before retrying.",
+                                 may_have_executed=True) from None
 
 
 def quarantine_projection(data, principal):
