@@ -66,27 +66,14 @@ class ReceiptStore:
                 raise ReceiptError("receipt directory must be owner-only")
             self._directory_identity = (info.st_dev, info.st_ino)
             self.path = self.directory / "receipts.sqlite3"
-            marker = self.directory / "receipts.identity"
+            self._marker = self.directory / "receipts.identity"
             flags = os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
             if initialize is True:
                 identity = secrets.token_hex(32)
-                with os.fdopen(os.open(marker, flags | os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as stream:
-                    stream.write(identity.encode())
-                    stream.flush()
-                    os.fsync(stream.fileno())
+                self._write_witness(self._marker, identity)
                 fd = os.open(self.path, flags | os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
             else:
-                with os.fdopen(os.open(marker, flags | os.O_RDONLY), "rb") as stream:
-                    meta = os.fstat(stream.fileno())
-                    if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid()
-                            or meta.st_mode & 0o077 or meta.st_nlink != 1):
-                        raise ReceiptError("invalid receipt identity")
-                    raw = stream.read(65)
-                    if not re.fullmatch(rb"[0-9a-f]{64}", raw):
-                        raise ReceiptError("invalid receipt identity")
-                    identity = raw.decode()
                 fd = os.open(self.path, flags | os.O_RDWR)
-            self._identity = identity
             try:
                 info = os.fstat(fd)
                 if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
@@ -96,9 +83,10 @@ class ReceiptStore:
             finally:
                 os.close(fd)
             if initialize is not True:
-                self._connect().close()
+                with closing(self._connect()) as connection:
+                    self._checked_transaction(connection, write=False)
                 return
-            with closing(self._connect(install=True)) as connection:
+            with closing(self._connect()) as connection:
                 connection.execute("BEGIN IMMEDIATE")
                 connection.execute("CREATE TABLE store_identity (id TEXT PRIMARY KEY)")
                 connection.execute("INSERT INTO store_identity VALUES (?)", (identity,))
@@ -111,11 +99,7 @@ class ReceiptStore:
                 connection.execute("CREATE UNIQUE INDEX one_unknown_per_target "
                                    "ON receipts(target) WHERE status = 'unknown'")
                 connection.commit()
-            directory_fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
+            self._sync_directory()
         except (OSError, sqlite3.Error) as exc:
             raise ReceiptError("receipt storage unavailable") from exc
 
@@ -130,7 +114,57 @@ class ReceiptStore:
                     or (entry.st_mode & 0o022 and not entry.st_mode & stat.S_ISVTX)):
                 raise ReceiptError("unsafe receipt ancestor")
 
-    def _connect(self, *, install=False):
+    def _sync_directory(self):
+        directory_fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+
+    @staticmethod
+    def _write_witness(path, identity):
+        flags = os.O_WRONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_CREAT | os.O_EXCL
+        with os.fdopen(os.open(path, flags, 0o600), "wb") as stream:
+            stream.write(identity.encode())
+            stream.flush()
+            os.fsync(stream.fileno())
+
+    def _checked_transaction(self, connection, *, write=True):
+        # Take the SQLite lock first so another writer cannot change the
+        # witness between validation and our mutation. A reader observing a
+        # transition may fail closed and retry its read.
+        connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        rows = connection.execute("SELECT id FROM store_identity LIMIT 2").fetchall()
+        try:
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+            with os.fdopen(os.open(self._marker, flags), "rb") as stream:
+                meta = os.fstat(stream.fileno())
+                if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid()
+                        or meta.st_mode & 0o077 or meta.st_nlink != 1):
+                    raise ReceiptError("invalid receipt identity")
+                raw = stream.read(65)
+        except OSError as exc:
+            raise ReceiptError("receipt identity unavailable") from exc
+        if (len(rows) != 1 or not re.fullmatch(rb"[0-9a-f]{64}", raw)
+                or rows[0][0] != raw.decode()):
+            raise ReceiptError("receipt store identity changed")
+
+    def _commit_dispatch_state(self, connection):
+        # The witness remains outside the database restore set. Persist it
+        # first: interruption before SQL commit closes the store for operator
+        # reconciliation, never permitting a replay from an older DB snapshot.
+        identity = secrets.token_hex(32)
+        connection.execute("UPDATE store_identity SET id = ?", (identity,))
+        temporary = self.directory / (".witness-" + secrets.token_hex(12))
+        try:
+            self._write_witness(temporary, identity)
+            os.replace(temporary, self._marker)
+            self._sync_directory()
+        except OSError as exc:
+            raise ReceiptError("receipt identity update failed") from exc
+        connection.commit()
+
+    def _connect(self):
         try:
             self._check_ancestry()
             for path, identity in ((self.directory, self._directory_identity), (self.path, self._file_identity)):
@@ -141,12 +175,6 @@ class ReceiptStore:
         except OSError as exc:
             raise ReceiptError("receipt storage unavailable") from exc
         connection = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=10, isolation_level=None)
-        try:
-            if not install and connection.execute("SELECT id FROM store_identity LIMIT 2").fetchall() != [(self._identity,)]:
-                raise ReceiptError("receipt store identity changed")
-        except (sqlite3.Error, ReceiptError):
-            connection.close()
-            raise
         connection.row_factory = sqlite3.Row
         return connection
 
@@ -163,7 +191,7 @@ class ReceiptStore:
         receipt_id = secrets.token_hex(16)
         try:
             with closing(self._connect()) as connection:
-                connection.execute("BEGIN IMMEDIATE")
+                self._checked_transaction(connection)
                 if connection.execute("""SELECT 1 FROM receipts
                         WHERE target = ? AND target_revision = ? AND status = 'applied' LIMIT 1""",
                         (scope.target, scope.target_revision)).fetchone():
@@ -181,7 +209,7 @@ class ReceiptStore:
             raise ReceiptError("invalid receipt")
         try:
             with closing(self._connect()) as connection:
-                connection.execute("BEGIN IMMEDIATE")
+                self._checked_transaction(connection)
                 now = self._now()
                 result = connection.execute("""UPDATE receipts SET status = 'unknown'
                     WHERE id = ? AND actor = ? AND action = ? AND target = ?
@@ -190,7 +218,7 @@ class ReceiptStore:
                     (receipt_id, *(getattr(scope, name) for name in _FIELDS), now))
                 if result.rowcount != 1:
                     raise ReceiptError("receipt is stale, expired, or outside scope")
-                connection.commit()
+                self._commit_dispatch_state(connection)
         except sqlite3.IntegrityError as exc:
             raise ReceiptError("target has unresolved work") from exc
         except sqlite3.Error as exc:
@@ -203,7 +231,7 @@ class ReceiptStore:
             raise ReceiptError("invalid reconciliation")
         try:
             with closing(self._connect()) as connection:
-                connection.execute("BEGIN IMMEDIATE")
+                self._checked_transaction(connection)
                 result = connection.execute("""UPDATE receipts SET status = ? WHERE id = ?
                     AND actor = ? AND action = ? AND target = ? AND policy_revision = ?
                     AND target_revision = ? AND selection_digest = ? AND status = 'unknown'""",
@@ -214,7 +242,7 @@ class ReceiptStore:
                     connection.execute("""UPDATE receipts SET status = 'stale'
                         WHERE target = ? AND target_revision = ? AND status = 'preview'""",
                         (scope.target, scope.target_revision))
-                connection.commit()
+                self._commit_dispatch_state(connection)
         except sqlite3.Error as exc:
             raise ReceiptError("receipt storage unavailable") from exc
 
@@ -225,6 +253,7 @@ class ReceiptStore:
             raise ReceiptError("invalid receipt")
         try:
             with closing(self._connect()) as connection:
+                self._checked_transaction(connection, write=False)
                 row = connection.execute("SELECT id, status, expires_at FROM receipts WHERE id = ? AND actor = ?",
                                          (receipt_id, actor)).fetchone()
         except sqlite3.Error as exc:
