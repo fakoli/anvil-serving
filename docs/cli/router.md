@@ -1194,9 +1194,8 @@ published revision remains a separate, newly previewed route change.
 
 When a selected successor has been stopped cleanly through `current-instrumented-stop`
 (or via the protected failed-startup path with `--startup-abort-config` and
-`--helper-image-id`), a memory-route-only, realtime-route-only, or
-audio-route-only boot-config migration can rebase its protected route
-authority without starting a listener:
+`--helper-image-id`), a scoped boot-config migration can rebase its protected
+route authority without starting a listener:
 
 ```bash
 anvil-serving router routes rebase --old-config /protected/predecessor.toml --new-config /protected/successor.toml --compose /protected/successor-compose.yml --env-file /protected/router.env --current-stop-receipt /protected/current-stop.json --expected-state-sha256 STATE_SHA256 --dry-run
@@ -1220,6 +1219,11 @@ including any model selected since boot. If a retained projection still needs
 the disabled declaration, the helper reports `route_prefill_declaration_required`
 and preserves the authority. Keep the declaration to retain that history.
 Adding or retargeting an offload is refused.
+An independent rebase can add or remove the validated `[router.memory_policy]`
+table with the same stopped receipt and confirmed plan. The policy and witness
+directories must be distinct. On addition, mount both read-only in the successor.
+Changing an installed policy table or combining the rebase with a route change
+is refused. The rebase preserves the route revision and history.
 For one fixed memory route, its matching Tailscale binding may be added or
 removed in the same direction when no retained route uses that principal.
 The first binding adds the dedicated socket and the last removes it. Existing

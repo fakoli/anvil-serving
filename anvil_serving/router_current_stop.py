@@ -1,7 +1,8 @@
 """Host-only bootstrap from one completed, acknowledged current-owner stop."""
 import hashlib
 from copy import deepcopy
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import stat
 import time
 import tempfile
 import tomllib
@@ -12,6 +13,70 @@ from .observability.dashboard.contracts import strict_json
 from .operator_config import _read_bounded
 from .router.container_owner import digest, docker_identity, hex_id, require, validate
 from .router.maintenance import authorization, _current_observation, _current_successor
+
+
+def _protected_policy_source(source, gid):
+    """Check host directory custody without following any path component."""
+    path = Path(source)
+    require(path.is_absolute() and str(path) == source and '..' not in path.parts)
+    lineage = []
+    for parent in (path, *path.parents):
+        info = parent.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0
+                and (not info.st_mode & 0o022 or bool(info.st_mode & stat.S_ISVTX)))
+        lineage.append((str(parent), info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid))
+    info = path.lstat()
+    require(info.st_uid == 0 and info.st_gid == gid and stat.S_IMODE(info.st_mode) == 0o750)
+    require((info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid) == lineage[0][1:])
+    return tuple(lineage)
+
+
+def _policy_document(rendered, service):
+    mounts = rendered['services'][service]['volumes']
+    source = next(m['source'] for m in mounts if m['target'] == lifecycle.DEFAULT_INSTALLED_CONFIG)
+    return tomllib.loads(_read_bounded(Path(source), max_bytes=lifecycle.MAX_ROUTER_CONFIG_BYTES).decode())
+
+
+def _policy_mount_delta(old, new, service):
+    """Return the one authorized pair of added or removed policy mounts."""
+    from .router.config import _parse_memory_policy
+
+    before, after = _policy_document(old, service), _policy_document(new, service)
+    old_policy = before.get('router', {}).pop('memory_policy', None)
+    new_policy = after.get('router', {}).pop('memory_policy', None)
+    require((old_policy is None) != (new_policy is None) and before == after)
+    policy = _parse_memory_policy(new_policy if new_policy is not None else old_policy)
+    mounted = new if new_policy is not None else old
+    unmounted = old if new_policy is not None else new
+    volumes = mounted['services'][service]['volumes']
+    targets = (policy.directory, policy.witness_directory)
+    chosen, custody = [], []
+    for target in targets:
+        matches = [m for m in volumes if m.get('target') == target]
+        require(len(matches) == 1)
+        mount = matches[0]
+        require(set(mount) <= {'type', 'source', 'target', 'read_only', 'bind'}
+                and mount.get('type') == 'bind' and mount.get('read_only') is True
+                and mount.get('bind', {}) in ({}, {'create_host_path': False})
+                and type(mount.get('source')) is str)
+        custody.append(_protected_policy_source(mount['source'], policy.reader_gid))
+        chosen.append(mount)
+    def overlap(left, right):
+        left, right = PurePosixPath(left), PurePosixPath(right)
+        return left.is_relative_to(right) or right.is_relative_to(left)
+    require(not overlap(chosen[0]['source'], chosen[1]['source']))
+    for mount in chosen:
+        for other in volumes:
+            if other is mount:
+                continue
+            require(not overlap(mount['target'], other['target']))
+            if other.get('type') == 'bind':
+                require(not overlap(mount['source'], other['source']))
+        for other in unmounted['services'][service]['volumes']:
+            require(not overlap(mount['target'], other['target']))
+            if other.get('type') == 'bind':
+                require(not overlap(mount['source'], other['source']))
+    return mounted is new, chosen, tuple(custody)
 
 
 def completed_receipt(path, stopped=None):
@@ -110,12 +175,24 @@ def _snapshot(path, compose, service, container, stopped, *, _run, env_file, exe
             if mount.get('type') == 'bind' and mount.get('read_only') is True and mount['source'] == source:
                 mount['source'] = '<acknowledged-router-config>'
         return result
-    require(normalized(candidate) == normalized(old['rendered']))
+    normalized_old, normalized_candidate = normalized(old['rendered']), normalized(candidate)
+    old_policy = _policy_document(old['rendered'], service).get('router', {}).get('memory_policy')
+    new_policy = _policy_document(candidate, service).get('router', {}).get('memory_policy')
+    policy_custody = None
+    if old_policy != new_policy or normalized_candidate != normalized_old:
+        added, policy_mounts, policy_custody = _policy_mount_delta(old['rendered'], candidate, service)
+        normalized_side = normalized_candidate if added else normalized_old
+        target_mounts = normalized_side['services'][service]['volumes']
+        for mount in policy_mounts:
+            target_mounts.remove(mount)
+    require(normalized_candidate == normalized_old)
     mounts = selected['volumes']
     config = next(m for m in mounts if m['target'] == lifecycle.DEFAULT_INSTALLED_CONFIG)
     scope = lifecycle._owner_storage_scope(candidate, mounts, config, {}, read)
     require(scope['configuration_revision'] == target['configuration_revision']
         and all(scope[k] == old['owner_storage'][k] for k in ('sources', 'directories', 'lineages')))
+    if policy_custody is not None:
+        scope = {**scope, 'policy_custody': policy_custody}
     from .router.config import _parse_server_config
     def settings(rendered):
         source = next(m['source'] for m in rendered['services'][service]['volumes']

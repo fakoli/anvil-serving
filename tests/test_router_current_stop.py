@@ -419,3 +419,100 @@ def test_recovery_flags_are_exclusive_and_registered_preview_validates(successor
     assert cli.main(['router','up','--rollback-current-stop','--dry-run']) == 1
     for action in ('down', 'restart', 'reload'):
         assert cli.main(['router', action, '--dry-run']) == 0
+
+
+def test_current_stop_accepts_only_exact_protected_policy_pair(successor, monkeypatch):
+    f = successor
+    f.config.write_text(f.config.read_text() + '''
+[router.memory_policy]
+directory="/run/anvil-policy"
+witness_directory="/run/anvil-witness"
+reader_gid=1000
+''')
+    f.candidate['services']['router']['image'] = f.old['services']['router']['image']
+    f.candidate['services']['router']['volumes'].extend([
+        {'type':'bind', 'source':'/protected/policy', 'target':'/run/anvil-policy', 'read_only':True},
+        {'type':'bind', 'source':'/protected/witness', 'target':'/run/anvil-witness', 'read_only':True},
+    ])
+    declared = f.receipt['authorization']['successor']
+    declared['image_id'] = f.stopped['image_id']
+    declared['configuration_revision'] = hashlib.sha256(f.config.read_bytes()).hexdigest()
+    f.protected(f.compose, f.candidate)
+    declared['compose_sha256'] = hashlib.sha256(f.compose.read_bytes()).hexdigest()
+    f.receipt['preview']['successor'] = deepcopy(declared)
+    f.receipt['authorization']['preview_sha256'] = maintenance.digest(f.receipt['preview'])
+    f.protected(f.path, f.receipt)
+    checked = []
+    monkeypatch.setattr(bootstrap, '_protected_policy_source', lambda source, gid: checked.append((source, gid)))
+    result = bootstrap._snapshot(str(f.path), str(f.compose), 'router', 'anvil-router', f.stopped,
+                                 _run=f.run, env_file=None, execution_env=None)
+    assert result[2] == f.candidate
+    assert checked == [('/protected/policy', 1000), ('/protected/witness', 1000)]
+
+
+@pytest.mark.parametrize('damage', ['writable', 'missing', 'extra', 'target-shadow', 'source-shadow',
+                                   'same-source', 'other-config', 'policy-replacement', 'autocreate'])
+def test_policy_mount_delta_rejects_unrelated_or_unsafe_changes(successor, monkeypatch, damage):
+    f = successor
+    f.config.write_text(f.config.read_text() + '''
+[router.memory_policy]
+directory="/run/anvil-policy"
+witness_directory="/run/anvil-witness"
+reader_gid=1000
+''')
+    mounts = f.candidate['services']['router']['volumes']
+    mounts.extend([{'type':'bind', 'source':'/protected/policy', 'target':'/run/anvil-policy', 'read_only':True},
+                   {'type':'bind', 'source':'/protected/witness', 'target':'/run/anvil-witness', 'read_only':True}])
+    if damage == 'writable': mounts[-1]['read_only'] = False
+    elif damage == 'missing': mounts.pop()
+    elif damage == 'extra': mounts.append({'type':'bind', 'source':'/extra', 'target':'/extra', 'read_only':True})
+    elif damage == 'target-shadow': mounts.append({'type':'bind', 'source':'/extra', 'target':'/run', 'read_only':True})
+    elif damage == 'source-shadow': mounts.append({'type':'bind', 'source':'/protected', 'target':'/extra', 'read_only':True})
+    elif damage == 'same-source': mounts[-1]['source'] = mounts[-2]['source']
+    elif damage == 'other-config': f.config.write_text(f.config.read_text().replace('router_owner_id="fixture"', 'router_owner_id="other"'))
+    elif damage == 'policy-replacement': f.router_config.write_text(f.config.read_text().replace('/run/anvil-policy', '/run/old-policy'))
+    elif damage == 'autocreate': mounts[-1]['bind'] = {'create_host_path': True}
+    monkeypatch.setattr(bootstrap, '_protected_policy_source', lambda *_: None)
+    if damage == 'extra':
+        added, selected, _ = bootstrap._policy_mount_delta(f.old, f.candidate, 'router')
+        assert added and len(selected) == 2
+        # The enclosing normalized Compose comparison rejects the extra mount.
+        remainder = [m for m in mounts if m not in selected]
+        assert remainder != f.old['services']['router']['volumes']
+    else:
+        with pytest.raises((ValueError, OSError)):
+            bootstrap._policy_mount_delta(f.old, f.candidate, 'router')
+
+
+def test_policy_mount_delta_allows_exact_inverse(successor, monkeypatch):
+    f = successor
+    f.router_config.write_text(f.router_config.read_text() + '''
+[router.memory_policy]
+directory="/run/anvil-policy"
+witness_directory="/run/anvil-witness"
+reader_gid=1000
+''')
+    f.old['services']['router']['volumes'].extend([
+        {'type':'bind', 'source':'/protected/policy', 'target':'/run/anvil-policy', 'read_only':True},
+        {'type':'bind', 'source':'/protected/witness', 'target':'/run/anvil-witness', 'read_only':True}])
+    monkeypatch.setattr(bootstrap, '_protected_policy_source', lambda *_: None)
+    added, selected, _ = bootstrap._policy_mount_delta(f.old, f.candidate, 'router')
+    assert added is False and len(selected) == 2
+
+
+@pytest.mark.parametrize('damage', ['uid', 'gid', 'mode', 'symlink', 'unsafe-ancestor'])
+def test_policy_source_checks_directory_and_ancestry(monkeypatch, damage):
+    import stat
+    def metadata(path):
+        leaf = str(path) == '/protected/policy'
+        info = SimpleNamespace(st_mode=stat.S_IFDIR | (0o750 if leaf else 0o755),
+                               st_uid=0, st_gid=1000 if leaf else 0, st_dev=1, st_ino=2)
+        if leaf and damage == 'uid': info.st_uid = 1
+        if leaf and damage == 'gid': info.st_gid = 1
+        if leaf and damage == 'mode': info.st_mode = stat.S_IFDIR | 0o755
+        if leaf and damage == 'symlink': info.st_mode = stat.S_IFLNK | 0o777
+        if str(path) == '/protected' and damage == 'unsafe-ancestor': info.st_mode = stat.S_IFDIR | 0o777
+        return info
+    monkeypatch.setattr(Path, 'lstat', metadata)
+    with pytest.raises(ValueError):
+        bootstrap._protected_policy_source('/protected/policy', 1000)
