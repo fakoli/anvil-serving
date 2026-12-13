@@ -242,6 +242,12 @@ policy and witness mounts read-only. Omitting this setting leaves both tools
 and the signed review endpoint disabled. The adapter verifies the configured
 Hindsight 1.2.1 service before reading evidence.
 
+#### Change the workflow configuration
+
+A separately reviewed stopped route-authority rebase may add or remove the configured workflow directory, or add, remove or update explicit bot-workflow bindings when that directory is already configured. It preserves the policy and witness directories, reader group, all other router settings and the image. Roll out an image containing the matching rebase helper first. The workflow directory must already be a private service-owned mode-0700 bind source. The successor mount is writable, with host-path creation disabled. Existing policy and witness binds remain read-only and protected. The rebase checks path ancestry, mount boundaries and other active container mounts, and holds on unknown or overlapping workflow custody.
+
+Use the current-owner STOP receipt and existing rebase preview, exact plan digest and confirm flow. The helper changes only the route authority's boot-configuration binding. It does not initialize a workflow store, add bot grants, approve a relationship or start the listener. Before successor startup, reverse the same receipt-bound rebase with a fresh state digest and reviewed plan if needed. Once startup or a write is uncertain, reconcile the protected state instead of replaying a stop or reverting policy.
+
 ### Per-user banks
 
 The administrator-wide behavior below describes legacy deployments without

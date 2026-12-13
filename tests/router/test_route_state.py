@@ -1431,3 +1431,40 @@ def test_stopped_removal_preserves_state_when_disabled_declaration_is_retained(t
             old, new, path, expected_old_config_sha256=sha256(old), expected_new_config_sha256=sha256(new),
             expected_state_sha256=sha256(before), apply=True)
     assert path.read_bytes() == before
+
+
+def test_workflow_only_rebase_add_update_and_reverse_preserves_history(tmp_path):
+    route = ('memory.alpha', 'device_a', 'bank_a')
+    old = memory_configuration(route) + MEMORY_POLICY
+    added = old + b'workflow_directory="/run/anvil-workflows"\n'
+    binding = (b'bot_workflows=[{bot_subject="bot:one",source_bank="bot-bank",reviewer_subject="human:'
+               + b'a' * 64 + b'",target_bank="human-bank"}]\n')
+    updated = added + binding
+    changed_binding = updated.replace(b'target_bank="human-bank"', b'target_bank="other-bank"')
+    path = tmp_path / 'routes.json'
+    updates.initialize_route_state(old, path)
+    original = json.loads(path.read_bytes())
+    for before, after in ((old, added), (added, updated), (updated, changed_binding),
+                          (changed_binding, updated), (updated, added), (added, old)):
+        result = updates.migrate_route_state_base_config(before, after, path,
+            expected_old_config_sha256=sha256(before), expected_new_config_sha256=sha256(after),
+            expected_state_sha256=sha256(path.read_bytes()), apply=True)
+        assert result['direction'] == 'update_memory_workflow'
+        assert json.loads(path.read_bytes()) == {**original, 'base_config_sha256': sha256(after)}
+
+
+@pytest.mark.parametrize('change', ['policy_directory', 'reader_gid', 'workflow_replacement', 'unrelated'])
+def test_workflow_rebase_rejects_other_policy_or_router_changes(tmp_path, change):
+    old = memory_configuration(('memory.alpha', 'device_a', 'bank_a')) + MEMORY_POLICY + b'workflow_directory="/run/anvil-workflows"\n'
+    new = old + (b'bot_workflows=[{bot_subject="bot:one",source_bank="bot-bank",reviewer_subject="human:'
+                 + b'a' * 64 + b'",target_bank="human-bank"}]\n')
+    if change == 'policy_directory': new = new.replace(b'/protected/policy', b'/protected/other-policy')
+    elif change == 'reader_gid': new = new.replace(b'reader_gid = 1234', b'reader_gid = 1235')
+    elif change == 'workflow_replacement': new = new.replace(b'/run/anvil-workflows', b'/run/other-workflows')
+    else: new = new.replace(b'memory.alpha', b'memory.beta')
+    path = tmp_path / 'routes.json'
+    updates.initialize_route_state(old, path)
+    with pytest.raises(updates.RouteUpdateError):
+        updates.migrate_route_state_base_config(old, new, path,
+            expected_old_config_sha256=sha256(old), expected_new_config_sha256=sha256(new),
+            expected_state_sha256=sha256(path.read_bytes()), apply=True)

@@ -309,7 +309,7 @@ def run(*, old_config, new_config, compose, env_file, startup_abort_config, curr
         require(startup_abort_config is None)
         before = tomllib.loads(values['old_raw'].decode()).get('router', {}).get('memory_policy')
         after = tomllib.loads(values['new_raw'].decode()).get('router', {}).get('memory_policy')
-        require((before is None) != (after is None))
+        require((before is None) != (after is None) or (before is not None and after is not None and before != after))
         from .router_current_stop import _verify_unconsumed_death
         def verify_death():
             execution_env = (router_manage._compose_execution_env(compose, env_file, environ={"PATH": os.defpath})
@@ -336,7 +336,9 @@ def run(*, old_config, new_config, compose, env_file, startup_abort_config, curr
                 and isinstance(preview.get("state_sha256"), str)
                 and re.fullmatch("[0-9a-f]{64}", preview["state_sha256"]))
         if reverse_current_stop:
-            require(preview.get('direction') == ('remove_memory_policy' if before is None else 'add_memory_policy'))
+            expected_direction = ('update_memory_workflow' if before is not None and after is not None else
+                                  'remove_memory_policy' if before is None else 'add_memory_policy')
+            require(preview.get('direction') == expected_direction)
         plan = _plan(preview, values)
         plan_sha256 = digest(plan)
         if expected_plan_sha256 is not None:

@@ -78,13 +78,17 @@ def test_rebase_host_binds_preview_digest_before_apply(monkeypatch):
     assert len(checks) == 3 and observed == ["exited"]
 
 
-def test_reverse_policy_rebase_uses_receipt_bound_paths_and_cas(tmp_path, monkeypatch):
+@pytest.mark.parametrize("workflow", [False, True])
+def test_reverse_policy_rebase_uses_receipt_bound_paths_and_cas(tmp_path, monkeypatch, workflow):
     from anvil_serving import router_current_stop
     from anvil_serving.router import route_updates
     from tests.router.test_route_state import MEMORY_POLICY, memory_configuration, sha256
 
     old = memory_configuration(('memory.alpha', 'device_a', 'bank_a'))
     new = old + MEMORY_POLICY
+    if workflow:
+        old = new
+        new = old + b'workflow_directory="/run/anvil-workflows"\n'
     state = tmp_path / 'routes.json'
     route_updates.initialize_route_state(old, state)
     initial = state.read_bytes()
@@ -119,7 +123,7 @@ def test_reverse_policy_rebase_uses_receipt_bound_paths_and_cas(tmp_path, monkey
         startup_abort_config=None, current_stop_receipt='/receipt', helper_image_id=None,
         expected_state_sha256=forward['state_sha256'], reverse_current_stop=True, _native_run=native)
     preview = router_route_rebase.run(**kwargs, dry_run=True)
-    assert preview['plan']['native']['direction'] == 'remove_memory_policy'
+    assert preview['plan']['native']['direction'] == ('update_memory_workflow' if workflow else 'remove_memory_policy')
     assert mounted[0][0][0]['source'] == '/new' and mounted[0][1][0]['source'] == '/old'
     assert state.read_bytes() != initial
     monkeypatch.setattr(router_current_stop, '_verify_unconsumed_death',

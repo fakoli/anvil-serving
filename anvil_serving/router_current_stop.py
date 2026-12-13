@@ -148,6 +148,151 @@ def _policy_mount_delta(old, new, service):
     return mounted is new, chosen, (tuple(custody), mount_custody)
 
 
+def _protected_workflow_source(source, uid, gid):
+    """Require the router-owned private directory and safe no-link ancestry."""
+    path = Path(source)
+    require(path.is_absolute() and str(path) == source and '..' not in path.parts)
+    lineage = []
+    for parent in (path, *path.parents):
+        info = parent.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid in {0, uid}
+                and (not info.st_mode & 0o022 or bool(info.st_mode & stat.S_ISVTX)))
+        lineage.append((str(parent), info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid))
+    info = path.lstat()
+    require(info.st_uid == uid and info.st_gid == gid and stat.S_IMODE(info.st_mode) == 0o700
+            and (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid) == lineage[0][1:])
+    return tuple(lineage)
+
+
+def _workflow_mount_delta(old, new, service):
+    """Bind one workflow-only settings delta to exact protected host mounts."""
+    from .router.config import _parse_memory_policy
+
+    before, after = _policy_document(old, service), _policy_document(new, service)
+    old_raw, new_raw = before['router']['memory_policy'], after['router']['memory_policy']
+    old_policy, new_policy = _parse_memory_policy(old_raw), _parse_memory_policy(new_raw)
+    for document in (before, after):
+        document['router']['memory_policy'].pop('workflow_directory', None)
+        document['router']['memory_policy'].pop('bot_workflows', None)
+    require(before == after and (old_policy.workflow_directory != new_policy.workflow_directory
+            or old_policy.bot_workflows != new_policy.bot_workflows))
+    old_path, new_path = old_policy.workflow_directory, new_policy.workflow_directory
+    require(old_path is None or new_path is None or old_path == new_path)
+    old_service, new_service = old['services'][service], new['services'][service]
+    user = old_service.get('user')
+    require(type(user) is str and re.fullmatch(r'[1-9][0-9]*:[1-9][0-9]*', user) is not None
+            and new_service.get('user') == user)
+    uid, gid = map(int, user.split(':'))
+    old_mounts, new_mounts = old_service['volumes'], new_service['volumes']
+
+    def mount(volumes, target, *, readonly):
+        matches = [item for item in volumes if item.get('target') == target]
+        require(len(matches) == 1)
+        item = matches[0]
+        require(set(item) <= {'type', 'source', 'target', 'read_only', 'bind'}
+                and item.get('type') == 'bind' and item.get('read_only', False) is readonly
+                and item.get('bind', {}) in ({}, {'create_host_path': False})
+                and type(item.get('source')) is str)
+        return item
+
+    chosen, custody = [], []
+    for target in (old_policy.directory, old_policy.witness_directory):
+        first, second = mount(old_mounts, target, readonly=True), mount(new_mounts, target, readonly=True)
+        require(first == second)
+        chosen.append(first)
+        custody.append(_protected_policy_source(first['source'], old_policy.reader_gid))
+    workflow_target = old_path or new_path
+    require(workflow_target is not None)
+    selected = mount(old_mounts if old_path is not None else new_mounts, workflow_target, readonly=False)
+    if old_path is not None and new_path is not None:
+        require(mount(new_mounts, new_path, readonly=False) == selected)
+    chosen.append(selected)
+    custody.append(_protected_workflow_source(selected['source'], uid, gid))
+
+    def overlap(left, right):
+        left, right = PurePosixPath(left), PurePosixPath(right)
+        return left.is_relative_to(right) or right.is_relative_to(left)
+
+    identities = {item['source']: tuple(entry[1:3] for entry in chain)
+                  for item, chain in zip(chosen, custody)}
+    require(len(identities) == len(chosen))
+    resolved = {source: source for source in identities}
+    for item in chosen:
+        own = identities[item['source']]
+        for other in old_mounts + new_mounts:
+            if other == item:
+                continue
+            require(not overlap(item['target'], other['target']))
+            if other.get('type') != 'bind':
+                continue
+            source = other['source']
+            require(not overlap(item['source'], source))
+            if source not in identities:
+                resolved[source], ancestry = lifecycle._storage_lineage(source)
+                identities[source] = tuple(entry[:2] for entry in ancestry)
+            lineage = identities[source]
+            require(own[0] not in lineage and lineage[0] not in own)
+    proof = _ordinary_bind_sources(resolved.values())
+    changed_mounts = [selected] if (old_path is None) != (new_path is None) else []
+    return old_path is None, changed_mounts, (tuple(custody), proof)
+
+
+def _workflow_writer_roster(source, *, _run, execution_env, allowed_id=None, allowed_target=None):
+    """Reject other active containers sharing a private workflow directory."""
+    def read(argv):
+        result = _run(argv, capture_output=True, text=True, timeout=10, env=execution_env)
+        require(result.returncode == 0 and len(result.stdout or '') <= lifecycle.MAX_COMPOSE_FILE_BYTES)
+        return result.stdout or ''
+
+    def container_ids():
+        result = read(['docker', 'ps', '--all', '--quiet', '--no-trunc']).split()
+        require(len(result) <= 1024 and len(set(result)) == len(result)
+                and all(re.fullmatch('[a-f0-9]{64}', item) for item in result))
+        return sorted(result)
+
+    ids = container_ids()
+    rows = []
+    if ids:
+        projection = ('{"id":{{json .Id}},"status":{{json .State.Status}},'
+                      '"mounts":{{json .Mounts}}}')
+        rows = [strict_json(line.encode()) for line in read(['docker', 'inspect', '--format', projection, *ids]).splitlines()]
+        require(len(rows) == len(ids) and all(type(row) is dict for row in rows)
+                and {row.get('id') for row in rows} == set(ids))
+    resolved, protected = lifecycle._storage_lineage(source)
+    observed = {}
+    allowed_count = 0
+    for row in rows:
+        status = row.get('status')
+        require(status in {'created', 'exited', 'dead', 'running', 'paused', 'restarting', 'removing'}
+                and type(row.get('mounts')) is list)
+        if status in {'created', 'exited', 'dead'}:
+            continue
+        for mount in row['mounts']:
+            require(type(mount) is dict and type(mount.get('RW')) is bool)
+            if mount.get('Type') == 'tmpfs':
+                continue
+            physical = mount.get('Source')
+            require(type(physical) is str and Path(physical).is_absolute() and '..' not in Path(physical).parts)
+            candidate, lineage = lifecycle._storage_lineage(physical)
+            observed[physical] = (candidate, lineage)
+            overlap = (Path(candidate).is_relative_to(resolved) or Path(resolved).is_relative_to(candidate)
+                       or lineage[0] in protected or protected[0] in lineage)
+            if overlap:
+                require(row['id'] == allowed_id and allowed_target is not None
+                        and candidate == resolved and mount.get('Destination') == allowed_target and mount['RW'] is True)
+                allowed_count += 1
+    if allowed_id is not None and allowed_target is not None:
+        require(allowed_count == 1)
+    require(container_ids() == ids)
+    if ids:
+        after = [strict_json(line.encode()) for line in read(['docker', 'inspect', '--format', projection, *ids]).splitlines()]
+        require(after == rows)
+    require(lifecycle._storage_lineage(source) == (resolved, protected)
+            and all(lifecycle._storage_lineage(path) == value for path, value in observed.items()))
+    mount_proof = _ordinary_bind_sources([resolved] + [item[0] for item in observed.values()])
+    return {'containers': tuple(ids), 'lineages': tuple(sorted(observed.items())), 'mount_proof': mount_proof}
+
+
 def completed_receipt(path, stopped=None):
     receipt = strict_json(read_private_auth_file(path, max_bytes=32768))
     require(type(receipt) is dict and set(receipt) == {'schema', 'authorization', 'preview',
@@ -249,7 +394,19 @@ def _snapshot(path, compose, service, container, stopped, *, _run, env_file, exe
     new_policy = _policy_document(candidate, service).get('router', {}).get('memory_policy')
     policy_custody = None
     if old_policy != new_policy or normalized_candidate != normalized_old:
-        added, policy_mounts, policy_custody = _policy_mount_delta(old['rendered'], candidate, service)
+        if old_policy is not None and new_policy is not None:
+            # Workflow changes are a distinct stopped configuration migration;
+            # the image must already have been rolled out separately.
+            require(target['image_id'] == stopped['image_id'])
+            added, policy_mounts, policy_custody = _workflow_mount_delta(old['rendered'], candidate, service)
+            workflow_source = policy_custody[0][-1][0][0]
+            allowed_id = running_incarnation['container_id'] if running_incarnation is not None else None
+            allowed_target = new_policy.get('workflow_directory') if allowed_id is not None else None
+            roster = _workflow_writer_roster(workflow_source, _run=_run, execution_env=execution_env,
+                                             allowed_id=allowed_id, allowed_target=allowed_target)
+            policy_custody = (*policy_custody, roster)
+        else:
+            added, policy_mounts, policy_custody = _policy_mount_delta(old['rendered'], candidate, service)
         normalized_side = normalized_candidate if added else normalized_old
         target_mounts = normalized_side['services'][service]['volumes']
         for mount in policy_mounts:
