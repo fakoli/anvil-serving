@@ -161,14 +161,21 @@ def main() -> int:
             from ..memory_access import resolve
             if set(payload) != {"action", "store_path", "principal", "generation", "epoch", "grant", "secret", "expected_key_id", "apply"} or type(payload["apply"]) is not bool:
                 raise KeyStoreError("invalid memory onboarding request")
-            config = "/etc/anvil/config.toml"
+            config = _runtime_config()
             server = load_server_config(config, container_paths=True)
             check_secret = os.environ.get(server.connect_check_env or "")
-            routes = [route for route in load(config).memory_routes if route.alias == "memory.user"]
+            router = load(config)
+            routes = [route for route in router.memory_routes if route.alias == "memory.user"]
             if server.api_keys_path != path or not check_secret or len(routes) != 1 or not routes[0].access_file:
                 raise KeyStoreError("user memory router configuration is unavailable")
             actor = identity(payload["principal"], payload["generation"], payload["epoch"])
-            _, grant = resolve(routes[0].access_file, actor[0], "banks")
+            policy = getattr(router, "memory_policy", None)
+            if policy is None:
+                _, grant = resolve(routes[0].access_file, actor[0], "banks")
+            else:
+                from ..memory_access import personal_grant
+                grant = personal_grant({"directory": policy.directory, "witness_directory": policy.witness_directory},
+                                       policy.reader_gid, actor[0], actor[2])
             if grant != payload["grant"]:
                 raise KeyStoreError("user memory bank configuration differs")
             store.owner_check = principal_checker(server.connect_home_url, check_secret)

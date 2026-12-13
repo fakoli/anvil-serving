@@ -24,6 +24,7 @@ import urllib.parse
 import unicodedata
 from dataclasses import dataclass, field
 from functools import cached_property
+from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import Any, Mapping, Optional, Union
 from typing import TYPE_CHECKING
@@ -170,6 +171,7 @@ _ROUTER_KEYS = frozenset({
     "audio_max_text_chars",
     "audio_max_concurrency",
     "memory_routes",
+    "memory_policy",
     "realtime_routes",
     "realtime_max_concurrency",
 })
@@ -177,6 +179,7 @@ _REALTIME_ROUTE_KEYS = frozenset({"id", "base_url", "auth_env", "health_path", "
 _MEMORY_ROUTE_KEYS = frozenset({
     "alias", "principal", "backend", "bank", "base_url", "auth_env", "timeout", "access_file",
 })
+_MEMORY_POLICY_KEYS = frozenset({"directory", "witness_directory", "reader_gid"})
 _MEMORY_ALIAS_RE = re.compile(r"^[a-z][a-z0-9._-]{0,127}$")
 
 
@@ -459,6 +462,15 @@ class MemoryRoute:
 
 
 @dataclass(frozen=True)
+class MemoryPolicyConfig:
+    """Operator-provisioned policy and independently mounted witness directories."""
+
+    directory: str
+    witness_directory: str
+    reader_gid: int
+
+
+@dataclass(frozen=True)
 class RouterConfig:
     """Validated Capability Gateway configuration.
 
@@ -508,6 +520,7 @@ class RouterConfig:
     unavailable_redirects: Mapping[str, str] = field(
         default_factory=lambda: MappingProxyType({}), hash=False
     )
+    memory_policy: MemoryPolicyConfig | None = None
 
     @cached_property
     def _tiers_by_id(self) -> Mapping[str, Tier]:
@@ -1974,6 +1987,26 @@ def _parse_memory_route(raw: object) -> MemoryRoute:
     )
 
 
+def _parse_memory_policy(raw: object) -> MemoryPolicyConfig:
+    if not isinstance(raw, dict):
+        raise ConfigError("[router.memory_policy] must be a table")
+    _reject_unknown_keys(raw, _MEMORY_POLICY_KEYS, "[router.memory_policy]")
+    paths = []
+    for name in ("directory", "witness_directory"):
+        value = raw.get(name)
+        if (not isinstance(value, str) or not posixpath.isabs(value) or value.startswith("//")
+                or any(character in value for character in "\x00\r\n") or ".." in PurePosixPath(value).parts):
+            raise ConfigError(f"[router.memory_policy].{name} must be an absolute POSIX path without traversal")
+        paths.append(PurePosixPath(value))
+    directory, witness = paths
+    if directory == witness or directory in witness.parents or witness in directory.parents:
+        raise ConfigError("[router.memory_policy] requires distinct, non-overlapping policy and witness directories")
+    gid = raw.get("reader_gid")
+    if type(gid) is not int or gid < 0:
+        raise ConfigError("[router.memory_policy].reader_gid must be a nonnegative integer")
+    return MemoryPolicyConfig(str(directory), str(witness), gid)
+
+
 def _parse_router_config(
     data: Mapping[str, Any], path: str, *, media_gateway_enabled: bool = False,
     server_config: ServerConfig | None = None,
@@ -2286,6 +2319,10 @@ def _parse_router_config(
     ):
         raise ConfigError("memory routes require [server].auth_env and [server].api_keys_path")
 
+    memory_policy = (
+        _parse_memory_policy(router["memory_policy"]) if "memory_policy" in router else None
+    )
+
     availability_probe_interval = _positive_seconds(
         "availability_probe_interval", 5.0
     )
@@ -2321,6 +2358,7 @@ def _parse_router_config(
         realtime_max_concurrency=realtime_max_concurrency,
         memory_routes=tuple(memory_routes),
         unavailable_redirects=MappingProxyType(unavailable_redirects),
+        memory_policy=memory_policy,
     )
 
 

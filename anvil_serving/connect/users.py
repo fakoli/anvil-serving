@@ -526,18 +526,50 @@ def _human_set(data: dict, manifest: str, username: str, subject: str, grants: d
 def _prepare_user_memory(data, username, subject, account, grants):
     from . import user_memory
     # Deny first while native authority rotates the account generation.
-    user_memory.quarantine(data, subject)
-    return user_memory.provision(data, username, subject, publish=False,
-        admin=("admins" in account["groups"] or (grants or {}).get("hindsight-ui") == "admin"))
+    governed = "policy" in data["memory"]
+    principal = _principal(data["gateway"]["oidc"]["issuer"], subject) if governed else None
+    try:
+        if governed:
+            user_memory.quarantine_projection(data, principal)
+        else:
+            user_memory.quarantine(data, subject)
+        prepared = user_memory.provision(data, username, subject, publish=False,
+            admin=("admins" in account["groups"] or (grants or {}).get("hindsight-ui") == "admin"))
+        if governed:
+            from ..memory.lifecycle import current_revision
+            prepared["expected_revision"] = current_revision(data["memory"])
+        return prepared
+    except Exception:
+        if not governed:
+            raise
+        raise _partial("Memory preparation may have changed bank access; inspect policy and receipts "
+                       "and the compatibility view before retrying.", {"username": username}) from None
 
 
-def _set_user_access(data, manifest, username, subject, account, grants, runner, result):
+def _set_user_access(data, manifest, username, subject, account, grants, runner, result, reenroll=False):
     prepared = _prepare_user_memory(data, username, subject, account, grants) if "memory" in data else None
     if grants is not None or "router" in data.get("memory", {}):
-        _human_set(data, manifest, username, subject, grants or {}, runner)
+        try:
+            _human_set(data, manifest, username, subject, grants or {}, runner)
+        except Exception:
+            if "policy" not in data.get("memory", {}):
+                raise
+            raise _partial("Account or memory access may have changed; inspect native access, policy and "
+                           "receipts before retrying.", result) from None
     if prepared is not None:
         from . import user_memory
-        result["memory"] = user_memory.publish_grant(data, prepared)
+        # Projection quarantine and native account changes precede publication.
+        # A pre-dispatch refusal here does not undo those earlier writes.
+        try:
+            fence = (_memory_identity_fence(data, manifest, username, prepared["principal"], runner)
+                     if "policy" in data["memory"] else None)
+            result["memory"] = user_memory.publish_grant(data, prepared, fence=fence,
+                expected_revision=prepared.get("expected_revision"), reenroll=reenroll)
+        except Exception:
+            if "policy" not in data["memory"]:
+                raise
+            raise _partial("Account access may have changed. If the identity changed or memory publication failed, "
+                           "inspect native access, policy and receipts before retrying.", result) from None
         if "router" in data["memory"]:
             from .user_memory_key import provision
             try:
@@ -546,10 +578,53 @@ def _set_user_access(data, manifest, username, subject, account, grants, runner,
                 raise _partial("Bank access is ready, but key setup is incomplete; retry users memory-key for this account without rerunning users memory.", result) from exc
 
 
+def _memory_identity_fence(data, manifest, username, principal, runner):
+    from .user_memory_key import validate_identity
+    operators = data["gateway"]["gateway"].get("browser_administration", {}).get("operators", [])
+    operation = "operator-inspect" if principal in operators else "human-inspect"
+    native = _human_admin_read(data, manifest, {"operation": operation, "principal": principal}, runner)
+    human = native.get("human", {})
+    if type(human) is not dict:
+        raise manage.ManageError("Enabled native account identity is required for memory access")
+    generation = human.get("generation")
+    if (native.get("operation") != operation or native.get("found") is not True
+            or human.get("id") != principal or human.get("username") != username
+            or human.get("disabled") is not False or human.get("deletion_request")
+            or type(generation) is not int or not 1 <= generation < 2**64):
+        raise manage.ManageError("Enabled native account identity is required for memory access")
+    identity = _human_admin_read(data, manifest, {"operation": "human-router-identity", "principal": principal,
+                                                   "expected_generation": generation}, runner)
+    if (identity.get("operation") != "human-router-identity" or identity.get("principal") != principal
+            or identity.get("generation") != generation):
+        raise manage.ManageError("Native router identity changed")
+    validate_identity(principal, str(generation), identity.get("epoch"))
+    return identity["epoch"]
+
+
 def _human_admin(data: dict, manifest: str, payload: dict, runner) -> dict:
     if "memory" in data and payload.get("operation") == "human-suspend":
         from .user_memory import quarantine
-        quarantine(data, payload["subject"])
+        if "policy" in data["memory"]:
+            from ..memory.lifecycle import current_revision
+            try:
+                revision = current_revision(data["memory"])
+                principal = _principal(data["gateway"]["oidc"]["issuer"], payload["subject"])
+                operators = data["gateway"].get("gateway", {}).get("browser_administration", {}).get("operators", [])
+                operation = "operator-inspect" if principal in operators else "human-inspect"
+                inspected = _human_admin_read(data, manifest,
+                    {"operation": operation, "principal": principal}, runner)
+                if (type(inspected) is not dict or inspected.get("operation") != operation
+                        or type(inspected.get("found")) is not bool
+                        or (inspected["found"] and (type(inspected.get("human")) is not dict
+                            or inspected["human"].get("id") != principal
+                            or type(inspected["human"].get("generation")) is not int
+                            or inspected["human"]["generation"] < 1))):
+                    raise ValueError("invalid native identity")
+            except Exception:
+                raise manage.ManageError("Native account identity is unavailable; suspension is held.") from None
+            quarantine(data, payload["subject"], allow_unenrolled=True, expected_revision=revision)
+        else:
+            quarantine(data, payload["subject"])
     state = Path(data["gateway"]["state_directory"])
     uid, gid = role_identity(data, "gateway")
     manage._safe_private_runtime_directory(state, uid, gid)
@@ -563,9 +638,53 @@ def _human_admin(data: dict, manifest: str, payload: dict, runner) -> dict:
 
 def _human_admin_read(data: dict, manifest: str, payload: dict, runner) -> dict:
     """Read one closed native human response through a gateway-owned output file."""
+    governed_quarantined = False
     if "memory" in data and payload.get("operation") in {"human-delete-prepare", "human-delete-prepare-absent"}:
+        if "policy" in data["memory"]:
+            from ..memory.lifecycle import current_revision
+            try:
+                revision = current_revision(data["memory"])
+            except Exception:
+                raise manage.ManageError("Memory access is unavailable; deletion is held.") from None
+            inspected = _human_admin_read(data, manifest,
+                {"operation": "human-inspect", "principal": payload["principal"]}, runner)
+            if type(inspected) is not dict:
+                raise manage.ManageError("Native account identity changed; deletion is held.")
+            if payload["operation"] == "human-delete-prepare":
+                human = inspected.get("human", {})
+                if (inspected.get("operation") != "human-inspect" or inspected.get("found") is not True
+                        or type(human) is not dict or human.get("id") != payload["principal"]
+                        or type(human.get("generation")) is not int
+                        or human["generation"] != payload.get("expected_generation")):
+                    raise manage.ManageError("Native account identity changed; deletion is held.")
+            elif inspected.get("operation") != "human-inspect" or inspected.get("found") is not False:
+                raise manage.ManageError("Native account identity changed; deletion is held.")
         from .user_memory import quarantine_principal
-        quarantine_principal(data, payload["principal"])
+        if "policy" in data["memory"]:
+            quarantine_principal(data, payload["principal"], allow_unenrolled=True, expected_revision=revision)
+            governed_quarantined = True
+        else:
+            quarantine_principal(data, payload["principal"])
+    try:
+        response = _human_admin_read_native(data, manifest, payload, runner)
+        if governed_quarantined:
+            from .user_delete import _deletion
+            if type(response) is not dict or response.get("operation") != payload["operation"]:
+                raise ValueError("invalid deletion response")
+            deletion = _deletion(response.get("deletion"))
+            if (deletion["request_id"] != payload["request_id"] or deletion["principal"] != payload["principal"]
+                    or deletion["complete"] or (payload["operation"] == "human-delete-prepare-absent"
+                        and (deletion["username"] != payload["username"] or deletion["generation"] != 2))):
+                raise ValueError("invalid deletion response")
+        return response
+    except Exception:
+        if governed_quarantined:
+            raise _partial("Memory access was withdrawn, but deletion preparation may not have completed; "
+                           "inspect native account state, policy and receipts before retrying.", {}) from None
+        raise
+
+
+def _human_admin_read_native(data: dict, manifest: str, payload: dict, runner) -> dict:
     state = Path(data["gateway"]["state_directory"])
     uid, gid = role_identity(data, "gateway")
     manage._safe_private_runtime_directory(state, uid, gid)
@@ -897,7 +1016,7 @@ def operate(manifest: str, operation: str, username: str | None, *, email: str |
                 if human["disabled"]:
                     raise _invalid("Account is disabled; this command does not enable accounts or grant access.")
                 grant_map = _grant_map([resource + ":" + role for resource, role in human["application_roles"].items()], data)
-            _set_user_access(data, manifest, username, subject, users[username], grant_map, runner, result)
+            _set_user_access(data, manifest, username, subject, users[username], grant_map, runner, result, operation == "memory")
         return {**result, "applied": True, "grants_changed": operation == "access", "existing_connect_sessions_revoked": True,
                 "principal": _principal(data["gateway"]["oidc"]["issuer"], subject)}
     with manage._deployment_lock(root):
@@ -942,17 +1061,23 @@ def operate(manifest: str, operation: str, username: str | None, *, email: str |
             # Bank I/O must finish before the global identity-provider stop.
             resume_subject = _oidc_subject(data, config, username, runner)
             resume_memory = _prepare_user_memory(data, username, resume_subject, users[username], grant_map)
-        source = manage._read_unit(root / "systemd" / _UNIT)
-        if source is None or manage._unit_exec_path(source) != Path(binary):
-            raise _invalid("Authelia unit does not match its declared executable.")
-        manage._verify_unit(unit_root, _UNIT, source)
-        manage._unit_metadata(runner, unit_root, (_UNIT,), present=True)
-        active, _ = manage._unit_state(runner, _UNIT)
-        result["authelia_was_active"] = active
-        result["restarted"] = False
-        if operation in {"create", "reset-password"} and not active:
-            raise _invalid("Authelia must be active to issue a password setup link.")
-        digest = _password_digest(binary, runner) if operation in {"create", "reset-password"} else None
+        try:
+            source = manage._read_unit(root / "systemd" / _UNIT)
+            if source is None or manage._unit_exec_path(source) != Path(binary):
+                raise _invalid("Authelia unit does not match its declared executable.")
+            manage._verify_unit(unit_root, _UNIT, source)
+            manage._unit_metadata(runner, unit_root, (_UNIT,), present=True)
+            active, _ = manage._unit_state(runner, _UNIT)
+            result["authelia_was_active"] = active
+            result["restarted"] = False
+            if operation in {"create", "reset-password"} and not active:
+                raise _invalid("Authelia must be active to issue a password setup link.")
+            digest = _password_digest(binary, runner) if operation in {"create", "reset-password"} else None
+        except Exception:
+            if operation == "access" and "policy" in data.get("memory", {}):
+                raise _partial("Memory preparation may have changed bank access; inspect policy and receipts "
+                               "and the compatibility view before retrying.", result) from None
+            raise
         changed = False
         replaced = False
         stopped = False
@@ -1068,12 +1193,23 @@ def operate(manifest: str, operation: str, username: str | None, *, email: str |
         if resume_memory is not None:
             try:
                 from . import user_memory
-                result["memory"] = user_memory.publish_grant(data, resume_memory)
-                if "router" in data["memory"]:
-                    from .user_memory_key import provision
-                    result["memory"]["api_key"] = provision(data, manifest, username, resume_subject, apply=True, runner=runner)
+                fence = _memory_identity_fence(data, manifest, username, resume_memory["principal"], runner) if "policy" in data["memory"] else None
+                result["memory"] = user_memory.publish_grant(data, resume_memory, fence=fence,
+                    expected_revision=resume_memory.get("expected_revision"), reenroll=True)
             except BaseException as exc:
+                if "policy" in data["memory"]:
+                    raise _partial("Account access changed, but memory publication may be uncertain; inspect native "
+                                   "access, policy and receipts before retrying.", result) from None
                 raise _partial("Account access changed, but memory remains closed; use users memory to finish provisioning.", result) from exc
+            if "router" in data["memory"]:
+                from .user_memory_key import provision
+                try:
+                    result["memory"]["api_key"] = provision(data, manifest, username, resume_subject, apply=True, runner=runner)
+                except BaseException as exc:
+                    if "policy" in data["memory"]:
+                        raise _partial("Bank access is ready, but key setup is incomplete; retry users memory-key "
+                                       "for this account without rerunning users memory.", result) from None
+                    raise _partial("Account access changed, but memory remains closed; use users memory to finish provisioning.", result) from exc
         if operation in {"create", "reset-password"}:
             try:
                 if delivery == "email":
