@@ -84,3 +84,16 @@ def test_bad_clock_invalid_policy_and_kind_collisions_fail_closed():
     assert access(policy=replace(POLICY, grants=POLICY.grants + (collision,)))["reason"] == "invalid_policy"
     assert access(policy=replace(POLICY, grants=(replace(BORROW, expires_at=None),)))["reason"] == "invalid_policy"
     assert access(policy=replace(POLICY, grants=(replace(BORROW, starts_at=NOW.replace(tzinfo=None)),)))["reason"] == "invalid_policy"
+
+
+def test_recall_never_expands_to_source_material():
+    assert access()["constraints"] == {"recall_scope": "facts"}
+    with_source = replace(BORROW, operations=frozenset({"recall", "source"}))
+    policy = replace(POLICY, grants=(with_source,))
+    assert access(policy=policy, operation="source")["allowed"]
+    for snapshot in (POLICY, policy):
+        for scope in ("documents", "passages", "expanded_evidence", None, True):
+            result = decide(snapshot, BOB, "personal", "recall", now=NOW,
+                            grant_id="borrow", recall_scope=scope)
+            assert not result["allowed"]
+            assert result["reason"] == "unsupported_recall_scope"
