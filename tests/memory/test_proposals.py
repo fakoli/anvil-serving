@@ -200,3 +200,59 @@ def test_current_policy_and_author_binding_are_rechecked_at_use(service):
     auth.binding_live = False
     with pytest.raises(ProposalError):
         manager.use("human", proposal_id)
+
+
+@pytest.mark.parametrize("boundary", ["review", "approve", "use"])
+@pytest.mark.parametrize("grant_index", [0, 1])
+def test_expiry_during_review_callbacks_blocks_delivery(service, boundary, grant_index):
+    from datetime import timedelta
+
+    manager, store, _, auth = service
+    expiry = NOW + timedelta(seconds=1)
+    grants = list(auth.policy.grants)
+    grants[grant_index] = replace(grants[grant_index], permanent=False, expires_at=expiry)
+    auth.policy = replace(auth.policy, grants=tuple(grants))
+    proposal_id = submit(manager)["id"]
+    if boundary == "use":
+        approve(manager, proposal_id)
+    if boundary == "approve":
+        plan = manager.preview("human", proposal_id, decision="approved", reviewed_text="safe", expires_at=110)
+
+    def may_review(*args):
+        auth.now = lambda: expiry
+        return True
+
+    auth.may_review = may_review
+    with pytest.raises(ProposalError):
+        if boundary == "approve":
+            manager.decide("human", proposal_id, decision="approved", reviewed_text="safe",
+                           receipt=plan["receipt"], expected_digest=plan["proposal_digest"])
+        else:
+            getattr(manager, boundary)("human", proposal_id)
+    assert store.get(proposal_id)["status"] == ("approved" if boundary == "use" else "pending")
+
+
+def test_interactive_agent_does_not_count_as_a_person(service):
+    manager, store, _, auth = service
+    proposal_id = submit(manager)["id"]
+    auth.interactive = lambda session: True
+    with pytest.raises(ProposalError):
+        manager.review("assistant", proposal_id)
+    assert store.get(proposal_id)["status"] == "pending"
+
+
+def test_decision_committed_before_authority_changes_is_not_retryable(service, monkeypatch):
+    manager, store, receipts, auth = service
+    proposal_id = submit(manager)["id"]
+    reconcile = receipts.reconcile
+
+    def revoke_after_commit(*args, **kwargs):
+        reconcile(*args, **kwargs)
+        auth.binding_live = False
+
+    monkeypatch.setattr(receipts, "reconcile", revoke_after_commit)
+    with pytest.raises(ProposalError, match="decision recorded but result unavailable"):
+        approve(manager, proposal_id)
+    assert store.get(proposal_id)["status"] == "approved"
+    with pytest.raises(ProposalError):
+        manager.use("human", proposal_id)

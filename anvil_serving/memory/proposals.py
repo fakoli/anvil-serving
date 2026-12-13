@@ -6,12 +6,13 @@ values are opaque credentials, never principal claims supplied by the client.
 from __future__ import annotations
 
 from dataclasses import asdict
+from datetime import datetime
 import hashlib
 import json
 import re
 import secrets
 
-from .policy import Principal, decide
+from .policy import Principal, _utc, decide
 from .proposal_store import record_digest
 from .receipts import Scope
 
@@ -52,7 +53,8 @@ class ProposalService:
             actor = self.authority.authenticate(session)
             if (not isinstance(actor, Principal) or actor.authenticated is not True
                     or not _identifier(actor.subject) or (human and
-                        (actor.kind != "human" or self.authority.interactive(session) is not True))):
+                        (actor.kind != "human" or self.authority.interactive(session) is not True
+                         or self.authority.is_assistant(session) is not False))):
                 raise ValueError
             return actor
         except Exception:
@@ -70,7 +72,7 @@ class ProposalService:
         except Exception:
             raise ProposalError("proposal unavailable") from None
 
-    def _check(self, record, reviewer=None):
+    def _check(self, record, session, reviewer=None):
         """Re-read source, original author, effective rights and capability."""
         try:
             author = self.authority.resolve(record["author"], record["author_kind"])
@@ -85,9 +87,11 @@ class ProposalService:
                 raise ValueError
             if self.authority.can_read(author, record["source_bank"], record["source_id"]) is not True:
                 raise ValueError
+            # The trusted reader projects only the revision and content digest.
             source = self.authority.source(author, record["source_bank"], record["source_id"])
             if source != {"revision": record["source_revision"], "digest": record["source_digest"]}:
                 raise ValueError
+            decisions = [author_decision]
             if reviewer is not None:
                 if (reviewer.kind != "human" or
                         (reviewer.subject == author.subject and not record["author_assistant"])):
@@ -98,15 +102,24 @@ class ProposalService:
                 target_ref = self.authority.grant_reference(reviewer, record["target_bank"], target_operation)
                 target_right = decide(snapshot, reviewer, record["target_bank"], target_operation, now=now,
                                       grant_id=target_ref)
-                publish_ref = self.authority.grant_reference(reviewer, record["source_bank"], "publish")
-                publish_right = decide(snapshot, reviewer, record["source_bank"], "publish", now=now,
-                                       grant_id=publish_ref)
-                if (not source_right["allowed"] or not target_right["allowed"]
-                        or (record["action"] == "publish" and not publish_right["allowed"])
+                decisions.extend((source_right, target_right))
+                if record["action"] == "publish":
+                    publish_ref = self.authority.grant_reference(reviewer, record["source_bank"], "publish")
+                    decisions.append(decide(snapshot, reviewer, record["source_bank"], "publish", now=now,
+                                            grant_id=publish_ref))
+                if (not all(item["allowed"] for item in decisions)
                         or self.authority.can_read(reviewer, record["source_bank"], record["source_id"]) is not True
                         or self.authority.may_review(reviewer, record["target_bank"], record["audience"], record["action"]) is not True):
                     raise ValueError
+            if self._actor(session, human=reviewer is not None) != (reviewer or author):
+                raise ValueError
             if self.authority.snapshot().revision != snapshot.revision:
+                raise ValueError
+            # Reading a source or verifying a session may cross a grant deadline
+            # without changing the policy revision. Check time after all callbacks.
+            end = self.authority.now()
+            if (not _utc(end) or end < now or any(item["valid_until"] is not None
+                    and end >= datetime.fromisoformat(item["valid_until"]) for item in decisions)):
                 raise ValueError
             return snapshot.revision
         except Exception:
@@ -134,9 +147,7 @@ class ProposalService:
                 "action": action, "source_bank": source_bank, "source_id": source_id,
                 "source_revision": source_revision, "source_digest": source_digest, "source_grant_id": source_grant_id,
                 "target_bank": target_bank, "audience": sorted(audience), "proposed_text": proposed_text})
-            self._check(record)
-            if self._actor(session) != author:
-                raise ValueError
+            self._check(record, session)
             self.store.create(record["id"], record)
             return {"id": record["id"], "status": "pending"}
         except ProposalError:
@@ -146,11 +157,9 @@ class ProposalService:
 
     def review(self, session, proposal_id):
         reviewer, record = self._actor(session, human=True), self._get(proposal_id)
-        self._check(record, reviewer)
-        if self._actor(session, human=True) != reviewer:
-            raise ProposalError("proposal unavailable")
         if record["status"] != "pending":
             raise ProposalError("proposal unavailable")
+        self._check(record, session, reviewer)
         return record.copy()
 
     def _scope(self, record, reviewer, decision, reviewed_text, revision):
@@ -163,11 +172,11 @@ class ProposalService:
         reviewer, record = self._actor(session, human=True), self._get(proposal_id)
         if record["status"] != "pending":
             raise ProposalError("proposal unavailable")
-        revision = self._check(record, reviewer)
+        revision = self._check(record, session, reviewer)
         scope = self._scope(record, reviewer, decision, reviewed_text, revision)
         try:
             receipt = self.receipts.create(scope, expires_at=expires_at)
-            if self._check(record, reviewer) != revision or self._actor(session, human=True) != reviewer:
+            if self._check(record, session, reviewer) != revision:
                 raise ValueError
         except Exception:
             raise ProposalError("proposal preview unavailable") from None
@@ -178,21 +187,24 @@ class ProposalService:
         reviewer, record = self._actor(session, human=True), self._get(proposal_id)
         if record["status"] != "pending" or record["digest"] != expected_digest:
             raise ProposalError("proposal unavailable or stale")
-        revision = self._check(record, reviewer)
+        revision = self._check(record, session, reviewer)
         scope = self._scope(record, reviewer, decision, reviewed_text, revision)
         try:
             self.receipts.begin(receipt, scope)
-            if self._check(record, reviewer) != revision or self._actor(session, human=True) != reviewer:
+            if self._check(record, session, reviewer) != revision:
                 raise ValueError
             completed = _seal({**record, "status": decision, "reviewer": reviewer.subject,
                                "reviewed_text": reviewed_text, "receipt": receipt, "receipt_scope": asdict(scope)})
             self.store.replace(proposal_id, record["digest"], completed)
             self.receipts.reconcile(receipt, scope, outcome="applied")
             self.receipts.require_applied(receipt, scope)
-            if self._check(completed, reviewer) != revision or self._actor(session, human=True) != reviewer:
-                raise ValueError
         except Exception:
             raise ProposalError("decision requires reconciliation or is stale") from None
+        try:
+            if self._check(completed, session, reviewer) != revision:
+                raise ValueError
+        except Exception:
+            raise ProposalError("decision recorded but result unavailable") from None
         return {"id": proposal_id, "status": decision}
 
     def use(self, session, proposal_id):
@@ -205,11 +217,11 @@ class ProposalService:
                         if key not in {"reviewer", "reviewed_text", "receipt", "receipt_scope", "digest"}}
             original["status"] = "pending"
             original = _seal(original)
-            revision = self._check(record, reviewer)
+            revision = self._check(record, session, reviewer)
             if scope != self._scope(original, reviewer, "approved", record["reviewed_text"], revision):
                 raise ValueError
             self.receipts.require_applied(record["receipt"], scope)
-            if self._check(record, reviewer) != revision or self._actor(session, human=True) != reviewer:
+            if self._check(record, session, reviewer) != revision:
                 raise ValueError
         except Exception:
             raise ProposalError("proposal unavailable or stale") from None
