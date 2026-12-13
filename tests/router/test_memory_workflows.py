@@ -845,6 +845,114 @@ def test_bot_mcp_to_human_review_and_protected_publication(workflow):
     assert visible['text'] == 'redacted lesson' and 'draft' not in str(visible)
 
 
+def test_bot_review_deadline_includes_temporary_bot_source_grant(workflow):
+    from anvil_serving.router.memory_workflows import _Authority
+
+    bot, _document, _relation = bot_workflow(workflow)
+    reader = workflow['reader']
+    grants = list(reader.policy.grants)
+    deadline = workflow['workflows'].memory._clock() + timedelta(seconds=20)
+    bot_grant = next(index for index, grant in enumerate(grants) if grant.subject == 'bot:one')
+    grants[bot_grant] = replace(grants[bot_grant], permanent=False, expires_at=deadline)
+    grants.append(replace(grants[bot_grant], grant_id='unrelated-bot', subject='bot:other',
+                          expires_at=deadline - timedelta(seconds=5)))
+    reader.policy = replace(reader.policy, grants=tuple(grants))
+    authority = _Authority(workflow['workflows'], workflow['assertion'])
+    assert authority.review_bindings(workflow['assertion'], BANK)
+    assert authority.review_deadline(workflow['assertion'], BANK) == deadline
+
+
+def test_bot_grant_expiring_before_final_list_check_withholds_proposal(workflow, monkeypatch):
+    from anvil_serving.memory.review import ReviewService
+    from anvil_serving.router.memory_mcp import MemoryMCP
+
+    bot, _document, _relation = bot_workflow(workflow)
+    workflows = workflow['workflows']
+    adapter = MemoryMCP(workflows.memory, bot, ('memory.bot',))
+    source = adapter._call_workflow('memory_explain', {'memory_id': MEMORY})['source']
+    proposal = adapter._call_workflow('memory_propose', {'action':'publish', 'source_id':source['document_id'],
+        'source_revision':source['current_revision'], 'source_digest':source['digest'], 'proposed_text':'draft'})
+    assert proposal['ok']
+    grants = list(workflow['reader'].policy.grants)
+    deadline = workflows.memory._clock() + timedelta(seconds=20)
+    index = next(i for i, grant in enumerate(grants) if grant.subject == 'bot:one')
+    grants[index] = replace(grants[index], permanent=False, expires_at=deadline)
+    workflow['reader'].policy = replace(workflow['reader'].policy, grants=tuple(grants))
+    check = ReviewService._check
+    expired = []
+
+    def expire_before_final_context(service, assertion, context, record=None):
+        if record is None:
+            expired.append(True)
+            workflows.memory._clock = lambda: deadline
+        return check(service, assertion, context, record)
+
+    monkeypatch.setattr(ReviewService, '_check', expire_before_final_context)
+    with pytest.raises(ReviewError):
+        workflows.dispatch(workflow['assertion'], {'operation':'list'})
+    assert expired == [True]
+
+
+@pytest.mark.parametrize('surface', ['status', 'history'])
+def test_no_writer_status_withheld_if_grant_expires_in_final_principal_check(workflow, monkeypatch, surface):
+    workflows = workflow['workflows']
+    proposal_id = submit_publication(workflow)
+    decide_publication(workflow, proposal_id)
+    grant = workflow['reader'].policy.grants[0]
+    deadline = workflows.memory._clock() + timedelta(seconds=20)
+    workflow['reader'].policy = replace(workflow['reader'].policy, grants=(
+        replace(grant, permanent=False, expires_at=deadline),))
+    sample = workflows._sample_publication_writer
+    principal_check = workflows.principal_check
+    called = []
+
+    def final_sample(authority):
+        def expire(*args):
+            called.append(True)
+            workflows.memory._clock = lambda: deadline
+            return principal_check(*args)
+        with monkeypatch.context() as patch:
+            patch.setattr(workflows, 'principal_check', expire)
+            return sample(authority)
+
+    monkeypatch.setattr(workflows, '_sample_publication_writer', final_sample)
+    if surface == 'status':
+        with pytest.raises(ReviewError):
+            workflows.publication_status(workflow['assertion'], proposal_id)
+    else:
+        with pytest.raises(ReviewError):
+            workflows.dispatch(workflow['assertion'], {'operation': 'history'})
+    assert called == [True]
+
+
+def test_signed_no_writer_history_hides_decision_when_reviewer_grant_expires(workflow, monkeypatch):
+    workflows = workflow['workflows']
+    proposal_id = submit_publication(workflow)
+    decide_publication(workflow, proposal_id)
+    grant = workflow['reader'].policy.grants[0]
+    deadline = workflows.memory._clock() + timedelta(seconds=20)
+    workflow['reader'].policy = replace(workflow['reader'].policy, grants=(
+        replace(grant, permanent=False, expires_at=deadline),))
+    sample = workflows._sample_publication_writer
+    called = []
+
+    def final_sample(authority):
+        principal_check = workflows.principal_check
+        def expire(*args):
+            called.append(True)
+            workflows.memory._clock = lambda: deadline
+            return principal_check(*args)
+        with monkeypatch.context() as patch:
+            patch.setattr(workflows, 'principal_check', expire)
+            return sample(authority)
+
+    monkeypatch.setattr(workflows, '_sample_publication_writer', final_sample)
+    with signed_publication_calls(workflow, monkeypatch) as call:
+        status, _, raw = call({'operation': 'history'})
+    assert called == [True] and status == 503
+    assert proposal_id.encode() not in raw and b'held_for_writer' not in raw
+
+
 def test_bot_correction_requires_explicit_human_review(workflow):
     from anvil_serving.router.memory_mcp import MemoryMCP
 
