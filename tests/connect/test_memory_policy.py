@@ -199,6 +199,38 @@ def test_manual_revoke_is_not_revived_by_repeat_or_suspend_resume(environment):
         publish(config, reenroll=True)
 
 
+@pytest.mark.parametrize("owner_action", ["withdraw", "revoke", "resume-withdraw"])
+def test_owner_action_after_personal_suspend_prevents_automatic_resume(environment, owner_action):
+    config, store = environment
+    subject = publish(config)["subject"]
+    home_grant = store._document()["humans"][0]["home_grant"]
+    withdraw_personal(config, USER, expected_revision=current_revision(config))
+    assert store._document()["humans"][0]["resume_operations"]
+    if owner_action == "resume-withdraw":
+        direct(store, "resume", subject)
+        assert store._document()["humans"][0]["resume_operations"] == []
+        direct(store, "withdraw", subject)
+    else:
+        direct(store, owner_action, home_grant if owner_action == "revoke" else subject)
+    assert store._document()["humans"][0]["resume_operations"] == []
+    with pytest.raises(StoreError, match="previously authorized"):
+        publish(config, reenroll=True)
+    assert not decide(store.snapshot(), Principal(subject, "human", True), "personal", "recall",
+                      now=datetime.now(timezone.utc))["allowed"]
+
+
+def test_revoke_borrowed_grant_does_not_cancel_personal_resume(environment):
+    config, store = environment
+    subject = publish(config)["subject"]
+    direct(store, "add-bank", Bank("other", "human:other", "human"))
+    direct(store, "grant", Grant("borrow", subject, "human", "other", datetime.now(timezone.utc), permanent=True))
+    withdraw_personal(config, USER, expected_revision=current_revision(config))
+    direct(store, "revoke", "borrow")
+    assert publish(config, reenroll=True)["operations"] == ["recall", "retain"]
+    assert not decide(store.snapshot(), Principal(subject, "human", True), "other", "recall",
+                      now=datetime.now(timezone.utc), grant_id="borrow")["allowed"]
+
+
 def test_identity_fence_and_bank_cannot_be_reused(environment):
     config, store = environment
     first = publish(config)

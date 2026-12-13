@@ -522,11 +522,18 @@ class PolicyStore(PolicyReader):
                 raise StoreError("grant or subject unavailable")
             for grant in matches:
                 grant["revoked"] = True
+            for binding in value["humans"]:
+                if (action == "withdraw" and binding["subject"] == payload
+                        or action == "revoke" and binding["home_grant"] == payload):
+                    binding["resume_operations"] = []
             if action == "withdraw" and payload not in value["withdrawn"]:
                 value["withdrawn"].append(payload)
         elif action == "resume" and _text(payload):
             if payload not in value["withdrawn"]:
                 raise StoreError("subject is not withdrawn")
+            for binding in value["humans"]:
+                if binding["subject"] == payload:
+                    binding["resume_operations"] = []
             value["withdrawn"].remove(payload)
         elif action == "emergency" and type(payload) is dict and set(payload) == {"audit_id", "actor_subject", "bank_id", "reason", "starts_at", "expires_at"}:
             value["emergencies"].append(_canonical(payload))

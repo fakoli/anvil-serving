@@ -237,10 +237,14 @@ def publish_grant(data, prepared, *, fence=None, expected_revision=None, reenrol
                                                        expected_revision=expected_revision)
             if required and reenroll is not True:
                 raise ValueError("explicit personal re-enrollment required")
+        except Exception:
+            raise manage.ManageError("Governed memory publication failed; access remains held.") from None
+        try:
             published = publish_personal(data["memory"], principal, fence, bank, grant["banks"][bank],
                                          expected_revision=expected_revision, reenroll=required)
         except Exception:
-            raise manage.ManageError("Governed memory publication failed; access remains held.") from None
+            raise manage.ManageError("Governed memory publication may have changed policy; inspect policy and receipts before retrying.",
+                                     may_have_executed=True) from None
         operations = published["operations"]
         grant = {"default_bank": bank, "admin": False, "banks": {bank: operations}}
         prepared = {**prepared, "grant": grant, "default_bank": bank, "shared": False}

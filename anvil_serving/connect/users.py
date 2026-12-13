@@ -632,10 +632,12 @@ def _human_admin_read(data: dict, manifest: str, payload: dict, runner) -> dict:
                 raise manage.ManageError("Memory access is unavailable; deletion is held.") from None
             inspected = _human_admin_read(data, manifest,
                 {"operation": "human-inspect", "principal": payload["principal"]}, runner)
+            if type(inspected) is not dict:
+                raise manage.ManageError("Native account identity changed; deletion is held.")
             if payload["operation"] == "human-delete-prepare":
                 human = inspected.get("human", {})
                 if (inspected.get("operation") != "human-inspect" or inspected.get("found") is not True
-                        or human.get("id") != payload["principal"]
+                        or type(human) is not dict or human.get("id") != payload["principal"]
                         or type(human.get("generation")) is not int
                         or human["generation"] != payload.get("expected_generation")):
                     raise manage.ManageError("Native account identity changed; deletion is held.")

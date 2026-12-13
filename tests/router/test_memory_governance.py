@@ -88,6 +88,34 @@ def test_real_mcp_rechecks_stale_grant_before_call():
     assert router.granted_operations(PERSON) == {}
 
 
+@pytest.mark.parametrize("version", ["2025-11-25", "2026-07-28"])
+def test_model_scope_fails_closed_when_alias_discovery_fails(version, monkeypatch):
+    router, _, _, calls = setup_router()
+    principal = replace(PERSON, models=("llm.other",))
+    monkeypatch.setattr(router, "aliases", lambda _principal: ())
+    body = {"alias": "memory.user", "operation": "recall", "arguments": {"query": "x"}}
+    with pytest.raises(MemoryError) as denied:
+        router.dispatch(body, principal=principal)
+    assert (denied.value.status, denied.value.code) == (403, "key_access_denied")
+    with pytest.raises(MemoryError) as unknown:
+        router.dispatch({**body, "alias": "memory.unknown"}, principal=principal)
+    assert (unknown.value.status, unknown.value.code) == (404, "memory_not_found")
+    mcp = MemoryMCP(router, principal, ("memory.user",))  # stale catalog
+    params = {}
+    if version != "2025-11-25":
+        params["_meta"] = {"io.modelcontextprotocol/protocolVersion": version,
+                           "io.modelcontextprotocol/clientCapabilities": {}}
+    listing = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": params},
+                         {"MCP-Protocol-Version": version})
+    assert listing["result"]["tools"] == []
+    assert mcp._call("memory_recall", {"alias": "memory.user", "query": "x"})["code"] == "key_access_denied"
+    call_params = {**params, "name": "memory_recall", "arguments": {"alias": "memory.user", "query": "x"}}
+    response = mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": call_params},
+                          {"MCP-Protocol-Version": version})
+    assert "error" in response or response["result"].get("isError") is True
+    assert not calls
+
+
 def test_mcp_call_reports_busy_owner_check_without_exposing_revoked_grant():
     router, reader, _, calls = setup_router()
     def busy():
@@ -189,18 +217,46 @@ def test_busy_owner_check_is_unavailable_before_dispatch_and_result(failure_at):
         return True
     with pytest.raises(MemoryError) as error:
         router.dispatch(request(), principal=replace(PERSON, memory_owner_recheck=recheck))
-    assert error.value.status == 503
+    assert (error.value.status, error.value.code) == (503, "account_check_busy")
     assert len(calls) == (1 if failure_at == 3 else 0)
 
 
-def test_busy_owner_check_on_home_route_is_unavailable():
+@pytest.mark.parametrize("failure_at", [1, 2, 3, 4])
+def test_busy_owner_check_on_home_route_is_unavailable(failure_at):
     router, _, _, calls = setup_router()
+    checks = []
     def busy():
-        raise OwnerCheckBusy()
+        checks.append(True)
+        if len(checks) == failure_at:
+            raise OwnerCheckBusy()
+        return True
     principal = replace(PERSON, memory_owner_recheck=busy)
     with pytest.raises(MemoryError) as error:
         router.dispatch({"alias": "memory.user", "operation": "recall", "arguments": {"query": "x"}}, principal=principal)
-    assert error.value.status == 503 and not calls
+    assert (error.value.status, error.value.code) == (503, "account_check_busy")
+    assert len(calls) == (1 if failure_at == 4 else 0)
+
+
+@pytest.mark.parametrize("borrowed", [False, True])
+def test_busy_owner_check_after_backend_rejection_hides_rejection(borrowed):
+    from anvil_serving.router.internal import BackendClientError
+
+    router, _, _, calls = setup_router()
+    checks = []
+    def recheck():
+        checks.append(True)
+        if len(checks) == (3 if borrowed else 4):
+            raise OwnerCheckBusy()
+        return True
+    def reject(*_args, **_kwargs):
+        calls.append(True)
+        raise BackendClientError(422, "sensitive", "private detail")
+    router._transport = reject
+    body = request() if borrowed else {"alias": "memory.user", "operation": "recall", "arguments": {"query": "x"}}
+    with pytest.raises(MemoryError) as error:
+        router.dispatch(body, principal=replace(PERSON, memory_owner_recheck=recheck))
+    assert (error.value.status, error.value.code) == (503, "account_check_busy")
+    assert len(calls) == 1 and "private" not in str(error.value)
 
 
 def test_governed_human_routes_require_owner_checker_at_server_start(tmp_path):
@@ -448,7 +504,8 @@ def test_imported_fixed_route_survives_mixed_governed_authorities():
                           policy_reader=Reader(Policy("1", BANKS, GRANTS)), clock=lambda: NOW,
                           transport=lambda *_a, **_k: b'{"results":[]}')
     assert router.granted_operations(PERSON) == {}
-    result = router.dispatch({"alias": "memory.imported", "operation": "recall", "arguments": {"query": "x"}}, principal=PERSON)
+    result = router.dispatch({"alias": "memory.imported", "operation": "recall", "arguments": {"query": "x"}},
+                             principal=replace(PERSON, models=("memory.user", "memory.imported")))
     assert result["alias"] == "memory.imported" and result["result"]["results"] == []
 
 

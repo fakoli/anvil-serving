@@ -216,6 +216,31 @@ def test_governed_delete_rejects_stale_generation_before_withdrawal(personal_mem
 
 
 @connect_native
+@pytest.mark.parametrize("response", [None, [], {"operation": "human-inspect", "found": True, "human": None},
+                                      {"operation": "human-inspect", "found": True, "human": []}])
+def test_delete_prepare_holds_on_malformed_native_identity(personal_memory, tmp_path, monkeypatch, response):
+    from anvil_serving.memory import lifecycle
+
+    fixture = personal_memory
+    fixture.data["memory"]["policy"] = {}
+    fixture.data["gateway"]["state_directory"] = str(tmp_path)
+    monkeypatch.setattr(lifecycle, "current_revision", lambda _: "9")
+    monkeypatch.setattr(lifecycle, "withdraw_personal", lambda *_args, **_kwargs: pytest.fail("unverified withdrawal"))
+    monkeypatch.setattr(users, "role_identity", lambda *_: (os.geteuid(), os.getegid()))
+    monkeypatch.setattr(manage, "_safe_private_runtime_directory", lambda *_: None)
+    def admin(_manifest, *, request_path, output_path, **_kwargs):
+        assert json.loads(request_path.read_text())["operation"] == "human-inspect"
+        output_path.write_text(json.dumps(response))
+        output_path.chmod(0o600)
+    monkeypatch.setattr(manage, "admin", admin)
+    with pytest.raises(manage.ManageError, match="identity changed|response is invalid") as error:
+        users._human_admin_read(fixture.data, "unused", {"operation": "human-delete-prepare",
+            "principal": fixture.principal, "expected_generation": 3}, None)
+    assert not error.value.may_have_executed
+    assert fixture.principal in memory_access.read(fixture.data["memory"]["access_file"])["users"]
+
+
+@connect_native
 @pytest.mark.parametrize("operation,found", [("human-suspend", True), ("human-suspend", False),
     ("human-delete-prepare", True), ("human-delete-prepare-absent", False)])
 @pytest.mark.parametrize("enrolled", [False, True])
@@ -329,6 +354,58 @@ def test_governed_projection_failure_reports_possible_committed_change(personal_
     assert writes == ["policy committed"]
     assert error.value.may_have_executed
     assert "private sensitive detail" not in str(error.value)
+
+
+@connect_native
+@pytest.mark.parametrize("failure_phase", ["preflight", "publication"])
+def test_governed_publication_marks_uncertainty_only_after_dispatch(personal_memory, monkeypatch, failure_phase):
+    from anvil_serving.memory import lifecycle
+
+    fixture = personal_memory
+    fixture.data["memory"]["policy"] = {}
+    prepared = user_memory.provision(fixture.data, "owner", fixture.subject, admin=False, publish=False)
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("private failure detail")
+    monkeypatch.setattr(lifecycle, "personal_reenrollment_required", fail if failure_phase == "preflight" else lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(lifecycle, "publish_personal", fail if failure_phase == "publication" else lambda *_args, **_kwargs: pytest.fail("unexpected dispatch"))
+    with pytest.raises(manage.ManageError) as error:
+        user_memory.publish_grant(fixture.data, prepared, fence="a" * 64, expected_revision="7")
+    assert error.value.may_have_executed is (failure_phase == "publication")
+    assert "private failure detail" not in str(error.value)
+
+
+def test_governed_publication_after_witness_failure_reports_unknown(tmp_path, monkeypatch):
+    from anvil_serving.memory import store as policy_module
+    from anvil_serving.memory.lifecycle import current_revision
+    from anvil_serving.memory.receipts import ReceiptStore
+    from anvil_serving.memory.store import PolicyStore, StoreError
+
+    state, witness, receipts = (tmp_path / name for name in ("state", "witness", "receipts"))
+    for directory in (state, witness):
+        directory.mkdir(mode=0o750)
+    receipts.mkdir(mode=0o700)
+    monkeypatch.setattr(policy_module, "_OWNER_UID", os.geteuid())
+    monkeypatch.setattr(PolicyStore, "_root", lambda self: None)
+    writer = PolicyStore(state, witness, reader_gid=os.getegid(), receipts=ReceiptStore(receipts, initialize=True))
+    writer.initialize("owner")
+    memory = {"reader_gid": os.getegid(), "access_file": str(tmp_path / "access.json"),
+              "policy": {"directory": str(state), "witness_directory": str(witness),
+                         "receipt_directory": str(receipts), "owner": "owner"}}
+    principal = "human:" + "a" * 64
+    prepared = {"principal": principal, "bank": "personal", "default_bank": "personal", "shared": False, "ready": True,
+                "grant": {"default_bank": "personal", "admin": False, "banks": {"personal": ["recall"]}}}
+    revision = current_revision(memory)
+    original = policy_module._atomic
+    def fail_policy(path, *args, **kwargs):
+        if path.name == "policy.json":
+            raise OSError("private failure detail")
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(policy_module, "_atomic", fail_policy)
+    with pytest.raises(manage.ManageError, match="inspect policy and receipts") as error:
+        user_memory.publish_grant({"memory": memory}, prepared, fence="a" * 64, expected_revision=revision)
+    assert error.value.may_have_executed and "private failure detail" not in str(error.value)
+    with pytest.raises(StoreError, match="witness"):
+        writer.snapshot()
 
 
 @pytest.mark.parametrize("local", [False, True])

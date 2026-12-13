@@ -158,6 +158,8 @@ class MemoryRouter:
             if alias in self._aliases:
                 raise MemoryError(403, "memory_forbidden", "memory alias is not available to this principal")
             raise MemoryError(404, "memory_not_found", "unknown memory alias")
+        if isinstance(principal, Principal) and not principal.allows_model(alias):
+            raise MemoryError(403, "key_access_denied", "API key does not grant this model")
         route, token = route_binding
         if "bank" in body and (type(body["bank"]) is not str or not memory_access.BANK.fullmatch(body["bank"])):
             raise MemoryError(422, "invalid_request", "invalid memory bank")
@@ -218,6 +220,8 @@ class MemoryRouter:
                 else:
                     bank, grant = memory_access.resolve(route.access_file, principal.owner[0],
                         operation, body.get("bank"))
+            except memory_governance.OwnerCheckBusy:
+                raise MemoryError(503, "account_check_busy", "Connect account check busy") from None
             except PermissionError:
                 raise MemoryError(403, "memory_forbidden", "memory bank is not available to this user") from None
             except Exception:
@@ -227,6 +231,8 @@ class MemoryRouter:
         elif governed:
             try:
                 self._owned_check(principal, bank, operation)
+            except memory_governance.OwnerCheckBusy:
+                raise MemoryError(503, "account_check_busy", "Connect account check busy") from None
             except Exception:
                 raise MemoryError(403, "memory_forbidden", "memory bank is unavailable") from None
         if route.backend == "hermes":
@@ -320,6 +326,8 @@ class MemoryRouter:
             raise
         except (RequestControlError, RelayTimeoutError, TimeoutError):
             raise MemoryError(504, "memory_timeout", "selected memory route timed out") from None
+        except memory_governance.OwnerCheckBusy:
+            raise MemoryError(503, "account_check_busy", "Connect account check busy") from None
         except PermissionError:
             raise MemoryError(403, "memory_forbidden", "memory bank is not available to this user") from None
         except BackendClientError as exc:
@@ -334,6 +342,8 @@ class MemoryRouter:
                         self._owned_check(principal, bank, operation)
                         if operation in {"invalidate", "restore"}:
                             self._owned_check(principal, bank, "detail")
+            except memory_governance.OwnerCheckBusy:
+                raise MemoryError(503, "account_check_busy", "Connect account check busy") from None
             except PermissionError:
                 raise MemoryError(403, "memory_forbidden", "memory bank is not available to this user") from None
             except Exception:
@@ -501,6 +511,8 @@ class MemoryRouter:
                     raise ValueError("retain acknowledgement unavailable")
                 result = {"accepted": True}
             return {"grant_id": grant_id, "operation": operation, "result": result}
+        except memory_governance.OwnerCheckBusy:
+            raise MemoryError(503, "account_check_busy", "Connect account check busy") from None
         except PermissionError:
             raise MemoryError(403, "memory_forbidden", "memory grant is unavailable") from None
         except (RequestControlError, RelayTimeoutError, TimeoutError):
