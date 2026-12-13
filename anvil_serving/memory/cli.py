@@ -26,6 +26,8 @@ def _parser(command):
     elif command == "notes transfer":
         parser.add_argument("--plan")
         parser.add_argument("--retire-copy")
+        parser.add_argument("--receipt")
+        parser.add_argument("--confirm", action="store_true")
     elif command == "notes publish":
         parser.add_argument("--recipe")
         parser.add_argument("--disable", action="store_true")

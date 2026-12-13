@@ -1069,3 +1069,76 @@ def test_workflow_call_probes_version_once_and_rechecks_owner(workflow):
 def test_unknown_workflow_name_cannot_project_source(workflow):
     with pytest.raises(PermissionError):
         workflow["workflows"].check_projection(workflow["principal"], "memory_other", {}, workflow["reader"].policy)
+
+
+@pytest.mark.parametrize('change', ['expiry', 'revocation'])
+def test_signed_history_fails_if_author_changes_during_final_writer_sample(workflow, monkeypatch, change):
+    from anvil_serving.memory.review import ReviewService
+
+    workflows = workflow['workflows']
+    writer = publication_writer(workflow)
+    workflows.publication_writer = writer
+    proposal_id = submit_publication(workflow)
+    decide_publication(workflow, proposal_id)
+    expiry = workflow['principal'].caller_snapshot.grant.expires_at
+    workflow['assertion'] = replace(workflow['assertion'], session_exp=int(expiry) + 3600)
+    original_check = ReviewService._check
+    original_generation = writer.generation
+    armed = []
+    changed = []
+
+    def check(service, assertion, context, record=None):
+        result = original_check(service, assertion, context, record)
+        if record is None:
+            armed.append(True)
+        return result
+
+    def generation():
+        result = original_generation()
+        if armed and not changed:
+            changed.append(True)
+            if change == 'expiry':
+                workflows.memory._clock = lambda: datetime.fromtimestamp(expiry, timezone.utc)
+            else:
+                workflow['keys'].revoke(workflow['key']['key_id'])
+        return result
+
+    monkeypatch.setattr(ReviewService, '_check', check)
+    writer.generation = generation
+    with signed_publication_calls(workflow, monkeypatch) as call:
+        status, _, raw = call({'operation': 'history'})
+    assert changed == [True] and status == 503
+    assert proposal_id.encode() not in raw and b'applied' not in raw
+
+
+def test_reviewer_suspension_during_final_source_read_prevents_retain(workflow, monkeypatch):
+    from anvil_serving.memory.proposals import ProposalService
+
+    workflows = workflow['workflows']
+    writer = publication_writer(workflow)
+    workflows.publication_writer = writer
+    proposal_id = submit_publication(workflow)
+    original_retain = writer.retain
+    original_use = ProposalService.use
+    inside_retain = []
+    suspended = []
+
+    def retain(*args, **kwargs):
+        inside_retain.append(True)
+        return original_retain(*args, **kwargs)
+
+    def use(service, *args, **kwargs):
+        result = original_use(service, *args, **kwargs)
+        if inside_retain and not suspended:
+            suspended.append(True)
+            workflow['permitted'].clear()
+        return result
+
+    writer.retain = retain
+    monkeypatch.setattr(ProposalService, 'use', use)
+    try:
+        decide_publication(workflow, proposal_id)
+    except ReviewError:
+        pass
+    assert suspended == [True]
+    assert writer.writes == []

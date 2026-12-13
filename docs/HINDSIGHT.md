@@ -614,7 +614,8 @@ bank; the reviewer needs explicit borrowed source and publish access to that
 bank and the required rights in the target bank. The reviewer identity is the
 fenced policy subject, not a login or an administrator role. A missing,
 ambiguous, withdrawn or expired binding, key, node or grant holds the workflow.
-Changing the binding invalidates pending proposals from its prior incarnation.
+A changed binding holds pending proposals from its prior incarnation; restoring
+the exact binding and key restores their eligibility, subject to current authorization.
 
 An admitted bot can explain its own authorized evidence and propose a correction
 or lesson through the existing memory MCP. The caller cannot select another

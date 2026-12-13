@@ -72,7 +72,7 @@ class AssistantWorkflows:
             authority = _Authority(self, assertion)
             # All rows compare against one writer sample after Home admission
             # and receipt/review reads complete.
-            final_sample = cache(self._sample_publication_writer)
+            final_sample = cache(lambda: self._sample_publication_writer(authority))
 
             def project(session, record, guard, *, settle=False):
                 link, current = self._publication_status(
@@ -132,21 +132,35 @@ class AssistantWorkflows:
             context = service._context(assertion)
             record = self.store.get(proposal_id)
             link, current = self._publication_status(authority, assertion, record,
-                lambda: service._check(assertion, context, record), self._sample_publication_writer)
+                lambda: service._check(assertion, context, record),
+                lambda: self._sample_publication_writer(authority))
             if not current():
                 raise ValueError
             return link
         except Exception:
             raise ReviewError("publication status unavailable") from None
 
-    def _sample_publication_writer(self):
+    def _sample_publication_writer(self, authority):
         writer = self.publication_writer
-        if writer is None:
-            return None, None, None, None
-        generation = writer.generation()
-        receipt_now = self.receipts._now()
-        now = writer.now()
-        return writer, generation, now, receipt_now
+        failed = False
+        generation = now = receipt_now = None
+        if writer is not None:
+            try:
+                generation = writer.generation()
+                receipt_now = self.receipts._now()
+                now = writer.now()
+            except Exception:
+                failed = True
+        # Writer callbacks can block. Revalidate all contributing local keys
+        # and policy after them, then sample the native clock at the boundary.
+        authority.generation()
+        key_deadlines = [principal.caller_snapshot.grant.expires_at
+                         for principal in authority.bindings.values()
+                         if principal.caller_snapshot.grant.expires_at is not None]
+        native_now = authority.now()
+        if key_deadlines and native_now.timestamp() >= min(key_deadlines):
+            raise PermissionError
+        return writer, generation, now, receipt_now, failed
 
     def _publication_status(self, authority, session, record, guard, sample, *, settle=False):
         try:
@@ -201,17 +215,16 @@ class AssistantWorkflows:
             check_writer()
 
             def current():
-                try:
-                    writer, generation, now, receipt_now = sample()
-                    if writer is not current_writer or writer is not self.publication_writer:
-                        return False
-                    if writer is None:
-                        return True
-                    expected_generation, deadline, receipt_expiry = fence
-                    return (generation == expected_generation and _utc(now) and now < deadline
-                            and (receipt_expiry is None or receipt_now < receipt_expiry))
-                except Exception:
+                writer, generation, now, receipt_now, failed = sample()
+                if failed or writer is not current_writer or writer is not self.publication_writer:
                     return False
+                if writer is None:
+                    return True
+                if fence is None:
+                    return False
+                expected_generation, deadline, receipt_expiry = fence
+                return (generation == expected_generation and _utc(now) and now < deadline
+                        and (receipt_expiry is None or receipt_now < receipt_expiry))
 
             return link, current
         except Exception:
@@ -291,7 +304,14 @@ class _PublicationAuthority:
 
         def native_guard():
             self.guard()
-            return guard()
+            if guard() is not True:
+                return False
+            # Source reads in guard can block while the reviewer is suspended.
+            self.guard()
+            self.authority.generation()
+            if self.authority.now() >= args[-1]:
+                raise PermissionError
+            return True
 
         self.writer.retain(*args, guard=native_guard)
 
