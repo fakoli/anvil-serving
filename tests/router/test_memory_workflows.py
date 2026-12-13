@@ -1071,7 +1071,7 @@ def test_unknown_workflow_name_cannot_project_source(workflow):
         workflow["workflows"].check_projection(workflow["principal"], "memory_other", {}, workflow["reader"].policy)
 
 
-@pytest.mark.parametrize('change', ['expiry', 'revocation'])
+@pytest.mark.parametrize('change', ['expiry', 'revocation', 'reviewer_suspension'])
 def test_signed_history_fails_if_author_changes_during_final_writer_sample(workflow, monkeypatch, change):
     from anvil_serving.memory.review import ReviewService
 
@@ -1099,8 +1099,10 @@ def test_signed_history_fails_if_author_changes_during_final_writer_sample(workf
             changed.append(True)
             if change == 'expiry':
                 workflows.memory._clock = lambda: datetime.fromtimestamp(expiry, timezone.utc)
-            else:
+            elif change == 'revocation':
                 workflow['keys'].revoke(workflow['key']['key_id'])
+            else:
+                workflow['permitted'].clear()
         return result
 
     monkeypatch.setattr(ReviewService, '_check', check)
@@ -1142,3 +1144,90 @@ def test_reviewer_suspension_during_final_source_read_prevents_retain(workflow, 
         pass
     assert suspended == [True]
     assert writer.writes == []
+
+
+@pytest.mark.parametrize('expiry_kind', ['deadline', 'session'])
+def test_signed_history_fences_expiry_during_final_local_read(workflow, monkeypatch, expiry_kind):
+    from anvil_serving.memory.review import ReviewService
+    from anvil_serving.router.memory_workflows import _Authority
+
+    workflows = workflow['workflows']
+    writer = publication_writer(workflow)
+    workflows.publication_writer = writer
+    base = writer.now()
+    deadline = base + timedelta(seconds=20)
+    writer.deadline = lambda *_: deadline
+    proposal_id = submit_publication(workflow)
+    decide_publication(workflow, proposal_id)
+    original_check = ReviewService._check
+    original_generation = _Authority.generation
+    armed = []
+    changed = []
+
+    def check(service, assertion, context, record=None):
+        result = original_check(service, assertion, context, record)
+        if record is None:
+            armed.append(True)
+        return result
+
+    def generation(authority):
+        result = original_generation(authority)
+        if armed and not changed:
+            changed.append(True)
+            if expiry_kind == 'session':
+                monkeypatch.setattr(time, 'time', lambda: authority.session.session_exp)
+            else:
+                workflows.memory._clock = lambda: deadline
+        return result
+
+    monkeypatch.setattr(ReviewService, '_check', check)
+    monkeypatch.setattr(_Authority, 'generation', generation)
+    with signed_publication_calls(workflow, monkeypatch) as call:
+        status, _, raw = call({'operation': 'history'})
+    assert changed == [True]
+    if expiry_kind == 'session':
+        assert status == 503 and proposal_id.encode() not in raw
+    else:
+        assert status == 200
+        assert 'publication_status' not in json.loads(raw)['decisions'][0]
+
+
+def test_signed_settlement_fails_if_reviewer_suspended_during_final_writer_sample(workflow, monkeypatch):
+    from anvil_serving.memory import refresh_review
+    from anvil_serving.memory.review import ReviewService
+
+    workflows = workflow['workflows']
+    writer = publication_writer(workflow, lost=True)
+    workflows.publication_writer = writer
+    proposal_id = submit_publication(workflow)
+    decide_publication(workflow, proposal_id)
+    original_reconcile = refresh_review.reconcile
+    original_check = ReviewService._check
+    original_generation = writer.generation
+    completed, armed, suspended = [], [], []
+
+    def reconcile(*args, **kwargs):
+        result = original_reconcile(*args, **kwargs)
+        completed.append(True)
+        return result
+
+    def check(service, assertion, context, record=None):
+        result = original_check(service, assertion, context, record)
+        if completed:
+            armed.append(True)
+        return result
+
+    def generation():
+        result = original_generation()
+        if armed and not suspended:
+            suspended.append(True)
+            workflow['permitted'].clear()
+        return result
+
+    monkeypatch.setattr(refresh_review, 'reconcile', reconcile)
+    monkeypatch.setattr(ReviewService, '_check', check)
+    writer.generation = generation
+    with signed_publication_calls(workflow, monkeypatch) as call:
+        status, _, raw = call({'operation': 'reconcile_publication', 'proposal_id': proposal_id})
+    assert completed and suspended == [True] and status == 503
+    assert b'applied' not in raw and proposal_id.encode() not in raw

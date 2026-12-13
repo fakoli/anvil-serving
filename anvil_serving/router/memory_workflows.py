@@ -147,20 +147,25 @@ class AssistantWorkflows:
         if writer is not None:
             try:
                 generation = writer.generation()
-                receipt_now = self.receipts._now()
                 now = writer.now()
             except Exception:
                 failed = True
-        # Writer callbacks can block. Revalidate all contributing local keys
-        # and policy after them, then sample the native clock at the boundary.
+        # Writer callbacks can block. Home is checked after those callbacks;
+        # the remaining checks are local and end with fresh clock samples.
+        # This is a bounded final observation, not a lock on Home state.
+        if self.principal_check(*authority.owner) is not True:
+            raise PermissionError
         authority.generation()
         key_deadlines = [principal.caller_snapshot.grant.expires_at
                          for principal in authority.bindings.values()
                          if principal.caller_snapshot.grant.expires_at is not None]
+        receipt_now = self.receipts._now()
         native_now = authority.now()
-        if key_deadlines and native_now.timestamp() >= min(key_deadlines):
+        session_now = time.time()
+        if (not _utc(native_now) or session_now >= authority.session.session_exp
+                or (key_deadlines and native_now.timestamp() >= min(key_deadlines))):
             raise PermissionError
-        return writer, generation, now, receipt_now, failed
+        return writer, generation, now, receipt_now, native_now, failed
 
     def _publication_status(self, authority, session, record, guard, sample, *, settle=False):
         try:
@@ -215,7 +220,7 @@ class AssistantWorkflows:
             check_writer()
 
             def current():
-                writer, generation, now, receipt_now, failed = sample()
+                writer, generation, now, receipt_now, native_now, failed = sample()
                 if failed or writer is not current_writer or writer is not self.publication_writer:
                     return False
                 if writer is None:
@@ -223,8 +228,9 @@ class AssistantWorkflows:
                 if fence is None:
                     return False
                 expected_generation, deadline, receipt_expiry = fence
-                return (generation == expected_generation and _utc(now) and now < deadline
-                        and (receipt_expiry is None or receipt_now < receipt_expiry))
+                return (generation == expected_generation and _utc(now) and now < deadline and native_now < deadline
+                        and (receipt_expiry is None or (receipt_now < receipt_expiry
+                                                         and native_now.timestamp() < receipt_expiry)))
 
             return link, current
         except Exception:
