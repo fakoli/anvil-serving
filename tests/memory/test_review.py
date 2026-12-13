@@ -266,3 +266,82 @@ def test_evidence_mutation_and_generation_drift_suppress_result(fixture):
     authority.screen_evidence = change
     with pytest.raises(ReviewError):
         review.dispatch(assertion, {'operation':'review', 'proposal_id':proposal_id})
+
+
+def test_list_fifty_uses_constant_home_checks(fixture):
+    from anvil_serving.memory.proposal_store import record_digest
+    review, assertion, proposal_id, _, _ = fixture
+    original = review.proposals.store.get(proposal_id)
+    for number in range(49):
+        item = dict(original, id=f'p-{number:03d}')
+        item['digest'] = record_digest(item)
+        review.proposals.store.create(item['id'], item)
+    checks = []
+    review.principal_check = lambda *args: checks.append(args) or True
+    result = review.dispatch(assertion, {'operation':'list'})
+    assert len(result['proposals']) == 50
+    assert len(checks) == 4
+
+
+def test_history_many_stale_items_has_constant_home_checks(fixture):
+    from anvil_serving.memory.proposals import ProposalError
+    review, assertion, _, _, _ = fixture
+    checks, reads = [], []
+    review.principal_check = lambda *args: checks.append(args) or True
+    review.proposals.store.decisions_for_bank = lambda _bank: [f'p-{i:03d}' for i in range(180)]
+    review.proposals._get = lambda identity: {'id': identity, 'source_bank':'personal', 'target_bank':'personal'}
+    def history(_session, identity):
+        reads.append(identity)
+        if int(identity[2:]) < 130:
+            raise ProposalError('stale')
+        return {'id':identity, 'action':'correction', 'status':'approved', 'source_revision':'revision-1'}
+    review.proposals.history = history
+    result = review.dispatch(assertion, {'operation':'history'})
+    assert len(result['decisions']) == 50 and len(reads) == 230
+    assert len(checks) == 4
+
+
+def test_expired_session_in_ineligible_scan_stops_immediately(fixture):
+    from anvil_serving.memory.proposals import ProposalError
+    review, assertion, _, _, _ = fixture
+    review.proposals.store.pending_for_bank = lambda _bank: [f'p-{i:03d}' for i in range(180)]
+    reads = []
+    def inaccessible(_session, identity):
+        reads.append(identity)
+        review.clock = lambda: assertion.session_exp
+        raise ProposalError('not visible')
+    review.proposals.review = inaccessible
+    with pytest.raises(ReviewError):
+        review.dispatch(assertion, {'operation':'list'})
+    assert reads == ['p-000']
+
+
+def test_native_revocation_during_scan_is_rechecked_before_response(fixture):
+    review, assertion, proposal_id, _, live = fixture
+    original = review.proposals.review
+    calls = []
+    def read(*args):
+        record = original(*args)
+        live['value'] = False
+        return record
+    review.proposals.review = read
+    review.principal_check = lambda *_args: calls.append(1) or live['value']
+    with pytest.raises(ReviewError):
+        review.dispatch(assertion, {'operation':'list'})
+    assert len(calls) == 3 and review.proposals.store.get(proposal_id)['status'] == 'pending'
+
+
+def test_generation_revocation_in_ineligible_history_aborts_scan(fixture):
+    from anvil_serving.memory.proposals import ProposalError
+    review, assertion, _, authority, _ = fixture
+    review.proposals.store.decisions_for_bank = lambda _bank: [f'p-{i:03d}' for i in range(180)]
+    review.proposals._get = lambda identity: {'id':identity, 'source_bank':'personal', 'target_bank':'personal'}
+    reads = []
+    def inaccessible(_session, identity):
+        reads.append(identity)
+        authority.generation = lambda: 'generation-2'
+        raise ProposalError('not visible')
+    review.proposals.history = inaccessible
+    with pytest.raises(ReviewError):
+        review.dispatch(assertion, {'operation':'history'})
+    assert reads == ['p-000']

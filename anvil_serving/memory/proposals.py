@@ -14,7 +14,7 @@ import re
 import secrets
 
 from .policy import Principal, _utc, decide
-from .proposal_store import ProposalPreWriteError, record_digest
+from .proposal_store import ProposalPreWriteError, _record, record_digest
 from .receipts import ReceiptError, Scope
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
@@ -253,12 +253,26 @@ class ProposalService:
         revision = self._check(record, session, reviewer)
         scope = self._scope(record, reviewer, decision, reviewed_text, revision)
         try:
-            self.receipts.begin(receipt, scope)
-            receipt_state = self.receipts.show(receipt, actor=reviewer.subject)
-            if receipt_state["status"] != "unknown":
-                raise ValueError
+            # Serialize and validate everything before consuming the receipt.
             completed = _seal({**record, "status": decision, "reviewer": reviewer.subject,
                                "reviewed_text": reviewed_text, "receipt": receipt, "receipt_scope": asdict(scope)})
+            _record(proposal_id, completed)
+        except Exception:
+            raise ProposalError("decision unavailable or stale") from None
+        try:
+            self.receipts.begin(receipt, scope)
+        except Exception:
+            # begin may itself have committed before its acknowledgement failed.
+            raise ProposalError("decision requires reconciliation or is stale") from None
+        try:
+            try:
+                receipt_state = self.receipts.show(receipt, actor=reviewer.subject)
+                if receipt_state["status"] != "unknown":
+                    raise ValueError
+            except Exception:
+                # No proposal-store write has been attempted in this path.
+                self.receipts.reconcile(receipt, scope, outcome="not_applied")
+                raise
 
             def authorize_locked():
                 if self._check(record, session, reviewer) != revision:
