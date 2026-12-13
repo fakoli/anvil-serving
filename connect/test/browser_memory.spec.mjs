@@ -282,3 +282,12 @@ test('an old 401 cannot cancel a fresh visibility re-admission',async({page})=>{
   await expect(page.getByRole('button',{name:'Review proposal-1'})).toBeVisible();
   await expect(page.locator('#memory-refresh')).toBeEnabled();
 });
+
+for(const history of [null, {}, [null]]) {
+  test(`malformed history ${JSON.stringify(history)} gives a safe error`,async({page})=>{
+    state.history=history;const errors=[];page.on('pageerror',error=>errors.push(error.message));
+    await page.goto(base);await expect(page.locator('#memory-notice')).toContainText('Memory review is unavailable. Refresh and try again.');
+    await expect(page.locator('#memory-list')).toBeEmpty();await expect(page.locator('#memory-history')).toBeEmpty();
+    expect(errors).toEqual([]);
+  });
+}

@@ -16,6 +16,7 @@ does not confer those permissions. Routine inspection returns no memory text.
 | A person or bot needs a home | `memory bank create` | Review the verified subject, target, readers and protections | Owner confirmation and installed identity profile | Verify the binding and test the intended client |
 | Access is unclear | `memory access show` | Inspect effective operations, overlaps and withdrawals | Owner inspection | Compare active grants with discovery and an authorized call |
 | A collaborator needs temporary access | `memory access grant` | Review the entire bank, operations, UTC deadline and residual rights | Owner confirmation | Verify scoped access and refusal at expiry |
+| A reviewed note should stay current | `memory notes publish` | Inspect or disable the exact recipe | Owner confirmation plus human approval | Confirm scope, job receipt and independent reader access |
 | Sharing should end | `memory access revoke` | Review one grant and what will remain | Owner confirmation | Retry a previously valid call and verify other grants still work |
 
 See [enrollment](../cli/memory.md) and [permissions](../HINDSIGHT.md#owner-commands)

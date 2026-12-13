@@ -122,3 +122,35 @@ A fact ID cannot satisfy it. When documents are specified, only their
 returned facts count toward the expected fact markers. Disclosure checks
 also inspect metadata and citations. A truncated response cannot establish
 clean retrieval or the absence of a forbidden marker.
+
+## Authorize or pause a publication
+
+Run `sudo anvil-serving memory notes publish --recipe guide`. Inspect the
+source IDs, destination, fields, audience, transformation and expiry. Check
+the separate human decision in Connect. To suspend the recipe, add
+`--disable` to the preview. A missing profile does not prevent suspension.
+Confirm either preview within five minutes.
+
+```sh
+sudo anvil-serving memory notes publish --confirm --receipt RECEIPT
+```
+
+This sets owner authorization only. Check it with
+`sudo anvil-serving memory bank show --receipt RECEIPT`. A replacement or
+suspension invalidates pending jobs. It cannot recall delivered copies.
+
+The installer pins a root-owned, mode-0600 profile at
+`/etc/anvil-serving/memory-publications/guide.json`. Use schema
+`anvil-publication/v1`, the human `decision` identifier, an absolute
+`expires_at` in epoch seconds and the approved `recipe` object. Pin its
+`id`, `revision`, `source_bank`, `target_bank`, `source_ids`, `fields`,
+`audience`, `transformation`, `transformation_digest`, `policy_revision`
+and boolean `unattended`. Only existing publications with unchanged scope
+can refresh automatically.
+
+A worker must independently verify the current human decision and the
+protected writer's recovery and conditional-write guarantees. The owner
+receipt cannot replace either check. A lesson needs its own human decision.
+A lost acknowledgment requires authorized readback before another dispatch.
+The isolated tests use a controlled writer. Ordinary Hindsight installations
+without that writer remain unable to apply these jobs.

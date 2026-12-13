@@ -1,0 +1,76 @@
+"""The management receipt authorizes a recipe, never a change of audience."""
+from copy import deepcopy
+import json
+
+import pytest
+
+from anvil_serving.memory import owner
+from anvil_serving.memory.refresh_owner import admission
+from anvil_serving.memory.store import StoreError
+from tests.memory.test_owner import MANAGER, NOW, environment as environment
+
+
+@pytest.fixture
+def installed(environment):
+    store, change, module = environment
+    profile = {"schema": "anvil-publication/v1", "decision": "approved-1",
+               "expires_at": int(NOW.timestamp()) + 1200, "recipe": {
+                   "id": "guide", "revision": "one", "source_bank": "personal", "target_bank": "shared",
+                   "source_ids": ["note-1"], "fields": ["text"], "audience": ["reader"],
+                   "transformation": "summary", "transformation_digest": "a" * 64,
+                   "policy_revision": store.snapshot().revision, "unattended": True}}
+    module._private_file = lambda path: json.dumps(profile).encode()
+    return store, profile, module
+
+
+def test_enable_then_disable_with_missing_profile(installed):
+    store, profile, module = installed
+    preview = owner.run("notes publish", recipe="guide")
+    receipt = preview["receipt"]
+    assert preview["profile"] == profile
+    with pytest.raises(StoreError):
+        with admission(store, MANAGER, profile["recipe"], profile["decision"], receipt):
+            pytest.fail()
+    result = owner.run("notes publish", confirm=True, receipt=receipt)
+    assert result["status"] == "owner_authorized" and not result["content_written"]
+    with admission(store, MANAGER, profile["recipe"], profile["decision"], receipt) as deadline:
+        assert deadline == profile["expires_at"]
+    for recipe, decision in ((dict(profile["recipe"], audience=["changed"]), "approved-1"),
+                             (profile["recipe"], "new")):
+        with pytest.raises(StoreError):
+            with admission(store, MANAGER, recipe, decision, receipt):
+                pytest.fail()
+    del module._private_file
+    disable = owner.run("notes publish", recipe="guide", disable=True)
+    assert owner.run("notes publish", confirm=True, receipt=disable["receipt"])["status"] == "disabled"
+    with pytest.raises(StoreError):
+        with admission(store, MANAGER, profile["recipe"], profile["decision"], receipt):
+            pytest.fail()
+
+
+def test_reapprove_cannot_resume_an_old_job(installed):
+    store, profile, _ = installed
+    def enable():
+        receipt = owner.run("notes publish", recipe="guide")["receipt"]
+        owner.run("notes publish", confirm=True, receipt=receipt)
+        return receipt
+    old = enable()
+    new = enable()
+    assert old != new
+    with pytest.raises(StoreError):
+        with admission(store, MANAGER, profile["recipe"], profile["decision"], old):
+            pytest.fail()
+
+
+def test_changed_approval_or_policy_holds_preview(installed):
+    store, profile, _ = installed
+    receipt = owner.run("notes publish", recipe="guide")["receipt"]
+    profile["recipe"]["audience"].append("new")
+    with pytest.raises(StoreError):
+        owner.run("notes publish", receipt=receipt, confirm=True)
+    original = deepcopy(profile["recipe"])
+    for key, value in (("target_bank", "fleet-imported"), ("source_ids", []), ("policy_revision", "wrong"),
+                       ("fields", ["raw"]), ("audience", ["reader"] * 2)):
+        profile["recipe"] = dict(original, **{key:value})
+        with pytest.raises(StoreError):
+            owner.run("notes publish", recipe="guide")

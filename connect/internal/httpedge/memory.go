@@ -143,7 +143,8 @@ func memoryResult(raw []byte, request memoryRequest) ([]byte, error) {
 		var envelope struct {
 			Proposal memoryDecision `json:"proposal"`
 		}
-		if config.Decode(bytes.NewReader(raw), &envelope) != nil || envelope.Proposal.ID != request.ProposalID ||
+		if (request.Decision != "approve" && request.Decision != "reject") ||
+			config.Decode(bytes.NewReader(raw), &envelope) != nil || envelope.Proposal.ID != request.ProposalID ||
 			(request.Decision == "approve" && envelope.Proposal.Status != "approved") ||
 			(request.Decision == "reject" && envelope.Proposal.Status != "rejected") {
 			return nil, ErrBrowserConfiguration

@@ -23,6 +23,11 @@ def _parser(command):
         parser.add_argument("--principal")
         parser.add_argument("--receipt")
         parser.add_argument("--confirm", action="store_true")
+    elif command == "notes publish":
+        parser.add_argument("--recipe")
+        parser.add_argument("--disable", action="store_true")
+        parser.add_argument("--receipt")
+        parser.add_argument("--confirm", action="store_true")
     elif command == "access show":
         parser.add_argument("--bank")
         parser.add_argument("--principal")
@@ -62,11 +67,13 @@ def dispatch(argv=None):
             raise ValueError
         if parsed.get("operations") is not None and any(not value.strip() for value in parsed["operations"]):
             raise ValueError
-        if command in {"bank create", "access grant", "access revoke"}:
+        if command in {"bank create", "access grant", "access revoke", "notes publish"}:
             if parsed["confirm"]:
                 if not parsed["receipt"] or any(value for key, value in parsed.items() if key not in {"confirm", "receipt"}):
                     raise ValueError
             elif parsed["receipt"]:
+                raise ValueError
+            elif command == "notes publish" and not parsed["recipe"]:
                 raise ValueError
             elif command == "access grant":
                 if not parsed["bank"] or not parsed["principal"] or bool(parsed["duration"]) == parsed["permanent"]:
