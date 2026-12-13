@@ -107,15 +107,23 @@ def search(session, authority, bank, query, *, decision_id=None):
         _guard(session, authority, bank, state)
         if state['owner'] is not True:
             raise ValueError
+        if decision_id is not None:
+            _object(authority, state['actor'], 'decision', bank, decision_id, None)
+            _guard(session, authority, bank, state)
         missing = [label for label, operation in [('knowledge_search', _SEARCH), ('document_revision', _DOCUMENT)]
                    if not _capability(state['deployment'], operation, state['owner'])]
         if missing:
+            if decision_id is not None:
+                _object(authority, state['actor'], 'decision', bank, decision_id, None)
             _guard(session, authority, bank, state)
             return {'status': 'held', 'missing': missing, 'results': []}
         raw = deepcopy(authority.search(state['actor'], bank, query, _MAX_RESULTS,
                                         state['generation'], state['deadline']))
         if type(raw) is not list or len(raw) > _MAX_RESULTS:
             raise ValueError
+        if decision_id is not None:
+            _object(authority, state['actor'], 'decision', bank, decision_id, None)
+            _guard(session, authority, bank, state)
         visible = []
         for value in raw:
             hit = _hit(value)
@@ -164,6 +172,8 @@ def search(session, authority, bank, query, *, decision_id=None):
             if item.get('comparison') is not None:
                 _object(authority, state['actor'], 'decision', bank, item['comparison']['id'],
                         item['comparison']['revision'])
+        if decision_id is not None:
+            _object(authority, state['actor'], 'decision', bank, decision_id, None)
         _guard(session, authority, bank, state)
         return {'status': 'available', 'results': visible}
     except Exception:
@@ -175,11 +185,12 @@ def original(session, authority, bank, document_id, revision):
     try:
         if not _id(document_id) or not _id(revision):
             raise ValueError
-        state = _begin(session, authority, bank, 'search')
+        state = _begin(session, authority, bank, 'original')
         _object(authority, state['actor'], 'original', bank, document_id, revision)
         if state['owner'] is not True:
             raise ValueError
         if not all(_capability(state['deployment'], op, state['owner']) for op in (_DOCUMENT, _FILE)):
+            _object(authority, state['actor'], 'original', bank, document_id, revision)
             _guard(session, authority, bank, state)
             return {'status': 'held', 'missing': ['original_file']}
         _guard(session, authority, bank, state)
@@ -232,15 +243,24 @@ def propose_linked_note(session, authority, proposals, bank, *, text):
             raise ValueError
         _object(authority, state['actor'], 'linked_source', bank, link['document_id'], link['revision'])
         _guard(session, authority, bank, state)
+        def authorize_locked():
+            _guard(session, authority, bank, state)
+            if (authority.interactive(session) is not True or authority.is_assistant(session) is not False
+                    or proposals._actor(session) != state['actor']
+                    or authority.linked_source(state['actor'], bank) != link):
+                return False
+            _object(authority, state['actor'], 'linked_source', bank, link['document_id'], link['revision'])
+            _guard(session, authority, bank, state)
+            return True
+
         result = proposals.submit(session, action='correction', source_bank=bank,
             source_id=link['document_id'], source_revision=link['revision'], source_digest=link['digest'],
             source_grant_id=None, target_bank=bank, audience=[state['actor'].subject],
             proposed_text=(text + '\n\nReference: ' + bank + '/' + link['document_id'] + '@'
-                           + link['revision'] + ' — ' + link['label']))
-        _object(authority, state['actor'], 'linked_source', bank, link['document_id'], link['revision'])
-        if authority.linked_source(state['actor'], bank) != link:
-            raise ValueError
-        _guard(session, authority, bank, state)
+                           + link['revision'] + ' — ' + link['label']), precommit=authorize_locked)
+        # The protected create has committed after its final in-lock guard.
+        # Do not turn a later revocation into a false claim that no proposal
+        # was staged; subsequent review independently reauthorizes it.
         return {'status': 'pending_review', 'proposal_id': result['id'], 'missing': missing}
     except Exception:
         raise ReferenceError('linked note unavailable or stale') from None

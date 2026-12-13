@@ -205,3 +205,95 @@ def test_fallback_available_when_document_lookup_is_missing(tmp_path):
     fallback = propose_linked_note('human', authority, proposals, 'source', text='note')
     assert fallback['status'] == 'pending_review' and fallback['missing'] == ['document_revision']
     assert authority.calls == []
+
+
+@pytest.mark.parametrize('change', ['source', 'source_permission', 'deployment', 'expiry', 'session'])
+def test_linked_note_rechecks_every_authority_under_proposal_write_lock(tmp_path, monkeypatch, change):
+    if os.name != 'posix': pytest.skip('protected receipt storage requires POSIX')
+    receipts = ReceiptStore(tmp_path, initialize=True, clock=lambda: 100)
+    store = ProposalStore(receipts, initialize=True)
+    proposals = ProposalService(store, receipts, ProposalAuthority())
+    authority = Authority()
+    authority.operations.clear()
+    begin = store._begin
+    def change_after_lock(connection, *, write):
+        identity = begin(connection, write=write)
+        if write:
+            if change == 'source':
+                authority.linked_source = lambda *_: {'document_id': 'document-1', 'revision': 'revision-2',
+                    'digest': 'a' * 64, 'label': 'Approved manual section'}
+            elif change == 'source_permission': authority.denied.add(('linked_source', 'document-1'))
+            elif change == 'deployment': authority.operations.update({_SEARCH, _DOCUMENT})
+            elif change == 'expiry': authority.clock = authority.until
+            else: authority.interactive = lambda _session: False
+        return identity
+    monkeypatch.setattr(store, '_begin', change_after_lock)
+    with pytest.raises(ReferenceError):
+        propose_linked_note('human', authority, proposals, 'source', text='note')
+    assert store.pending() == [] and authority.calls == []
+
+
+@pytest.mark.parametrize('result_mode', ['empty', 'hidden', 'visible', 'unsupported'])
+def test_unreadable_decision_blocks_backend_even_when_no_passages(result_mode):
+    authority = Authority()
+    authority.denied.add(('decision', 'decision-1'))
+    if result_mode == 'empty': authority.hits = []
+    elif result_mode == 'hidden': authority.denied.update({('passage', 'manual'), ('passage', 'private')})
+    elif result_mode == 'unsupported': authority.operations.clear()
+    with pytest.raises(ReferenceError):
+        search('human', authority, 'source', 'query', decision_id='decision-1')
+    assert authority.calls == []
+
+
+def test_decision_authority_is_rechecked_even_after_empty_search():
+    authority = Authority()
+    def search_and_revoke(*_args):
+        authority.calls.append('search')
+        authority.denied.add(('decision', 'decision-1'))
+        return []
+    authority.search = search_and_revoke
+    with pytest.raises(ReferenceError):
+        search('human', authority, 'source', 'query', decision_id='decision-1')
+    assert authority.calls == ['search']
+
+
+def test_original_uses_independent_purpose_and_shorter_deadline():
+    authority = Authority()
+    original_deadline = NOW + timedelta(seconds=5)
+    authority.deadline = lambda _session, _bank, purpose: original_deadline if purpose == 'original' else authority.until
+    authority.denied.add(('search', None))
+    calls = []
+    def read(_actor, _bank, _identity, _revision, _maximum, _generation, deadline):
+        calls.append(deadline)
+        return b'original'
+    authority.original = read
+    assert original('human', authority, 'source', 'manual', 'revision-1')['content'] == b'original'
+    assert calls == [original_deadline]
+    with pytest.raises(ReferenceError): search('human', authority, 'source', 'query')
+
+
+def test_original_expiry_crossed_during_revision_read_prevents_file_request():
+    authority = Authority()
+    deadline = NOW + timedelta(seconds=5)
+    authority.deadline = lambda _session, _bank, purpose: deadline if purpose == 'original' else authority.until
+    def expire(*_args):
+        authority.clock = deadline
+        return 'revision-1'
+    authority.document_revision = expire
+    with pytest.raises(ReferenceError): original('human', authority, 'source', 'manual', 'revision-1')
+    assert 'original' not in authority.calls
+
+
+def test_original_unsupported_does_not_override_revocation():
+    authority = Authority()
+    authority.operations.discard(_FILE)
+    count = []
+    allowed = authority.allowed
+    def revoke_on_second(_actor, operation, bank, identity, revision):
+        if operation == 'original' and identity == 'manual':
+            count.append(True)
+            if len(count) == 2: return False
+        return allowed(_actor, operation, bank, identity, revision)
+    authority.allowed = revoke_on_second
+    with pytest.raises(ReferenceError): original('human', authority, 'source', 'manual', 'revision-1')
+    assert authority.calls == []

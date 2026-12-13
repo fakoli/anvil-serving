@@ -181,7 +181,7 @@ class ProposalStore:
             if owned is not None:
                 self.receipts._remove_owned(temporary, owned)
 
-    def create(self, proposal_id, record):
+    def create(self, proposal_id, record, *, precommit=None):
         raw = _record(proposal_id, record)
         if record["status"] != "pending":
             raise ProposalStoreError("new proposal must be pending")
@@ -190,6 +190,12 @@ class ProposalStore:
                 self._begin(connection, write=True)
                 if connection.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] >= _MAX_RECORDS:
                     raise ProposalStoreError("proposal store is full")
+                if precommit is not None:
+                    try:
+                        if not callable(precommit) or precommit() is not True:
+                            raise ValueError
+                    except Exception:
+                        raise ProposalPreWriteError("proposal authorization changed") from None
                 connection.execute("INSERT INTO proposals VALUES (?, ?, ?, ?)",
                                    (proposal_id, record["status"], record["digest"], raw))
                 self._commit(connection)
