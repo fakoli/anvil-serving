@@ -1097,10 +1097,12 @@ device numbers that `stat -c %d` prints.
 For a host that is refusing for this reason, upgrade the host tool and use the
 fixed router image as the pinned successor, then follow the reboot recovery
 above. The host tool and the image both read the binding, so both need the
-fix. Plain `recovery-status` and `reboot-stop` accept the binding as soon as the
-host tool is upgraded. `recovery-status --ledger` reads the ledger with the code
-inside the running router's image, so it keeps refusing while that image is
-3.4.0 or older, until the fixed image has replaced it. Do not edit, delete or
+fix. Plain `recovery-status` accepts the binding as soon as the host tool is
+upgraded. `reboot-stop` checks the binding with the code inside the pinned
+successor image, so it also needs the fixed image pinned as the successor.
+`recovery-status --ledger` reads the ledger with the code inside the running
+router's image, so it keeps refusing while that image is 3.4.0 or older, until
+the fixed image has replaced it. Do not edit, delete or
 re-create the binding record, and do not reboot to roll the number back. A
 refusal that remains once both the host tool and the image carry the fix means an inode,
 the owner, the state path or a custody digest differs. Treat that as a
