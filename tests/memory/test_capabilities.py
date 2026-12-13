@@ -83,3 +83,9 @@ def test_recovery_proof_is_strict_and_scoped_to_one_operation():
     result = resolve(*RECOVERY, deployment_version="synthetic-1", deployment_operations={RECOVERY},
                      authorized=True, recovery_verified_operations={KNOWLEDGE_WRITE: True}, owner=True)
     assert result["status"] == "held_for_recovery"
+
+
+@pytest.mark.parametrize("deployed", [{RECALL: False}, None, "GET", [RECALL, "invalid"], [("GET", 1)]])
+def test_ambiguous_or_malformed_deployment_inventory_is_rejected(deployed):
+    with pytest.raises(ValueError, match="deployment operations"):
+        decision(RECALL, deployed=deployed, owner=False)
