@@ -2545,6 +2545,11 @@ def build_server(
         import hashlib
         configuration_revision = (hashlib.sha256(config_bytes).hexdigest()
                                   if server_config.router_owner_id else "unmanaged")
+        if server_config.tailscale is not None:
+            # A managed owner that registers its run and then cannot bind is
+            # stranded. Refuse an unusable Serve socket before taking custody.
+            from .tailscale import ingress_path
+            ingress_path(server_config.tailscale)
         router_owner, owner_usage, owner_run = managed_router_admission(server_config, configuration_revision)
         def release_unassembled_owner():
             descriptor = getattr(router_owner, '_owner_descriptor', None)

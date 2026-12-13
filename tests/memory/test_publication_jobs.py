@@ -73,6 +73,53 @@ def test_completed_batch_reports_receipts(setup, monkeypatch):
     assert records.get(result['receipts'][0])['status'] == 'approved'
 
 
+def test_batch_keeps_refresh_unsettled_when_writer_withdraws_during_readback(setup):
+    authority, receipts, records, prior = setup
+    store, actor = authority.owner_options['owner_store'], authority.owner_options['management_actor']
+    backend = SimpleNamespace(publication_writer=authority)
+    authority.latest_publication = lambda key: authority.latest if key == records.get(prior)['target_key'] else None
+    readback = authority.refresh_readback
+
+    def withdraw_after_readback(*args):
+        result = readback(*args)
+        backend.publication_writer = None
+        return result
+
+    authority.refresh_readback = withdraw_after_readback
+    result = publication_jobs.dispatch(store, actor, backend, authority.owner_options['owner_receipt'])
+    refresh_receipt = authority.last_record['id']
+    assert result['status'] == 'unresolved'
+    assert records.get(refresh_receipt)['status'] == 'pending'
+    assert receipts.show(refresh_receipt, actor='human:owner')['status'] == 'unknown'
+
+
+def test_batch_stops_before_next_lookup_when_writer_withdraws(setup, monkeypatch):
+    from contextlib import nullcontext
+
+    authority, _, records, prior = setup
+    store, actor = authority.owner_options['owner_store'], authority.owner_options['management_actor']
+    backend = SimpleNamespace(publication_writer=authority)
+    profile = {'recipe': dict(authority.saved, source_ids=['one', 'two']), 'decision': 'decision',
+               'expires_at': int(NOW.timestamp()) + 300}
+    monkeypatch.setattr(publication_jobs.refresh_owner, '_profile', lambda *_: profile)
+    monkeypatch.setattr(publication_jobs, 'admission', lambda *_: nullcontext())
+    lookups = []
+
+    def latest(_key):
+        lookups.append(True)
+        return prior if len(lookups) == 1 else None
+
+    def refresh_once(*_args, **_kwargs):
+        backend.publication_writer = None
+        return {'status': 'applied', 'receipt': prior}
+
+    authority.latest_publication = latest
+    monkeypatch.setattr(publication_jobs.refresh, 'run', refresh_once)
+    result = publication_jobs.dispatch(store, actor, backend, authority.owner_options['owner_receipt'])
+    assert result['status'] == 'unresolved' and lookups == [True]
+    assert records.get(prior)['status'] == 'approved'
+
+
 def test_batch_preserves_completed_receipt_if_later_source_fails(setup, monkeypatch):
     from contextlib import nullcontext
     authority, _, records, prior = setup
@@ -139,3 +186,15 @@ def test_owner_cli_settles_only_exact_current_refresh_with_readback(setup, monke
         assert dispatch(args).data == expected
         assert receipts.show(receipt, actor='human:owner')['status'] == 'applied'
     assert authority.calls == 2
+
+
+def test_invalid_control_plan_cannot_be_treated_as_a_refresh_job(setup, monkeypatch):
+    authority, receipts, _, _ = setup
+    store, actor = authority.owner_options['owner_store'], authority.owner_options['management_actor']
+    monkeypatch.setattr(owner, '_environment', lambda: (store, actor, None, {'revision': store.snapshot().revision}))
+    monkeypatch.setattr(owner, '_now', lambda: NOW)
+    monkeypatch.setattr(publication_jobs, 'settle', lambda *_: pytest.fail('unexpected job settlement'))
+    receipt = owner.run('notes publish', recipe='recipe')['receipt']
+    (receipts.directory / ('policy-plan-' + receipt + '.json')).write_text('malformed')
+    with pytest.raises(StoreError):
+        owner.run('notes publish', receipt=receipt, confirm=True)
