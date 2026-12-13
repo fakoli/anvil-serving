@@ -59,3 +59,47 @@ def resolve(path: str, principal: str, operation: str, bank: str | None = None) 
             and operation not in grant["banks"].get(selected, [])):
         raise PermissionError("memory bank is not granted")
     return selected, grant
+
+
+def personal_view(snapshot, actor, now) -> dict:
+    """Project a verified account's current home rights without inherited roles."""
+    from .memory.policy import decide
+
+    homes = [bank.bank_id for bank in snapshot.banks if bank.owner_kind == "human"
+             and bank.owner_subject == actor.subject]
+    if actor.kind != "human" or len(homes) != 1 or not BANK.fullmatch(homes[0]):
+        raise PermissionError("personal bank binding unavailable")
+    bank = homes[0]
+    operations = [op for op in sorted(OPERATIONS)
+                  if decide(snapshot, actor, bank, op, now=now)["allowed"]]
+    if not operations:
+        raise PermissionError("personal access unavailable")
+    return {"admin": False, "default_bank": bank, "banks": {bank: operations}}
+
+
+def personal_grant(settings, reader_gid, principal, fence) -> dict:
+    """Read the verified enrollment grant used for the static projection."""
+    from datetime import datetime, timezone
+
+    from .memory.identity import human_subject
+    from .memory.policy import Principal, decide
+    from .memory.store import PolicyReader, _policy
+
+    reader = PolicyReader(settings["directory"], settings["witness_directory"], reader_gid=reader_gid)
+    actor = Principal(human_subject(principal, fence), "human", True)
+    document = reader._document()
+    binding = next((item for item in document.get("humans", [])
+                    if item["principal"] == principal and item["fence"] == fence
+                    and item["subject"] == actor.subject), None)
+    if binding is None or actor.subject in document["withdrawn"]:
+        raise PermissionError("personal bank binding unavailable")
+    policy = _policy(document)
+    grant = next(item for item in policy.grants if item.grant_id == binding["home_grant"])
+    operations = sorted(grant.operations)
+    now = datetime.now(timezone.utc)
+    if (not grant.permanent or not operations or not set(operations) <= OPERATIONS
+            or any(not decide(policy, actor, binding["bank"], operation, now=now,
+                              grant_id=grant.grant_id)["allowed"] for operation in operations)):
+        raise PermissionError("personal access unavailable")
+    return {"admin": False, "default_bank": binding["bank"],
+            "banks": {binding["bank"]: operations}}

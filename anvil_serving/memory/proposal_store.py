@@ -17,7 +17,9 @@ import stat
 
 from .receipts import ReceiptError, ReceiptStore
 
-_MAX_RECORD_BYTES = 128 * 1024
+# Two legal 16 KiB text fields may each expand sixfold in canonical JSON.
+# Leave room for bounded audience, identifiers and receipt metadata.
+_MAX_RECORD_BYTES = 256 * 1024
 _MAX_RECORDS = 4096
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")

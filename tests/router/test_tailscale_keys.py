@@ -1,6 +1,7 @@
 """Tailscale-bound keys and Connect credentials share a single front door."""
 from dataclasses import replace
 import http.client
+import ipaddress
 import json
 from pathlib import Path
 import secrets
@@ -21,6 +22,7 @@ from tests.router.test_connect_keys import OWNER, FENCE
 from tests.router.test_memory import ROUTE
 from tests.router.test_memory_http import current_request
 
+TEST_IPV6_RANGE = ipaddress.IPv6Network("fd7a:115c:a1e0::/48")
 LOGIN = "member@example.test"
 CAP = "example.test/cap/notes"
 HEADERS = {"Tailscale-User-Login": LOGIN, "Tailscale-App-Capabilities": json.dumps({CAP: [{}]})}
@@ -51,6 +53,220 @@ def send(address, key, path=MEMORY_PATH, body=RECALL, headers=None):
         return response.status, response.read()
     finally:
         client.close()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Serve uses Linux Unix peer credentials")
+@pytest.mark.parametrize("version", ["2025-11-25", "2026-07-28"])
+def test_bot_imported_route_requires_its_enrolled_serve_node(tmp_path, monkeypatch, version):
+    from datetime import datetime, timezone
+    from anvil_serving.memory.policy import Bank, BotBinding, Grant, Policy
+    from anvil_serving.router import tailscale
+    from tests.router.test_memory_governance import Reader
+
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    store = KeyStore.initialize(tmp_path / "keys.sqlite3")
+    prepared = tmp_path / "bot.key"
+    assert keys.dispatch(["prepare-tailscale", "--out", str(prepared)]) == 0
+    secret = prepared.read_text().strip()
+    metadata, _ = store.create("bot", ["memory.imported"], [MEMORY_PATH, MEMORY_MCP_PATH],
+                               tailscale_verifier=keys._prepared_verifier(str(prepared)))
+    key_id = metadata["key_id"]
+    binding = BotBinding("bot:one", key_id, LOGIN, "100.64.0.10", CAP, "notes")
+    home = Grant("home", "bot:one", "bot", "notes", now, permanent=True)
+    borrowed = Grant("borrow", "bot:one", "bot", "shared", now, permanent=True)
+    reader = Reader(Policy("1", (Bank("notes", "bot:one", "bot"), Bank("shared", "human:other", "human")),
+                           (home, borrowed), (binding,)))
+    calls = []
+    def transport(url, **_kwargs):
+        calls.append(url)
+        return b'{"results":[{"id":"synthetic-id","text":"permitted"}]}'
+    memory = MemoryRouter((replace(ROUTE, alias="memory.imported", principal=key_id, bank="imported"),),
+                          env={"HINDSIGHT_TOKEN": "synthetic"}, transport=transport,
+                          policy_reader=reader, clock=lambda: now)
+    monkeypatch.setattr(tailscale, "_root_peer", lambda connection: connection.family == socket.AF_UNIX)
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        ingress = Path(directory) / "serve.sock"
+        settings = tmp_path / "router.toml"
+        settings.write_text(f'''
+[server]
+auth_env = "ROUTER_TOKEN"
+api_keys_path = "{store.path}"
+[server.tailscale]
+socket = "{ingress}"
+[server.tailscale.keys.{key_id}]
+category = "bot"
+login = "{LOGIN}"
+capability = "{CAP}"
+''')
+        server = make_server("127.0.0.1", 0, StaticBackend(["ok"]), auth_token=secrets.token_urlsafe(),
+                             memory=memory, server_config=config.load_server_config(str(settings)))
+        server.daemon_threads = False
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        try:
+            correct = {**HEADERS, "X-Forwarded-For": "100.64.0.10"}
+            wrong = {**HEADERS, "X-Forwarded-For": "100.64.0.11"}
+            recall = {"alias": "memory.imported", "operation": "recall", "arguments": {"query": "find"}}
+            assert send(ingress, secret, body=recall, headers=wrong)[0] == 403
+            body = current_request(1, "tools/list", {}) if version == "2026-07-28" else {
+                "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+            status, response = send(ingress, secret, MEMORY_MCP_PATH, body,
+                                    {**wrong, "MCP-Protocol-Version": version})
+            assert status in (200, 403)
+            if status == 200:
+                assert json.loads(response)["result"]["tools"] == []
+            assert not calls
+            assert send(ingress, secret, body=recall, headers=correct)[0] == 200
+            assert len(calls) == 1 and "/banks/imported/" in calls[0]
+            status, response = send(ingress, secret, MEMORY_MCP_PATH, body,
+                                    {**correct, "MCP-Protocol-Version": version})
+            assert status == 200
+            tools = {item["name"]: item for item in json.loads(response)["result"]["tools"]}
+            assert "memory.imported" in tools["memory_recall"]["inputSchema"]["properties"]["alias"]["enum"]
+            assert "grant_id" not in tools["memory_recall"]["inputSchema"]["properties"]
+            assert len(calls) == 1
+        finally:
+            server.shutdown()
+            thread.join(5)
+            server.server_close()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Serve uses Linux Unix peer credentials")
+@pytest.mark.parametrize(("version", "node_address", "other_node"), [
+    ("2025-11-25", "100.64.0.10", "100.64.0.11"),
+    ("2026-07-28", str(TEST_IPV6_RANGE[16]), str(TEST_IPV6_RANGE[17])),
+])
+def test_borrowed_access_binds_actual_serve_node_and_survives_home_revocation(
+        tmp_path, monkeypatch, version, node_address, other_node):
+    from datetime import datetime, timezone
+    from anvil_serving.memory.policy import Bank, BotBinding, Grant, Policy
+    from anvil_serving.router import tailscale
+    from tests.router.test_memory_governance import Reader
+
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    store = KeyStore.initialize(tmp_path / "keys.sqlite3")
+    prepared = tmp_path / "device.key"
+    assert keys.dispatch(["prepare-tailscale", "--out", str(prepared)]) == 0
+    secret = prepared.read_text().strip()
+    metadata, _ = store.create("bot", ["memory.notes"], [MEMORY_PATH, MEMORY_MCP_PATH, "/v1/models"],
+                               tailscale_verifier=keys._prepared_verifier(str(prepared)))
+    key_id = metadata["key_id"]
+    legacy_prepared = tmp_path / "legacy.key"
+    assert keys.dispatch(["prepare-tailscale", "--out", str(legacy_prepared)]) == 0
+    legacy_secret = legacy_prepared.read_text().strip()
+    legacy_metadata, _ = store.create("legacy", ["memory.imported"], [MEMORY_PATH, "/v1/models"],
+                                      tailscale_verifier=keys._prepared_verifier(str(legacy_prepared)))
+    legacy_id = legacy_metadata["key_id"]
+    binding = BotBinding("bot:one", key_id, LOGIN, node_address, CAP, "notes")
+    home = Grant("home", "bot:one", "bot", "notes", now, permanent=True)
+    borrowed = Grant("borrow", "bot:one", "bot", "shared", now, permanent=True)
+    reader = Reader(Policy("1", (Bank("notes", "bot:one", "bot"), Bank("shared", "human:other", "human")),
+                           (home, borrowed), (binding,)))
+    calls = []
+    def transport(url, **_kwargs):
+        calls.append(url)
+        return b'{"results":[{"id":"synthetic-id","text":"permitted"}]}'
+    memory = MemoryRouter((replace(ROUTE, alias="memory.notes", principal=key_id, bank="notes"),
+                           replace(ROUTE, alias="memory.imported", principal=legacy_id, bank="imported")),
+                          env={"HINDSIGHT_TOKEN": "synthetic"}, transport=transport,
+                          policy_reader=reader, clock=lambda: now)
+    monkeypatch.setattr(tailscale, "_root_peer", lambda connection: connection.family == socket.AF_UNIX)
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        ingress = Path(directory) / "serve.sock"
+        settings = tmp_path / "router.toml"
+        settings.write_text(f'''
+[server]
+auth_env = "ROUTER_TOKEN"
+api_keys_path = "{store.path}"
+[server.tailscale]
+socket = "{ingress}"
+[server.tailscale.keys.{key_id}]
+category = "bot"
+login = "{LOGIN}"
+capability = "{CAP}"
+[server.tailscale.keys.{legacy_id}]
+login = "{LOGIN}"
+''')
+        server = make_server("127.0.0.1", 0, StaticBackend(["ok"]), auth_token=secrets.token_urlsafe(),
+                             model_routes=("memory.notes", "memory.imported"), memory=memory,
+                             server_config=config.load_server_config(str(settings)))
+        server.daemon_threads = False
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        try:
+            headers = {**HEADERS, "X-Forwarded-For": node_address}
+            recall = {"grant_id": "borrow", "operation": "recall", "arguments": {"query": "find"}}
+            assert send(server.server_address, secret, body=recall, headers=headers)[0] == 403
+            for forwarded in (None, "invalid", other_node, f"{node_address}, {other_node}",
+                              "100.128.0.10", f"{TEST_IPV6_RANGE[16]}%test"):
+                bad = dict(HEADERS)
+                if forwarded is not None:
+                    bad["X-Forwarded-For"] = forwarded
+                assert send(ingress, secret, body=recall, headers=bad)[0] == 403
+                assert send(ingress, secret, body=RECALL, headers=bad)[0] == 403
+            duplicate = http.client.HTTPConnection("127.0.0.1", timeout=5)
+            duplicate.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            duplicate.sock.settimeout(5)
+            duplicate.sock.connect(str(ingress))
+            payload = json.dumps(recall).encode()
+            try:
+                duplicate.putrequest("POST", MEMORY_PATH)
+                for name, value in {**HEADERS, "Authorization": "Bearer " + secret,
+                                    "Content-Type": "application/json", "Content-Length": str(len(payload)),
+                                    "Connection": "close"}.items():
+                    duplicate.putheader(name, value)
+                duplicate.putheader("X-Forwarded-For", node_address)
+                duplicate.putheader("X-Forwarded-For", other_node)
+                duplicate.endheaders(payload)
+                response = duplicate.getresponse()
+                assert response.status == 403
+                response.read()
+            finally:
+                duplicate.close()
+            assert not calls
+            status, raw = send(ingress, legacy_secret, "/v1/models", None, HEADERS)
+            assert status == 200 and [entry["id"] for entry in json.loads(raw)["data"]] == ["memory.imported"]
+            assert send(ingress, legacy_secret, body={**RECALL, "alias": "memory.imported"}, headers=HEADERS)[0] == 200
+            assert len(calls) == 1 and "/banks/imported/" in calls[0]
+            calls.clear()
+            wrong_node = {**headers, "X-Forwarded-For": other_node}
+            status, raw = send(ingress, secret, "/v1/models", None, wrong_node)
+            assert status == 200 and json.loads(raw)["data"] == []
+            status, raw = send(ingress, secret, "/v1/models", None, headers)
+            assert status == 200 and [entry["id"] for entry in json.loads(raw)["data"]] == ["memory.notes"]
+            assert send(ingress, secret, body=RECALL, headers=headers)[0] == 200
+            assert len(calls) == 1 and "/banks/notes/" in calls[0]
+            calls.clear()
+            reader.policy = replace(reader.policy, grants=(replace(home, revoked=True), borrowed))
+            status, raw = send(ingress, secret, "/v1/models", None, headers)
+            assert status == 200 and json.loads(raw)["data"] == []
+            status, raw = send(ingress, secret, body=recall, headers=headers)
+            assert status == 200 and json.loads(raw)["result"]["results"] == [{"text": "permitted"}]
+
+            def mcp(method, params):
+                body = current_request(1, method, params) if version == "2026-07-28" else {
+                    "jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+                status, response = send(ingress, secret, MEMORY_MCP_PATH, body,
+                                        {**headers, "MCP-Protocol-Version": version})
+                assert status == 200
+                return json.loads(response)
+
+            tools = mcp("tools/list", {})["result"]["tools"]
+            assert {tool["name"] for tool in tools} == {"memory_recall"}
+            assert tools[0]["inputSchema"]["properties"]["grant_id"]["enum"] == ["borrow"]
+            call = {"name": "memory_recall", "arguments": {"grant_id": "borrow", "query": "find"}}
+            assert mcp("tools/call", call)["result"]["isError"] is False
+            assert len(calls) == 2 and all("/banks/shared/" in url for url in calls)
+            reader.policy = replace(reader.policy, grants=(replace(home, revoked=True), replace(borrowed, revoked=True)))
+            assert send(ingress, secret, body=recall, headers=headers)[0] == 403
+            assert mcp("tools/list", {})["result"]["tools"] == []
+            stale = mcp("tools/call", call)
+            assert "error" in stale or stale["result"]["isError"] is True
+            assert len(calls) == 2
+        finally:
+            server.shutdown()
+            thread.join(5)
+            server.server_close()
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Serve uses Linux Unix peer credentials")

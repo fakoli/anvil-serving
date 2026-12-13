@@ -71,6 +71,33 @@ class ReviewService:
         if record is not None and (record['source_bank'] != context[2] or record['target_bank'] != context[2]):
             raise ValueError
 
+    def _check_local(self, assertion, context, record=None):
+        """Check the coherent local fence without another Home network call.
+
+        The trusted generation covers native-session revocation and all
+        relevant policy, source and visibility changes. Authentication and
+        fence callbacks here must be local; full native network checks still
+        surround every list or history response.
+        """
+        owner, session, bank, revision, generation, deadline = context
+        authority = self.proposals.authority
+        started = authority.now()
+        current_generation = authority.generation()
+        actor = self.proposals._actor(session, human=True)
+        current_revision = authority.snapshot().revision
+        current_deadline = authority.review_deadline(session, bank)
+        subject = self.subject_projection(owner[0], owner[2])
+        final_generation = authority.generation()
+        end = authority.now()
+        session_now = self.clock()
+        if (current_generation != generation or final_generation != generation
+                or current_revision != revision or current_deadline != deadline
+                or actor.subject != subject
+                or not _utc(started) or not _utc(end) or end < started or end >= deadline
+                or session_now >= assertion.session_exp
+                or (record is not None and (record['source_bank'] != bank or record['target_bank'] != bank))):
+            raise ValueError
+
     def _precommit(self, assertion, context, record):
         self._check(assertion, context, record)
         return True
@@ -89,38 +116,44 @@ class ReviewService:
                 ids = self.proposals.store.pending_for_bank(context[2])
                 visible = []
                 for proposal_id in ids:
+                    self._check_local(assertion, context)
                     try:
                         record = self.proposals.review(session, proposal_id)
-                        self._check(assertion, context, record)
-                    except (ProposalError, ValueError):
+                    except ProposalError:
+                        self._check_local(assertion, context)
                         continue
+                    self._check_local(assertion, context, record)
                     visible.append(record)
                     if len(visible) == 50:
                         break
                 result = [{'id': item['id'], 'digest': item['digest'], 'action': item['action']} for item in visible]
                 for record in visible:
-                    self._check(assertion, context, record)
+                    self._check_local(assertion, context, record)
                     if self.proposals.review(session, record['id']) != record:
                         raise ValueError
+                    self._check_local(assertion, context, record)
                 self._check(assertion, context)
                 return {'proposals': result}
             if operation == 'history' and set(request) == {'operation'}:
                 ids = self.proposals.store.decisions_for_bank(context[2])
                 visible = []
                 for proposal_id in ids:
+                    self._check_local(assertion, context)
                     try:
                         record = self.proposals._get(proposal_id)
-                        self._check(assertion, context, record)
                         item = self.proposals.history(session, proposal_id)
-                    except (ProposalError, ValueError):
+                    except ProposalError:
+                        self._check_local(assertion, context)
                         continue
+                    self._check_local(assertion, context, record)
                     visible.append((record, item))
                     if len(visible) == 50:
                         break
                 for record, item in visible:
-                    self._check(assertion, context, record)
+                    self._check_local(assertion, context, record)
                     if self.proposals.history(session, record['id']) != item:
                         raise ValueError
+                    self._check_local(assertion, context, record)
                 self._check(assertion, context)
                 return {'decisions': [item for _, item in visible]}
             if operation == 'review' and set(request) == {'operation', 'proposal_id'}:

@@ -25,6 +25,8 @@ def test_every_journey_step_is_a_command_in_the_cli_manifest():
         assert (REPO / "docs" / "journeys" / f"{family.id}.md").is_file(), family.id
         for step in family.journey:
             words = shlex.split(step.cli)
+            if family.id == "anvil-memory":
+                assert words.pop(0) == "sudo", step.cli
             assert words[0] == "anvil-serving", step.cli
             path = []
             for word in words[1:]:

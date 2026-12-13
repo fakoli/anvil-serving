@@ -50,7 +50,7 @@ bank grants and the per-user policy unchanged.
 
 The following limits also apply to per-user routes described below.
 
-The REST body contains exactly `alias`, `operation`, and `arguments`:
+A fixed-route REST body contains exactly `alias`, `operation`, and `arguments`.
 
 ```json
 {"alias":"memory.supplemental","operation":"recall","arguments":{"query":"What is the release checklist?"}}
@@ -85,6 +85,58 @@ permit, including when an upstream drips bytes. This is separate from model
 admission and the device key's request budget. No automatic retry or fallback
 occurs; an interrupted retain has an uncertain outcome.
 
+## Time-limited access to another bank
+
+Use a grant when another person or a bot needs to consult an entire bank.
+For a subset, publish the selected facts to a separate curated bank. Expiry
+stops future access. It cannot retract an answer already returned.
+
+The serving owner enables this on a router with a provisioned policy. Mount
+both root-owned directories read-only and use the actual reader group ID.
+Use separate non-nested paths for both mounts. Keep the witness outside
+the policy restore set. The router verifies both
+at startup and reopens them for authorization. A missing or stale witness
+prevents borrowed access. Omitting the section disables grant references.
+
+```toml
+[router.memory_policy]
+directory = "/run/anvil-memory/policy"
+witness_directory = "/run/anvil-memory/witness"
+reader_gid = 2000
+```
+
+Send an authorized grant ID **instead of** an alias or bank. A borrowed
+request uses the authenticated key's existing Hindsight connection. The
+server must resolve exactly one permitted connection. Governed routes must
+use one Hindsight origin and credential reference. Missing credentials never
+select a different route. For example, a client
+with permission to recall facts can send this body to `POST /v1/memory`.
+
+```json
+{"grant_id":"example-grant","operation":"recall","arguments":{"query":"Which maintenance window was approved?"}}
+```
+
+A grant ID is a reference, never a credential. Connect verifies the current
+account and generation. The account binding survives sign-out and changes
+on recreation or recovery. A bound bot still needs its key, verified
+Tailscale login, unique app capability and the enrolled node's tailnet address.
+Use the address that [Tailscale Serve](https://github.com/tailscale/tailscale/blob/main/ipn/ipnlocal/serve.go)
+sets in `X-Forwarded-For` on the trusted Unix socket. A second node fails the
+address check even when it shares the login and capability. Never accept this
+header from a direct TCP client. Review the binding if the node address changes.
+The home alias and borrowed reference are independent. Losing one permission
+does not remove the other. Use the home alias for the bot's own bank.
+
+Borrowed recall returns bounded fact text without source references.
+Synthesis and retention each need their own permission. MCP advertises
+active references per operation in the existing tools. A stale catalog
+cannot authorize a call after revocation or the UTC deadline. To verify,
+repeat discovery and the original call after revocation. The reference
+must disappear and the call must fail. The fixed `memory.imported` route
+continues to select only `fleet-imported` and never accepts a bank override.
+On governed routers, a bot key assigned this fixed alias must still match its
+enrolled node. Existing device-classified fleet clients need no new header.
+
 ## MCP clients
 
 The stateless JSON MCP endpoint exposes only `memory_retain`, `memory_recall`,
@@ -111,7 +163,65 @@ membership grants access to the router memory endpoint.
 
 ## Deployment and recovery
 
+### Governed Connect accounts
+
+On the Connect management host, provision the same policy store that the
+router reads. The optional `memory.policy` object in the protected Connect
+declaration contains these fields.
+
+```json
+{
+  "directory": "/var/lib/anvil-memory/policy",
+  "witness_directory": "/var/lib/anvil-memory-witness",
+  "receipt_directory": "/var/lib/anvil-memory-receipts",
+  "owner": "serving-owner"
+}
+```
+
+Map the first two directories to the read-only router paths above. Set
+`memory.reader_gid` consistently and keep the receipt directory owner-only.
+Include `memory.router`. Preserve the protected personal-bank creation
+receipts. Clear shared defaults and migrate shared grants separately.
+Only native operation opt-ins for a verified personal bank can remain in
+`shared_banks`. Compare effective permissions before activating the change.
+
+Connect verifies an enabled account and its current native identity before
+publishing personal access. The governed router reads the witnessed policy
+on each request. A stale `access.json` cannot add rights. The file is a
+compatibility view for provisioning. Suspension and deletion withdraw access
+without deleting bank data. Approved re-enrollment cannot restore borrowed
+access. A new identity or restored account cannot claim an older binding.
+If Connect reports that withdrawal may have changed policy or that the
+compatibility view could not be cleared, inspect the witnessed revision and
+operation receipts before retrying. Verify the current account and its access
+separately.
+
+Creating a Connect account or changing its application grants can proceed
+without a personal bank. Until enrollment succeeds, the account receives no
+memory key. Use [bank create](cli/memory.md) to enroll the account. A confirmed
+account resume or explicit `users memory` repair may restore the previous
+home access after identity checks. Editing ordinary resource grants cannot
+restore a withdrawn binding. For interrupted pre-upgrade provisioning, check
+the identity and current permissions and preview the repair again.
+
+A partial Connect access change can leave a personal entry removed from
+`access.json` even if account updates or policy publication failed. Inspect
+the native account, compatibility view, witnessed policy and receipts before
+retrying. Reconcile any unknown write first. Never restore an older access
+file to grant rights. REST returns 403 for denied access and 503 when it
+cannot verify current authority. Treat unavailable MCP discovery as a
+temporary failure and repeat discovery after recovery.
+
+Verify the browser deployment separately. Keep any legacy UI that grants
+administrator-wide access or contacts storage directly off the Connect path
+until its requests are bound to the same account policy.
+
 ### Per-user banks
+
+The administrator-wide behavior below describes legacy deployments without
+`[router.memory_policy]`. With the policy enabled, dynamic routes use the
+account’s explicit home permissions. Connect administrator roles confer no
+additional router content access. Borrowed access uses a grant reference.
 
 A dynamic route resolves the authenticated Connect owner through a protected
 bank policy. API keys must still grant the alias and both endpoint paths.
@@ -132,12 +242,14 @@ timeout = 120
 ```
 
 Mount the root-owned policy **directory** read-only so atomic replacements become
-visible. Connect writes the host policy; the router and browser read it for every
-operation. The dedicated directory uses mode `0750` and the configured reader
+visible. On legacy deployments the router and browser read the host policy
+that Connect writes. Governed routers use the witnessed policy instead.
+The dedicated directory uses mode `0750` and the configured reader
 group; `access.json` uses mode `0640`. Keep bank creation receipts root-only.
 Policy subjects are verified Connect `human:` principal hashes. Each entry has
 `default_bank`, an `admin` boolean, and explicit `banks` operation grants. Members
-can access only their granted banks; administrators can select and list all banks.
+can access only their granted banks. Only legacy administrators can select
+and list all banks.
 
 REST accepts optional top-level `bank`; omission selects the user's default.
 `operation: "banks"` returns the authorized inventory and default bank. It accepts
@@ -153,9 +265,10 @@ never from model input or a display name.
 
 Declare optional `memory` settings in the private Connect deployment:
 `base_url`, protected root-only `auth_file`, absolute `access_file`, numeric
-`reader_gid`, `default_banks` and `shared_banks`. The last two map local usernames
-to existing shared defaults and explicit shared operation grants. Every shared
-default needs a matching grant. No shared bank is created, modified or adopted.
+`reader_gid`, `default_banks` and `shared_banks`. On legacy deployments the last two
+map local usernames to shared defaults and explicit grants. Each shared
+default needs a matching grant. Governed deployments require an empty
+`default_banks` and restrict `shared_banks` to the personal opt-ins below.
 
 Personal banks keep the legacy `retain`, `recall` and `reflect` grant. To opt an
 existing personal bank into native browsing or mutation, include its exact bank
@@ -164,11 +277,14 @@ ID under that user's `shared_banks` entry with the desired additional operations
 name, an entry matching the user's protected creation receipt is a personal
 operation opt-in, not a shared bank. Provisioning requires that receipt and a
 matching live ownership marker; it will not create or adopt a bank for this
-opt-in. Other entries retain their exact shared grants. Removing the personal
+opt-in. Only legacy deployments permit other shared entries. Removing the personal
 entry and running `users memory USER --confirm` restores only the legacy grant.
 This uses the existing declaration format, so older account-deletion managers
 can still withdraw every mapping for the deleted username.
 
+#### Legacy shared defaults and automatic provisioning
+
+The following setup applies only to deployments without `memory.policy`.
 Use `users configure-memory` with protected outside-Git installation JSON containing
 `memory` and `user_defaults`. Optional defaults use
 `{"email":"owner@example.test","bank":"shared-bank","operations":["recall"]}`;
@@ -189,6 +305,8 @@ from the private declaration before removing identity records, so a reused usern
 receives a fresh personal bank. Resume through `users access`; retry incomplete memory
 setup with `users memory`. Package installation and managed router/browser
 activation are separate steps and require their own authenticated readback.
+
+#### Infrastructure ownership
 
 Infrastructure provisions the digest-pinned upstream service, storage, bank
 defense, extraction credentials and backups. Adopt that external Compose
@@ -277,13 +395,21 @@ managed router and protected credential directory:
 Install it with the other `memory` fields through `users configure-memory`.
 The directory must be dedicated, root-owned, mode `0700`, and outside Git;
 provisioning creates it when absent. Credentials use only `memory.user` and the
-REST/MCP memory paths. They contain no fixed bank ID: the principal's current
-bank policy owns the default, shared grants, and administrator all-bank view.
+REST/MCP memory paths. The principal's current policy selects the default
+bank. Only legacy deployments provide an administrator all-bank view.
 The router and native Connect package must both support `users memory-key`.
 Open WebUI enrollment belongs to the infrastructure provisioner, using its
 native encrypted personal settings after the person's first sign-in.
 
 ## Bot enrollment
+
+On a governed router, use [bank create](cli/memory.md) with the installed bot
+profile. An ordinary Connect administrator has no automatic rights to this
+bank. Check the mounted policy, the node-specific grant and the independently
+verified protection before handing a key to its owner. Governed routers hold
+the legacy command below.
+
+### Legacy enrollment without a governed policy
 
 On the Linux router host, preview the reviewed binding for a bot named
 `notes`. The second command provisions its dedicated bank and grants access
@@ -353,6 +479,66 @@ Keep receipts private. They contain no key material.
 
 See the repository skill `anvil-serving-bot-memory`
 for client acceptance, revocation and rollback.
+
+## Owner commands
+
+Start with the [owner journey catalog](journeys/anvil-memory.md) or the
+repository skill `anvil-serving-memory`. To enroll an active person or
+a prepared bot, use [bank create](cli/memory.md). Installation must supply
+the protected profiles, policy, custody and recovery controls first.
+
+On the Linux management host, run the installed CLI directly through
+`sudo` from the serving owner’s login. Run `sudo anvil-serving memory bank show` to find a bank ID.
+Use `sudo anvil-serving memory bank show --bank project` to check one bank.
+Unavailable metadata does not establish an empty queue or a successful
+recovery. Routine checks return no memory text.
+
+Use `sudo anvil-serving memory bank check --set ID` to run an installed,
+root-pinned named check set through its separate governed home device
+credential. This does not grant owner access to bank contents. Treat a hold
+or unavailable result as unverified.
+
+To give an enrolled bot two hours of recall, first inspect existing rights.
+Replace the sample IDs with exact identifiers from this installation.
+
+```sh
+sudo anvil-serving memory access show --bank project --principal bot:reader
+sudo anvil-serving memory access grant --bank project --principal bot:reader --for 2h
+```
+
+Check the absolute UTC deadline and remaining rights after expiry. Recall
+covers facts from the entire bank. For a smaller scope, use a curated bank.
+Add each operation explicitly with `--operation` when more permissions are
+needed. Choose `--permanent` only for deliberately ongoing access.
+
+Confirm the preview within five minutes using its receipt. Hand the grantee
+the grant ID, keeping the management receipt private. Revocation uses a
+separate preview and receipt.
+
+```sh
+sudo anvil-serving memory access grant --receipt RECEIPT --confirm
+sudo anvil-serving memory access revoke --grant GRANT_ID
+sudo anvil-serving memory access revoke --receipt REVOCATION_RECEIPT --confirm
+```
+
+Inspect `sudo anvil-serving memory bank show --receipt RECEIPT` after interruption.
+Resolve an unknown outcome against current access before trying again.
+Removing a grant preserves bank contents and other explicit grants. Expiry
+cannot retract earlier responses. These commands leave the fixed fleet import
+route unchanged. Append `--json` for machine-readable output.
+
+Installation pins the local login UID, host identity digest, protected policy,
+witness and receipt directories, reader group, private backend origin and
+authentication file in root-owned, mode 0600 `/etc/anvil-serving/memory.json`.
+Grant only the serving owner permission to run the installed command through
+`/usr/bin/sudo`. Require a clean environment and forbid caller overrides.
+The direct sudo invoker UID and kernel login UID must both match the
+installed owner. Root shells and unattended processes cannot substitute for
+that login. The service key stays in its existing owner-only file.
+A focused access check reports withdrawn principals even when the active
+catalog omits them. A withdrawn principal cannot receive a new grant. An unconfigured
+installation refuses management commands. Neither a Connect administrator
+role nor a client key authorizes these operations.
 
 ## Reviewed memory changes
 

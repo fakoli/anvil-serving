@@ -1,0 +1,4 @@
+interface:
+  display_name: "Anvil Memory"
+  short_description: "Inspect banks and manage enrollment and scoped access"
+  default_prompt: "Use $anvil-serving-memory to inspect current bank access and preview the requested change."

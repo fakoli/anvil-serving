@@ -1,7 +1,12 @@
 """Host-only bootstrap from one completed, acknowledged current-owner stop."""
+from bisect import bisect_left
 import hashlib
 from copy import deepcopy
-from pathlib import Path
+import os
+from pathlib import Path, PurePosixPath
+import re
+import stat
+import sys
 import time
 import tempfile
 import tomllib
@@ -12,6 +17,135 @@ from .observability.dashboard.contracts import strict_json
 from .operator_config import _read_bounded
 from .router.container_owner import digest, docker_identity, hex_id, require, validate
 from .router.maintenance import authorization, _current_observation, _current_successor
+
+
+_MAX_MOUNTINFO_BYTES = 4 * 1024**2
+
+
+def _mountinfo():
+    require(sys.platform == 'linux')
+    with Path('/proc/self/mountinfo').open('rb') as stream:
+        return stream.read(_MAX_MOUNTINFO_BYTES + 1)
+
+
+def _ordinary_bind_sources(sources):
+    """Prove path ancestry is meaningful across the policy rebase's host binds."""
+    def unescape(match):
+        require(match[1] is not None)
+        return bytes((int(match[1], 8),))
+
+    def mount_name(field):
+        return os.fsdecode(re.sub(rb'\\(040|011|012|134)?', unescape, field))
+
+    raw = _mountinfo()
+    require(0 < len(raw) <= _MAX_MOUNTINFO_BYTES and raw.endswith(b'\n'))
+    lines = raw[:-1].split(b'\n')
+    require(len(lines) <= 16384)
+    mounts, ids = {}, set()
+    for line in lines:
+        left, sep, right = line.partition(b' - ')
+        fields = left.split(b' ')
+        filesystem = right.split(b' ')
+        require(sep and len(fields) >= 6 and all(fields) and len(filesystem) == 3 and all(filesystem)
+                and all(fields[index].isdigit() for index in (0, 1))
+                and re.fullmatch(rb'[0-9]+:[0-9]+', fields[2]) is not None
+                and fields[0] not in ids)
+        ids.add(fields[0])
+        # Namespace roots may be opaque labels such as net:[4026531833].
+        root, target_name = mount_name(fields[3]), mount_name(fields[4])
+        target = PurePosixPath(target_name)
+        require(target.is_absolute() and str(target) == target_name and '..' not in target.parts
+                and '\x00' not in target_name and len(target.parts) <= 256)
+        mount_id, parent_id, device = (field.decode('ascii') for field in fields[:3])
+        mounts.setdefault(target, []).append((mount_id, parent_id, device, root, target_name))
+
+    require(PurePosixPath('/') in mounts)
+    targets = sorted(str(target) for target in mounts)
+    proof = []
+    for source in sorted(set(sources)):
+        path = PurePosixPath(source)
+        require(path.is_absolute() and path not in mounts)
+        prefix = source + '/'
+        index = bisect_left(targets, prefix)
+        require(index == len(targets) or not targets[index].startswith(prefix))
+        covering = [mounts[parent] for parent in path.parents if parent in mounts]
+        require(covering and all(len(rows) == 1 and rows[0][3] == '/' for rows in covering))
+        proof.append((source, tuple(rows[0] for rows in covering)))
+    return tuple(proof)
+
+
+def _protected_policy_source(source, gid):
+    """Check host directory custody without following any path component."""
+    path = Path(source)
+    require(path.is_absolute() and str(path) == source and '..' not in path.parts)
+    lineage = []
+    for parent in (path, *path.parents):
+        info = parent.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0
+                and (not info.st_mode & 0o022 or bool(info.st_mode & stat.S_ISVTX)))
+        lineage.append((str(parent), info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid))
+    info = path.lstat()
+    require(info.st_uid == 0 and info.st_gid == gid and stat.S_IMODE(info.st_mode) == 0o750)
+    require((info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid) == lineage[0][1:])
+    return tuple(lineage)
+
+
+def _policy_document(rendered, service):
+    mounts = rendered['services'][service]['volumes']
+    source = next(m['source'] for m in mounts if m['target'] == lifecycle.DEFAULT_INSTALLED_CONFIG)
+    return tomllib.loads(_read_bounded(Path(source), max_bytes=lifecycle.MAX_ROUTER_CONFIG_BYTES).decode())
+
+
+def _policy_mount_delta(old, new, service):
+    """Return the one authorized pair of added or removed policy mounts."""
+    from .router.config import _parse_memory_policy
+
+    before, after = _policy_document(old, service), _policy_document(new, service)
+    old_policy = before.get('router', {}).pop('memory_policy', None)
+    new_policy = after.get('router', {}).pop('memory_policy', None)
+    require((old_policy is None) != (new_policy is None) and before == after)
+    policy = _parse_memory_policy(new_policy if new_policy is not None else old_policy)
+    mounted = new if new_policy is not None else old
+    unmounted = old if new_policy is not None else new
+    volumes = mounted['services'][service]['volumes']
+    targets = (policy.directory, policy.witness_directory)
+    chosen, custody = [], []
+    for target in targets:
+        matches = [m for m in volumes if m.get('target') == target]
+        require(len(matches) == 1)
+        mount = matches[0]
+        require(set(mount) <= {'type', 'source', 'target', 'read_only', 'bind'}
+                and mount.get('type') == 'bind' and mount.get('read_only') is True
+                and mount.get('bind', {}) in ({}, {'create_host_path': False})
+                and type(mount.get('source')) is str)
+        custody.append(_protected_policy_source(mount['source'], policy.reader_gid))
+        chosen.append(mount)
+    def overlap(left, right):
+        left, right = PurePosixPath(left), PurePosixPath(right)
+        return left.is_relative_to(right) or right.is_relative_to(left)
+    # Compare physical ancestry as well. A host bind alias can have an
+    # unrelated pathname while exposing the same protected directory.
+    other_mounts = volumes + unmounted['services'][service]['volumes']
+    identities = {m['source']: tuple(entry[1:3] for entry in chain)
+                  for m, chain in zip(chosen, custody)}
+    resolved = {source: source for source in identities}
+    for mount in chosen:
+        own = identities[mount['source']]
+        for other in other_mounts:
+            if other is mount:
+                continue
+            require(not overlap(mount['target'], other['target']))
+            if other.get('type') != 'bind':
+                continue
+            source = other['source']
+            require(not overlap(mount['source'], source))
+            if source not in identities:
+                resolved[source], ancestry = lifecycle._storage_lineage(source)
+                identities[source] = tuple(entry[:2] for entry in ancestry)
+            lineage = identities[source]
+            require(own[0] not in lineage and lineage[0] not in own)
+    mount_custody = _ordinary_bind_sources(resolved.values())
+    return mounted is new, chosen, (tuple(custody), mount_custody)
 
 
 def completed_receipt(path, stopped=None):
@@ -110,12 +244,24 @@ def _snapshot(path, compose, service, container, stopped, *, _run, env_file, exe
             if mount.get('type') == 'bind' and mount.get('read_only') is True and mount['source'] == source:
                 mount['source'] = '<acknowledged-router-config>'
         return result
-    require(normalized(candidate) == normalized(old['rendered']))
+    normalized_old, normalized_candidate = normalized(old['rendered']), normalized(candidate)
+    old_policy = _policy_document(old['rendered'], service).get('router', {}).get('memory_policy')
+    new_policy = _policy_document(candidate, service).get('router', {}).get('memory_policy')
+    policy_custody = None
+    if old_policy != new_policy or normalized_candidate != normalized_old:
+        added, policy_mounts, policy_custody = _policy_mount_delta(old['rendered'], candidate, service)
+        normalized_side = normalized_candidate if added else normalized_old
+        target_mounts = normalized_side['services'][service]['volumes']
+        for mount in policy_mounts:
+            target_mounts.remove(mount)
+    require(normalized_candidate == normalized_old)
     mounts = selected['volumes']
     config = next(m for m in mounts if m['target'] == lifecycle.DEFAULT_INSTALLED_CONFIG)
     scope = lifecycle._owner_storage_scope(candidate, mounts, config, {}, read)
     require(scope['configuration_revision'] == target['configuration_revision']
         and all(scope[k] == old['owner_storage'][k] for k in ('sources', 'directories', 'lineages')))
+    if policy_custody is not None:
+        scope = {**scope, 'policy_custody': policy_custody}
     from .router.config import _parse_server_config
     def settings(rendered):
         source = next(m['source'] for m in rendered['services'][service]['volumes']
@@ -173,7 +319,7 @@ def require_successor(path, compose, service, container, stopped, *, _run, env_f
 
 
 def _verify_unconsumed_death(receipt, stopped, *, _run, service, container, env_file,
-                             execution_env, compose=None):
+                             execution_env, compose=None, verify_startup=True):
     preview, auth = receipt['preview'], receipt['authorization']
     native = preview['native']
     marker = {'schema': 'router-current-stop-permission/v1', 'authorization': auth,
@@ -193,7 +339,7 @@ def _verify_unconsumed_death(receipt, stopped, *, _run, service, container, env_
         f" require(marker=={marker!r} and binding(store)=={native['observation']['store_binding']!r})\n"
         f" require(closure(store)['closure']=={native['observation']['closure']!r})\n"
         " require(record['death']['closure_sha256']==digest(closure(store)))\n"
-        "_offline_router_start()\nprint(json.dumps(record))\n")
+        + ("_offline_router_start()\n" if verify_startup else "") + "print(json.dumps(record))\n")
     record = validate(lifecycle._offline_compose_run(compose or preview['compose_path'], service, container, code,
         _run=_run, env_file=env_file, execution_env=execution_env, _owner_state_only=True))
     require(record['phase'] == 'ready' and record['anchor'] == native['record']['anchor']

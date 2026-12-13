@@ -493,8 +493,22 @@ def _audio_route_migration_scope(old_config, new_config, old_document, new_docum
             "audio_route_count": len(new_config.audio_routes)}
 
 
+def _memory_policy_migration_scope(old_config, new_config, old_document, new_document):
+    adding = old_config.memory_policy is None
+    _require(adding != (new_config.memory_policy is None),
+             "route_memory_policy_migration_replacement_unsupported")
+    base_document, governed_document = (old_document, new_document) if adding else (new_document, old_document)
+    expected = _plain(governed_document)
+    del expected["router"]["memory_policy"]
+    _require(expected == base_document and replace(old_config, memory_policy=new_config.memory_policy) == new_config,
+             "route_memory_policy_migration_scope_invalid")
+    return {"direction": "add_memory_policy" if adding else "remove_memory_policy", "memory_route_count": 0}
+
+
 def _route_migration_scope(old_config, new_config, old_document, new_document):
     """Allow one migration family while keeping the persisted hot projection intact."""
+    if old_document["router"].get("memory_policy") != new_document["router"].get("memory_policy"):
+        return _memory_policy_migration_scope(old_config, new_config, old_document, new_document)
     if any(getattr(old_config, name) != getattr(new_config, name) for name in _REALTIME_FIELDS):
         return _realtime_route_migration_scope(old_config, new_config, old_document, new_document)
     if any(getattr(old_config, name) != getattr(new_config, name) for name in _AUDIO_FIELDS):
@@ -557,6 +571,7 @@ def migrate_route_state_base_config(
 
     Memory changes are limited to one to three complete memory-route additions
     or removals. A single fixed route may include its own new device binding.
+    Adding or removing only the memory policy is a separate migration.
     A realtime change may add, remove or edit realtime routes and
     the realtime session cap; an audio change may add, remove or edit audio
     routes and audio gateway limits. A direct tier may drop its prefill offload.
