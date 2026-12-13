@@ -1,5 +1,6 @@
 """Publication dispatch and lost acknowledgement using protected stores."""
 from copy import deepcopy
+from datetime import timedelta
 import os
 
 import pytest
@@ -41,6 +42,7 @@ class Backend(Authority):
     def impact_allowed(self, *_args): return self.impact_permission
     def impact_ids(self, *_args): return list(self.index)
     def impact_visible(self, *_args): return self.impact_permission
+    def impact_deadline(self, *_args): return self.until
 
 
 @pytest.fixture
@@ -193,3 +195,45 @@ def test_prepared_only_not_reported_and_late_copy_authorization_rechecked(setup)
     with pytest.raises(PublicationError):
         impact('source', 'one', 'human-session', authority, receipts, records)
     assert checks == 2
+
+
+def test_first_copy_expiring_during_final_second_copy_check_holds_all(setup):
+    authority, receipts, records = setup
+    first = stage(setup)
+    publish(first, 'human-session', authority, receipts, records)
+    authority.source_value['revision'] = 'v2'
+    second = stage(setup)
+    publish(second, 'human-session', authority, receipts, records)
+    authority.index = [first, second]
+    first_expiry = NOW + timedelta(seconds=1)
+    authority.impact_deadline = lambda _session, _bank, _source, record: (
+        first_expiry if record is not None and record['id'] == first else authority.until)
+    calls = 0
+    def visible(*_args):
+        nonlocal calls
+        calls += 1
+        if calls == 4:
+            authority.clock = first_expiry
+        return True
+    authority.impact_visible = visible
+    with pytest.raises(PublicationError):
+        impact('source', 'one', 'human-session', authority, receipts, records)
+    assert calls == 4
+
+
+def test_session_expiry_during_final_authorization_holds_result(setup):
+    authority, receipts, records = setup
+    receipt = stage(setup)
+    publish(receipt, 'human-session', authority, receipts, records)
+    authority.index = [receipt]
+    calls = 0
+    def allowed(*_args):
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            authority.clock = authority.until
+        return True
+    authority.impact_allowed = allowed
+    with pytest.raises(PublicationError):
+        impact('source', 'one', 'human-session', authority, receipts, records)
+    assert calls == 3

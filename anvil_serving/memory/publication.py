@@ -191,18 +191,27 @@ def impact(source_bank, source_id, session, authority, receipts, records):
     unresolved, whether their record is pending or partially finalized; a
     prepared-only receipt is not a downstream copy. Rows contain no content.
     Each receipt and each copy permission are rechecked before disclosure.
+    The trusted impact_deadline callback returns the earliest UTC expiry for
+    session/source impact authorization when record is None, or for that copy
+    and session otherwise. It is independent of the withdrawn source read grant.
+    Generation must cover impact authorization, visibility and index changes;
+    deadlines account for expiry that does not itself change generation.
     """
     try:
         generation = authority.generation()
         if not _id(generation) or not _id(source_bank) or not _id(source_id):
             raise ValueError
-        if authority.impact_allowed(session, source_bank, source_id) is not True:
+        started = authority.now()
+        session_deadline = authority.impact_deadline(session, source_bank, source_id, None)
+        if (not _utc(started) or not _utc(session_deadline) or started >= session_deadline
+                or authority.impact_allowed(session, source_bank, source_id) is not True):
             raise ValueError
         ids = deepcopy(authority.impact_ids(source_bank, source_id))
         if type(ids) is not list or len(ids) > 128 or len(ids) != len(set(ids)):
             raise ValueError
         items = []
         visible_records = []
+        copy_deadlines = []
         for receipt_id in ids:
             record = _checked(records, receipt_id)
             if record['source_bank'] != source_bank or record['source_id'] != source_id:
@@ -218,9 +227,11 @@ def impact(source_bank, source_id, session, authority, receipts, records):
                 disposition = 'applied'
             else:
                 raise ValueError
-            if authority.impact_visible(session, deepcopy(record)) is not True:
+            deadline = authority.impact_deadline(session, source_bank, source_id, deepcopy(record))
+            if not _utc(deadline) or started >= deadline or authority.impact_visible(session, deepcopy(record)) is not True:
                 raise ValueError
             visible_records.append(record)
+            copy_deadlines.append(deadline)
             items.append({'receipt': receipt_id, 'target_bank': record['target_bank'],
                           'destination_id': record['destination_id'], 'decision_required': True,
                           'status': disposition})
@@ -230,7 +241,15 @@ def impact(source_bank, source_id, session, authority, receipts, records):
                 or any(authority.impact_visible(session, deepcopy(record)) is not True
                        for record in visible_records)
                 or authority.impact_allowed(session, source_bank, source_id) is not True
-                or authority.generation() != generation):
+                or authority.impact_deadline(session, source_bank, source_id, None) != session_deadline
+                or any(authority.impact_deadline(session, source_bank, source_id, deepcopy(record)) != deadline
+                       for record, deadline in zip(visible_records, copy_deadlines))):
+            raise ValueError
+        final_generation = authority.generation()
+        finished = authority.now()
+        if (not _utc(finished) or finished < started or finished >= session_deadline
+                or any(finished >= deadline for deadline in copy_deadlines)
+                or final_generation != generation):
             raise ValueError
         return {'items': items, 'unmanaged_copies': 'unknown'}
     except Exception:
