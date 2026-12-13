@@ -649,3 +649,24 @@ def test_governed_access_after_native_change_reports_partial(monkeypatch, failur
     assert failed.value.recovery["operation"] == "access"
     assert "private" not in str(failed.value.recovery) + str(failed.value)
     assert "inspect" in failed.value.recovery["recovery_hint"]
+
+
+@connect_native
+@pytest.mark.parametrize("phase", ["prepare", "native"])
+def test_governed_quarantine_before_failure_is_a_partial_change(personal_memory, monkeypatch, phase):
+    fixture = personal_memory
+    fixture.data["memory"].update(policy={}, router={})
+    def unavailable(*_args, **_kwargs):
+        raise manage.ManageError("private cause")
+    if phase == "prepare":
+        monkeypatch.setattr(user_memory, "provision", unavailable)
+    else:
+        from anvil_serving.memory import lifecycle
+        monkeypatch.setattr(lifecycle, "current_revision", lambda _: "7")
+        monkeypatch.setattr(users, "_human_set", unavailable)
+    with pytest.raises(manage.ManageError) as failed:
+        users._set_user_access(fixture.data, "unused", "owner", fixture.subject, {"groups": []}, {}, None, {})
+    assert fixture.principal not in memory_access.read(fixture.data["memory"]["access_file"])["users"]
+    assert failed.value.may_have_executed is True
+    assert "inspect" in failed.value.recovery["recovery_hint"]
+    assert "private cause" not in str(failed.value)

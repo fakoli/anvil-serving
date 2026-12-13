@@ -526,25 +526,36 @@ def _human_set(data: dict, manifest: str, username: str, subject: str, grants: d
 def _prepare_user_memory(data, username, subject, account, grants):
     from . import user_memory
     # Deny first while native authority rotates the account generation.
-    if "policy" in data["memory"]:
-        user_memory.quarantine_projection(data, _principal(data["gateway"]["oidc"]["issuer"], subject))
-    else:
-        user_memory.quarantine(data, subject)
-    prepared = user_memory.provision(data, username, subject, publish=False,
-        admin=("admins" in account["groups"] or (grants or {}).get("hindsight-ui") == "admin"))
-    if "policy" in data["memory"]:
-        from ..memory.lifecycle import current_revision
-        try:
+    governed = "policy" in data["memory"]
+    principal = _principal(data["gateway"]["oidc"]["issuer"], subject) if governed else None
+    try:
+        if governed:
+            user_memory.quarantine_projection(data, principal)
+        else:
+            user_memory.quarantine(data, subject)
+        prepared = user_memory.provision(data, username, subject, publish=False,
+            admin=("admins" in account["groups"] or (grants or {}).get("hindsight-ui") == "admin"))
+        if governed:
+            from ..memory.lifecycle import current_revision
             prepared["expected_revision"] = current_revision(data["memory"])
-        except Exception:
-            raise manage.ManageError("Governed memory policy is unavailable; access remains held.") from None
-    return prepared
+        return prepared
+    except Exception:
+        if not governed:
+            raise
+        raise _partial("Memory preparation may have changed bank access; inspect policy and receipts "
+                       "and the compatibility view before retrying.", {"username": username}) from None
 
 
 def _set_user_access(data, manifest, username, subject, account, grants, runner, result, reenroll=False):
     prepared = _prepare_user_memory(data, username, subject, account, grants) if "memory" in data else None
     if grants is not None or "router" in data.get("memory", {}):
-        _human_set(data, manifest, username, subject, grants or {}, runner)
+        try:
+            _human_set(data, manifest, username, subject, grants or {}, runner)
+        except Exception:
+            if "policy" not in data.get("memory", {}):
+                raise
+            raise _partial("Account or memory access may have changed; inspect native access, policy and "
+                           "receipts before retrying.", result) from None
     if prepared is not None:
         from . import user_memory
         # Projection quarantine and native account changes precede publication.

@@ -196,6 +196,14 @@ compatibility view could not be cleared, inspect the witnessed revision and
 operation receipts before retrying. Verify the current account and its access
 separately.
 
+A partial Connect access change can leave a personal entry removed from
+`access.json` even if account updates or policy publication failed. Inspect
+the native account, compatibility view, witnessed policy and receipts before
+retrying. Reconcile any unknown write first. Never restore an older access
+file to grant rights. REST returns 403 for denied access and 503 when it
+cannot verify current authority. Treat unavailable MCP discovery as a
+temporary failure and repeat discovery after recovery.
+
 Verify the browser deployment separately. Keep any legacy UI that grants
 administrator-wide access or contacts storage directly off the Connect path
 until its requests are bound to the same account policy.
