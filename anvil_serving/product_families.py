@@ -420,13 +420,15 @@ PRODUCT_FAMILIES = (
     ProductFamily(
         id="anvil-memory",
         name="Anvil Memory",
-        promise="Inspect protected memory banks and manage scoped access.",
+        promise="Enroll people and bots, inspect protected banks and manage scoped access.",
         boundary="The serving owner controls grants; management does not itself grant access to bank content.",
         commands=("memory",),
         docs_anchor="docs/HINDSIGHT.md#owner-commands",
         journey=(
             JourneyStep("inspect", "Inspect banks and recovery state.", "anvil-serving memory bank show",
                         "The owner receives bounded bank and receipt metadata."),
+            JourneyStep("enroll", "Preview protected enrollment.", "anvil-serving memory bank create --principal <ID>",
+                        "The owner verifies identity, bank, readers and protection before confirming."),
             JourneyStep("access", "Inspect effective grants.", "anvil-serving memory access show",
                         "Access is explained without exposing memory contents."),
             JourneyStep("grant", "Preview a bounded grant.", "anvil-serving memory access grant --bank <ID> --principal <ID> --for 2h",

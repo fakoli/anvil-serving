@@ -1,6 +1,6 @@
 ---
 name: anvil-serving-bot-memory
-description: Enroll, verify, resume or revoke an Anvil Serving bot with a dedicated Hindsight bank, a prepared device key and a Tailscale node capability. Use for bot memory on a managed Linux router. Connect personal onboarding uses a separate workflow.
+description: Enroll, verify, resume or revoke an Anvil Serving bot with a dedicated Hindsight bank, a prepared device key and a Tailscale node capability. Use for bot memory on a managed Linux router. Use the unified Anvil Memory owner workflow for governed enrollment.
 ---
 
 # Bot memory enrollment
@@ -8,6 +8,11 @@ description: Enroll, verify, resume or revoke an Anvil Serving bot with a dedica
 Use [bot enrollment](../../../docs/HINDSIGHT.md#bot-enrollment) for the CLI and
 owner contract. Treat the enrollment result as server-side evidence. A working
 client also needs a successful request from the enrolled node.
+
+For a governed deployment use the [Anvil Memory owner skill](../anvil-serving-memory/SKILL.md).
+Keep the device preparation and client verification steps below. The legacy
+command and administrator behavior apply only without a governed policy.
+Never fall back to legacy enrollment when a governed preview is held.
 
 ## Identify the next safe step
 
@@ -45,7 +50,7 @@ client also needs a successful request from the enrolled node.
    approval and Connect baseline again. An owner may need the preview's
    binding digest for review before it will accept a bank. Stop on a hold.
 
-## Enroll and verify
+## Legacy enrollment without a governed policy
 
 Use the actual approved name in place of `notes`. Start with
 `anvil-serving router enroll-bot --bank notes`.
@@ -64,6 +69,8 @@ Use the actual approved name in place of `notes`. Start with
   inspect the key by ID. Never assume a failed response proves no change.
   Resume with preview after reconciliation. Do not bypass capture or grant
   manually. Escalate unresolved outcomes to the owning operator.
+
+## Verify the client on either deployment
 
 The owner imports the credential into the bot's secret store. Never put it in
 a prompt, command argument, report or message. From that registered node,

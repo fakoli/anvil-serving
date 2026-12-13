@@ -20,7 +20,7 @@ ordered CLI journey.
 | [Anvil Media](#anvil-media) | Run bounded named image/video workflows with durable jobs and artifacts. | `media` | Raw backend graphs, paths, installs, placement, or fallback. |
 | [Anvil Scribe](#anvil-scribe) | Record dictation first, then rewrite it on demand with saved profiles and a private history. | `scribe` | Direct model-serve calls, unscoped credentials, or feeding memos to training or evaluation. |
 | [Anvil Agent](#anvil-agent) | Talk to your own agents from smart glasses, and let them drive the HUD through one MCP tool. | `agent` | Client-held agent credentials, stored turns, or a microphone opened without the wearer's press. |
-| [Anvil Memory](#anvil-memory) | Inspect memory banks and manage scoped permissions. | `memory` | General administration through consumer credentials or unrestricted access to content. |
+| [Anvil Memory](#anvil-memory) | Enroll people and bots, inspect banks and manage scoped permissions. | `memory` | General administration through consumer credentials or unrestricted access to content. |
 | [Anvil Connect](#anvil-connect) | Publish local browser surfaces through one self-hosted, authenticated edge. | `connect` | Origin rewrites, loopback bypass, vendor-hosted identity, or exposure outside a rendered declaration. |
 | [Control Plane & Fleet](#control-plane-fleet) | Resolve ownership, dispatch bounded operations, and expose fleet state. | `topology`, `controller`, `mcp`, `fleet`, `host`, and integration utilities | Resource-owner bypass, embedded secrets, or SSH-first operations. |
 
@@ -201,7 +201,7 @@ See [Agent commands](cli/agent.md) and
 
 ## Anvil Memory
 
-The serving owner inspects bank health, previews effective rights and
+The serving owner enrolls people and bots, inspects bank health and
 confirms grants or revocations on the management host. Anvil Connect supplies
 human identity. The router checks each request against the current policy.
 See [Memory owner commands](HINDSIGHT.md#owner-commands).

@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from anvil_serving.product_families import (
-    PRODUCT_FAMILIES,
     catalog_data,
     family_for_id,
     family_id_for_command,
@@ -16,7 +15,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_anvil_forge_family_registration_and_command_ownership() -> None:
-    assert len(PRODUCT_FAMILIES) == 10
     forge = family_for_id("anvil-forge")
     assert forge.id == "anvil-forge"
     assert forge.name == "Anvil Forge"

@@ -192,6 +192,12 @@ compatibility view for provisioning. Suspension and deletion withdraw access
 without deleting bank data. Approved re-enrollment cannot restore borrowed
 access. A new identity or restored account cannot claim an older binding.
 
+Use [bank create](cli/memory.md) for new governed personal banks. A confirmed
+account resume or explicit `users memory` repair may restore the previous
+home access after identity checks. Editing ordinary resource grants cannot
+restore a withdrawn binding. For interrupted pre-upgrade provisioning, check
+the identity and current permissions and preview the repair again.
+
 Verify the browser deployment separately. Keep any legacy UI that grants
 administrator-wide access or contacts storage directly off the Connect path
 until its requests are bound to the same account policy.
@@ -375,6 +381,14 @@ native encrypted personal settings after the person's first sign-in.
 
 ## Bot enrollment
 
+On a governed router, use [bank create](cli/memory.md) with the installed bot
+profile. An ordinary Connect administrator has no automatic rights to this
+bank. Check the mounted policy, the node-specific grant and the independently
+verified protection before handing a key to its owner. Governed routers hold
+the legacy command below.
+
+### Legacy enrollment without a governed policy
+
 On the Linux router host, preview the reviewed binding for a bot named
 `notes`. The second command provisions its dedicated bank and grants access
 in one operation.
@@ -445,6 +459,11 @@ See the repository skill `anvil-serving-bot-memory`
 for client acceptance, revocation and rollback.
 
 ## Owner commands
+
+Start with the [owner journey catalog](journeys/anvil-memory.md) or the
+repository skill `anvil-serving-memory`. To enroll an active person or
+a prepared bot, use [bank create](cli/memory.md). Installation must supply
+the protected profiles, policy, custody and recovery controls first.
 
 On the Linux management host, run the installed CLI directly through
 `sudo` from the serving owner’s login. Run `sudo anvil-serving memory bank show` to find a bank ID.
