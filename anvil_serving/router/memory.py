@@ -16,7 +16,7 @@ import os
 import re
 import threading
 from typing import Any, Mapping, Optional, Sequence
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from .backends.relay import (
     RelayBackendError, RelayTimeoutError, Transport, _close_controlled_response, _controlled_stream_open,
@@ -293,6 +293,8 @@ class MemoryRouter:
                 raise ValueError("response is not an object")
             if governed and operation != "banks":
                 self._owned_check(principal, bank, operation)
+                if operation in {"invalidate", "restore"}:
+                    self._owned_check(principal, bank, "detail")
             if operation == "list":
                 result = memory_browser.project_list(result, arguments)
             elif operation in {"detail", "invalidate", "restore"}:
@@ -325,23 +327,53 @@ class MemoryRouter:
         """Catalog only routes whose bank grants come from a Connect account."""
         return tuple(sorted({alias for (alias, _), (route, _) in self._routes.items() if route.access_file}))
 
+    @property
+    def governed(self) -> bool:
+        return self._policy_reader is not None
+
+    def configured_aliases(self, principal: str | Principal) -> tuple[str, ...]:
+        """Return fixed declarations independently of current grant readiness."""
+        key_id = principal.key_id if isinstance(principal, Principal) else principal
+        if not isinstance(key_id, str) or not key_id.strip():
+            return ()
+        return tuple(sorted(alias for alias, key in self._routes if key == key_id))
+
+    @staticmethod
+    def _authority(route):
+        parsed = urlsplit(route.base_url)
+        if (parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname
+                or parsed.username is not None or parsed.password is not None
+                or parsed.query or parsed.fragment):
+            raise ValueError("invalid memory authority")
+        port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+        return (parsed.scheme.lower(), parsed.hostname.lower(), port, parsed.path.rstrip("/"), route.auth_env)
+
+    def _verify_authority(self):
+        governed = [(route, token) for (alias, _key), (route, token) in self._routes.items()
+                    if route.backend == "hindsight" and alias != "memory.imported"]
+        if len({self._authority(route) for route, _ in governed}) != 1:
+            raise PermissionError("governed memory authorities differ")
+
     def _governed_transport(self, principal):
         if not isinstance(principal, Principal) or not any(principal.allows_path("POST", path) for path in ("/v1/memory", "/v1/memory/mcp")):
             raise PermissionError("memory endpoint not granted")
+        self._verify_authority()
         bindings = [(route, token) for (alias, key), (route, token) in self._routes.items()
                     if (key == principal.key_id or (key == "connect" and principal.category == "human"))
-                    and principal.allows_model(alias) and route.backend == "hindsight" and token is not None]
-        if len(bindings) != 1:
+                    and principal.allows_model(alias) and route.backend == "hindsight" and alias != "memory.imported"]
+        if len(bindings) != 1 or bindings[0][1] is None:
             raise PermissionError("memory transport is ambiguous or unavailable")
         return bindings[0]
 
     def _owned_check(self, principal, bank, operation):
+        self._verify_authority()
         snapshot = self._policy_reader.snapshot()
         actor = memory_governance.actor(snapshot, principal)
         if not decide(snapshot, actor, bank, operation, now=self._clock())["allowed"]:
             raise PermissionError("memory bank unavailable")
 
     def _owned_inventory(self, principal):
+        self._verify_authority()
         snapshot = self._policy_reader.snapshot()
         return memory_access.personal_view(snapshot, memory_governance.actor(snapshot, principal), self._clock())
 
@@ -354,6 +386,9 @@ class MemoryRouter:
         if len(grants) != 1 or not memory_access.BANK.fullmatch(grants[0].bank_id):
             raise PermissionError("memory grant unavailable")
         grant = grants[0]
+        bank = next((item for item in snapshot.banks if item.bank_id == grant.bank_id), None)
+        if bank is None or (bank.owner_subject, bank.owner_kind) == (actor.subject, actor.kind):
+            raise PermissionError("borrowed grant required")
         decision = decide(snapshot, actor, grant.bank_id, operation, now=self._clock(), grant_id=grant_id)
         if not decision["allowed"]:
             raise PermissionError("memory grant unavailable")
@@ -447,6 +482,7 @@ class MemoryRouter:
                     continue
                 route, _ = self._routes[(alias, key_id)]
                 try:
+                    self._verify_authority()
                     snapshot = self._policy_reader.snapshot()
                     actor = memory_governance.actor(snapshot, principal)
                     if not any(decide(snapshot, actor, route.bank, op, now=self._clock())["allowed"] for op in _PATHS):

@@ -182,6 +182,7 @@ class Principal:
     is_bot: bool = False
     verified_tailscale: object | None = field(default=None, compare=False, repr=False)
     memory_owner_recheck: object | None = field(default=None, compare=False, repr=False)
+    verified_device_id: str | None = field(default=None, compare=False, repr=False)
 
     @property
     def category(self) -> str:

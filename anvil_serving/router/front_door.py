@@ -99,6 +99,7 @@ from ..observability.dashboard.contracts import strict_json
 from .memory import MemoryError, MemoryRouter
 from .memory_mcp import MemoryMCP
 from .realtime import REALTIME_PATH, RealtimeError, RealtimeGateway, is_websocket_upgrade
+from .tailscale import forwarded_device_id
 from ..control_plane.authorization import (
     AuthorizationPolicy,
     INFERENCE_USE,
@@ -808,13 +809,25 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 self._anvil_client_id = principal.key_id
                 self._start_request_correlation()
                 if principal.key_id.startswith("key_ts_"):
-                    policy = server_config.tailscale
+                    policy = server_config.tailscale if server_config is not None else None
                     if policy is None or not policy.allows(principal.key_id, self.connection, self.headers):
                         self._device_error(403, "key_access_denied", "device identity required")
                         return False
-                    principal = replace(principal, verified_tailscale=policy.keys[principal.key_id])
+                    requirement = policy.keys[principal.key_id]
+                    governed_memory = memory is not None and memory.governed
+                    device_id = None
+                    if governed_memory and principal.category == "bot":
+                        if not requirement.login or not requirement.capability:
+                            self._device_error(403, "key_access_denied", "device identity required")
+                            return False
+                        device_id = forwarded_device_id(self.headers)
+                        if device_id is None:
+                            self._device_error(403, "key_access_denied", "device identity required")
+                            return False
+                    principal = replace(principal, verified_tailscale=requirement, verified_device_id=device_id)
                     self._anvil_device = principal
-                    if memory is None or memory.aliases(principal) != principal.models:
+                    if memory is None or (memory.configured_aliases(principal) if governed_memory else
+                                          memory.aliases(principal)) != principal.models:
                         self._device_error(403, "key_access_denied", "fixed memory route required")
                         return False
                 elif bound_ingress:
@@ -879,6 +892,13 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 alias for alias in memory.aliases(self._anvil_device)
                 if self._anvil_device.allows_model(alias)
             )
+
+        def _catalog_device(self):
+            principal = self._anvil_device
+            if (principal is not None and principal.category == "bot"
+                    and memory is not None and memory.governed):
+                return replace(principal, models=self._memory_aliases())
+            return principal
 
         def _memory_header_override(self) -> bool:
             forbidden = {"x-bank-id", "x-consumer-id", "x-memory-bank", "x-memory-principal"}
@@ -2695,14 +2715,15 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                     if not callable(metadata_fn):
                         self._json(200, {"object": "list", "data": []})
                         return
-                    if self._anvil_device is not None and any(
-                            not self._anvil_device.allows_model(alias) for alias in query.get("model", [])):
+                    catalog_device = self._catalog_device()
+                    if catalog_device is not None and any(
+                            not catalog_device.allows_model(alias) for alias in query.get("model", [])):
                         self._error(404, "model_not_found", "unknown configured model")
                         return
                     try:
                         metadata = metadata_fn(query)
-                        if self._anvil_device is not None:
-                            metadata = device_model_capabilities(metadata, self._anvil_device)
+                        if catalog_device is not None:
+                            metadata = device_model_capabilities(metadata, catalog_device)
                     except KeyError:
                         self._error(
                             404, "model_not_found", "unknown configured model"
@@ -2732,9 +2753,10 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                         self._error(404, "not_found", f"no route {route}")
                         return
                     status = status_fn()
-                    if self._anvil_device is not None:
+                    catalog_device = self._catalog_device()
+                    if catalog_device is not None:
                         try:
-                            status = device_router_status(status, self._anvil_device)
+                            status = device_router_status(status, catalog_device)
                         except ValueError:
                             self._error(503, "metadata_unavailable", "router catalog metadata unavailable")
                             return
@@ -2870,9 +2892,10 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                         routing = getattr(self.server, "anvil_routing", None)
                         discovery_fn = getattr(routing, "model_discovery", None)
                     payload = discovery_fn() if callable(discovery_fn) else models_payload(model_routes)
-                    if self._anvil_device is not None:
+                    catalog_device = self._catalog_device()
+                    if catalog_device is not None:
                         payload = {**payload, "data": [entry for entry in payload["data"]
-                            if self._anvil_device.allows_model(entry["id"])]}
+                            if catalog_device.allows_model(entry["id"])]}
                     self._json(200, payload, extra_headers={"Cache-Control": "no-store"})
                 elif route == DECISION_SUMMARY_ENDPOINT:
                     query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)

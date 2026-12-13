@@ -16,13 +16,13 @@ def actor(snapshot, principal):
     requirement = principal.verified_tailscale
     if (principal.category != "bot" or not principal.key_id.startswith("key_ts_")
             or not isinstance(requirement, Requirement) or requirement.category != "bot"
-            or not requirement.login or not requirement.capability):
+            or not requirement.login or not requirement.capability or not principal.verified_device_id):
         raise PermissionError("verified bot binding required")
     bindings = [binding for binding in snapshot.bot_bindings
                 if (binding.key_id, binding.login, binding.device_id, binding.capability)
-                == (principal.key_id, requirement.login, requirement.capability, requirement.capability)]
+                == (principal.key_id, requirement.login, principal.verified_device_id, requirement.capability)]
     if len(bindings) != 1:
         raise PermissionError("verified bot binding unavailable")
     binding = bindings[0]
     return MemoryPrincipal(binding.subject, "bot", True, principal.key_id, requirement.login,
-                           requirement.capability, requirement.capability, True)
+                           principal.verified_device_id, requirement.capability, True)

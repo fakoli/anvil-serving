@@ -106,7 +106,9 @@ reader_gid = 2000
 
 Send an authorized grant ID **instead of** an alias or bank. A borrowed
 request uses the authenticated key's existing Hindsight connection. The
-server must resolve exactly one permitted connection. For example, a client
+server must resolve exactly one permitted connection. Governed routes must
+use one Hindsight origin and credential reference. Missing credentials never
+select a different route. For example, a client
 with permission to recall facts can send this body to `POST /v1/memory`.
 
 ```json
@@ -116,8 +118,13 @@ with permission to recall facts can send this body to `POST /v1/memory`.
 A grant ID is a reference, never a credential. Connect verifies the current
 account and generation. The account binding survives sign-out and changes
 on recreation or recovery. A bound bot still needs its key, verified
-Tailscale login and a unique app capability granted to its node. Keep
-the capability scoped to that node in tailnet policy.
+Tailscale login, unique app capability and the enrolled node's tailnet address.
+Use the address that [Tailscale Serve](https://github.com/tailscale/tailscale/blob/main/ipn/ipnlocal/serve.go)
+sets in `X-Forwarded-For` on the trusted Unix socket. A second node fails the
+address check even when it shares the login and capability. Never accept this
+header from a direct TCP client. Review the binding if the node address changes.
+The home alias and borrowed reference are independent. Losing one permission
+does not remove the other. Use the home alias for the bot's own bank.
 
 Borrowed recall returns bounded fact text without source references.
 Synthesis and retention each need their own permission. MCP advertises
