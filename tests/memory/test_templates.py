@@ -289,3 +289,52 @@ def test_confirmation_does_not_disclose_screening_after_preview_drift(setup, cha
     assert bool(screened) is (when == 'during')
     assert not writer.calls
     assert store.receipts.show(view['receipt'], actor=MANAGER.subject)['status'] == 'preview'
+
+
+@pytest.mark.parametrize('phase', ['before_write', 'readback', 'policy_commit'])
+@pytest.mark.parametrize('drift', ['writer_clock', 'receipt_clock', 'generation'])
+def test_no_screening_after_confirmation_drift(setup, monkeypatch, phase, drift):
+    store, writer, _ = setup
+    preview = owner.run('bank create', template=approval(setup))
+    original_begin = store.receipts.begin
+    original_readback = writer.readback
+    original_review = writer.review_current
+    armed, changed, late_screen = [], [], []
+
+    def begin(receipt, scope):
+        original_begin(receipt, scope)
+        if ((phase == 'before_write' and scope.action == 'role-create')
+                or (phase == 'policy_commit' and scope.action == 'add-bank')):
+            armed.append(True)
+
+    def readback(bank):
+        value = original_readback(bank)
+        if phase == 'readback':
+            armed.append(True)
+        return value
+
+    def review(*args):
+        valid = original_review(*args)
+        if armed and not changed:
+            changed.append(True)
+            if drift == 'writer_clock':
+                writer.clock = NOW + timedelta(seconds=300)
+            elif drift == 'receipt_clock':
+                monkeypatch.setattr(store.receipts, 'clock', lambda: NOW.timestamp() + 300)
+            else:
+                writer.epoch = 'generation2'
+        return valid
+
+    def screen(_definition):
+        if changed:
+            late_screen.append(True)
+        return True
+
+    monkeypatch.setattr(store.receipts, 'begin', begin)
+    writer.readback, writer.review_current, writer.screen = readback, review, screen
+    with pytest.raises(StoreError):
+        owner.run('bank create', confirm=True, receipt=preview['receipt'])
+    assert changed and not late_screen
+    assert len(writer.calls) == (0 if phase == 'before_write' else 1)
+    status = store.receipts.show(preview['receipt'], actor=MANAGER.subject)['status']
+    assert status == ('not_applied' if phase == 'before_write' else 'unknown')

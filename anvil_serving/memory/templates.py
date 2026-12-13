@@ -122,20 +122,23 @@ def _scope(actor, plan):
 
 def _guard(store, snapshot, plan, writer, generation, deadline, definition, *, require_absent):
     """Recheck protected review and sample clock after every callback."""
+    def check_dispatch():
+        if writer.generation() != generation or store.snapshot() != snapshot:
+            raise ValueError
+        now = writer.now()
+        if not _utc(now) or now >= deadline or store.receipts._now() >= deadline.timestamp():
+            raise ValueError
+
     try:
-        if (writer.generation() != generation or store.snapshot() != snapshot
-                or writer.available() is not True or writer.recovered('role_create') is not True
+        check_dispatch()
+        if (writer.available() is not True or writer.recovered('role_create') is not True
                 or (require_absent and writer.inspect(plan['bank']) is not None)):
             return False
-        reviewed, digest, reviewer, review_deadline = _review(store, snapshot, plan['template'], writer)
-        if (reviewed != definition or digest != plan['approval_digest'] or reviewer != plan['reviewer']
-                or _hash(reviewed) != plan['definition_digest'] or review_deadline < deadline):
-            return False
-        final_generation = writer.generation()
-        final_snapshot = store.snapshot()
-        final_time = writer.now()
-        return (_utc(final_time) and final_time < deadline and final_generation == generation
-                and final_snapshot == snapshot)
+        reviewed, digest, reviewer, review_deadline = _review(
+            store, snapshot, plan['template'], writer, confirmation_guard=check_dispatch)
+        return (reviewed == definition and digest == plan['approval_digest']
+                and reviewer == plan['reviewer'] and _hash(reviewed) == plan['definition_digest']
+                and review_deadline >= deadline)
     except Exception:
         return False
 
@@ -248,11 +251,7 @@ def create(store, actor, snapshot, now, backend, *, template=None, confirm=False
                         'questions':definition['questions'], 'documents':0, 'facts':0,
                         'grants':0, 'keys':0, 'history':0, 'webhooks':0}:
             raise ValueError
-        if (writer.generation() != generation or writer.now() >= deadline or store.snapshot() != snapshot
-                or writer.recovered('role_create') is not True
-                or _review(store, snapshot, plan['template'], writer)[:3] != (definition, plan['approval_digest'], plan['reviewer'])):
-            raise ValueError
-        if writer.generation() != generation or writer.now() >= deadline:
+        if not _guard(store, snapshot, plan, writer, generation, deadline, definition, require_absent=False):
             raise ValueError
         bank = Bank(plan['bank'], plan['owner'], 'service')
         policy_receipt, policy_scope = store.preview(actor, 'add-bank', bank, expected_revision=snapshot.revision,
