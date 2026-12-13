@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Any, Mapping, Sequence
 
 from ..control_plane.mcp import protocol
@@ -11,6 +13,9 @@ from .memory import MemoryError, MemoryRouter, tool_schemas
 from .memory_governance import OwnerCheckBusy
 
 _LEGACY = "2025-11-25"
+_WORKFLOWS = frozenset({"memory_explain", "memory_propose"})
+_IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
+_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 _OPERATIONS = {
     "memory_retain": "retain",
     "memory_recall": "recall",
@@ -53,19 +58,50 @@ class MemoryMCP:
         except Exception:
             return {}
 
+    def _workflow_operations(self, aliases=None, *, discovery=True):
+        principal = self.principal
+        workflows = getattr(self.memory, "workflows", None)
+        if (not isinstance(principal, Principal) or principal.category != "human" or principal.owner is None
+                or "memory.user" not in self.aliases or not principal.allows_model("memory.user")
+                or not principal.allows_path("POST", "/v1/memory/mcp")
+                or not callable(principal.memory_owner_recheck)
+                or not callable(getattr(workflows, "operations", None))
+                or not callable(getattr(workflows, "invoke", None))):
+            return ()
+        if isinstance(self.memory, MemoryRouter) and self.memory.governed:
+            # Workflow-only rights do not advertise legacy memory operations.
+            aliases = self.memory.configured_aliases(principal, include_connect=True)
+        elif aliases is None:
+            aliases = self.memory.aliases(principal)
+        if "memory.user" not in aliases or principal.memory_owner_recheck() is not True:
+            return ()
+        allowed = workflows.operations(principal, discovery=discovery)
+        if type(allowed) is not tuple or any(type(name) is not str or name not in _WORKFLOWS for name in allowed):
+            return ()
+        return tuple(dict.fromkeys(allowed))
+
     def _current_tools(self):
         if isinstance(self.memory, MemoryRouter) and self.memory.governed:
             aliases, grants = self.memory.discovery(self.principal)
-            return _tools(tuple(alias for alias in aliases if alias in self.aliases),
-                          user_banks=getattr(self.principal, "owner", None) is not None, grants=grants)
+            aliases = tuple(alias for alias in aliases if alias in self.aliases)
+            tools = _tools(aliases, user_banks=getattr(self.principal, "owner", None) is not None, grants=grants)
+        else:
+            try:
+                available = self.memory.aliases(self.principal)
+                aliases = tuple(alias for alias in self.aliases if alias in available and (
+                    not callable(getattr(self.principal, "allows_model", None)) or self.principal.allows_model(alias)))
+            except Exception:
+                aliases = ()
+            tools = _tools(aliases, user_banks=getattr(self.principal, "owner", None) is not None,
+                           grants=self._grants())
         try:
-            available = self.memory.aliases(self.principal)
-            aliases = tuple(alias for alias in self.aliases if alias in available and (
-                not callable(getattr(self.principal, "allows_model", None)) or self.principal.allows_model(alias)))
+            allowed = self._workflow_operations(aliases)
+        except OwnerCheckBusy:
+            raise
         except Exception:
-            aliases = ()
-        return _tools(aliases, user_banks=getattr(self.principal, "owner", None) is not None,
-                      grants=self._grants())
+            allowed = ()
+        tools.update({name: schema for name, schema in _workflow_tools().items() if name in allowed})
+        return tools
 
     def _list_tools(self) -> list[dict]:
         self.tools = self._current_tools()
@@ -126,6 +162,7 @@ class MemoryMCP:
         # current catalog is empty; _call rechecks every grant before dispatch.
         callable_tools = _tools(self.aliases, user_banks=getattr(self.principal, "owner", None) is not None,
                                 include_empty_alias_tools=True)
+        callable_tools.update(_workflow_tools())
         callable_tools.update(self.tools)
         response = protocol.handle_request(
             request, tools=callable_tools, protocol_version=protocol.PROTOCOL_VERSION,
@@ -133,6 +170,7 @@ class MemoryMCP:
             call_tool=self._call, target_context=lambda _value: {},
         ) or {"jsonrpc": "2.0", "id": request.get("id"), "result": {}}
         if request.get("method") == "tools/list" and (getattr(self.memory, "governed", False) or any(
+                name in self.tools for name in _WORKFLOWS) or any(
                 "grant_id" in tool["inputSchema"]["properties"] for tool in self.tools.values())):
             # The modern bridge requires both fields, even for an empty catalog.
             # Authority can change before the next request.
@@ -158,6 +196,8 @@ class MemoryMCP:
         return protocol.jsonrpc_error(request_id, -32601, "method not found")
 
     def _call(self, name: str, arguments: dict | None) -> dict:
+        if name in _WORKFLOWS:
+            return self._call_workflow(name, arguments)
         operation = _OPERATIONS.get(name)
         if operation is None:
             return {"ok": False, "code": "unknown_tool", "message": "unknown memory tool"}
@@ -206,6 +246,69 @@ class MemoryMCP:
                 except Exception:
                     pass  # An unavailable declaration cannot authorize or disclose an alias.
         return {"ok": False, "code": "memory_forbidden", "message": "memory alias is not available to this principal"}
+
+
+    def _call_workflow(self, name, arguments):
+        try:
+            if type(arguments) is not dict:
+                raise ValueError
+            if name == "memory_explain":
+                if set(arguments) != {"memory_id"} or type(arguments["memory_id"]) is not str or not _IDENTIFIER.fullmatch(arguments["memory_id"]):
+                    raise ValueError
+            else:
+                if (set(arguments) != {"action", "source_id", "source_revision", "source_digest", "proposed_text"}
+                        or arguments["action"] not in {"correction", "publish"}
+                        or any(type(arguments[key]) is not str or not _IDENTIFIER.fullmatch(arguments[key])
+                               for key in ("source_id", "source_revision"))
+                        or type(arguments["source_digest"]) is not str or not _DIGEST.fullmatch(arguments["source_digest"])
+                        or type(arguments["proposed_text"]) is not str or not arguments["proposed_text"].strip()
+                        or len(arguments["proposed_text"].encode("utf-8")) > 16384):
+                    raise ValueError
+        except (ValueError, TypeError, UnicodeError):
+            return {"ok": False, "code": "invalid_request", "message": "invalid workflow arguments"}
+        try:
+            if name not in self._workflow_operations(discovery=False):
+                raise PermissionError
+            reader = self.memory._policy_reader if isinstance(self.memory, MemoryRouter) else None
+            policy = reader.snapshot() if reader is not None else None
+            result = self.memory.workflows.invoke(self.principal, name, dict(arguments))
+            if type(result) is not dict or "ok" in result or "_mcpContent" in result:
+                raise ValueError
+            serialized = json.dumps(result, ensure_ascii=False, allow_nan=False)
+            if len(serialized.encode("utf-8")) > 65536:
+                raise ValueError
+            projected = json.loads(serialized)
+            if name not in self._workflow_operations(discovery=False):
+                raise PermissionError
+            if reader is not None:
+                # Catalog membership alone cannot authorize individual fields.
+                # Source rights can expire without withdrawing detail access.
+                if reader.snapshot() != policy:
+                    raise PermissionError
+                self.memory.workflows.check_projection(self.principal, name, projected, policy,
+                                                       action=arguments.get("action"))
+            return {"ok": True, **projected}
+        except OwnerCheckBusy:
+            return {"ok": False, "code": "account_check_busy", "message": "Connect account check busy"}
+        except Exception:
+            return {"ok": False, "code": "memory_forbidden", "message": "memory workflow unavailable"}
+
+
+def _workflow_tools():
+    identifier = {"type": "string", "minLength": 1, "maxLength": 128, "pattern": r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"}
+    return {
+        "memory_explain": {"name": "memory_explain", "description": "Explain an accessible memory with permitted evidence.",
+            "inputSchema": {"type": "object", "properties": {"memory_id": identifier},
+                            "required": ["memory_id"], "additionalProperties": False},
+            "annotations": {"readOnlyHint": True}},
+        "memory_propose": {"name": "memory_propose", "description": "Propose a personal-memory change for human review.",
+            "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["correction", "publish"]},
+                "source_id": identifier, "source_revision": identifier,
+                "source_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                "proposed_text": {"type": "string", "minLength": 1, "maxLength": 16384}},
+                "required": ["action", "source_id", "source_revision", "source_digest", "proposed_text"],
+                "additionalProperties": False}, "annotations": {"readOnlyHint": False}},
+    }
 
 
 def _tools(aliases: Sequence[str], *, user_banks=False, grants=None,

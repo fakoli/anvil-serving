@@ -216,6 +216,32 @@ Verify the browser deployment separately. Keep any legacy UI that grants
 administrator-wide access or contacts storage directly off the Connect path
 until its requests are bound to the same account policy.
 
+### Explain a memory and propose a change
+
+A Connect member can ask an assistant to explain a selected memory through
+Anvil's MCP adapter. With explicit personal `detail` permission,
+`memory_explain` can return readable contributing facts. A current source
+excerpt, revision and SHA-256 digest require separate `source` permission.
+Missing evidence stays visible. The current document can differ from the
+version used when Hindsight extracted the fact.
+
+With `source` and the corresponding `retain` or `publish` permission,
+`memory_propose` stages a correction or a lesson for that same personal bank.
+Supply the exact document ID, revision and digest and the proposed text. A
+member reviews the pending proposal in Connect Home. A decision records
+approval or rejection. Applying a correction or sharing a lesson still
+requires a separately authorized workflow. A revoked author key, changed
+document or expired permission can make a pending item unavailable. Neither
+the imported catalog nor a borrowed grant supplies these tools.
+
+The installation must mount a separate writable owner-only directory with
+initialized receipt and proposal stores for the router service account.
+Set `workflow_directory` in `[router.memory_policy]` only after provisioning
+that state, signed Connect requests and the native account checker. Keep the
+policy and witness mounts read-only. Omitting this setting leaves both tools
+and the signed review endpoint disabled. The adapter verifies the configured
+Hindsight 1.2.1 service before reading evidence.
+
 ### Per-user banks
 
 The administrator-wide behavior below describes legacy deployments without
