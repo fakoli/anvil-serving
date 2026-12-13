@@ -146,7 +146,7 @@ def activate(profile, prepared, store, actor, now, expected_revision, *, on_veri
             raise StoreError("bot enrollment inputs changed")
         if not already:
             receipt, scope = store.preview(actor, "bot-publish", payload, expected_revision=expected_revision,
-                                           expires_at=int(now.timestamp()) + 300)
+                                           expires_at=int(store.receipts._now()) + 300)
             store.apply(actor, "bot-publish", payload, receipt=receipt, scope=scope, now=now)
         snapshot = store.snapshot()
         principal = Principal(binding.subject, "bot", True, binding.key_id, binding.login, binding.device_id,

@@ -98,3 +98,12 @@ def test_inconsistent_governed_origins_are_held_before_provisioning(monkeypatch)
     monkeypatch.setattr(adapter, "_parse_snapshot", lambda *_, **kw: (router, None))
     with pytest.raises(ValueError, match="precondition"):
         adapter.inspect_governed("one", b"", None)
+
+
+def test_internal_publish_receipt_starts_after_slow_bank_provisioning(setup, monkeypatch):
+    profile, store, owner, state = setup
+    now = datetime.now(timezone.utc)
+    plan = bot.prepare(profile, store, owner, now)
+    monkeypatch.setattr(store.receipts, "clock", lambda: now.timestamp() + (360 if state.ready else 0))
+    bot.activate(profile, plan, store, owner, now, plan["revision"])
+    assert len(store.snapshot().bot_bindings) == 1

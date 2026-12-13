@@ -143,13 +143,14 @@ def activate(profile, prepared, store, actor, now, expected_revision):
     with _authority(profile, store, actor) as (data, manifest, auth_config):
         username = profile["principal"]
         identity = _account(data, manifest, auth_config, username)
-        proposal, bank, existing_binding, route = _proposal(profile, store, data, identity,
+        proposal, preview, existing_binding, route = _proposal(profile, store, data, identity,
                                                        expected_revision=expected_revision)
         if proposal != prepared or _mounted_route(data, store) != route:
             raise StoreError("Connect enrollment no longer matches its preview")
         oidc_subject, principal, subject, _, fence = identity
         bank_id = prepared["bank"]
-        if not bank["ready"]:
+        bank = preview
+        if not preview["ready"]:
             bank = user_memory.provision(data, username, oidc_subject, admin=False, publish=False,
                                          bank_id=bank_id, identity_fence=fence)
         if (_account(data, manifest, auth_config, username) != identity or read_manifest(manifest) != data

@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import secrets
 
+from ..memory_access import BANK
 from . import plans
 from .policy import OPERATIONS, decide
 from .receipts import Scope
@@ -46,16 +47,17 @@ def _scope(actor, revision, profile, plan):
 def _readers(snapshot, prepared, kind):
     bank, subject = prepared["bank"], prepared["subject"]
     operations = prepared["operations"]
-    if (type(bank) is not str or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", bank)
+    if (type(bank) is not str or not BANK.fullmatch(bank)
             or bank == "fleet-imported" or not isinstance(subject, str) or not subject
             or type(operations) is not list or not operations or len(set(operations)) != len(operations)
             or not set(operations) <= OPERATIONS or not re.fullmatch("[0-9a-f]{64}", prepared["identity_sha256"])
             or any(b.bank_id == bank and (b.owner_subject, b.owner_kind) != (subject, kind) for b in snapshot.banks)):
         raise StoreError("invalid or conflicting enrollment")
     readers = {g.subject for g in snapshot.grants if g.bank_id == bank and not g.revoked}
+    readers.add(subject)
     if len(readers) > 100:
         raise StoreError("enrollment audience too large")
-    return sorted(readers | {subject})
+    return sorted(readers)
 
 
 def _verify(store, prepared, kind):

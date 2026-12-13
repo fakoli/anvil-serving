@@ -192,7 +192,9 @@ compatibility view for provisioning. Suspension and deletion withdraw access
 without deleting bank data. Approved re-enrollment cannot restore borrowed
 access. A new identity or restored account cannot claim an older binding.
 
-Use [bank create](cli/memory.md) for new governed personal banks. A confirmed
+Creating a Connect account or changing its application grants can proceed
+without a personal bank. Until enrollment succeeds, the account receives no
+memory key. Use [bank create](cli/memory.md) to enroll the account. A confirmed
 account resume or explicit `users memory` repair may restore the previous
 home access after identity checks. Editing ordinary resource grants cannot
 restore a withdrawn binding. For interrupted pre-upgrade provisioning, check
