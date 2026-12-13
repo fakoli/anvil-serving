@@ -275,3 +275,25 @@ def test_replacement_requires_retired_predecessors_and_fresh_key(device):
     assert device.store.revoke(device.kid)
     assert device.run()["status"] == "hold"
     assert device.calls.count("activate") == 1
+
+
+def test_governed_mounts_require_owner_enrollment(device, monkeypatch):
+    with device.config.open("a") as config:
+        config.write("""
+[router.memory_policy]
+directory = "/run/policy"
+witness_directory = "/run/witness"
+reader_gid = 42
+""")
+    assert device.run()["status"] == "hold"
+    assert not device.calls and not device.store.list_keys()
+    mounts = [{"source": "/host/" + name, "destination": "/run/" + name, "type": "bind", "read_only": True}
+              for name in ("policy", "witness")]
+    monkeypatch.setattr(bot.router_manage, "_restart_custody", lambda *_: {"container_id": "worker", "mounts": mounts})
+    store = SimpleNamespace(gid=42, directory=Path("/host/policy"), witness_directory=Path("/host/witness"))
+    verifier = keys._prepared_verifier(str(device.key))
+    initial, rule = bot.inspect_governed("notes", verifier, store)
+    assert rule.login == LOGIN and initial[0]["key_id"] == device.kid
+    mounts[1]["read_only"] = False
+    with pytest.raises(ValueError):
+        bot.inspect_governed("notes", verifier, store)

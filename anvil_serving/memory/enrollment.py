@@ -135,13 +135,17 @@ def create(store, actor, snapshot, now, **options):
     if (set(options) != {"principal"} or type(principal) is not str
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", principal)):
         raise StoreError("one installed principal required")
+    stage = "installed_profile"
     try:
         profile = _profile(principal)
+        stage = "connect_identity_and_bank" if profile["kind"] == "human" else "bot_binding_and_bank"
         prepared = _authority(profile["kind"]).prepare(profile, store, actor, now)
+        stage = "ownership_and_audience"
         readers = _readers(snapshot, prepared, profile["kind"])
+        stage = "prior_enrollment"
         _bot_intent(store, actor, profile, prepared)
     except Exception:
-        return {"applied": False, "status": "hold",
+        return {"applied": False, "status": "hold", "phase": stage,
                 "next": "Check the installed profile, identity, protected bank ownership and mounted route."}
     if store.snapshot().revision != snapshot.revision:
         raise StoreError("stale enrollment")
@@ -153,5 +157,6 @@ def create(store, actor, snapshot, now, **options):
     plans.save(store.receipts, receipt, plan)
     return {"applied": False, "status": "preview", "kind": profile["kind"], "subject": prepared["subject"],
             "bank": prepared["bank"], "operations": prepared["operations"], "potential_readers": readers,
+            "existing_bank_verified": prepared.get("bank_verified") is True,
             "required_protection": "sensitive-data:BLOCK", "receipt": receipt, "revision": snapshot.revision,
             "next": "Review the bank and readers before confirming this receipt."}

@@ -17,6 +17,7 @@ def setup(tmp_path, monkeypatch):
     state, witness, receipts = (tmp_path / name for name in ("state", "witness", "receipts"))
     for path in (state, witness):
         path.mkdir(mode=0o750)
+        path.chmod(0o750)
     receipts.mkdir(mode=0o700)
     store = PolicyStore(state, witness, reader_gid=os.getegid(), receipts=ReceiptStore(receipts, initialize=True))
     store.initialize("owner")
@@ -27,7 +28,7 @@ def setup(tmp_path, monkeypatch):
     state = SimpleNamespace(active=False, ready=False, fail=False)
     def inspect(bank, verifier, _store):
         assert bank == "notes" and verifier == b"verifier"
-        return ({"key_id": "key_ts_1234567890abcdef"}, "container", "/key", b"a" * 32, False, state.active), SimpleNamespace(login="login@example.test", capability="example.test/bot")
+        return ({"key_id": "key_ts_" + "0" * 16}, "container", "/key", b"a" * 32, False, state.active), SimpleNamespace(login="login@example.test", capability="example.test/bot")
     def owner(_program, _binding, action):
         assert action == "preview"
         return state.ready

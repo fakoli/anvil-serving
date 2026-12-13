@@ -100,6 +100,8 @@ def prepare(profile, store, actor, now):
     if not _already(document, payload):
         store._transition(document, "bot-publish", payload)
     ready = bot_enrollment._owner(Path(profile["program"]), initial[0], "preview")
+    if _already(document, payload) and not (initial[-1] and ready):
+        raise StoreError("enrolled bot missing key or bank requires reconciliation")
     if initial[-1] and not ready:
         raise StoreError("bot bank protection is unverified")
     prepared.update(bank_verified=ready, grant_present=initial[-1])
@@ -121,6 +123,8 @@ def activate(profile, prepared, store, actor, now, expected_revision, *, on_veri
         raise StoreError("stale bot enrollment plan")
     payload = _payload(profile, binding, prepared)
     already = _already(document, payload)
+    if already and not (initial[-1] and ready):
+        raise StoreError("enrolled bot missing key or bank requires reconciliation")
     if not already:
         if prepared["revision"] != expected_revision:
             raise StoreError("stale bot enrollment plan")

@@ -48,12 +48,13 @@ def _origin(url):
     return parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
 
 
-def _inspect(bank, verifier):
+def _inspect(bank, verifier, *, legacy=False):
     key_id = _tailscale_key_id(verifier)
     alias = "memory." + bank
     custody = router_manage._restart_custody(CONTAINER, subprocess.run)
     raw = router_manage._mounted_router_boot_config(CONTAINER, _run=subprocess.run)
     router, server = _parse_snapshot(raw, router_manage.DEFAULT_INSTALLED_CONFIG, container_paths=True)
+    _require(not legacy or router.memory_policy is None)
     path = server.api_keys_path
     _require(path and server.tailscale and bank != "user")
     container = _container_id(CONTAINER, path)
@@ -167,7 +168,7 @@ def enroll(bank, program, key_file, *, confirm=False):
 
 
 def _process(bank, program, key_file, verifier, receipt, confirm, *, expected_initial=None, expected_ready=None, on_verified=None):
-    initial = _inspect(bank, verifier)
+    initial = _inspect(bank, verifier, legacy=expected_initial is None)
     _require(expected_initial is None or initial == expected_initial)
     binding, container, path, _, admin_access, active = initial
     fingerprint = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()

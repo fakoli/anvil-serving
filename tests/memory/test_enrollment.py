@@ -86,7 +86,7 @@ def test_profile_and_policy_changes_do_not_dispatch(staged):
 
 
 def test_adapter_cannot_claim_success_without_policy_readback(staged, monkeypatch):
-    monkeypatch.setattr(bot, "activate", lambda *_: None)
+    monkeypatch.setattr(bot, "activate", lambda *_args, **_kwargs: None)
     with pytest.raises(StoreError, match="uncertain"):
         apply(preview())
 
@@ -121,3 +121,12 @@ def test_existing_backend_needs_prior_confirmed_bot_intent(staged):
         apply(plan)
     assert not state["key"]
     assert preview()["status"] == "hold"
+
+
+@pytest.mark.parametrize("lost", ["key", "banks"])
+def test_missing_enrolled_resource_requires_reconciliation(staged, lost):
+    _, _, _, state = staged
+    apply(preview())
+    state[lost] = False
+    assert preview()["status"] == "hold"
+    assert not state[lost]

@@ -559,6 +559,11 @@ def _set_user_access(data, manifest, username, subject, account, grants, runner,
 
 
 def _memory_identity_fence(data, manifest, username, principal, runner):
+    _, fence = _memory_identity(data, manifest, username, principal, runner)
+    return fence
+
+
+def _memory_identity(data, manifest, username, principal, runner):
     from .user_memory_key import validate_identity
     operators = data["gateway"]["gateway"].get("browser_administration", {}).get("operators", [])
     operation = "operator-inspect" if principal in operators else "human-inspect"
@@ -576,7 +581,7 @@ def _memory_identity_fence(data, manifest, username, principal, runner):
             or identity.get("generation") != generation):
         raise manage.ManageError("Native router identity changed")
     validate_identity(principal, str(generation), identity.get("epoch"))
-    return identity["epoch"]
+    return generation, identity["epoch"]
 
 
 def _human_admin(data: dict, manifest: str, payload: dict, runner) -> dict:
