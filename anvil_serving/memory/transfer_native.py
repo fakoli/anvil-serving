@@ -4,10 +4,15 @@ The native export leaves a backend storage artifact. This client does not
 establish its deletion or retention; a caller must separately prove custody.
 No request is retried after an uncertain submission outcome.
 """
+import hashlib
+import hmac
 import http.client
+import json
+import math
 from io import BytesIO
 import re
 import secrets
+import ssl
 import time
 from urllib.parse import quote, urlencode, urlsplit
 from uuid import UUID
@@ -22,6 +27,9 @@ _ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z')
 _MAX_JSON = 1024 * 1024
 _TIMEOUT = 20.0
 _MAX_POLLS = 80
+_HASH = re.compile(r'[0-9a-f]{64}\Z')
+_PROTOCOL = 'anvil-transfer-guard/v1'
+_GUARD_FIELDS = {'generation', 'deadline', 'instance', 'policy_revision', 'destination_revision', 'selection_digest'}
 
 
 class NativeTransferError(ValueError):
@@ -55,48 +63,81 @@ def _documents(values):
 
 class NativeTransfer:
     """Explicitly qualified isolated backend; no discovery or address fallback."""
-    def __init__(self, origin, token):
+    def __init__(self, origin, token, *, instance, certificate_sha256):
         try:
             parsed = urlsplit(origin)
-            if (type(origin) is not str or parsed.scheme != 'http' or parsed.hostname != '127.0.0.1'
+            if (type(origin) is not str or parsed.scheme != 'https' or parsed.hostname != '127.0.0.1'
                     or parsed.username is not None or parsed.password is not None or parsed.path not in {'', '/'}
                     or parsed.query or parsed.fragment or parsed.port is None or not 1 <= parsed.port <= 65535
                     or parsed.netloc != f'127.0.0.1:{parsed.port}'
                     or type(token) is not str or not 1 <= len(token) <= 8192
-                    or any(ord(char) < 33 or ord(char) > 126 for char in token)):
+                    or any(ord(char) < 33 or ord(char) > 126 for char in token)
+                    or type(instance) is not str or not _ID.fullmatch(instance)
+                    or type(certificate_sha256) is not str or not _HASH.fullmatch(certificate_sha256)):
                 raise ValueError
             self._port, self._token = parsed.port, token
+            self._instance, self._certificate_sha256 = instance, certificate_sha256
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            self._context = context
         except (ValueError, TypeError):
             raise NativeTransferError('isolated transfer configuration unavailable') from None
 
-    def _request(self, method, path, *, deadline, body=None, content_type=None, guard=None, max_bytes=_MAX_JSON, expected_type="application/json"):
+    def _request(self, method, path, *, deadline, body=None, content_type=None, guard=None, max_bytes=_MAX_JSON, expected_type="application/json", authenticated=True):
         connection = None
         try:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError
-            connection = http.client.HTTPConnection('127.0.0.1', self._port, timeout=remaining)
+            connection = http.client.HTTPSConnection('127.0.0.1', self._port, timeout=remaining, context=self._context)
             connection.connect()
             sock = connection.sock
             if sock is None:
                 raise ValueError
+            certificate = sock.getpeercert(binary_form=True)
+            if not certificate or not hmac.compare_digest(hashlib.sha256(certificate).hexdigest(), self._certificate_sha256):
+                raise ValueError
             sock.settimeout(max(0.001, deadline - time.monotonic()))
-            headers = {'Authorization':'Bearer ' + self._token, 'Accept':'application/json', 'Connection':'close'}
+            headers = {'Accept':'application/json', 'Connection':'close'}
+            if authenticated:
+                headers['Authorization'] = 'Bearer ' + self._token
             if content_type is not None:
                 headers['Content-Type'] = content_type
             if deadline - time.monotonic() <= 0:
                 raise TimeoutError
             # This callback is the final operation before network submission.
-            if guard is not None and (not callable(guard) or guard() is not True):
-                raise PermissionError
+            guard_value = None
+            if guard is not None:
+                if not callable(guard):
+                    raise PermissionError
+                value = guard()
+                if (type(value) is not dict or set(value) != _GUARD_FIELDS
+                        or any(type(value[key]) is not str or not _ID.fullmatch(value[key])
+                               for key in ('generation', 'instance', 'policy_revision', 'destination_revision'))
+                        or value['instance'] != self._instance
+                        or type(value['selection_digest']) is not str or not _HASH.fullmatch(value['selection_digest'])
+                        or type(value['deadline']) not in (int, float) or not math.isfinite(value['deadline'])
+                        or not time.time() < value['deadline'] < 2**53):
+                    raise PermissionError
+                guard_value = json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False)
+                headers['X-Anvil-Transfer-Guard'] = guard_value
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError
             sock.settimeout(remaining)
+            if guard_value is not None and time.time() >= value['deadline']:
+                raise TimeoutError
             connection.request(method, path, body=body, headers=headers)
             response = connection.getresponse()
             if response.status not in {200, 202, 404}:
                 raise ValueError
+            if guard_value is not None:
+                acknowledgments = response.headers.get_all('X-Anvil-Transfer-Guard-SHA256') or []
+                expected = hashlib.sha256(guard_value.encode('ascii')).hexdigest()
+                if len(acknowledgments) != 1 or not hmac.compare_digest(acknowledgments[0], expected):
+                    raise ValueError
             content_type = response.getheader('Content-Type', '').split(';', 1)[0].strip().lower()
             if response.status != 404 and content_type != expected_type:
                 raise ValueError
@@ -134,14 +175,27 @@ class NativeTransfer:
             raise NativeTransferError('isolated transfer response unavailable') from None
 
     def _version(self, deadline):
-        status, data = self._json('GET', '/version', deadline)
-        if status != 200 or data.get('api_version') != _VERSION:
+        status, data = self._json('GET', '/version', deadline, authenticated=False)
+        if (status != 200 or data.get('api_version') != _VERSION
+                or data.get('anvil_transfer') != {'instance':self._instance, 'protocol':_PROTOCOL}):
             raise NativeTransferError('isolated backend version differs')
 
     def _bank_exists(self, bank, deadline):
         status, data = self._json('GET', f'/v1/default/banks/{quote(bank, safe="")}/config', deadline)
-        if status != 200 or data.get('bank_id') != bank or type(data.get('config')) is not dict or type(data.get('overrides')) is not dict:
+        if (status != 200 or data.get('bank_id') != bank or type(data.get('config')) is not dict
+                or type(data.get('overrides')) is not dict or type(data.get('anvil_transfer_revision')) is not str
+                or not _ID.fullmatch(data['anvil_transfer_revision'])):
             raise NativeTransferError('isolated bank unavailable')
+        return data['anvil_transfer_revision']
+
+    def destination_revision(self, bank):
+        try:
+            bank = _bank(bank)
+            deadline = time.monotonic() + _TIMEOUT
+            self._version(deadline)
+            return self._bank_exists(bank, deadline)
+        except Exception:
+            raise NativeTransferError('isolated bank unavailable') from None
 
     def _inventory(self, bank, document_ids, deadline):
         self._bank_exists(bank, deadline)
@@ -194,10 +248,21 @@ class NativeTransfer:
             if self._inventory(bank, document_ids, deadline) != set(document_ids):
                 raise ValueError
             self._version(deadline)
+            binding = None
+            def export_guard():
+                nonlocal binding
+                value = before_dispatch()
+                encoded = json.dumps(value, sort_keys=True, separators=(',', ':'),
+                                     ensure_ascii=True, allow_nan=False)
+                if binding is None:
+                    binding = encoded
+                elif encoded != binding:
+                    raise PermissionError
+                return value
             query = urlencode([('include_data','true'), ('include_bank_config','false'), ('include_history','false')]
                               + [('document_id', item) for item in document_ids])
             status, submitted = self._json('POST', f'/v1/default/banks/{quote(bank, safe="")}/transfer/export?{query}',
-                                           deadline, body=b'', guard=before_dispatch)
+                                           deadline, body=b'', guard=export_guard)
             job = _uuid(submitted.get('operation_id'))
             if status != 202 or submitted.get('status') != 'pending':
                 raise ValueError
@@ -222,7 +287,7 @@ class NativeTransfer:
                     if parts[-1] != 'transfer.zip':
                         raise ValueError
                     download = '/v1/default/files/download/' + '/'.join(quote(part, safe='') for part in parts)
-                    status, raw = self._request('GET', download, deadline=deadline, guard=before_dispatch,
+                    status, raw = self._request('GET', download, deadline=deadline, guard=export_guard,
                                                 max_bytes=MAX_ARCHIVE_BYTES, expected_type='application/zip')
                     if status != 200 or len(raw) != byte_size or not is_zipfile(BytesIO(raw)):
                         raise ValueError

@@ -136,6 +136,20 @@ human authorization, credential and isolation files. Require two independent
 recovery attestations covering subset export and merge import for that
 instance and exact plan. The attested isolated writer needs exclusive access,
 protected backend artifact storage and a destruction deadline within 24 hours.
+Use an HTTPS loopback listener with a unique per-instance certificate pinned
+by the isolation and recovery attestations. Require separate destination
+permissions for detail, retention and export. The last permission covers the
+independent readback archive.
+
+The installation needs an enforcement layer at job submission. It must advertise
+`anvil-transfer-guard/v1` with the attested instance on the version endpoint,
+report the actual bank revision as `anvil_transfer_revision`, and check the
+instance, current authority generation, policy and destination revisions,
+selection digest and deadline atomically before accepting a guarded request.
+It must acknowledge the SHA-256 of the accepted `X-Anvil-Transfer-Guard`
+header. Ordinary Hindsight 1.2.1 alone cannot meet these conditions. The
+client refuses it and never falls back to unguarded requests.
+
 Keep each file root-owned at mode 0600. A copied profile alone cannot establish
 recovery. The command checks the installed evidence, not the restore itself.
 

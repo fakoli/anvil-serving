@@ -43,7 +43,7 @@ def _origin(value):
         raise ValueError
     parsed = urlsplit(value)
     address = ipaddress.ip_address(parsed.hostname)
-    if (parsed.scheme != 'http' or not address.is_loopback or parsed.username is not None
+    if (parsed.scheme != 'https' or not address.is_loopback or parsed.username is not None
             or parsed.password is not None or parsed.path or parsed.query or parsed.fragment
             or parsed.port is None or not 1 <= parsed.port <= 65535
             or parsed.netloc != (f'[{address}]' if address.version == 6 else str(address)) + f':{parsed.port}'):
@@ -107,7 +107,7 @@ class InstalledTransfer:
         self.auth = _doc(self.raw['authorization'], 'anvil-memory-transfer-authorization/v1',
                          {'owner', 'principal', 'plan_sha256', 'not_before', 'expires_at', 'grants'})
         self.isolation = _doc(self.raw['isolation'], 'anvil-memory-transfer-isolation/v1',
-                              {'instance', 'origin', 'banks', 'exclusive_writer', 'protected_export_storage',
+                              {'instance', 'origin', 'certificate_sha256', 'banks', 'exclusive_writer', 'protected_export_storage',
                                'not_before', 'expires_at', 'destroy_by'})
         if (type(self.plan) is not dict or set(self.plan) != {'source', 'destination', 'documents', 'content_sha256',
                 'destination_revision', 'principal', 'revision'} or
@@ -121,10 +121,11 @@ class InstalledTransfer:
             raise ValueError
         if (self.auth['owner'] != owner.subject or self.auth['principal'] != self.plan['principal'] or
                 self.auth['plan_sha256'] != self.profile['plan_sha256'] or type(self.auth['grants']) is not dict or
-                set(self.auth['grants']) != {'detail', 'retain'} or
+                set(self.auth['grants']) != {'detail', 'retain', 'export'} or
                 any(not _id(value) for value in self.auth['grants'].values())):
             raise ValueError
         if (not _id(self.isolation['instance']) or self.isolation['origin'] != self._origin_value or
+                type(self.isolation['certificate_sha256']) is not str or not _HASH.fullmatch(self.isolation['certificate_sha256']) or
                 self.isolation['exclusive_writer'] is not True or self.isolation['protected_export_storage'] is not True or
                 type(self.isolation['banks']) is not list or
                 sorted(self.isolation['banks']) != sorted([self.plan['source'], self.plan['destination']])):
@@ -148,9 +149,10 @@ class InstalledTransfer:
                 raise ValueError
             self.paths[action], self.raw[action] = path, raw
             proof = _doc(raw, 'anvil-memory-transfer-recovery/v1',
-                         {'operation', 'instance', 'origin', 'plan_sha256', 'restore_sha256', 'ack_sha256', 'verified_at', 'expires_at'})
+                         {'operation', 'instance', 'origin', 'certificate_sha256', 'plan_sha256', 'restore_sha256', 'ack_sha256', 'verified_at', 'expires_at'})
             if (proof['operation'] != action or proof['instance'] != self.isolation['instance'] or
-                    proof['origin'] != self._origin_value or proof['plan_sha256'] != self.profile['plan_sha256'] or
+                    proof['origin'] != self._origin_value or proof['certificate_sha256'] != self.isolation['certificate_sha256'] or
+                    proof['plan_sha256'] != self.profile['plan_sha256'] or
                     any(type(proof[k]) is not str or not _HASH.fullmatch(proof[k]) for k in ('restore_sha256', 'ack_sha256')) or
                     proof['restore_sha256'] == proof['ack_sha256']):
                 raise ValueError
@@ -189,6 +191,14 @@ class InstalledTransfer:
     @property
     def token(self):
         self._check(); return self._token_value
+
+    @property
+    def instance(self):
+        self._check(); return self.isolation['instance']
+
+    @property
+    def certificate_sha256(self):
+        self._check(); return self.isolation['certificate_sha256']
 
     @property
     def destroy_by(self):

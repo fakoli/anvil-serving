@@ -9,7 +9,8 @@ class Custody:
         self.store = store
         self.owner = owner
         self.authority = authority
-        self.native = NativeTransfer(authority.origin, authority.token)
+        self.native = NativeTransfer(authority.origin, authority.token, instance=authority.instance,
+                                     certificate_sha256=authority.certificate_sha256)
 
     def __getattr__(self, name):
         return getattr(self.authority, name)
@@ -20,15 +21,24 @@ class Custody:
         collisions = self.native.inventory(plan["destination"], ids)
         if source != set(ids):
             raise ValueError
-        # The isolated installation attests the frozen destination revision.
         # Original text, chunks and facts are checked from the exported bytes.
-        return {"source": plan["documents"], "revision": plan["destination_revision"],
+        return {"source": plan["documents"], "revision": self.native.destination_revision(plan["destination"]),
                 "existing": True, "collisions": sorted(collisions)}
 
     def _guard(self, record, expected, *, dispatch=True):
         from .transfer import Transfer
-        return (Transfer(self.store, self.owner, self)._check(record, dispatch=dispatch) == expected
-                and self.now() < expected[1])
+        # A readback follows a successful merge, so use the new revision.
+        # The queue checks this exact value again before accepting work.
+        plan = record["selection"]
+        revision = (plan["destination_revision"] if dispatch else
+                    self.native.destination_revision(plan["destination"]))
+        instance = self.authority.instance
+        if (Transfer(self.store, self.owner, self)._check(record, dispatch=dispatch) != expected
+                or self.now() >= expected[1]):
+            raise ValueError
+        return {"instance": instance, "generation": expected[0], "deadline": expected[1].timestamp(),
+                "policy_revision": record["policy"], "destination_revision": revision,
+                "selection_digest": _digest(record)}
 
     def export_subset(self, receipt, record, guard):
         plan = record["selection"]

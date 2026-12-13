@@ -34,7 +34,7 @@ class Isolated:
         self.policy = Policy("7", (Bank(bank, "reader", "human"), Bank(self.plan["destination"], "team", "service")),
             (Grant("source", "reader", "human", bank, self.current, frozenset({"source", "export"}), permanent=True),
              Grant("destination", "reader", "human", self.plan["destination"], self.current,
-                   frozenset({"detail", "retain"}), self.expires)))
+                   frozenset({"detail", "retain", "export"}), self.expires)))
         self.calls = []
         self.destination = {}
         self.status = "completed"
@@ -243,27 +243,31 @@ def test_installed_owner_round_trip_reopens_protected_job_and_reads_destination(
     policy = Policy("1", (Bank(bank, HUMAN.subject, "human"), Bank("destination", "service", "service")),
         (Grant("source-grant", HUMAN.subject, "human", bank, now, frozenset({"source", "export"}), permanent=True),
          Grant("destination-grant", HUMAN.subject, "human", "destination", now,
-               frozenset({"detail", "retain"}), permanent=True)))
+               frozenset({"detail", "retain", "export"}), permanent=True)))
     authority, store, paths = install(tmp_path, monkeypatch, plan, OWNER, policy)
     store.receipts = ReceiptStore(tmp_path, initialize=True)
     copies, events = {}, []
 
     class Endpoint:
-        def __init__(self, origin, token):
+        def __init__(self, origin, token, *, instance, certificate_sha256):
+            assert instance == authority.instance and certificate_sha256 == authority.certificate_sha256
             assert (origin, token) == (authority.origin, authority.token)
+
+        def destination_revision(self, requested):
+            return "initial" if not copies else "changed"
 
         def inventory(self, requested, ids):
             return set(ids) if requested == bank else set(copies).intersection(ids)
 
         def export(self, requested, ids, *, before_dispatch):
-            assert before_dispatch() is True
+            assert before_dispatch()["instance"] == authority.instance
             events.append(("export", requested))
             if requested == bank:
                 return raw
             return _archive([copies[identity] for identity in ids], manifest={"source_bank_id": requested})
 
         def merge(self, requested, payload, *, before_dispatch):
-            assert before_dispatch() is True and requested == "destination"
+            assert before_dispatch()["destination_revision"] == "initial" and requested == "destination"
             events.append(("merge", requested))
             with ZipFile(BytesIO(payload)) as archive:
                 document = json.loads(archive.read("documents/000000.json"))
@@ -286,4 +290,14 @@ def test_installed_owner_round_trip_reopens_protected_job_and_reads_destination(
     assert events == [("export", bank), ("merge", "destination"), ("external", "completion"),
                       ("export", "destination")]
     assert status(store, OWNER, receipt)["status"] == "verified_copy"
-    assert run_owner(store, OWNER, policy, plan="selected")["status"] == "collision"
+    with pytest.raises(TransferError):
+        run_owner(store, OWNER, policy, plan="selected")
+
+
+def test_independent_destination_export_requires_its_own_permission(service):
+    source, destination = service.adapter.policy.grants
+    service.adapter.policy = replace(service.adapter.policy, grants=(
+        source, replace(destination, operations=destination.operations - {"export"})))
+    with pytest.raises(TransferError):
+        service.preview("selected")
+    assert service.adapter.calls == []

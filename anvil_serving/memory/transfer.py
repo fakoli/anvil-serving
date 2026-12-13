@@ -118,7 +118,8 @@ class Transfer:
         if not _utc(deadline):
             raise TransferError("transfer deadline unavailable")
         for bank, operation in ((plan["source"], "source"), (plan["source"], "export"),
-                                (plan["destination"], "detail"), (plan["destination"], "retain")):
+                                (plan["destination"], "detail"), (plan["destination"], "export"),
+                                (plan["destination"], "retain")):
             reference = None if bank == plan["source"] else adapter.grant(actor, bank, operation)
             decision = decide(snapshot, actor, bank, operation, now=started, grant_id=reference)
             if not decision["allowed"]:

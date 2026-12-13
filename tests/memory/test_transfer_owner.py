@@ -43,19 +43,19 @@ def install(tmp_path, monkeypatch, plan, owner, policy):
     start = (current - timedelta(minutes=1)).isoformat().replace('+00:00', 'Z')
     expires = (current + timedelta(hours=1)).isoformat().replace('+00:00', 'Z')
     destroy = (current + timedelta(hours=2)).isoformat().replace('+00:00', 'Z')
-    origin = 'http://127.0.0.1:18999'
+    origin = 'https://127.0.0.1:18999'
     plan_hash = write('selection.json', {'schema': 'anvil-memory-transfer-selection/v1', 'selection': plan})
     auth_hash = write('authorization.json', {'schema': 'anvil-memory-transfer-authorization/v1', 'owner': owner.subject,
         'principal': plan['principal'], 'plan_sha256': plan_hash, 'not_before': start, 'expires_at': expires,
-        'grants': {'detail': 'destination-grant', 'retain': 'destination-grant'}})
+        'grants': {'detail': 'destination-grant', 'retain': 'destination-grant', 'export': 'destination-grant'}})
     isolation_hash = write('isolation.json', {'schema': 'anvil-memory-transfer-isolation/v1', 'instance': 'isolated-1',
-        'origin': origin, 'banks': [plan['source'], plan['destination']], 'exclusive_writer': True,
+        'origin': origin, 'certificate_sha256': 'f' * 64, 'banks': [plan['source'], plan['destination']], 'exclusive_writer': True,
         'protected_export_storage': True, 'not_before': start, 'expires_at': expires, 'destroy_by': destroy})
     recovery = {}
     for action, restore, ack in [('subset_export', '1', '2'), ('merge_import', '3', '4')]:
         filename = action + '.json'
         digest = write(filename, {'schema': 'anvil-memory-transfer-recovery/v1', 'operation': action,
-            'instance': 'isolated-1', 'origin': origin, 'plan_sha256': plan_hash, 'restore_sha256': restore * 64,
+            'instance': 'isolated-1', 'origin': origin, 'certificate_sha256': 'f' * 64, 'plan_sha256': plan_hash, 'restore_sha256': restore * 64,
             'ack_sha256': ack * 64, 'verified_at': start, 'expires_at': expires})
         recovery[action] = {'file': filename, 'sha256': digest}
     write('credential.key', b'synthetic-test-token\n')
@@ -80,19 +80,21 @@ def installed(tmp_path, monkeypatch):
     current = datetime.now(timezone.utc) - timedelta(minutes=1)
     policy = Policy('1', (Bank('source', HUMAN.subject, 'human'), Bank('destination', 'service', 'service')),
         (Grant('source-grant', HUMAN.subject, 'human', 'source', current, frozenset({'source', 'export'}), permanent=True),
-         Grant('destination-grant', HUMAN.subject, 'human', 'destination', current, frozenset({'detail', 'retain'}), permanent=True)))
+         Grant('destination-grant', HUMAN.subject, 'human', 'destination', current, frozenset({'detail', 'retain', 'export'}), permanent=True)))
     return install(tmp_path, monkeypatch, deepcopy(PLAN), OWNER, policy)
 
 
 def test_installed_authority_is_scoped_and_returns_no_implicit_grants(installed):
     authority, _, _ = installed
-    assert authority.origin == 'http://127.0.0.1:18999' and authority.token == 'synthetic-test-token'
+    assert authority.origin == 'https://127.0.0.1:18999' and authority.token == 'synthetic-test-token'
+    assert authority.instance == 'isolated-1' and authority.certificate_sha256 == 'f' * 64
     assert authority.selection('selected') == PLAN and authority.approved(PLAN)
     assert authority.owner_valid(OWNER) and authority.principal(HUMAN.subject) == HUMAN
     assert authority.same_trust('source', 'destination') and not authority.same_trust('destination', 'source')
     assert all(authority.recovered(action) for action in ('subset_export', 'merge_import'))
     assert not authority.recovered('source_retire')
     assert authority.grant(HUMAN, 'destination', 'retain') == 'destination-grant'
+    assert authority.grant(HUMAN, 'destination', 'export') == 'destination-grant'
     assert authority.authorized(HUMAN, PLAN) and authority.now() < authority.deadline(PLAN) <= authority.destroy_by
     with pytest.raises(StoreError): authority.grant(HUMAN, 'source', 'source')
 
@@ -137,7 +139,12 @@ def _replace_attestation(paths, kind, mutate):
 
 
 @pytest.mark.parametrize(('kind', 'changes'), [
-    ('subset_export', {'origin': 'http://127.0.0.1:9999'}),
+    ('subset_export', {'origin': 'https://127.0.0.1:9999'}),
+    ('subset_export', {'certificate_sha256': 'a' * 64}),
+    ('merge_import', {'certificate_sha256': 'a' * 64}),
+    ('isolation', {'certificate_sha256': 'a' * 64}),
+    ('isolation', {'certificate_sha256': 'invalid'}),
+    ('authorization', {'grants': {'detail': 'destination-grant', 'retain': 'destination-grant'}}),
     ('merge_import', {'operation': 'subset_export'}),
     ('subset_export', {'instance': 'other'}),
     ('subset_export', {'expires_at': '2000-01-01T00:00:00Z'}),
@@ -155,8 +162,8 @@ def test_wrong_or_expired_attestations_hold_even_if_profile_hash_matches(install
         transfer_owner.load(store, OWNER, 'selected')
 
 
-@pytest.mark.parametrize('origin', ['http://example.test:9999', 'http://192.0.2.1:9999',
-                                    'http://127.0.0.1:9999/path', 'https://127.0.0.1:9999'])
+@pytest.mark.parametrize('origin', ['https://example.test:9999', 'https://192.0.2.1:9999',
+                                    'https://127.0.0.1:9999/path', 'http://127.0.0.1:9999', 'https://127.0.0.1'])
 def test_unisolated_origin_is_refused(installed, origin):
     _, store, paths = installed
     path = paths['selected.json']
