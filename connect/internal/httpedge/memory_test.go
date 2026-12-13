@@ -75,7 +75,8 @@ func TestMemoryHomeBindsHumanDecisionAndRechecks(t *testing.T) {
 	authority.admitted = session.Admission{Principal: principal, PrincipalGeneration: 1, SessionID: strings.Repeat("1", 32), SessionGeneration: 1, Resource: homeSessionResource, Host: declaration.PortalHost, Epoch: strings.Repeat("e", 64), ExpiresAt: time.Now().Add(time.Hour)}
 	id, revision := "proposal-1", strings.Repeat("d", 64)
 	calls := 0
-	revoke, inject := false, false
+	revoke, inject, largeReview := false, false, false
+	expectedText := "redacted"
 	broker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		body, _ := io.ReadAll(r.Body)
@@ -112,11 +113,15 @@ func TestMemoryHomeBindsHumanDecisionAndRechecks(t *testing.T) {
 			if inject {
 				value["private_bank"] = "hidden"
 			}
+			if largeReview {
+				value["proposed_text"] = strings.Repeat("\x01", 16383) + "x"
+				value["evidence"] = map[string]any{"before": strings.Repeat("\x01", 8191) + "x", "uncertainty": strings.Repeat("\x01", 1023) + "x", "complete": true}
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"proposal": value})
 		case "history":
 			_ = json.NewEncoder(w).Encode(map[string]any{"decisions": []any{map[string]string{"id": id, "action": "correction", "status": "approved", "source_revision": "r1"}}})
 		case "decide":
-			if op.ReviewedText != "redacted" {
+			if op.ReviewedText != expectedText {
 				t.Error("reviewed text was not preserved")
 			}
 			if op.ExpectedDigest != revision {
@@ -182,6 +187,32 @@ func TestMemoryHomeBindsHumanDecisionAndRechecks(t *testing.T) {
 			t.Fatalf("stale: %d", got.Code)
 		}
 	}
+	largeReview = true
+	if got := request("POST", review, csrf, "https://home.example.test", "opaque-session"); got.Code != 200 {
+		t.Fatalf("large review: %d", got.Code)
+	}
+	largeReview = false
+	expectedText = strings.Repeat("<", 6000)
+	rawBrowserBody := `{"operation":"decide","proposal_id":"proposal-1","decision":"approve","expected_digest":"` + revision + `","reviewed_text":"` + expectedText + `"}`
+	if got := request("POST", rawBrowserBody, csrf, "https://home.example.test", "opaque-session"); got.Code != 200 {
+		t.Fatalf("unescaped browser body: %d", got.Code)
+	}
+	for _, text := range []string{strings.Repeat("<", 6000), strings.Repeat("<", 16384), strings.Repeat("😀", 4096), strings.Repeat("\x01", 16383) + "x"} {
+		expectedText = text
+		encoded, err := json.Marshal(memoryRequest{Operation: "decide", ProposalID: id, Decision: "approve", ExpectedDigest: revision, ReviewedText: text})
+		if err != nil || len(encoded) > maxMemoryBody {
+			t.Fatal("legal text exceeded request bound")
+		}
+		if got := request("POST", string(encoded), csrf, "https://home.example.test", "opaque-session"); got.Code != 200 {
+			t.Fatalf("bounded text length %d: %d", len(text), got.Code)
+		}
+	}
+	expectedText = "redacted"
+	overlong, _ := json.Marshal(memoryRequest{Operation: "decide", ProposalID: id, Decision: "approve", ExpectedDigest: revision, ReviewedText: strings.Repeat("x", 16385)})
+	beforeOverlong := calls
+	if got := request("POST", string(overlong), csrf, "https://home.example.test", "opaque-session"); got.Code != 400 || calls != beforeOverlong {
+		t.Fatalf("overlong text: %d", got.Code)
+	}
 	before := calls
 	for _, input := range []struct{ body, token, origin, cookie string }{
 		{review, "wrong", "https://home.example.test", "opaque-session"}, {review, csrf, "https://evil.example.test", "opaque-session"},
@@ -229,5 +260,20 @@ func TestMemoryResultRejectsUnsafeEvidenceAndHistory(t *testing.T) {
 		if _, err := memoryResult([]byte(body), history); err == nil {
 			t.Fatal("accepted unsafe history")
 		}
+	}
+}
+
+func TestMemoryResultAcceptsLargestEscapedEvidence(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	value := map[string]any{"proposal": map[string]any{"id": "proposal", "digest": digest, "action": "correction",
+		"source_id": "doc", "source_revision": "r1", "source_digest": digest, "audience": []string{"owner"},
+		"proposed_text": strings.Repeat("\x01", 16383) + "x", "evidence": map[string]any{
+			"before": strings.Repeat("\x01", 8191) + "x", "uncertainty": strings.Repeat("\x01", 1023) + "x", "complete": true}}}
+	raw, err := json.Marshal(value)
+	if err != nil || len(raw) <= 65536 || len(raw) > maxMemoryResponse {
+		t.Fatalf("unexpected response size %d", len(raw))
+	}
+	if _, err := memoryResult(raw, memoryRequest{Operation: "review", ProposalID: "proposal"}); err != nil {
+		t.Fatal(err)
 	}
 }

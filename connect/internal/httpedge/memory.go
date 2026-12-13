@@ -20,8 +20,12 @@ import (
 )
 
 const memoryPath = dedicatedHomePath + "/memory"
-const maxMemoryBody = 20000
-const maxMemoryResponse = 65536
+
+// JSON can expand a single text byte to a six-byte Unicode escape. The
+// request cap covers 16,384 text bytes and framing; the response additionally
+// covers 8,192 before bytes, 1,024 uncertainty bytes and bounded metadata.
+const maxMemoryBody = 128 * 1024
+const maxMemoryResponse = 192 * 1024
 
 var memoryID = regexp.MustCompile(`\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\z`)
 var memoryDigest = regexp.MustCompile(`\A[0-9a-f]{64}\z`)

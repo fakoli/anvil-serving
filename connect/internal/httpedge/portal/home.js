@@ -123,7 +123,7 @@ byID("logout").addEventListener("click", async () => {
     const passkeys=byID("passkeys-link"); passkeys.href=settings.passkeys_url; passkeys.hidden=false;
     if(settings.administration_url) { const link=byID("manage-access-link"); link.href=settings.administration_url; link.hidden=false; }
     notice(settings.services.length ? "" : "No services have been assigned. Contact your operator.");
-    if(settings.router_keys) { byID("router-keys").hidden=false; byID("memory").hidden=false; loadMemory(); await loadRouterKeys().catch(error=>keyNotice(error.message,true)); }
+    if(settings.router_keys) { byID("router-keys").hidden=false; if(!document.hidden) activateMemory(); await loadRouterKeys().catch(error=>keyNotice(error.message,true)); }
     if(settings.administration_path) { byID("administration").hidden=false; await loadUsers(""); }
   } catch(error) { notice(error.message); }
 })();
@@ -336,17 +336,25 @@ async function openMemory(id) {
     before.append(element("h4","Current text"),element("p",evidence.before||"Not available","memory-text"));
     after.append(element("h4","Proposed text"),element("p",proposal.proposed_text,"memory-text")); comparison.append(before,after); card.append(comparison);
     const form=element("form"),label=element("label","Text to approve"),textarea=element("textarea");
-    textarea.name="reviewed_text"; textarea.maxLength=16384; textarea.required=true; textarea.value=proposal.proposed_text; label.append(textarea);
+    textarea.name="reviewed_text"; textarea.required=true; textarea.value=proposal.proposed_text; label.append(textarea);
+    const validateText=()=>{
+      const error=!textarea.value.trim()?"Enter the text to review.":new TextEncoder().encode(textarea.value).length>16384?"Text must be at most 16,384 UTF-8 bytes.":"";
+      textarea.setCustomValidity(error); return !error;
+    };
+    textarea.addEventListener("input",validateText);
     const actions=element("div",undefined,"memory-actions"),approve=element("button","Approve proposal","primary"),reject=element("button","Reject proposal","danger"),cancel=element("button","Close review");
     approve.type="submit"; reject.type=cancel.type="button"; actions.append(approve,reject,cancel);
     form.append(label,element("p","Edit this text to remove details before approving. Approval records your decision; it may require a separate publishing step.","memory-hint"),actions);
     const decide=async decision=>{
-      if(!textarea.value.trim()) { textarea.reportValidity(); return; }
+      if(!validateText()) { textarea.reportValidity(); return; }
       approve.disabled=reject.disabled=cancel.disabled=true;
       try {
         await memoryRequest({operation:"decide",proposal_id:proposal.id,decision,expected_digest:proposal.digest,reviewed_text:textarea.value},epoch);
         if(epoch!==memoryEpoch || view!==memoryView) return;
-        panel.replaceChildren(); const refreshed=await loadMemory(); if(epoch===memoryEpoch && refreshed) memoryMessage(decision==="approve"?"Proposal approved.":"Proposal rejected.");
+        panel.replaceChildren(); const outcome=decision==="approve"?"Proposal approved.":"Proposal rejected.";
+        const refreshed=await loadMemory();
+        if(epoch===memoryEpoch) memoryMessage(refreshed?outcome:outcome+" The review list could not be refreshed.",!refreshed);
+        else if(!refreshed) notice(outcome+" The review list could not be refreshed.");
       } catch(error) { if(epoch===memoryEpoch && view===memoryView) { panel.replaceChildren(); memoryMessage(error.message,true); } }
     };
     form.addEventListener("submit",event=>{event.preventDefault();decide("approve");}); reject.addEventListener("click",()=>decide("reject")); cancel.addEventListener("click",()=>panel.replaceChildren());
@@ -355,3 +363,12 @@ async function openMemory(id) {
 }
 byID("memory-refresh").addEventListener("click",loadMemory);
 window.addEventListener("pagehide",clearMemory);
+async function activateMemory() {
+  const epoch=memoryEpoch;
+  await loadMemory();
+  if(epoch===memoryEpoch && !document.hidden) byID("memory").hidden=false;
+}
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden) clearMemory();
+  else if(settings?.router_keys) activateMemory();
+});

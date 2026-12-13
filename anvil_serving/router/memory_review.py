@@ -5,7 +5,7 @@ import json
 import re
 
 _TARGET = re.compile(r'/v1/connect/memory\?body_sha256=([0-9a-f]{64})\Z')
-_MAX_BODY = 32768
+_MAX_BODY = 128 * 1024
 
 
 class MemoryReviewError(ValueError):
