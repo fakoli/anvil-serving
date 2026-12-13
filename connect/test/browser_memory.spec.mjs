@@ -291,3 +291,25 @@ for(const history of [null, {}, [null]]) {
     expect(errors).toEqual([]);
   });
 }
+
+
+test('Home shows bounded publication status only for approved publication',async({page})=>{
+  state.pending=false;
+  state.history=[
+    {id:'published',action:'publish',status:'approved',publication_status:'applied',job_receipt:'PRIVATE_RECEIPT'},
+    {id:'held',action:'publish',status:'approved',publication_status:'held_for_recovery'},
+    {id:'unknown',action:'publish',status:'approved',publication_status:'unknown'},
+    {id:'correction',action:'correction',status:'approved',publication_status:'applied'},
+    {id:'rejected',action:'publish',status:'rejected',publication_status:'applied'},
+    {id:'malformed',action:'publish',status:'approved',publication_status:'PRIVATE_NATIVE_VALUE'},
+  ];
+  await page.goto(base);
+  const history=page.locator('#memory-history');
+  await expect(history).toContainText('approved · Published · published');
+  await expect(history).toContainText('approved · Publication held for recovery · held');
+  await expect(history).toContainText('approved · Publication outcome unknown · unknown');
+  await expect(history).toContainText('approved · correction');
+  await expect(history).toContainText('rejected · rejected');
+  await expect(history).toContainText('approved · malformed');
+  await expect(history).not.toContainText('PRIVATE_');
+});

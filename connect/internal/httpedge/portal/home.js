@@ -315,6 +315,18 @@ async function memoryRequest(operation, epoch) {
 function memoryMessage(message, isError=false) {
   const node=byID("memory-notice"); node.textContent=message; node.dataset.error=String(isError); node.setAttribute("role",isError?"alert":"status");
 }
+function memoryPublicationStatus(status){
+  switch(status){
+  case "held_for_writer":return "Waiting for a publication writer";
+  case "held_for_recovery":return "Publication held for recovery";
+  case "preview":return "Publication pending";
+  case "unknown":return "Publication outcome unknown";
+  case "applied":return "Published";
+  case "not_applied":return "Publication did not apply";
+  default:return "";
+  }
+}
+
 function memoryAction(action) {
   switch(action) {
     case "correction": return "Correction";
@@ -344,7 +356,9 @@ async function loadMemory(preserveMessage=false) {
     byID("memory-list").replaceChildren(...(result.proposals.length?result.proposals.map(memoryItem):[element("p","No proposals awaiting review.","memory-empty")]));
     const decisions=history.decisions.filter(item=>["approved","rejected"].includes(item.status) && ["correction","invalidate","restore","publish"].includes(item.action));
     byID("memory-history").replaceChildren(...(decisions.length?decisions.map(item=>{
-      const row=element("div",undefined,"memory-history-row"); row.append(element("strong",memoryAction(item.action)),element("span",item.status+" · "+item.id)); return row;
+      const publication=item.action==="publish" && item.status==="approved"?memoryPublicationStatus(item.publication_status):"";
+      const label=item.status+(publication?" · "+publication:"")+" · "+item.id;
+      const row=element("div",undefined,"memory-history-row"); row.append(element("strong",memoryAction(item.action)),element("span",label)); return row;
     }):[element("p","No decisions yet.","memory-empty")]));
     if(!preserveMessage) memoryMessage(""); return true;
   } catch(error) {

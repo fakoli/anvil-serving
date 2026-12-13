@@ -74,3 +74,25 @@ def test_changed_approval_or_policy_holds_preview(installed):
         profile["recipe"] = dict(original, **{key:value})
         with pytest.raises(StoreError):
             owner.run("notes publish", recipe="guide")
+
+
+@pytest.mark.parametrize('name', ['../escape', 'bad/name', '', None, 7])
+def test_profile_rejects_unsafe_name_before_file_access(installed, name):
+    from anvil_serving.memory.refresh_owner import _profile
+    store, _, module = installed
+    module._private_file = lambda _path: pytest.fail('invalid name reached file access')
+    with pytest.raises(StoreError):
+        _profile(name, store.snapshot())
+
+
+@pytest.mark.parametrize('bad', ['profile-list', 'recipe-list', 'digest-number', 'source-list'])
+def test_profile_rejects_malformed_types_as_store_error(installed, bad):
+    from anvil_serving.memory.refresh_owner import _profile
+    store, profile, module = installed
+    if bad == 'profile-list': value = ['schema', 'recipe', 'decision', 'expires_at']
+    elif bad == 'recipe-list': value = dict(profile, recipe=['id'])
+    elif bad == 'digest-number': value = dict(profile, recipe=dict(profile['recipe'], transformation_digest=123))
+    else: value = dict(profile, recipe=dict(profile['recipe'], source_bank=['bad']))
+    module._private_file = lambda _path: json.dumps(value).encode()
+    with pytest.raises(StoreError):
+        _profile('guide', store.snapshot())

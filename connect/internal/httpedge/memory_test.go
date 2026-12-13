@@ -256,6 +256,10 @@ func TestMemoryResultRejectsUnsafeEvidenceAndHistory(t *testing.T) {
 	for _, body := range []string{
 		`{"decisions":[{"id":"p","action":"correction","status":"approved","source_revision":"r1","reviewed_text":"secret"}]}`,
 		`{"decisions":[{"id":"p","action":"correction","status":"pending","source_revision":"r1"}]}`,
+		`{"decisions":[{"id":"p","action":"publish","status":"rejected","source_revision":"r1","publication_status":"applied"}]}`,
+		`{"decisions":[{"id":"p","action":"correction","status":"approved","source_revision":"r1","publication_status":"applied"}]}`,
+		`{"decisions":[{"id":"p","action":"publish","status":"approved","source_revision":"r1","publication_status":"secret"}]}`,
+		`{"decisions":[{"id":"p","action":"publish","status":"approved","source_revision":"r1","publication_status":"applied","job_receipt":"secret"}]}`,
 	} {
 		if _, err := memoryResult([]byte(body), history); err == nil {
 			t.Fatal("accepted unsafe history")
@@ -291,6 +295,17 @@ func TestMemoryResultRejectsUnknownDecision(t *testing.T) {
 		raw := []byte(`{"proposal":{"id":"proposal","status":"` + test.status + `"}}`)
 		if _, err := memoryResult(raw, memoryRequest{Operation: "decide", ProposalID: "proposal", Decision: test.decision}); err != nil {
 			t.Fatalf("valid decision %q rejected: %v", test.decision, err)
+		}
+	}
+}
+
+func TestMemoryResultProjectsOnlySafePublicationStatus(t *testing.T) {
+	request := memoryRequest{Operation: "history"}
+	for _, status := range []string{"held_for_writer", "held_for_recovery", "preview", "unknown", "applied", "not_applied"} {
+		body := `{"decisions":[{"id":"p","action":"publish","status":"approved","source_revision":"r1","publication_status":"` + status + `"}]}`
+		got, err := memoryResult([]byte(body), request)
+		if err != nil || string(got) != body {
+			t.Fatalf("publication status %q: %s, %v", status, got, err)
 		}
 	}
 }

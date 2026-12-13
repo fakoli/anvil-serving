@@ -21,20 +21,23 @@ _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
 def _profile(name, snapshot):
     from .owner_config import _private_file
+    if type(name) is not str or not _NAME.fullmatch(name):
+        raise StoreError("invalid publication name")
     raw = _private_file(_PROFILES / (name + ".json"))
     profile = _decode(raw)
-    if (set(profile) != {"schema", "recipe", "decision", "expires_at"}
+    if (type(profile) is not dict or set(profile) != {"schema", "recipe", "decision", "expires_at"}
             or profile["schema"] != "anvil-publication/v1"
             or not _id(profile["decision"]) or type(profile["expires_at"]) is not int):
         raise StoreError("invalid publication profile")
     recipe = profile["recipe"]
-    if (set(recipe) != {"id", "revision", "source_bank", "target_bank", "source_ids", "fields",
+    if (type(recipe) is not dict or set(recipe) != {"id", "revision", "source_bank", "target_bank", "source_ids", "fields",
                         "audience", "transformation", "transformation_digest", "policy_revision", "unattended"}
             or recipe["id"] != name or recipe["policy_revision"] != snapshot.revision
+            or not all(_id(recipe[key]) for key in ("source_bank", "target_bank", "revision", "transformation"))
             or recipe["source_bank"] == recipe["target_bank"]
             or recipe["target_bank"] == "fleet-imported"
             or not {recipe["source_bank"], recipe["target_bank"]} <= {bank.bank_id for bank in snapshot.banks}
-            or not all(_id(recipe[key]) for key in ("source_bank", "target_bank", "revision", "transformation"))
+            or type(recipe["transformation_digest"]) is not str
             or not re.fullmatch("[0-9a-f]{64}", recipe["transformation_digest"])
             or type(recipe["unattended"]) is not bool):
         raise StoreError("publication scope unavailable")

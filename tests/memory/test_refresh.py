@@ -66,9 +66,12 @@ def setup(tmp_path, monkeypatch):
     receipts = ReceiptStore(tmp_path, clock=lambda:NOW.timestamp(), initialize=True)
     records = ProposalStore(receipts, initialize=True)
     authority = RefreshBackend()
+    authority.saved['audience'] = ['reader', 'reader2']
+    authority.current_readers = ['reader', 'reader2']
     receipt = prepare('recipe', 'one', 'human-session', authority, receipts, records,
                       expires_at=int(NOW.timestamp())+60)['receipt']
     publish(receipt, 'human-session', authority, receipts, records)
+    authority.current_readers = ['reader2', 'reader']
     authority.latest = receipt
     store = SimpleNamespace(receipts=receipts, snapshot=lambda:authority.policy)
     manager = Principal('management:owner', 'management', True)
@@ -241,4 +244,97 @@ def test_owner_expiry_before_locked_finalization_keeps_record_pending(setup, mon
                   owner_store=authority.owner_options['owner_store'],
                   management_actor=authority.owner_options['management_actor'])
     assert records.get(caught.value.receipt)['status'] == 'pending'
+    assert receipts.show(caught.value.receipt, actor='human:owner')['status'] == 'unknown'
+
+
+@pytest.mark.parametrize('grant_index', [0, 1])
+def test_temporary_grant_expiry_clamps_atomic_write_and_readback(setup, grant_index):
+    authority, receipts, records, prior = setup
+    grants = list(authority.policy.grants)
+    grants[grant_index] = replace(grants[grant_index], permanent=False, expires_at=NOW+timedelta(seconds=5))
+    authority.policy = replace(authority.policy, grants=tuple(grants))
+    read_deadlines = []
+    original = authority.refresh_readback
+    def readback(record, generation, deadline):
+        read_deadlines.append(deadline)
+        return original(record, generation, deadline)
+    authority.refresh_readback = readback
+    result = run(prior, authority, receipts, records, expires_at=int(NOW.timestamp())+60, **authority.owner_options)
+    assert result['status'] == 'applied'
+    assert authority.dispatch_deadline == NOW+timedelta(seconds=5)
+    assert read_deadlines == [NOW+timedelta(seconds=5)]
+
+
+def test_predispatch_expiry_is_not_applied_and_can_retry(setup, monkeypatch):
+    authority, receipts, records, _ = setup
+    original = receipts.begin
+    def delayed(*args):
+        original(*args)
+        authority.clock = NOW+timedelta(seconds=60)
+    monkeypatch.setattr(receipts, 'begin', delayed)
+    with pytest.raises(RefreshError) as caught:
+        execute(setup)
+    assert receipts.show(caught.value.receipt, actor='human:owner')['status'] == 'not_applied'
+    assert authority.calls == 1
+    monkeypatch.setattr(receipts, 'begin', original)
+    authority.clock = NOW
+    assert execute(setup)['status'] == 'applied'
+
+
+def test_concurrent_reconcile_reloads_after_owner_lock(setup, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from anvil_serving.memory import refresh
+    authority, receipts, records, _ = setup
+    authority.lost = True
+    with pytest.raises(RefreshError) as caught: execute(setup)
+    receipt = caught.value.receipt
+    authority.lost = False
+    original = refresh._checked
+    lock, barrier = threading.Lock(), threading.Barrier(2)
+    seen = []
+    def checked(store, identity):
+        result = original(store, identity)
+        if identity == receipt:
+            with lock:
+                first = len(seen) < 2
+                if first: seen.append(True)
+            if first: barrier.wait(timeout=5)
+        return result
+    monkeypatch.setattr(refresh, '_checked', checked)
+    def work(_):
+        return reconcile(receipt, authority, receipts, records, owner_store=authority.owner_options['owner_store'],
+                         management_actor=authority.owner_options['management_actor'])['status']
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(work, range(2))) == ['applied', 'applied']
+
+
+def test_temporary_grant_expiring_at_atomic_write_cannot_commit(setup):
+    authority, receipts, _, _ = setup
+    grants = list(authority.policy.grants)
+    grants[1] = replace(grants[1], permanent=False, expires_at=NOW+timedelta(seconds=5))
+    authority.policy = replace(authority.policy, grants=tuple(grants))
+    authority.changed_at_dispatch = lambda:setattr(authority, 'clock', NOW+timedelta(seconds=5))
+    with pytest.raises(RefreshError) as caught: execute(setup)
+    assert receipts.show(caught.value.receipt, actor='human:owner')['status'] == 'unknown'
+    assert authority.calls == 1
+
+
+def test_temporary_grant_expires_while_receipt_reconcile_waits_for_lock(setup, monkeypatch):
+    authority, receipts, records, _ = setup
+    grants = list(authority.policy.grants)
+    grants[1] = replace(grants[1], permanent=False, expires_at=NOW+timedelta(seconds=5))
+    authority.policy = replace(authority.policy, grants=tuple(grants))
+    authority.lost = True
+    with pytest.raises(RefreshError) as caught: execute(setup)
+    authority.lost = False
+    original = receipts._checked_transaction
+    def delayed(connection, *, write=True):
+        original(connection, write=write)
+        if write:
+            authority.clock = NOW+timedelta(seconds=5)
+    monkeypatch.setattr(receipts, '_checked_transaction', delayed)
+    with pytest.raises(RefreshError):
+        reconcile(caught.value.receipt, authority, receipts, records, owner_store=authority.owner_options['owner_store'],
+                  management_actor=authority.owner_options['management_actor'])
     assert receipts.show(caught.value.receipt, actor='human:owner')['status'] == 'unknown'

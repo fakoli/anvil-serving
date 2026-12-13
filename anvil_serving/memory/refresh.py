@@ -7,6 +7,7 @@ interactive session is neither supplied nor simulated by this service.
 from copy import deepcopy
 from datetime import datetime, timezone
 
+from . import plans, refresh_owner
 from .policy import Principal, _utc, decide
 from .proposal_store import ProposalStore, record_digest
 from .publication import _checked, _scope
@@ -26,6 +27,29 @@ class RefreshError(ValueError):
 def _stores(receipts, records):
     if not isinstance(receipts, ReceiptStore) or not isinstance(records, ProposalStore) or records.receipts is not receipts:
         raise ValueError
+
+
+def inspect_owner(receipt, store, management_actor):
+    """Project a human-scoped refresh receipt to its authorizing owner only."""
+    try:
+        if (not isinstance(management_actor, Principal) or management_actor.kind != 'management'
+                or management_actor.authenticated is not True):
+            raise ValueError
+        records = ProposalStore(store.receipts)
+        record = _checked(records, receipt)
+        recipe, owner_receipt = record['refresh_recipe'], record['owner_receipt']
+        plan = plans.load(store.receipts, owner_receipt)
+        if (plan.get('action') != 'publication-control' or plan.get('disable') is not False
+                or type(recipe) is not dict or recipe.get('id') != plan.get('name')
+                or recipe.get('policy_revision') != plan.get('policy')
+                or not _id(record.get('refresh_decision'))):
+            raise ValueError
+        store.receipts.require_applied(owner_receipt, refresh_owner._scope(management_actor, plan))
+        projected = store.receipts.show(receipt, actor=record['actor'])
+        store.receipts._require_status(receipt, _scope(record), projected['status'])
+        return projected
+    except Exception:
+        raise RefreshError('refresh receipt unavailable') from None
 
 
 def _prior(receipt, receipts, records):
@@ -67,12 +91,13 @@ def _fence(authority, previous, recipe_pin, decision, *, check_destination):
     decisions = [decide(snapshot, actor, recipe['source_bank'], op, now=now) for op in ('source', 'publish')]
     decisions += [decide(snapshot, actor, recipe['target_bank'], op, now=now, grant_id=ref)
                   for op, ref in (('retain', target_ref), ('detail', detail_ref))]
+    readers = deepcopy(authority.readers(actor, recipe['target_bank']))
     if (not all(item['allowed'] for item in decisions)
             or authority.recovered('retain') is not True
             or any(authority.available(op) is not True for op in ('source', 'publish', 'retain', 'detail'))
             or authority.can_read(actor, recipe['source_bank'], previous['source_id']) is not True
             or authority.can_read(actor, recipe['target_bank'], previous['destination_id']) is not True
-            or sorted(deepcopy(authority.readers(actor, recipe['target_bank']))) != previous['audience']
+            or not _ids(readers, 32) or sorted(readers) != previous['audience']
             or authority.transformation_digest(recipe['transformation']) != recipe['transformation_digest']):
         raise ValueError
     candidates = deepcopy(authority.candidates(actor, recipe['source_bank'], recipe['id']))
@@ -100,7 +125,7 @@ def _fence(authority, previous, recipe_pin, decision, *, check_destination):
             or authority.refresh_deadline(deepcopy(previous)) != deadline
             or authority.can_read(actor, recipe['source_bank'], previous['source_id']) is not True
             or authority.can_read(actor, recipe['target_bank'], previous['destination_id']) is not True
-            or deepcopy(authority.readers(actor, recipe['target_bank'])) != previous['audience']
+            or deepcopy(authority.readers(actor, recipe['target_bank'])) != readers
             or deepcopy(authority.candidates(actor, recipe['source_bank'], recipe['id'])) != candidates
             or deepcopy(authority.source(actor, recipe['source_bank'], previous['source_id'], tuple(recipe['fields']))) != source
             or authority.transformation_digest(recipe['transformation']) != recipe['transformation_digest']
@@ -111,7 +136,9 @@ def _fence(authority, previous, recipe_pin, decision, *, check_destination):
     if (end_generation != generation or not _utc(end) or end < now or end >= deadline
             or any(item['valid_until'] is not None and end >= datetime.fromisoformat(item['valid_until']) for item in decisions)):
         raise ValueError
-    return generation, deadline, source, text
+    effective_deadline = min([deadline] + [datetime.fromisoformat(item['valid_until'])
+                                          for item in decisions if item['valid_until'] is not None])
+    return generation, effective_deadline, source, text
 
 
 def run(previous_receipt, authority, receipts, records, *, expires_at, owner_store, management_actor,
@@ -162,8 +189,12 @@ def run(previous_receipt, authority, receipts, records, *, expires_at, owner_sto
                     or min(checked[1], datetime.fromtimestamp(owner_expiry, timezone.utc), receipt_expiry) != deadline):
                 raise ValueError
             receipts.begin(receipt, _scope(record))
-            if not _current(authority, deadline):
-                raise ValueError
+            try:
+                if not _current(authority, deadline) or receipts._now() >= expires_at:
+                    raise ValueError
+            except Exception:
+                receipts.reconcile(receipt, _scope(record), outcome='not_applied')
+                raise
             authority.refresh_retain(deepcopy(record), deepcopy(previous), generation, deadline)
     except Exception:
         raise RefreshError('refresh unavailable, stale, or unresolved', receipt=receipt) from None
@@ -188,6 +219,10 @@ def reconcile(receipt, authority, receipts, records, *, owner_store, management_
 
 def _reconcile_locked(receipt, record, authority, receipts, records, owner_expiry):
     try:
+        current = _checked(records, receipt)
+        if any(current[key] != record[key] for key in ('refresh_recipe', 'refresh_decision', 'owner_receipt')):
+            raise ValueError
+        record = current
         previous = _prior(record['previous_receipt'], receipts, records)
         if record['target_key'] != previous['target_key'] or record['destination_id'] != previous['destination_id']:
             raise ValueError
@@ -225,7 +260,8 @@ def _reconcile_locked(receipt, record, authority, receipts, records, owner_expir
         if state == 'unknown':
             if not _current(authority, deadline):
                 raise ValueError
-            receipts.reconcile(receipt, _scope(record), outcome='applied')
+            receipts.reconcile(receipt, _scope(record), outcome='applied',
+                               precommit=lambda: _current(authority, deadline))
         receipts.require_applied(receipt, _scope(record))
         if not _same_fence(_fence(authority, previous, record['refresh_recipe'], record['refresh_decision'], check_destination=False), generation, deadline, source, text, owner_expiry):
             raise ValueError

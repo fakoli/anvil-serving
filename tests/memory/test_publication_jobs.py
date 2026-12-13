@@ -31,3 +31,61 @@ def test_owner_run_refreshes_only_existing_approved_copy(setup, monkeypatch):
     with pytest.raises(StoreError):
         publication_jobs.dispatch(store, actor, backend, preview["receipt"])
     assert authority.calls == 2
+
+
+def test_owner_receives_and_inspects_lost_ack_receipt(setup, monkeypatch):
+    from anvil_serving.memory.policy import Principal
+    authority, receipts, records, prior = setup
+    store = authority.owner_options['owner_store']
+    actor = authority.owner_options['management_actor']
+    backend = SimpleNamespace(publication_writer=authority)
+    monkeypatch.setattr(owner, '_environment', lambda:(store, actor, backend, {'revision':store.snapshot().revision}))
+    monkeypatch.setattr(owner, '_now', lambda:NOW)
+    authority.latest_publication = lambda key:authority.latest if key == records.get(prior)['target_key'] else None
+    preview = owner.run('notes publish', recipe='recipe')
+    authority.lost = True
+    result = owner.run('notes publish', receipt=preview['receipt'], confirm=True)
+    assert result['jobs']['status'] == 'unresolved'
+    job_receipt = result['jobs']['unresolved_receipt']
+    assert result['jobs']['receipt_status'] == 'unknown'
+    shown = owner.run('bank show', receipt=job_receipt)
+    assert shown['receipt']['id'] == job_receipt and shown['receipt']['status'] == 'unknown'
+    assert 'updated note' not in str(shown)
+    disabled = owner.run('notes publish', recipe='recipe', disable=True)
+    owner.run('notes publish', receipt=disabled['receipt'], confirm=True)
+    assert owner.run('bank show', receipt=job_receipt)['receipt']['status'] == 'unknown'
+    monkeypatch.setattr(owner, '_environment', lambda:(store, Principal('different', 'management', True), backend,
+                                                        {'revision':store.snapshot().revision}))
+    with pytest.raises(ValueError): owner.run('bank show', receipt=job_receipt)
+    assert receipts.show(job_receipt, actor='human:owner')['status'] == 'unknown'
+
+
+def test_completed_batch_reports_receipts(setup, monkeypatch):
+    authority, _, records, prior = setup
+    store, actor = authority.owner_options['owner_store'], authority.owner_options['management_actor']
+    backend = SimpleNamespace(publication_writer=authority)
+    authority.latest_publication = lambda key: authority.latest if key == records.get(prior)['target_key'] else None
+    result = publication_jobs.dispatch(store, actor, backend, authority.owner_options['owner_receipt'])
+    assert result['applied'] == 1 and len(result['receipts']) == 1
+    assert records.get(result['receipts'][0])['status'] == 'approved'
+
+
+def test_batch_preserves_completed_receipt_if_later_source_fails(setup, monkeypatch):
+    from contextlib import nullcontext
+    authority, _, records, prior = setup
+    store, actor = authority.owner_options['owner_store'], authority.owner_options['management_actor']
+    profile = {'recipe':dict(authority.saved, source_ids=['one', 'two']), 'decision':'decision',
+               'expires_at':int(NOW.timestamp())+300}
+    monkeypatch.setattr(publication_jobs.refresh_owner, '_profile', lambda *_:profile)
+    monkeypatch.setattr(publication_jobs, 'admission', lambda *_:nullcontext())
+    calls = []
+    def latest(_key):
+        calls.append(True)
+        if len(calls) == 1: return prior
+        raise OSError('backend unavailable')
+    authority.latest_publication = latest
+    monkeypatch.setattr(publication_jobs.refresh, 'run', lambda *_args, **_kwargs:{'status':'applied', 'receipt':prior})
+    result = publication_jobs.dispatch(store, actor, SimpleNamespace(publication_writer=authority),
+                                       authority.owner_options['owner_receipt'])
+    assert result['status'] == 'unresolved' and result['applied'] == 1 and result['receipts'] == [prior]
+    assert records.get(prior)['status'] == 'approved'

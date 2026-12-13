@@ -60,7 +60,9 @@ class AssistantWorkflows:
             service = ReviewService(authority.service, self.principal_check, lambda value: value,
                                     human_subject, clock=time.time,
                                     on_approved=lambda session, proposal_id, guard: self._publish(
-                                        authority, session, proposal_id, guard))
+                                        authority, session, proposal_id, guard),
+                                    publication_status=lambda session, record, guard: self._publication_status(
+                                        authority, session, record, guard)["status"])
             return service.dispatch(assertion, request)
         except Exception:
             raise ReviewError("personal review unavailable") from None
@@ -74,12 +76,18 @@ class AssistantWorkflows:
             raise ValueError("publication unavailable")
         link = {"version": 1, "proposal_id": proposal_id, "decision_receipt": decision_receipt,
                 "job_receipt": None, "status": "held_for_writer"}
-        if self.publication_writer is None:
+        current_writer = self.publication_writer
+        if current_writer is None:
             plans.save(self.receipts, decision_receipt, link)
             return
-        writer = _PublicationAuthority(self.publication_writer, guard)
-        expiry = min(int(self.receipts._now()) + 60, session.session_exp,
-                     int(writer.deadline(session, approved).timestamp()))
+
+        def check_writer():
+            guard()
+            if self.publication_writer is not current_writer:
+                raise ValueError
+
+        writer = _PublicationAuthority(current_writer, authority, check_writer)
+        expiry = min(int(self.receipts._now()) + 60, session.session_exp)
         preview = refresh_review.prepare(proposal_id, session, authority.service, writer,
                                          self.receipts, expires_at=expiry)
         if preview["status"] == "held_for_recovery":
@@ -88,8 +96,9 @@ class AssistantWorkflows:
             return
         link.update(status="job", job_receipt=preview["receipt"])
         plans.save(self.receipts, decision_receipt, link)
-        guard()
-        refresh_review.publish(preview["receipt"], session, authority.service, writer, self.receipts)
+        check_writer()
+        refresh_review.publish(preview["receipt"], session, authority.service, writer, self.receipts,
+                               native_admission=check_writer)
 
     def publication_status(self, assertion, proposal_id):
         """Protected status for the currently authorized interactive reviewer."""
@@ -98,9 +107,17 @@ class AssistantWorkflows:
             service = ReviewService(authority.service, self.principal_check, lambda value: value,
                                     human_subject, clock=time.time)
             context = service._context(assertion)
-            approved = authority.service.use(assertion, proposal_id)
             record = self.store.get(proposal_id)
-            service._check(assertion, context, record)
+            return self._publication_status(authority, assertion, record,
+                                            lambda: service._check(assertion, context, record))
+        except Exception:
+            raise ReviewError("publication status unavailable") from None
+
+    def _publication_status(self, authority, session, record, guard):
+        try:
+            guard()
+            proposal_id = record["id"]
+            approved = authority.service.use(session, proposal_id)
             if approved["action"] != "publish":
                 raise ValueError
             link = plans.load(self.receipts, record["receipt"])
@@ -108,11 +125,22 @@ class AssistantWorkflows:
                     or link["version"] != 1 or link["proposal_id"] != proposal_id
                     or link["decision_receipt"] != record["receipt"]):
                 raise ValueError
-            if link["status"] == "job":
-                link["status"] = self.receipts.show(link["job_receipt"], actor=authority.actor.subject)["status"]
-            elif link["status"] not in {"held_for_writer", "held_for_recovery"} or link["job_receipt"] is not None:
+            current_writer = self.publication_writer
+            if link["status"] == "job" and current_writer is not None:
+                writer = _PublicationAuthority(current_writer, authority, guard)
+                link["status"] = refresh_review.status(link["job_receipt"], proposal_id, session,
+                                                       authority.service, writer, self.receipts)
+            elif link["job_receipt"] is not None:
                 raise ValueError
-            service._check(assertion, context, record)
+            elif link["status"] == "held_for_recovery" and current_writer is not None:
+                writer = _PublicationAuthority(current_writer, authority, guard)
+                if writer.recovered("retain") is not False:
+                    raise ValueError
+            elif link["status"] != "held_for_writer" or current_writer is not None:
+                raise ValueError
+            guard()
+            if current_writer is not self.publication_writer:
+                raise ValueError
             return link
         except Exception:
             raise ReviewError("publication status unavailable") from None
@@ -158,23 +186,37 @@ class AssistantWorkflows:
 class _PublicationAuthority:
     """Guard each trusted writer operation with current native admission."""
 
-    def __init__(self, writer, guard):
-        self.writer, self.guard = writer, guard
+    def __init__(self, writer, authority, guard):
+        self.writer, self.authority, self.guard = writer, authority, guard
 
-    def now(self):
+    def deadline(self, session, approved):
+        return min(self.writer.deadline(session, approved),
+                   self.authority.review_deadline(session, approved["target_bank"]))
+
+    def retain(self, *args, guard):
         self.guard()
-        return self.writer.now()
+
+        def native_guard():
+            self.guard()
+            return guard()
+
+        self.writer.retain(*args, guard=native_guard)
+        self.guard()
+
+    def destination(self, *args):
+        self.guard()
+        result = self.writer.destination(*args)
+        self.guard()
+        return result
+
+    def readback(self, *args):
+        self.guard()
+        result = self.writer.readback(*args)
+        self.guard()
+        return result
 
     def __getattr__(self, name):
-        callback = getattr(self.writer, name)
-        if not callable(callback):
-            raise ValueError("invalid publication authority")
-        def checked(*args, **kwargs):
-            self.guard()
-            value = callback(*args, **kwargs)
-            self.guard()
-            return value
-        return checked
+        return getattr(self.writer, name)
 
 
 class _Authority:

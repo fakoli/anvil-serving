@@ -61,10 +61,11 @@ type memoryReview struct {
 	Evidence       *memoryEvidence `json:"evidence"`
 }
 type memoryHistory struct {
-	ID             string `json:"id"`
-	Action         string `json:"action"`
-	Status         string `json:"status"`
-	SourceRevision string `json:"source_revision"`
+	ID                string `json:"id"`
+	Action            string `json:"action"`
+	Status            string `json:"status"`
+	SourceRevision    string `json:"source_revision"`
+	PublicationStatus string `json:"publication_status,omitempty"`
 }
 
 type memoryDecision struct {
@@ -111,6 +112,16 @@ func memoryResult(raw []byte, request memoryRequest) ([]byte, error) {
 		for _, item := range envelope.Decisions {
 			if !memoryID.MatchString(item.ID) || !validMemoryAction(item.Action) || !memoryID.MatchString(item.SourceRevision) || (item.Status != "approved" && item.Status != "rejected") {
 				return nil, ErrBrowserConfiguration
+			}
+			if item.PublicationStatus != "" {
+				if item.Action != "publish" || item.Status != "approved" {
+					return nil, ErrBrowserConfiguration
+				}
+				switch item.PublicationStatus {
+				case "held_for_writer", "held_for_recovery", "preview", "unknown", "applied", "not_applied":
+				default:
+					return nil, ErrBrowserConfiguration
+				}
 			}
 		}
 		result = envelope

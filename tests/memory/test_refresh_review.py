@@ -38,11 +38,12 @@ class PublicationAuthority(Authority):
     def destination(self, _session, _bank, identity, generation, deadline):
         assert generation == self.epoch and NOW < deadline
         return deepcopy(self.data.get(identity))
-    def retain(self, session, bank, identity, text, proposal_id, generation, deadline):
+    def retain(self, session, bank, identity, text, proposal_id, generation, deadline, *, guard):
         assert session == 'human' and bank == 'destination' and generation == self.epoch and NOW < deadline
-        assert identity not in self.data
+        assert identity not in self.data and guard() is True
         self.calls.append(text)
         self.data[identity] = {'id': identity, 'revision': 'revision-1', 'text': text, 'proposal_id': proposal_id}
+        self.epoch = 'generation2'
         if self.lost: raise TimeoutError('private native failure')
     def readback(self, _session, _bank, identity, generation, deadline):
         assert generation == self.epoch and NOW < deadline and self.allowed
@@ -86,6 +87,7 @@ def test_lost_acknowledgement_requires_readback_and_never_retries(setup):
     with pytest.raises(LessonPublicationError): publish(receipt, 'human', proposals, authority, receipts)
     assert receipts.show(receipt, actor='human:alice')['status'] == 'unknown'
     with pytest.raises(LessonPublicationError): publish(receipt, 'human', proposals, authority, receipts)
+    authority.until = NOW + timedelta(seconds=20)
     assert reconcile(receipt, 'human', proposals, authority, receipts)['status'] == 'applied'
     assert authority.calls == ['redacted lesson']
 
@@ -125,7 +127,7 @@ def test_changed_authority_or_destination_holds_before_dispatch(setup, change):
     elif change == 'expiry': authority.until = NOW
     else:
         from anvil_serving.memory import plans
-        record = plans.load(receipts, receipt)
+        record = plans.load(receipts, receipt)['record']
         authority.data[record['destination_id']] = {'other': 'independent edit'}
     with pytest.raises(LessonPublicationError): publish(receipt, 'human', proposals, authority, receipts)
     assert authority.calls == []
@@ -196,9 +198,9 @@ def test_receipt_deadline_is_passed_to_atomic_retain(setup):
     _, receipt = stage(setup)
     original = authority.retain
     seen = []
-    def retain(session, bank, identity, text, proposal_id, generation, deadline):
+    def retain(session, bank, identity, text, proposal_id, generation, deadline, *, guard):
         seen.append(deadline)
-        return original(session, bank, identity, text, proposal_id, generation, deadline)
+        return original(session, bank, identity, text, proposal_id, generation, deadline, guard=guard)
     authority.retain = retain
     assert publish(receipt, 'human', proposals, authority, receipts)['status'] == 'applied'
     assert seen == [NOW + timedelta(seconds=60)]
@@ -217,3 +219,38 @@ def test_receipt_expiring_after_begin_cannot_dispatch(setup, monkeypatch):
         publish(receipt, 'human', proposals, authority, receipts)
     assert authority.calls == []
     assert receipts.show(receipt, actor='human:alice')['status'] == 'not_applied'
+
+
+
+def test_reviewed_text_expansion_does_not_increase_plan_size(setup):
+    from anvil_serving.memory import plans
+
+    proposals, authority, receipts = setup
+    proposal_id = submit(proposals)['id']
+    import json
+
+    text = '\x01' * 16383 + 'x'
+    assert len(text.encode()) == 16384 and len(json.dumps(text)) > 65536
+    approve(proposals, proposal_id, text=text)
+    receipt = prepare(proposal_id, 'human', proposals, authority, receipts,
+                      expires_at=int(NOW.timestamp()) + 60)['receipt']
+    assert text not in str(plans.load(receipts, receipt))
+    assert publish(receipt, 'human', proposals, authority, receipts)['status'] == 'applied'
+    assert authority.calls == [text]
+
+
+
+def test_generation_drift_at_reconciliation_commit_leaves_ack_unknown(setup, monkeypatch):
+    proposals, authority, receipts = setup
+    _, receipt = stage(setup)
+    original = receipts.reconcile
+
+    def change_before_commit(*args, **kwargs):
+        authority.epoch = 'generation3'
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(receipts, 'reconcile', change_before_commit)
+    with pytest.raises(LessonPublicationError):
+        publish(receipt, 'human', proposals, authority, receipts)
+    assert receipts.show(receipt, actor='human:alice')['status'] == 'unknown'
+    assert authority.calls == ['redacted lesson']

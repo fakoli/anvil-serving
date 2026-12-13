@@ -1,6 +1,6 @@
 """Real local proposal custody and synthetic native evidence, without network I/O."""
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import secrets
@@ -25,7 +25,7 @@ from tests.router.test_memory_governance import Reader
 
 OWNER = "human:" + "a" * 64
 OTHER = "human:" + "b" * 64
-FENCE = "e" * 64
+FENCE = "f" * 64
 BANK = "personal"
 
 
@@ -306,52 +306,73 @@ def test_publication_without_trusted_writer_has_protected_held_status(workflow):
     status = workflow['workflows'].publication_status(workflow['assertion'], proposal_id)
     assert status['status'] == 'held_for_writer' and status['job_receipt'] is None
     assert status['decision_receipt'] == workflow['workflows'].store.get(proposal_id)['receipt']
+    history = workflow['service'].dispatch(workflow['assertion'], {'operation': 'history'})
+    assert history['decisions'][0]['publication_status'] == 'held_for_writer'
+    assert status['decision_receipt'] not in json.dumps(history)
     workflow['permitted'].clear()
     with pytest.raises(ReviewError):
         workflow['workflows'].publication_status(workflow['assertion'], proposal_id)
     assert all(call[1]['method'] == 'GET' for call in workflow['calls'])
 
 
-def test_approved_publication_retains_redacted_text_and_independent_readback(workflow):
+def publication_writer(workflow, *, withdraw=None):
     from anvil_serving.memory.policy import Principal as Actor
     from copy import deepcopy
-    from datetime import timedelta
 
     class Writer:
         def __init__(self):
+            self.retain_deadline = None
+            self.epoch = 'generation1'
+            self.recovered_retain = True
+            self.reader_present = True
             self.data = {}
             self.writes = []
             self.reads = []
-        def generation(self): return workflow['reader'].snapshot().revision
+        def generation(self): return self.epoch
         def now(self): return workflow['workflows'].memory._clock()
         def snapshot(self): return workflow['reader'].snapshot()
         def authenticate(self, session):
-            assert session is workflow['assertion']
+            assert session.binding.subject == OWNER
             return Actor(workflow['subject'], 'human', True)
-        def interactive(self, session): return session is workflow['assertion']
+        def interactive(self, session): return session.binding.subject == OWNER
         def is_assistant(self, session): return False
         def deadline(self, session, approved): return self.now() + timedelta(minutes=5)
-        def recovered(self, action): return action == 'retain'
+        def recovered(self, action): return self.recovered_retain and action == 'retain'
         def available(self, action): return action == 'retain'
         def readers(self, actor, bank): return [workflow['subject']]
-        def can_read(self, actor, bank): return actor.subject == workflow['subject'] and bank == BANK
+        def can_read(self, actor, bank): return self.reader_present and actor.subject == workflow['subject'] and bank == BANK
         def grant_reference(self, actor, bank, operation): return None
         def destination(self, session, bank, identity, generation, deadline): return deepcopy(self.data.get(identity))
-        def retain(self, session, bank, identity, text, proposal_id, generation, deadline):
+        def retain(self, session, bank, identity, text, proposal_id, generation, deadline, *, guard):
+            if withdraw is not None:
+                withdraw()
+            assert guard() is True
+            self.retain_deadline = deadline
+            assert generation == self.epoch and self.now() < deadline
             self.writes.append(text)
             self.data[identity] = {'id': identity, 'revision': 'revision-1', 'text': text, 'proposal_id': proposal_id}
+            self.epoch = 'generation2'
         def readback(self, session, bank, identity, generation, deadline):
             assert self.can_read(self.authenticate(session), bank)
             self.reads.append(identity)
             return deepcopy(self.data[identity])
 
-    writer = Writer()
+    return Writer()
+
+
+def test_approved_publication_retains_redacted_text_and_independent_readback(workflow):
+    writer = publication_writer(workflow)
     workflow['workflows'].publication_writer = writer
     proposal_id = submit_publication(workflow)
     assert decide_publication(workflow, proposal_id) == {'proposal': {'id': proposal_id, 'status': 'approved'}}
     status = workflow['workflows'].publication_status(workflow['assertion'], proposal_id)
     assert status['status'] == 'applied' and status['decision_receipt'] and status['job_receipt']
-    assert writer.writes == ['redacted lesson'] and len(writer.reads) == 1
+    assert writer.writes == ['redacted lesson'] and len(writer.reads) == 2
+    history = workflow['service'].dispatch(workflow['assertion'], {'operation': 'history'})
+    assert history['decisions'][0]['publication_status'] == 'applied'
+    assert set(history['decisions'][0]) == {'action', 'id', 'source_revision', 'status', 'publication_status'}
+    assert not any(secret in json.dumps(history) for secret in (status['decision_receipt'], status['job_receipt'],
+                                                               next(iter(writer.data)), 'redacted lesson'))
     assert all(call[1]['method'] == 'GET' for call in workflow['calls'])
 
 
@@ -380,3 +401,80 @@ def test_approved_correction_never_uses_publication_writer(workflow):
     assert decide_publication(workflow, proposal_id)['proposal']['status'] == 'approved'
     with pytest.raises(ReviewError):
         workflow['workflows'].publication_status(workflow['assertion'], proposal_id)
+
+
+
+def test_approval_uses_earliest_temporary_grant_deadline(workflow):
+    writer = publication_writer(workflow)
+    workflow['workflows'].publication_writer = writer
+    now = workflow['workflows'].memory._clock()
+    grant = workflow['reader'].policy.grants[0]
+    expiry = now + timedelta(seconds=20)
+    retain = replace(grant, grant_id='short-retain', operations=frozenset({'retain'}),
+                     permanent=False, expires_at=expiry)
+    home = replace(grant, operations=grant.operations - {'retain'})
+    workflow['reader'].policy = replace(workflow['reader'].policy, grants=(home, retain))
+    proposal_id = submit_publication(workflow)
+    assert decide_publication(workflow, proposal_id)['proposal']['status'] == 'approved'
+    assert writer.retain_deadline.timestamp() == int(expiry.timestamp())
+
+
+@pytest.mark.parametrize('change', ['reader', 'recovery', 'different_destination'])
+def test_history_withholds_publication_status_when_current_writer_cannot_verify_it(workflow, change):
+    writer = publication_writer(workflow)
+    workflow['workflows'].publication_writer = writer
+    proposal_id = submit_publication(workflow)
+    decide_publication(workflow, proposal_id)
+    if change == 'reader':
+        writer.reader_present = False
+    elif change == 'recovery':
+        writer.recovered_retain = False
+    else:
+        next(iter(writer.data.values()))['text'] = 'changed destination'
+    history = workflow['service'].dispatch(workflow['assertion'], {'operation': 'history'})
+    assert history['decisions'][0]['id'] == proposal_id
+    assert 'publication_status' not in history['decisions'][0]
+
+
+@pytest.mark.parametrize('withdraw', [False, True])
+def test_signed_http_publication_guard_and_history(workflow, monkeypatch, withdraw):
+    from anvil_serving.memory import plans
+    from anvil_serving.router.connect_keys import ConnectKeys
+    from tests.router.test_connect_keys import assertion, running, send_http
+
+    workflows = workflow['workflows']
+    proposal_id = submit_publication(workflow)
+    writer = publication_writer(workflow, withdraw=workflow['permitted'].clear if withdraw else None)
+    workflows.publication_writer = writer
+    memory = workflows.memory
+    memory.workflows = workflows
+    portal = (ConnectKeys(workflow['keys'], ['memory.user']), workflow['permitted'])
+    workflows.keys = None
+    with running(portal, monkeypatch, memory=memory) as (address, secret, _check, _master):
+        def call(request):
+            body = json.dumps(request).encode()
+            target = '/v1/connect/memory?body_sha256=' + sha256(body).hexdigest()
+            return send_http(address, target, body, {'X-Anvil-Connect-Identity': assertion(secret, owner=OWNER, target=target)})
+        status, _, raw = call({'operation': 'review', 'proposal_id': proposal_id})
+        assert status == 200
+        digest = json.loads(raw)['proposal']['digest']
+        status, headers, raw = call({'operation': 'decide', 'proposal_id': proposal_id, 'decision': 'approve',
+                                    'expected_digest': digest, 'reviewed_text': 'redacted lesson'})
+        assert status == (503 if withdraw else 200) and headers['Cache-Control'] == 'no-store'
+        assert b'redacted lesson' not in raw
+        status, headers, raw = call({'operation': 'history'})
+        if withdraw:
+            assert status != 200
+            assert writer.writes == [] and writer.data == {}
+        else:
+            assert status == 200 and headers['Cache-Control'] == 'no-store'
+            [item] = json.loads(raw)['decisions']
+            assert item == {'id': proposal_id, 'status': 'approved', 'action': 'publish',
+                            'source_revision': workflows.store.get(proposal_id)['source_revision'],
+                            'publication_status': 'applied'}
+            assert writer.writes == ['redacted lesson']
+    decision = workflows.store.get(proposal_id)
+    assert decision['status'] == 'approved'
+    receipt = plans.load(workflows.receipts, decision['receipt'])['job_receipt']
+    assert workflows.receipts.show(receipt, actor=workflow['subject'])['status'] == ('unknown' if withdraw else 'applied')
+    assert receipt.encode() not in raw and b'redacted lesson' not in raw

@@ -26,19 +26,38 @@ def dispatch(store, actor, backend, owner_receipt):
     receipts = store.receipts
     deadline = min(int(receipts._now()) + 60, profile["expires_at"])
     counts = {"applied": 0, "unchanged": 0, "needs_review": 0}
-    for source in recipe["source_ids"]:
+    completed_receipts = []
+    try:
+        for source in recipe["source_ids"]:
+            with admission(store, actor, recipe, decision, owner_receipt):
+                if receipts._now() >= deadline:
+                    raise StoreError("refresh batch expired")
+                previous = writer.latest_publication("pub-" + _digest(
+                    [recipe["id"], recipe["source_bank"], source, recipe["target_bank"]]))
+                if previous is None:
+                    counts["needs_review"] += 1
+                    continue
+                if records.get(previous)["source_id"] != source:
+                    raise StoreError("refresh predecessor mismatch")
+            try:
+                result = refresh.run(previous, writer, receipts, records, expires_at=deadline, owner_store=store,
+                                     management_actor=actor, recipe=recipe, decision=decision, owner_receipt=owner_receipt)
+            except refresh.RefreshError as error:
+                result = {"status": "unresolved", **counts, "receipts": completed_receipts}
+                if error.receipt is not None:
+                    try:
+                        projection = refresh.inspect_owner(error.receipt, store, actor)
+                        result["unresolved_receipt"] = projection["id"]
+                        result["receipt_status"] = projection["status"]
+                        if projection["status"] in {"preview", "not_applied", "stale"}:
+                            result["status"] = "withheld"
+                    except refresh.RefreshError:
+                        pass
+                return result
+            counts[result["status"]] += 1
+            completed_receipts.append(result["receipt"])
         with admission(store, actor, recipe, decision, owner_receipt):
-            if receipts._now() >= deadline:
-                raise StoreError("refresh batch expired")
-            previous = writer.latest_publication("pub-" + _digest(
-                [recipe["id"], recipe["source_bank"], source, recipe["target_bank"]]))
-            if previous is None:
-                counts["needs_review"] += 1
-                continue
-            if records.get(previous)["source_id"] != source:
-                raise StoreError("refresh predecessor mismatch")
-        result = refresh.run(previous, writer, receipts, records, expires_at=deadline, owner_store=store,
-                             management_actor=actor, recipe=recipe, decision=decision, owner_receipt=owner_receipt)
-        counts[result["status"]] += 1
-    with admission(store, actor, recipe, decision, owner_receipt):
-        return {"status": "review_required" if counts["needs_review"] else "checked", **counts}
+            return {"status": "review_required" if counts["needs_review"] else "checked", **counts,
+                    "receipts": completed_receipts}
+    except Exception:
+        return {"status": "unresolved", **counts, "receipts": completed_receipts}

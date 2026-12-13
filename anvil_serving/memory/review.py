@@ -8,6 +8,7 @@ from ..router.connect_keys import identity
 
 _ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z')
 _HASH = re.compile(r'[0-9a-f]{64}\Z')
+_PUBLICATION_STATES = {'held_for_writer', 'held_for_recovery', 'preview', 'unknown', 'applied', 'not_applied'}
 
 
 class ReviewError(ValueError):
@@ -25,13 +26,15 @@ class ReviewService:
     visibility changes; review_deadline is the earliest UTC expiry for any
     permission or session contributing to that bank's visible review set.
     """
-    def __init__(self, proposals, principal_check, session_factory, subject_projection, *, clock, on_approved=None):
+    def __init__(self, proposals, principal_check, session_factory, subject_projection, *,
+                 clock, on_approved=None, publication_status=None):
         self.proposals = proposals
         self.principal_check = principal_check
         self.session_factory = session_factory
         self.subject_projection = subject_projection
         self.clock = clock
         self.on_approved = on_approved
+        self.publication_status = publication_status
 
     def _context(self, assertion):
         generation = self.proposals.authority.generation()
@@ -155,6 +158,19 @@ class ReviewService:
                     if self.proposals.history(session, record['id']) != item:
                         raise ValueError
                     self._check_local(assertion, context, record)
+                if self.publication_status is not None:
+                    for record, item in visible:
+                        if item['action'] != 'publish' or item['status'] != 'approved':
+                            continue
+                        try:
+                            status = self.publication_status(session, record,
+                                lambda record=record: self._check(assertion, context, record))
+                        except ReviewError:
+                            self._check_local(assertion, context, record)
+                            continue
+                        if status not in _PUBLICATION_STATES:
+                            raise ValueError
+                        item['publication_status'] = status
                 self._check(assertion, context)
                 return {'decisions': [item for _, item in visible]}
             if operation == 'review' and set(request) == {'operation', 'proposal_id'}:

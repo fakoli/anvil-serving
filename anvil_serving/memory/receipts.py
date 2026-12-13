@@ -270,8 +270,12 @@ class ReceiptStore:
         except sqlite3.Error as exc:
             raise ReceiptError("receipt storage unavailable") from exc
 
-    def reconcile(self, receipt_id: str, scope: Scope, *, outcome: str) -> None:
-        """Record an independently established outcome; never reopen a receipt."""
+    def reconcile(self, receipt_id: str, scope: Scope, *, outcome: str, precommit=None) -> None:
+        """Record an independently established outcome; never reopen a receipt.
+
+        A supplied precommit guard runs under the receipt write lock and must
+        not recursively access this store. Refusal leaves the receipt unknown.
+        """
         if (type(receipt_id) is not str or not re.fullmatch(r"[0-9a-f]{32}", receipt_id)
                 or type(scope) is not Scope or outcome not in {"applied", "not_applied"}):
             raise ReceiptError("invalid reconciliation")
@@ -284,6 +288,12 @@ class ReceiptStore:
                     (outcome, receipt_id, *(getattr(scope, name) for name in _FIELDS)))
                 if result.rowcount != 1:
                     raise ReceiptError("receipt cannot be reconciled")
+                if precommit is not None:
+                    try:
+                        if not callable(precommit) or precommit() is not True:
+                            raise ValueError
+                    except Exception:
+                        raise ReceiptError("receipt reconciliation authorization changed") from None
                 if outcome == "applied":
                     connection.execute("""UPDATE receipts SET status = 'stale'
                         WHERE target = ? AND target_revision = ? AND status = 'preview'""",
