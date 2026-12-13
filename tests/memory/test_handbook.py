@@ -1,10 +1,12 @@
 """Synthetic handbook acceptance with real receipt and publication custody."""
 from copy import deepcopy
 import os
+import secrets
 
 import pytest
 
-from anvil_serving.memory.handbook import HandbookError, prepare, preview, publish, serve
+from anvil_serving.memory import publication
+from anvil_serving.memory.handbook import HandbookError, prepare, preview, publish, reconcile, serve
 from anvil_serving.memory.proposal_store import ProposalStore
 from anvil_serving.memory.receipts import ReceiptStore
 from tests.memory.test_publication import Backend, NOW
@@ -83,6 +85,34 @@ def test_changed_page_is_reviewed_published_and_read_back_with_hidden_history_ex
     assert exported['markdown'] == view['markdown'] and 'HIDDEN' not in str(exported)
     authority.reader_allowed = False
     with pytest.raises(HandbookError): serve(receipt, 'human-session', authority, receipts, records)
+
+
+@pytest.mark.parametrize(('operation', 'state'), [(publish, 'preview'), (reconcile, 'unknown')])
+def test_handbook_refuses_matching_receipt_in_separate_custody(setup, tmp_path, monkeypatch, operation, state):
+    authority, receipts, records = setup
+    expiry = int(NOW.timestamp()) + 60
+    receipt = prepare('guide', 'human-session', authority, receipts, records, expires_at=expiry)['receipt']
+    scope = publication._scope(records.get(receipt))
+    directory = tmp_path / 'separate-custody'
+    directory.mkdir(mode=0o700)
+    separate_receipts = ReceiptStore(directory, clock=lambda: NOW.timestamp(), initialize=True)
+    token_hex = secrets.token_hex
+    with monkeypatch.context() as patch:
+        patch.setattr(secrets, 'token_hex', lambda size: receipt if size == 16 else token_hex(size))
+        assert separate_receipts.create(scope, expires_at=expiry) == receipt
+    if state == 'unknown':
+        authority.lost = True
+        with pytest.raises(HandbookError):
+            publish('guide', receipt, 'human-session', authority, receipts, records)
+        separate_receipts.begin(receipt, scope)
+    authority.history_reads.clear()
+    with pytest.raises(HandbookError):
+        operation('guide', receipt, 'human-session', authority, separate_receipts, records)
+    assert authority.history_reads == []
+    assert authority.calls == (1 if state == 'unknown' else 0)
+    assert records.get(receipt)['status'] == 'pending'
+    assert receipts.show(receipt, actor='human:owner')['status'] == state
+    assert separate_receipts.show(receipt, actor='human:owner')['status'] == state
 
 
 def test_restricted_source_revision_and_unreviewed_question_are_held(setup):

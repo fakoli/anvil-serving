@@ -238,6 +238,11 @@ def _matches(record, view):
             and record['text'] == view['markdown'] and record['audience'] == view['audience'])
 
 
+def _require_paired_stores(receipts, records):
+    if not isinstance(receipts, ReceiptStore) or not isinstance(records, ProposalStore) or records.receipts is not receipts:
+        raise ValueError
+
+
 class _HandbookAuthority:
     """Recheck the entire reviewed handbook around every publication read/write."""
 
@@ -280,6 +285,7 @@ class _HandbookAuthority:
 def prepare(handbook_id, session, authority, receipts, records, *, expires_at):
     """Prepare the exact reviewed page using the existing publication receipt."""
     try:
+        _require_paired_stores(receipts, records)
         view = preview(handbook_id, session, authority)
         if not view['publishable']:
             raise ValueError
@@ -298,6 +304,7 @@ def prepare(handbook_id, session, authority, receipts, records, *, expires_at):
 def publish(handbook_id, receipt, session, authority, receipts, records):
     """Publish a still-current approved page at most once via the protected recipe."""
     try:
+        _require_paired_stores(receipts, records)
         view = preview(handbook_id, session, authority)
         record = records.get(receipt)
         if not view['publishable'] or not _matches(record, view):
@@ -311,6 +318,7 @@ def publish(handbook_id, receipt, session, authority, receipts, records):
 def reconcile(handbook_id, receipt, session, authority, receipts, records):
     """Reconcile an uncertain publication only after fresh handbook authorization."""
     try:
+        _require_paired_stores(receipts, records)
         view = preview(handbook_id, session, authority)
         record = records.get(receipt)
         if not _matches(record, view):
@@ -328,8 +336,7 @@ def serve(receipt, session, authority, receipts, records):
     in the exact record; deadline_for_serve includes those rights and the session.
     """
     try:
-        if not isinstance(receipts, ReceiptStore) or not isinstance(records, ProposalStore) or records.receipts is not receipts:
-            raise ValueError
+        _require_paired_stores(receipts, records)
         generation = authority.generation()
         actor = authority.authenticate(session)
         now = authority.now()

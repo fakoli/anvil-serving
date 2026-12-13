@@ -131,7 +131,9 @@ def _scope(actor, plan):
 def _guard(store, snapshot, plan, writer, generation, deadline, definition, *, require_absent):
     """Recheck protected review and sample clock after every callback."""
     def check_dispatch():
-        if writer.generation() != generation or store.snapshot() != snapshot:
+        if (writer.available() is not True or writer.recovered('role_create') is not True
+                or (require_absent and writer.inspect(plan['bank']) is not None)
+                or writer.generation() != generation or store.snapshot() != snapshot):
             raise ValueError
         now = writer.now()
         if not _utc(now) or now >= deadline or store.receipts._now() >= deadline.timestamp():
@@ -139,9 +141,6 @@ def _guard(store, snapshot, plan, writer, generation, deadline, definition, *, r
 
     try:
         check_dispatch()
-        if (writer.available() is not True or writer.recovered('role_create') is not True
-                or (require_absent and writer.inspect(plan['bank']) is not None)):
-            return False
         reviewed, digest, reviewer, review_deadline = _review(
             store, snapshot, plan['template'], writer, confirmation_guard=check_dispatch)
         return (reviewed == definition and digest == plan['approval_digest']

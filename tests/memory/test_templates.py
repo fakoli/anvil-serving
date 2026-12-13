@@ -475,3 +475,55 @@ def test_template_review_rejects_deadline_drift_during_screening(setup, monkeypa
     assert store.snapshot() == before
     assert writer.calls == ([preview['bank']] if phase == 'policy_commit' else [])
     assert store.receipts.show(preview['receipt'], actor=MANAGER.subject)['status'] == 'unknown'
+
+
+@pytest.mark.parametrize(('phase', 'drift'), [
+    ('writer_commit', 'availability'),
+    ('writer_commit', 'recovery'),
+    ('writer_commit', 'collision'),
+    ('policy_commit', 'availability'),
+    ('policy_commit', 'recovery'),
+])
+def test_template_commit_rechecks_writer_state_after_screening(setup, monkeypatch, phase, drift):
+    store, writer, _ = setup
+    preview = owner.run('bank create', template=approval(setup))
+    before = store.snapshot()
+    original_create = writer.create
+    original_begin = store.receipts.begin
+    collision = {'bank':preview['bank'], 'instructions':'Independently created role'}
+    armed = changed = False
+
+    def create(*args, **kwargs):
+        nonlocal armed
+        armed = phase == 'writer_commit'
+        return original_create(*args, **kwargs)
+
+    def begin(receipt, scope):
+        nonlocal armed
+        original_begin(receipt, scope)
+        if phase == 'policy_commit' and scope.action == 'add-bank':
+            armed = True
+
+    def screen(_definition):
+        nonlocal changed
+        if armed and not changed:
+            changed = True
+            if drift == 'availability':
+                monkeypatch.setattr(writer, 'available', lambda: False)
+            elif drift == 'recovery':
+                monkeypatch.setattr(writer, 'recovered', lambda _action: False)
+            else:
+                writer.banks[preview['bank']] = collision
+        return True
+
+    monkeypatch.setattr(writer, 'create', create)
+    monkeypatch.setattr(store.receipts, 'begin', begin)
+    monkeypatch.setattr(writer, 'screen', screen)
+    with pytest.raises(StoreError):
+        owner.run('bank create', confirm=True, receipt=preview['receipt'])
+    assert changed
+    assert store.snapshot() == before
+    assert writer.calls == ([preview['bank']] if phase == 'policy_commit' else [])
+    if drift == 'collision':
+        assert writer.banks[preview['bank']] == collision
+    assert store.receipts.show(preview['receipt'], actor=MANAGER.subject)['status'] == 'unknown'
