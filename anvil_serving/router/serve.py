@@ -2513,6 +2513,17 @@ def build_server(
             # surfaces.  Existing legacy router authentication remains intact.
             scoped_policy = None
 
+    policy_reader = None
+    if config.memory_policy is not None:
+        from ..memory.store import PolicyReader, StoreError
+
+        policy = config.memory_policy
+        try:
+            policy_reader = PolicyReader(policy.directory, policy.witness_directory, reader_gid=policy.reader_gid)
+            policy_reader.snapshot()
+        except (StoreError, RecursionError):
+            raise ConfigError("[router.memory_policy] is unavailable or invalid") from None
+
     injected = backends is not None
     if backends is None:
         backends, _skipped = build_backends(config, env=env, transport=transport)
@@ -2634,7 +2645,10 @@ def build_server(
                                        max_concurrency=config.realtime_max_concurrency, env=env)
         memory: Optional[MemoryRouter] = None
         if config.memory_routes:
-            memory = MemoryRouter(config.memory_routes, env=environ)
+            if policy_reader is None:
+                memory = MemoryRouter(config.memory_routes, env=environ)
+            else:
+                memory = MemoryRouter(config.memory_routes, env=environ, policy_reader=policy_reader)
         gateway: Optional[ProtocolGateway] = None
         media_worker: Optional[MediaReconciliationLoop] = None
         if server_config.media_principal is not None:

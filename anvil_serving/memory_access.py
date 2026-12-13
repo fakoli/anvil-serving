@@ -59,3 +59,32 @@ def resolve(path: str, principal: str, operation: str, bank: str | None = None) 
             and operation not in grant["banks"].get(selected, [])):
         raise PermissionError("memory bank is not granted")
     return selected, grant
+
+
+def personal_view(snapshot, actor, now) -> dict:
+    """Project a verified account's current home rights without inherited roles."""
+    from .memory.policy import decide
+
+    homes = [bank.bank_id for bank in snapshot.banks if bank.owner_kind == "human"
+             and bank.owner_subject == actor.subject]
+    if actor.kind != "human" or len(homes) != 1 or not BANK.fullmatch(homes[0]):
+        raise PermissionError("personal bank binding unavailable")
+    bank = homes[0]
+    operations = [op for op in sorted(OPERATIONS)
+                  if decide(snapshot, actor, bank, op, now=now)["allowed"]]
+    if not operations:
+        raise PermissionError("personal access unavailable")
+    return {"admin": False, "default_bank": bank, "banks": {bank: operations}}
+
+
+def personal_grant(settings, reader_gid, principal, fence) -> dict:
+    """Read-only enrollment check after native account verification."""
+    from datetime import datetime, timezone
+
+    from .memory.identity import human_subject
+    from .memory.policy import Principal
+    from .memory.store import PolicyReader
+
+    reader = PolicyReader(settings["directory"], settings["witness_directory"], reader_gid=reader_gid)
+    actor = Principal(human_subject(principal, fence), "human", True)
+    return personal_view(reader.snapshot(), actor, datetime.now(timezone.utc))

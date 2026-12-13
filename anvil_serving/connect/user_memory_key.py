@@ -86,6 +86,14 @@ def provision(data, manifest, username, subject, *, apply, runner=None):
     if (identity.get("operation") != "human-router-identity" or identity.get("principal") != principal
             or identity.get("generation") != human["generation"]):
         raise manage.ManageError("Native router identity changed")
+    if "policy" in data["memory"]:
+        try:
+            authoritative = memory_access.personal_grant(data["memory"]["policy"], data["memory"]["reader_gid"],
+                                                        principal, identity["epoch"])
+            if authoritative != grant or default != authoritative["default_bank"]:
+                raise ValueError("projection differs")
+        except Exception:
+            raise manage.ManageError("Current governed memory access could not be verified; key setup is held.") from None
     container = key_container._container_id(config["container"], config["store_path"])
     def retire(previous):
         retired = key_container._invoke(container, {"action": "memory-key-retire", "store_path": config["store_path"],

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import ipaddress
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -13,6 +14,24 @@ from types import MappingProxyType
 from typing import Mapping
 
 from ..observability.dashboard.contracts import strict_json
+
+
+_TAILNET_IPV4 = ipaddress.IPv4Network("100.64.0.0/10")
+_TAILNET_IPV6 = ipaddress.IPv6Network("fd7a:115c:a1e0::/48")
+
+
+def forwarded_device_id(headers) -> str | None:
+    """Read the node address overwritten by Serve, after Serve admission."""
+    values = headers.get_all("X-Forwarded-For") or []
+    if len(values) != 1 or len(values[0]) > 45 or "%" in values[0]:
+        return None
+    try:
+        address = ipaddress.ip_address(values[0])
+    except ValueError:
+        return None
+    if address not in _TAILNET_IPV4 and address not in _TAILNET_IPV6:
+        return None
+    return str(address)
 
 
 @dataclass(frozen=True)

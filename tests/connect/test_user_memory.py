@@ -24,7 +24,7 @@ connect_native = pytest.mark.skipif(not manage.supported_platform(), reason="Con
 def personal_memory(tmp_path, monkeypatch):
     monkeypatch.setattr(manage, "_safe_root_ancestors", lambda *_: None)
     token = tmp_path / "token"; token.write_text("test-token"); token.chmod(0o600)
-    directory = tmp_path / "access"; directory.mkdir(mode=0o750)
+    directory = tmp_path / "access"; directory.mkdir(mode=0o750); directory.chmod(0o750)
     data = {"gateway": {"oidc": {"issuer": "https://auth.example.test"}}, "memory": {
         "base_url": "http://127.0.0.1:8888", "auth_file": str(token),
         "access_file": str(directory / "access.json"), "default_banks": {},
@@ -90,6 +90,208 @@ def test_other_accounts_personal_bank_remains_an_explicit_shared_grant(personal_
     assert grant["banks"][result["bank"]] == sorted(memory_access.LEGACY_OPERATIONS)
     assert fixture.receipt.read_bytes() == receipt
     assert all(fixture.bank not in target for target, method in fixture.calls[before:] if method != "GET")
+
+
+@connect_native
+def test_governed_reprovision_uses_verified_identity_and_keeps_borrowed_grants(personal_memory, monkeypatch):
+    from anvil_serving.memory import lifecycle
+    from anvil_serving.connect import user_memory_key
+
+    fixture = personal_memory
+    fixture.data["gateway"]["gateway"] = {}
+    fixture.data["memory"].update(policy={}, router={})
+    calls = []
+    monkeypatch.setattr(lifecycle, "current_revision", lambda _: calls.append("revision") or "7")
+    monkeypatch.setattr(users, "_human_set", lambda *_: calls.append("human-set"))
+
+    def read(_data, _manifest, payload, _runner):
+        calls.append(payload["operation"])
+        if payload["operation"] == "human-inspect":
+            return {"operation": "human-inspect", "found": True, "human": {
+                "id": fixture.principal, "username": "owner", "disabled": False, "generation": 3}}
+        assert payload["expected_generation"] == 3
+        return {"operation": "human-router-identity", "principal": fixture.principal,
+                "generation": 3, "epoch": "a" * 64}
+
+    def publish(memory, principal, fence, bank, operations, *, expected_revision, reenroll):
+        calls.append("publish")
+        assert (principal, fence, bank, expected_revision, reenroll) == (
+            fixture.principal, "a" * 64, fixture.bank, "7", False)
+        return {"operations": operations}
+
+    monkeypatch.setattr(users, "_human_admin_read", read)
+    monkeypatch.setattr(lifecycle, "publish_personal", publish)
+    monkeypatch.setattr(lifecycle, "withdraw_personal", lambda *_args, **_kwargs: pytest.fail("rotation withdrew grants"))
+    monkeypatch.setattr(user_memory_key, "provision", lambda *_args, **_kwargs: {"ready": True})
+    result = {}
+    users._set_user_access(fixture.data, "unused", "owner", fixture.subject,
+                           {"groups": ["admins"]}, {}, None, result)
+    grant = memory_access.read(fixture.data["memory"]["access_file"])["users"][fixture.principal]
+    assert grant["admin"] is False and set(grant["banks"]) == {fixture.bank}
+    assert calls == ["revision", "human-set", "human-inspect", "human-router-identity", "publish"]
+
+
+@connect_native
+def test_governed_publication_refuses_shared_override_and_stale_identity(personal_memory, monkeypatch):
+    from anvil_serving.memory import lifecycle
+
+    fixture = personal_memory
+    fixture.data["gateway"]["gateway"] = {}
+    fixture.data["memory"].update(policy={}, router={})
+    fixture.data["memory"]["shared_banks"] = {"owner": {"shared": ["recall"]}}
+    with pytest.raises(manage.ManageError, match="bank access remains closed"):
+        user_memory.provision(fixture.data, "owner", fixture.subject, admin=True, publish=False)
+    fixture.data["memory"]["shared_banks"] = {}
+    monkeypatch.setattr(lifecycle, "current_revision", lambda _: "7")
+    monkeypatch.setattr(users, "_human_set", lambda *_: None)
+    def stale(_data, _manifest, payload, _runner):
+        if payload["operation"] == "human-inspect":
+            return {"operation": "human-inspect", "found": True, "human": {
+                "id": fixture.principal, "username": "owner", "disabled": False, "generation": 3}}
+        return {"operation": "human-router-identity", "principal": fixture.principal,
+                "generation": 4, "epoch": "a" * 64}
+    monkeypatch.setattr(users, "_human_admin_read", stale)
+    monkeypatch.setattr(lifecycle, "publish_personal", lambda *_args, **_kwargs: pytest.fail("stale identity published"))
+    with pytest.raises(manage.ManageError, match="identity changed"):
+        users._set_user_access(fixture.data, "unused", "owner", fixture.subject,
+                               {"groups": []}, {}, None, {})
+    assert fixture.principal not in memory_access.read(fixture.data["memory"]["access_file"])["users"]
+
+
+@connect_native
+def test_governed_withdraw_happens_before_projection_removal_and_fails_redacted(personal_memory, monkeypatch):
+    from anvil_serving.memory import lifecycle
+
+    fixture = personal_memory
+    fixture.data["memory"]["policy"] = {}
+    monkeypatch.setattr(lifecycle, "current_revision", lambda _: "9")
+    def fail(_memory, _principal, *, expected_revision, allow_unenrolled):
+        assert expected_revision == "9"
+        assert fixture.principal in memory_access.read(fixture.data["memory"]["access_file"])["users"]
+        raise RuntimeError("secret backend detail")
+    monkeypatch.setattr(lifecycle, "withdraw_personal", fail)
+    with pytest.raises(manage.ManageError, match="withdrawal failed") as error:
+        user_memory.quarantine_principal(fixture.data, fixture.principal)
+    assert "secret backend detail" not in str(error.value)
+    assert fixture.principal in memory_access.read(fixture.data["memory"]["access_file"])["users"]
+    monkeypatch.setattr(lifecycle, "withdraw_personal", lambda *_args, **_kwargs: {})
+    user_memory.quarantine_principal(fixture.data, fixture.principal)
+    assert fixture.principal not in memory_access.read(fixture.data["memory"]["access_file"])["users"]
+
+
+@connect_native
+def test_governed_delete_rejects_stale_generation_before_withdrawal(personal_memory, tmp_path, monkeypatch):
+    from anvil_serving.memory import lifecycle
+
+    fixture = personal_memory
+    fixture.data["memory"]["policy"] = {}
+    fixture.data["gateway"]["state_directory"] = str(tmp_path)
+    monkeypatch.setattr(lifecycle, "current_revision", lambda _: "9")
+    monkeypatch.setattr(users, "role_identity", lambda *_: (os.geteuid(), os.getegid()))
+    monkeypatch.setattr(manage, "_safe_private_runtime_directory", lambda *_: None)
+    monkeypatch.setattr(lifecycle, "withdraw_personal", lambda *_args, **_kwargs: pytest.fail("stale withdrawal"))
+    def admin(_manifest, *, request_path, output_path, **_kwargs):
+        request = json.loads(request_path.read_text())
+        assert request["operation"] == "human-inspect"
+        output_path.write_text(json.dumps({"operation": "human-inspect", "found": True,
+            "human": {"id": fixture.principal, "generation": 4}}))
+        output_path.chmod(0o600)
+    monkeypatch.setattr(manage, "admin", admin)
+    with pytest.raises(manage.ManageError, match="identity changed"):
+        users._human_admin_read(fixture.data, "unused", {"operation": "human-delete-prepare",
+            "principal": fixture.principal, "expected_generation": 3}, None)
+    assert fixture.principal in memory_access.read(fixture.data["memory"]["access_file"])["users"]
+
+
+@connect_native
+@pytest.mark.parametrize("operation,found", [("human-suspend", True), ("human-suspend", False),
+    ("human-delete-prepare", True), ("human-delete-prepare-absent", False)])
+@pytest.mark.parametrize("enrolled", [False, True])
+def test_unenrolled_verified_account_does_not_block_suspend_or_delete(personal_memory, tmp_path, monkeypatch,
+                                                                   operation, found, enrolled):
+    from anvil_serving.memory import lifecycle
+
+    fixture = personal_memory
+    fixture.data["memory"]["policy"] = {}
+    fixture.data["gateway"]["state_directory"] = str(tmp_path)
+    monkeypatch.setattr(users, "role_identity", lambda *_: (os.geteuid(), os.getegid()))
+    monkeypatch.setattr(manage, "_safe_private_runtime_directory", lambda *_: None)
+    events = []
+    monkeypatch.setattr(lifecycle, "current_revision", lambda _: events.append("revision") or "9")
+    def withdraw(_memory, principal, *, expected_revision, allow_unenrolled):
+        assert (principal, expected_revision, allow_unenrolled) == (fixture.principal, "9", True)
+        events.append("withdraw")
+        return {"operations": [], "applied": enrolled}
+    monkeypatch.setattr(lifecycle, "withdraw_personal", withdraw)
+    def admin(_manifest, *, request_path, output_path=None, **_kwargs):
+        request = json.loads(request_path.read_text())
+        events.append(request["operation"])
+        if output_path is not None:
+            value = {"operation": request["operation"]}
+            if request["operation"] == "human-inspect":
+                value.update(found=found, human={"id": fixture.principal, "generation": 3} if found else {})
+            output_path.write_text(json.dumps(value))
+            output_path.chmod(0o600)
+            return {}
+        return {"applied": True}
+    monkeypatch.setattr(manage, "admin", admin)
+    if operation == "human-suspend":
+        assert users._human_admin(fixture.data, "unused", {"operation": operation, "subject": fixture.subject}, None)["applied"]
+    else:
+        request = {"operation": operation, "principal": fixture.principal}
+        if found:
+            request["expected_generation"] = 3
+        assert users._human_admin_read(fixture.data, "unused", request, None)["operation"] == operation
+    assert events == ["revision", "human-inspect", "withdraw", operation]
+    assert fixture.principal not in memory_access.read(fixture.data["memory"]["access_file"])["users"]
+
+
+@connect_native
+def test_governed_key_rejects_stale_projection_before_router_write(tmp_path, monkeypatch):
+    from anvil_serving.connect import user_memory_key
+
+    issuer, subject = "https://auth.example.test", "owner-subject"
+    principal = users._principal(issuer, subject)
+    stale = {"default_bank": "personal", "admin": True, "banks": {"personal": ["recall"]}}
+    monkeypatch.setattr(memory_access, "resolve", lambda *_: ("personal", stale))
+    monkeypatch.setattr(memory_access, "personal_grant", lambda *_: {
+        "default_bank": "personal", "admin": False, "banks": {"personal": ["recall"]}})
+    def read(_data, _manifest, payload, _runner):
+        if payload["operation"] == "human-inspect":
+            return {"operation": "human-inspect", "found": True, "human": {
+                "id": principal, "username": "owner", "disabled": False, "generation": 3}}
+        return {"operation": "human-router-identity", "principal": principal,
+                "generation": 3, "epoch": "a" * 64}
+    monkeypatch.setattr(users, "_human_admin_read", read)
+    monkeypatch.setattr(manage, "_safe_root_ancestors", lambda *_: None)
+    monkeypatch.setattr(user_memory_key.key_container, "_container_id", lambda *_: pytest.fail("router accessed"))
+    data = {"gateway": {"oidc": {"issuer": issuer}, "gateway": {}}, "memory": {
+        "policy": {}, "reader_gid": os.getegid(), "access_file": "/unused", "router": {
+            "container": "router", "store_path": "/unused", "key_directory": str(tmp_path / "keys")}}}
+    with pytest.raises(manage.ManageError, match="access could not be verified"):
+        user_memory_key.provision(data, "unused", "owner", subject, apply=True)
+
+
+@connect_native
+def test_governed_projection_failure_reports_possible_committed_change(personal_memory, monkeypatch):
+    from anvil_serving.memory import lifecycle
+
+    fixture = personal_memory
+    fixture.data["memory"]["policy"] = {}
+    prepared = user_memory.provision(fixture.data, "owner", fixture.subject, admin=False, publish=False)
+    writes = []
+    def publish(_memory, _principal, _fence, _bank, operations, **_kwargs):
+        writes.append("policy committed")
+        return {"operations": operations}
+    monkeypatch.setattr(lifecycle, "publish_personal", publish)
+    def fail(*_args):
+        raise OSError("private sensitive detail")
+    monkeypatch.setattr(user_memory, "_publish", fail)
+    with pytest.raises(manage.ManageError, match="changed but its derived view") as error:
+        user_memory.publish_grant(fixture.data, prepared, fence="a" * 64, expected_revision="7")
+    assert writes == ["policy committed"]
+    assert error.value.may_have_executed
+    assert "private sensitive detail" not in str(error.value)
 
 
 @pytest.mark.parametrize("local", [False, True])
