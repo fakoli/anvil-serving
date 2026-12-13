@@ -421,6 +421,8 @@ required operands, choices, and defaults.
 | `memory bank show` | Show bank status or an operation receipt. | `read` / `bounded` | `--bank`<br>`--receipt` |
 | `memory bank check` | Check a named set through a governed client. | `read` / `bounded` | `--set` |
 | `memory bank create` | Create a bank or run an isolated rehearsal. | `mutate` / `bounded` | `--principal`<br>`--template`<br>`--rehearsal`<br>`--receipt`<br>`--confirm` |
+| `memory notes` | Transfer a reviewed selection between trusted banks. | `read` / `bounded` | - |
+| `memory notes transfer` | Preview or confirm a reviewed transfer plan. | `mutate` / `bounded` | `--retire-copy`<br>`--plan`<br>`--receipt`<br>`--confirm` |
 | `memory access` | Inspect or change scoped memory access. | `read` / `bounded` | - |
 | `memory access show` | Show access or explain effective access. | `read` / `bounded` | `--bank`<br>`--principal` |
 | `memory access grant` | Preview or confirm a scoped grant. | `mutate` / `bounded` | `--bank`<br>`--principal`<br>`--for`<br>`--permanent`<br>`--operation`<br>`--receipt`<br>`--confirm` |

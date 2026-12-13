@@ -169,3 +169,80 @@ A fact ID cannot satisfy it. When documents are specified, only their
 returned facts count toward the expected fact markers. Disclosure checks
 also inspect metadata and citations. A truncated response cannot establish
 clean retrieval or the absence of a forbidden marker.
+
+## Preview a same-trust transfer
+
+On an installation without isolated recovery evidence, the owner command
+returns a recovery hold before export. It issues no preview receipt. Live
+fleet imports stay disabled. To check a named plan on an isolated copy, run
+`sudo anvil-serving memory notes transfer --plan ID`.
+
+The installer pins the selection under
+`/etc/anvil-serving/memory-transfers/ID.json` with separately protected plan,
+human authorization, credential and isolation files. Require two independent
+recovery attestations covering subset export and merge import for that
+instance and exact plan. The attested isolated writer needs exclusive access,
+protected backend artifact storage and a destruction deadline within 24 hours.
+Use an HTTPS loopback listener with a unique per-instance certificate pinned
+by the isolation and recovery attestations. Require separate destination
+permissions for detail, retention and export. The last permission covers the
+independent readback archive.
+
+The installation needs an enforcement layer at job submission. It must advertise
+`anvil-transfer-guard/v1` with the attested instance on the version endpoint,
+report the actual bank revision as `anvil_transfer_revision`, and check the
+instance, current authority generation, policy and destination revisions,
+selection digest and deadline atomically before accepting a guarded request.
+It must acknowledge the SHA-256 of the accepted `X-Anvil-Transfer-Guard`
+header. Ordinary Hindsight 1.2.1 alone cannot meet these conditions. The
+client refuses it and never falls back to unguarded requests.
+
+For an isolated backend, use `TransferGuard.admit` at the queue boundary.
+Bind the digest to a trusted selection with the exact banks, document IDs,
+download path and screened archive hash. The backend must serialize changes
+to that selection, authority, policy and bank revision with the synchronous
+enqueue under one lock. The acknowledgment covers admission only. The
+included TLS rehearsal uses a synthetic queue. Installing the client alone
+leaves native transfer on hold.
+
+Keep each file root-owned at mode 0600. A copied profile alone cannot establish
+recovery. The command checks the installed evidence, not the restore itself.
+
+Compare the preview's plan digest and document count to the approved
+selection. Confirm only when the source, existing destination and deadline
+match. The selection is capped at 32 documents. Conflicts stop the copy.
+
+```sh
+sudo anvil-serving memory notes transfer --receipt RECEIPT --confirm
+```
+
+Check progress with `sudo anvil-serving memory bank show --receipt RECEIPT`.
+When a job awaits verification, repeat confirmation with the **same receipt**
+to read back the destination. A consumed receipt can never start another
+merge. Unknown outcomes without a verified job reference require independent
+reconciliation. Never infer that a timeout means no write occurred.
+
+Verification compares the selected document content, chunks, extracted facts
+and relationships. Only bounded ZIP bytes are used locally. The separate
+`backend_destroy_by` deadline applies to protected server artifacts. The
+service cannot attest their deletion. Verify destruction independently.
+A verified copy leaves the source in place.
+
+## Retire a verified source
+
+Keep the original unless a separate human decision authorizes reversible
+invalidation. Use `sudo anvil-serving memory notes transfer --retire-copy COPY_RECEIPT`
+to check an independently verified copy. Confirm with
+`sudo anvil-serving memory notes transfer --receipt RETIREMENT_RECEIPT --confirm`
+only after checking the source revisions, dependencies and recovery proof.
+The preview lists the selected source IDs, revisions and content digests,
+dependency count and digest, destination revision and content digest, policy
+revision, recovery proof digest, and the selection digest bound to the
+confirmation receipt. Compare these with the approved decision before confirming.
+The preview contains no source text; only a dependency-free selection can proceed.
+
+The installed transfer client holds retirement without a qualified
+invalidation and recovery adapter. Never delete the original as a substitute.
+An interruption can leave the source state unknown. Inspect the retirement
+receipt with `sudo anvil-serving memory bank show --receipt RETIREMENT_RECEIPT`.
+Reconcile the existing attempt before making another decision.

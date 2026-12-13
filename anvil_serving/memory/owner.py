@@ -146,7 +146,7 @@ def _confirmation(store, actor, command, receipt, now):
 
 def run(command, **options):
     """Run a scoped owner journey; mutations require a persisted preview receipt."""
-    if command not in {"bank create", "bank check", "bank show", "access show", "access grant", "access revoke"}:
+    if command not in {"bank create", "bank check", "bank show", "access show", "access grant", "access revoke", "notes transfer"}:
         raise StoreError("unsupported owner command")
     store, actor, backend, document = _environment()
     snapshot = store.snapshot()
@@ -158,6 +158,17 @@ def run(command, **options):
         if set(options) != {"set"}:
             raise StoreError("an approved question set is required")
         return check(store, snapshot, options["set"])
+    if command == "notes transfer":
+        from .transfer import run_owner
+        if set(options) == {"retire_copy"}:
+            _name(options["retire_copy"])
+        elif set(options) == {"plan"}:
+            _name(options["plan"])
+        elif set(options) == {"confirm", "receipt"} and options["confirm"] is True:
+            _name(options["receipt"])
+        else:
+            raise StoreError("invalid transfer request")
+        return run_owner(store, actor, snapshot, **options)
     if command == "bank create":
         from .enrollment import create
         return create(store, actor, snapshot, now, backend=backend, **options)
@@ -179,6 +190,12 @@ def run(command, **options):
         result = {"revision": snapshot.revision, "banks": items, "truncated": len(banks) > _LIMIT}
         if receipt is not None:
             result["receipt"] = store.receipts.show(receipt, actor=actor.subject)
+            if result["receipt"]["status"] in {"unknown", "applied"}:
+                from .transfer import status
+                transfer = status(store, actor, receipt)
+                if transfer is not None:
+                    result["transfer"] = transfer
+                    result["receipt"] = store.receipts.show(receipt, actor=actor.subject)
         return result
     if command == "access show":
         if set(options) - {"bank", "principal"}:

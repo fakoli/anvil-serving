@@ -25,6 +25,11 @@ def _parser(command):
         parser.add_argument("--rehearsal")
         parser.add_argument("--receipt")
         parser.add_argument("--confirm", action="store_true")
+    elif command == "notes transfer":
+        parser.add_argument("--plan")
+        parser.add_argument("--retire-copy")
+        parser.add_argument("--receipt")
+        parser.add_argument("--confirm", action="store_true")
     elif command == "access show":
         parser.add_argument("--bank")
         parser.add_argument("--principal")
@@ -64,7 +69,7 @@ def dispatch(argv=None):
             raise ValueError
         if parsed.get("operations") is not None and any(not value.strip() for value in parsed["operations"]):
             raise ValueError
-        if command in {"bank create", "access grant", "access revoke"}:
+        if command in {"bank create", "access grant", "access revoke", "notes transfer"}:
             if parsed["confirm"]:
                 if not parsed["receipt"] or any(value for key, value in parsed.items() if key not in {"confirm", "receipt"}):
                     raise ValueError
@@ -76,6 +81,8 @@ def dispatch(argv=None):
             elif command == "bank create" and sum(bool(parsed[key]) for key in ("principal", "template", "rehearsal")) != 1:
                 raise ValueError
             elif command == "access revoke" and not parsed["grant"]:
+                raise ValueError
+            elif command == "notes transfer" and bool(parsed["plan"]) == bool(parsed["retire_copy"]):
                 raise ValueError
         options = {key: value for key, value in parsed.items() if value is not None and value is not False}
     except (ValueError, TypeError):

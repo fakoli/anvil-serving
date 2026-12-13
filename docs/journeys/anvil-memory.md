@@ -17,6 +17,7 @@ does not confer those permissions. Routine inspection returns no memory text.
 | Access is unclear | `memory access show` | Inspect effective operations, overlaps and withdrawals | Owner inspection | Compare active grants with discovery and an authorized call |
 | A collaborator needs temporary access | `memory access grant` | Review the entire bank, operations, UTC deadline and residual rights | Owner confirmation | Verify scoped access and refusal at expiry |
 | Sharing should end | `memory access revoke` | Review one grant and what will remain | Owner confirmation | Retry a previously valid call and verify other grants still work |
+| A selected set needs a same-trust copy | `memory notes transfer` | Preview the installed plan and its collision and recovery holds | Owner confirmation | Verify the destination and preserve the source |
 
 See [enrollment](../cli/memory.md) and [permissions](../HINDSIGHT.md#owner-commands)
 for the commands and installation requirements. A mutation preview yields a
