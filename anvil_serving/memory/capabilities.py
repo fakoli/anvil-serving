@@ -187,6 +187,12 @@ def resolve(method: str, path: str, *, deployment_version: str,
     """
     if type(authorized) is not bool or type(owner) is not bool:
         raise ValueError("capability decisions require verified boolean facts")
+    if (not isinstance(deployment_operations, Collection)
+            or isinstance(deployment_operations, (Mapping, str, bytes, bytearray))
+            or any(type(item) is not tuple or len(item) != 2
+                   or any(type(field) is not str for field in item)
+                   for item in deployment_operations)):
+        raise ValueError("deployment operations require a collection of method and path pairs")
     if not isinstance(recovery_verified_operations, Mapping) or any(
         type(value) is not bool for value in recovery_verified_operations.values()
     ):
