@@ -110,7 +110,28 @@ def _grant_from(value):
         raise StoreError("invalid saved policy plan") from exc
 
 
-def _confirmation(store, actor, command, receipt, now):
+def _check_fleet_grant(snapshot, grant):
+    """Keep fixed fleet access separate from short-lived borrowed bot access."""
+    if grant.bank_id != "fleet-imported":
+        return
+    if (grant.subject_kind != "bot" or grant.permanent or grant.expires_at is None
+            or not timedelta(0) < grant.expires_at - grant.starts_at <= timedelta(hours=24)
+            or not grant.operations or not grant.operations <= {"recall", "retain"}
+            or not any(bank.bank_id == grant.bank_id and bank.owner_kind == "service" for bank in snapshot.banks)
+            or not any(binding.subject == grant.subject and binding.home_bank != grant.bank_id
+                       for binding in snapshot.bot_bindings)):
+        raise StoreError("fleet import access is protected")
+
+
+def _revocable_grant(snapshot, grant_id):
+    matches = [grant for grant in snapshot.grants if grant.grant_id == grant_id]
+    if len(matches) != 1 or matches[0].revoked:
+        raise StoreError("grant unavailable")
+    _check_fleet_grant(snapshot, matches[0])
+    return matches[0]
+
+
+def _confirmation(store, actor, command, receipt, now, snapshot):
     plan = plans.load(store.receipts, receipt)
     if set(plan) != {"command", "action", "payload", "scope"} or plan["command"] != command:
         raise StoreError("policy plan does not match command")
@@ -120,8 +141,12 @@ def _confirmation(store, actor, command, receipt, now):
     try:
         scope = Scope(**plan["scope"])
         payload = _grant_from(plan["payload"]) if action == "grant" else _name(plan["payload"])
-        if action == "grant" and not payload.permanent and now >= payload.expires_at:
-            raise StoreError("grant expired before confirmation")
+        if action == "grant":
+            _check_fleet_grant(snapshot, payload)
+            if not payload.permanent and now >= payload.expires_at:
+                raise StoreError("grant expired before confirmation")
+        else:
+            _revocable_grant(snapshot, payload)
         result = store.apply(actor, action, payload, receipt=receipt, scope=scope, now=now)
     except (ValueError, TypeError, KeyError) as exc:
         if isinstance(exc, StoreError):
@@ -246,15 +271,13 @@ def run(command, **options):
     if options.get("confirm") is True:
         if set(options) != {"confirm", "receipt"}:
             raise StoreError("confirmation accepts only its receipt")
-        return _confirmation(store, actor, command, options["receipt"], now)
+        return _confirmation(store, actor, command, options["receipt"], now, snapshot)
     if "confirm" in options or "receipt" in options:
         raise StoreError("invalid mutation preview")
     if command == "access grant":
         if set(options) - {"bank", "principal", "duration", "permanent", "operations"}:
             raise StoreError("invalid grant preview")
         bank_id = _name(options.get("bank"))
-        if bank_id == "fleet-imported":
-            raise StoreError("fleet import access is protected")
         if not any(bank.bank_id == bank_id for bank in snapshot.banks):
             raise StoreError("bank unavailable")
         principal = _subject(document, snapshot, options.get("principal"))
@@ -268,6 +291,7 @@ def run(command, **options):
             raise StoreError("invalid grant operations")
         payload = Grant("grant-" + secrets.token_hex(16), principal.subject, principal.kind, bank_id, now,
                         frozenset(operations), expires_at=deadline, permanent=permanent)
+        _check_fleet_grant(snapshot, payload)
         existing = _rows(document, snapshot, now, bank=bank_id, principal=principal.subject)
         remaining = [] if permanent else _rows(document, snapshot, deadline, bank=bank_id, principal=principal.subject)
         if len(existing) >= _LIMIT:
@@ -280,12 +304,8 @@ def run(command, **options):
         if set(options) != {"grant"}:
             raise StoreError("invalid revoke preview")
         payload = _name(options["grant"])
-        matches = [grant for grant in snapshot.grants if grant.grant_id == payload]
-        if len(matches) != 1 or matches[0].revoked:
-            raise StoreError("grant unavailable")
-        if matches[0].bank_id == "fleet-imported":
-            raise StoreError("fleet import access is protected")
-        existing = _rows(document, snapshot, now, bank=matches[0].bank_id, principal=matches[0].subject)
+        grant = _revocable_grant(snapshot, payload)
+        existing = _rows(document, snapshot, now, bank=grant.bank_id, principal=grant.subject)
         remaining = [row for row in existing if row["grant_id"] != payload]
         result = {"grant_id": payload, "existing": existing[:_LIMIT], "truncated": len(existing) > _LIMIT,
                   "after_revoke": remaining[:_LIMIT], "after_revoke_truncated": len(remaining) > _LIMIT,

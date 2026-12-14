@@ -34,6 +34,24 @@ expiry or revocation, confirm the grant disappears from discovery and a
 previously valid call is denied. Check overlapping grants separately.
 Revocation preserves stored content and cannot withdraw previous replies.
 
+### Give an enrolled bot temporary fleet access
+
+The owner can preview a grant for the entire service-owned `fleet-imported`
+bank. This example allows the bot to recall facts and save new research.
+
+```sh
+sudo anvil-serving memory access grant --principal BOT_ID --bank fleet-imported --for 24h --operation recall --operation retain
+```
+
+The maximum is 24 hours from preview. Omit both operation flags for recall
+only. Check the identity, operations and deadline before confirming with
+`sudo anvil-serving memory access grant --confirm --receipt RECEIPT`.
+The bot uses its existing key and verified node with the returned
+[grant reference](../HINDSIGHT.md#time-limited-access-to-another-bank).
+Use `memory access revoke --grant GRANT_ID` to preview early revocation.
+The fixed fleet grants and the bot's home route stay in place.
+Expiry ends access. Research already saved stays in the shared bank.
+
 ## Client boundary and compatibility
 
 Keep owner administration out of assistant tools. Users review personal
