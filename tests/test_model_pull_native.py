@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import types
 
@@ -180,3 +181,87 @@ def test_native_selected_root_symlink_refused_without_writes(tmp_path):
     with pytest.raises(native().NativePullError, match="symlink"):
         invoke(linked)
     assert list(real.iterdir()) == []
+
+
+def user_install(tmp_path, monkeypatch, kind):
+    """A fake hf at ~/.local/bin/hf, as a symlink to a launcher or a wrapper around it."""
+    home = tmp_path / "home"
+    launcher = tmp_path / "tools" / "launcher.sh"
+    launcher.parent.mkdir()
+    launcher.write_text('#!/bin/sh\nprintf "1.33.0\\n"\n')
+    launcher.chmod(0o700)
+    installed = home / ".local" / "bin" / "hf"
+    installed.parent.mkdir(parents=True)
+    if kind == "symlink":
+        installed.symlink_to(launcher)
+    else:
+        installed.write_text('#!/bin/sh\nexec "%s" "$@"\n' % launcher)
+        installed.chmod(0o700)
+    monkeypatch.setenv("HOME", str(home))
+    empty = tmp_path / "launcher-bin"
+    empty.mkdir()
+    return installed, (launcher if kind == "symlink" else installed), {"PATH": str(empty)}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink and shell launcher fixtures")
+@pytest.mark.parametrize("kind", ["symlink", "wrapper"])
+def test_native_discovery_finds_user_install_that_a_launcher_path_omits(tmp_path, monkeypatch, kind):
+    installed, resolved, launcher_env = user_install(tmp_path, monkeypatch, kind)
+    # Neither a symlink nor a wrapper script is refused when PATH has it.
+    assert native()._executable(None, {"PATH": str(installed.parent)}) == str(resolved)
+    # The reported failure: the process PATH omits ~/.local/bin although the shell has it.
+    result = native().pull("org/model", REVISION, str(tmp_path / "hub"), exclude="unused.bin",
+                           headroom_bytes=10, no_token=True, dry_run=True,
+                           _environ=launcher_env, _open=remote())
+    assert result["status"] == "preview" and result["hf_argv"][0] == str(resolved)
+    assert result["downloader_identity"]["size_bytes"] == resolved.stat().st_size
+    assert subprocess.run([result["hf_argv"][0], "--version"], capture_output=True,
+                          text=True, check=True).stdout == "1.33.0\n"
+    # An explicit declaration is never replaced by the conventional location.
+    with pytest.raises(native().NativePullError, match="--hf-executable does not name"):
+        native()._executable("absent-hf", launcher_env)
+
+
+def test_native_preview_without_hf_names_the_search_and_still_reports_storage(monkeypatch, tmp_path, capsys):
+    home, empty = tmp_path / "home", tmp_path / "launcher-bin"
+    home.mkdir()
+    empty.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("PATH", str(empty))
+    requests = []
+    monkeypatch.setattr(native().urllib.request, "urlopen", remote(requests=requests))
+    args = ["org/model", "--revision", REVISION, "--cache-dir", str(tmp_path / "hub"),
+            "--exclude", "unused.bin", "--no-token"]
+    assert models.pull_main([*args, "--dry-run"]) == 4
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "refused" and report["schema_version"] == "native-model-pull/v1"
+    assert "--hf-executable /path/to/hf" in report["error"] and "~/.local/bin/hf" in report["error"]
+    assert report["hf_searched"] == [str(empty), str(home / ".local" / "bin" / "hf")]
+    assert report["inventory"]["selected_file_count"] == 2
+    assert report["preflight"]["missing_bytes"] == len(CONFIG) + len(WEIGHTS)
+    assert not (tmp_path / "hub").exists()
+    # Apply still refuses before any network request.
+    del requests[:]
+    with pytest.raises(native().NativePullError, match="not found") as refused:
+        native().pull("org/model", REVISION, str(tmp_path / "hub"), no_token=True,
+                      _environ={"PATH": str(empty)}, _open=remote(requests=requests))
+    assert requests == [] and "inventory" not in refused.value.details
+
+
+def test_native_preview_shows_a_complete_or_partly_downloaded_cache(tmp_path):
+    cache = tmp_path / "hub"
+    blobs = cache / "models--org--model" / "blobs"
+    blobs.mkdir(parents=True)
+    (blobs / CONFIG_HASH).write_bytes(CONFIG)
+    (blobs / (WEIGHT_HASH + ".incomplete")).write_bytes(WEIGHTS[:3])
+    partial = invoke(cache, dry_run=True)["preflight"]
+    assert partial["cached_selected_bytes"] == len(CONFIG)
+    assert partial["missing_bytes"] == len(WEIGHTS)
+    assert partial["incomplete_bytes"] == 3 and partial["partial_credit_bytes"] == 0
+    assert partial["required_free_bytes"] == len(WEIGHTS) + 10
+    (blobs / (WEIGHT_HASH + ".incomplete")).unlink()
+    snapshot(cache)
+    complete = invoke(cache, dry_run=True)["preflight"]
+    assert complete["cached_selected_bytes"] == complete["expected_bytes"] == len(CONFIG) + len(WEIGHTS)
+    assert complete["missing_bytes"] == 0 and complete["incomplete_bytes"] == 0
