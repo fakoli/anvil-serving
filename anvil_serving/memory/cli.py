@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 
 from ..operator_output import CommandResult, SafetyError, UsageError
 
@@ -50,6 +51,11 @@ def _parser(command):
         parser.add_argument("--grant")
         parser.add_argument("--receipt")
         parser.add_argument("--confirm", action="store_true")
+    elif command == "access extend":
+        parser.add_argument("--grant")
+        parser.add_argument("--until")
+        parser.add_argument("--receipt")
+        parser.add_argument("--confirm", action="store_true")
     else:
         raise ValueError("invalid memory command")
     return parser
@@ -61,6 +67,22 @@ def dispatch(argv=None):
         if len(argv) < 2:
             raise ValueError
         command = " ".join(argv[:2])
+        if command == "access extend" and len(argv) == 2:
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise ValueError
+            try:
+                from .extend_ui import interactive_extend
+                from .owner import run as run_owner
+
+                data = interactive_extend(run_owner)
+                if type(data) is not dict:
+                    raise ValueError
+                rendered = json.dumps(data, indent=2, sort_keys=True, allow_nan=False) + "\n"
+                return CommandResult(data=data, human_stdout=rendered)
+            except Exception:
+                error = SafetyError("Memory owner request failed; inspect owner status before retrying.",
+                                    code="memory_owner_failed")
+                return CommandResult(error=error, human_stderr=error.message + "\n")
         parser = _parser(command)
         seen = set()
         for token in argv[2:]:
@@ -74,7 +96,7 @@ def dispatch(argv=None):
             raise ValueError
         if parsed.get("operations") is not None and any(not value.strip() for value in parsed["operations"]):
             raise ValueError
-        if command in {"bank create", "access grant", "access revoke", "notes transfer", "notes publish"}:
+        if command in {"bank create", "access grant", "access revoke", "access extend", "notes transfer", "notes publish"}:
             if parsed["confirm"]:
                 if not parsed["receipt"] or any(value for key, value in parsed.items() if key not in {"confirm", "receipt"}):
                     raise ValueError
@@ -88,6 +110,8 @@ def dispatch(argv=None):
             elif command == "bank create" and sum(bool(parsed[key]) for key in ("principal", "template", "rehearsal")) != 1:
                 raise ValueError
             elif command == "access revoke" and not parsed["grant"]:
+                raise ValueError
+            elif command == "access extend" and (not parsed["grant"] or not parsed["until"]):
                 raise ValueError
             elif command == "notes transfer" and bool(parsed["plan"]) == bool(parsed["retire_copy"]):
                 raise ValueError

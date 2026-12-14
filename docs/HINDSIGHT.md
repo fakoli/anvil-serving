@@ -569,6 +569,18 @@ sudo anvil-serving memory access revoke --grant GRANT_ID
 sudo anvil-serving memory access revoke --receipt REVOCATION_RECEIPT --confirm
 ```
 
+For an active temporary grant, the serving owner can run
+`sudo anvil-serving memory access extend` to select that grant and review a
+new absolute deadline. It preserves the grant ID and its existing operations.
+The same journey can be scripted with an exact active grant ID and an ISO 8601
+deadline, then confirmed with its receipt. The borrower may need to refresh
+its tool catalog after the owner confirms an extension.
+
+```sh
+sudo anvil-serving memory access extend --grant GRANT_ID --until 2032-01-15T23:59:00-08:00
+sudo anvil-serving memory access extend --receipt EXTENSION_RECEIPT --confirm
+```
+
 Inspect `sudo anvil-serving memory bank show --receipt RECEIPT` after interruption.
 Resolve an unknown outcome against current access before trying again.
 Removing a grant preserves bank contents and other explicit grants. Expiry

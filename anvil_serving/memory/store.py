@@ -525,6 +525,14 @@ class PolicyStore(PolicyReader):
             if payload.revoked or payload.subject in value["withdrawn"] or any(grant["grant_id"] == payload.grant_id for grant in value["grants"]):
                 raise StoreError("grant ID already used or revoked")
             value["grants"].append(_canonical(asdict(payload)))
+        elif action == "extend" and isinstance(payload, Grant):
+            prior = next((g for g in _policy(value).grants if g.grant_id == payload.grant_id), None)
+            if (prior is None or prior.revoked or prior.permanent or prior.subject in value["withdrawn"]
+                    or not _utc(payload.expires_at) or payload.expires_at <= prior.expires_at
+                    or replace(prior, expires_at=payload.expires_at) != payload):
+                raise StoreError("extension must only increase a temporary grant deadline")
+            row = next(g for g in value["grants"] if g["grant_id"] == prior.grant_id)
+            row["expires_at"] = payload.expires_at.isoformat()
         elif action in {"revoke", "withdraw"} and _text(payload):
             matches = [g for g in value["grants"] if (g["grant_id"] == payload if action == "revoke" else g["subject"] == payload)]
             if action == "revoke" and not matches:
