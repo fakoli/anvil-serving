@@ -27,7 +27,7 @@ def test_memory_family_has_bounded_owner_leaves():
     assert family.id == "anvil-memory" and family.commands == ("memory",)
     root = next(node for node in COMMAND_TREE.nodes if node.name == "memory")
     assert {group.name: {leaf.name for leaf in group.children} for group in root.children} == {
-        "bank": {"show", "check", "create"}, "access": {"show", "grant", "revoke"}, "notes": {"publish", "transfer"}}
+        "bank": {"show", "check", "create"}, "access": {"show", "grant", "revoke", "extend"}, "notes": {"publish", "transfer"}}
     assert all(leaf.docs_anchor == "docs/HINDSIGHT.md#owner-commands"
                for group in root.children for leaf in group.children)
 
@@ -57,10 +57,14 @@ def test_memory_family_has_bounded_owner_leaves():
     (["access", "grant", "--bank", "bank-a", "--principal", "user-a", "--permanent"],
      ("access grant", {"bank": "bank-a", "principal": "user-a", "permanent": True})),
     (["access", "revoke", "--grant", "grant-a"], ("access revoke", {"grant": "grant-a"})),
+    (["access", "extend", "--grant", "grant-a", "--until", "2032-01-15T23:59:00-08:00"],
+     ("access extend", {"grant": "grant-a", "until": "2032-01-15T23:59:00-08:00"})),
     (["access", "grant", "--confirm", "--receipt", "receipt-a"],
      ("access grant", {"confirm": True, "receipt": "receipt-a"})),
     (["access", "revoke", "--confirm", "--receipt", "receipt-a"],
      ("access revoke", {"confirm": True, "receipt": "receipt-a"})),
+    (["access", "extend", "--confirm", "--receipt", "receipt-a"],
+     ("access extend", {"confirm": True, "receipt": "receipt-a"})),
 ])
 def test_dispatch_and_json_envelope(owner, capsys, argv, expected):
     assert cli.main(["memory", *argv, "--json"]) == 0
@@ -99,6 +103,12 @@ def test_dispatch_and_json_envelope(owner, capsys, argv, expected):
     ["access", "grant", "--bank", "bank-a", "--principal", "user-a"],
     ["access", "revoke", "--grant", "grant-a", "--receipt", "receipt-a"],
     ["access", "revoke", "--confirm"],
+    ["access", "extend"],
+    ["access", "extend", "--grant", "grant-a"],
+    ["access", "extend", "--until", "2032-01-15T23:59:00Z"],
+    ["access", "extend", "--grant", "grant-a", "--receipt", "receipt-a"],
+    ["access", "extend", "--confirm"],
+    ["access", "extend", "--confirm", "--receipt", "receipt-a", "--grant", "sensitive"],
     ["bank", "show", "--bank", "secret-a", "--bank", "secret-b"],
     ["bank", "show", "--target", "secret-target"],
     ["access", "sensitive-unknown"],
@@ -110,6 +120,58 @@ def test_invalid_args_do_not_reflect_operands(owner, capsys, argv, json_mode):
     assert "secret" not in output.out + output.err
     assert "sensitive" not in output.out + output.err
     assert not owner
+
+
+def test_extend_without_flags_does_not_open_dialog_in_json_mode(monkeypatch, capsys):
+    # Even with both original streams attached to a terminal, the dispatcher
+    # must keep JSON mode out of the interactive owner flow.
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    interactive_calls = []
+    module = ModuleType("anvil_serving.memory.extend_ui")
+    module.interactive_extend = lambda _run_owner: interactive_calls.append(True)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+
+    assert cli.main(["memory", "access", "extend", "--json"]) != 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["error"]["code"] == "memory_invalid_arguments"
+    assert not interactive_calls
+
+
+def test_extend_without_flags_uses_owner_dialog_on_a_terminal(monkeypatch):
+    from types import SimpleNamespace
+    from anvil_serving.memory import cli as memory_cli
+
+    module = ModuleType("anvil_serving.memory.extend_ui")
+    module.interactive_extend = lambda run_owner: {"status": "cancelled", "owner": bool(run_owner)}
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    terminal = SimpleNamespace(isatty=lambda: True)
+    monkeypatch.setattr(memory_cli.sys, "stdin", terminal)
+    monkeypatch.setattr(memory_cli.sys, "stdout", terminal)
+
+    result = memory_cli.dispatch(["access", "extend"])
+
+    assert result.data == {"status": "cancelled", "owner": True}
+    assert result.error is None
+
+
+def test_extend_terminal_error_is_a_protected_owner_failure(monkeypatch):
+    from types import SimpleNamespace
+    from anvil_serving.memory import cli as memory_cli
+
+    module = ModuleType("anvil_serving.memory.extend_ui")
+    def fail(_run_owner):
+        raise RuntimeError("curses initialization detail")
+    module.interactive_extend = fail
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    terminal = SimpleNamespace(isatty=lambda: True)
+    monkeypatch.setattr(memory_cli.sys, "stdin", terminal)
+    monkeypatch.setattr(memory_cli.sys, "stdout", terminal)
+
+    result = memory_cli.dispatch(["access", "extend"])
+
+    assert result.error.code == "memory_owner_failed"
+    assert "curses" not in result.human_stderr
 
 
 def test_owner_failure_is_redacted_in_plain_and_json(monkeypatch, capsys):

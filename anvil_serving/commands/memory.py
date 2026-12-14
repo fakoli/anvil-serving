@@ -6,6 +6,8 @@ _BANK = _option("--bank", summary="Exact bank identifier.", value_name="BANK")
 _PRINCIPAL = _option("--principal", summary="Exact principal identifier.", value_name="PRINCIPAL")
 _RECEIPT = _option("--receipt", summary="Exact operation receipt identifier.", value_name="ID")
 _CONFIRM = _option("--confirm", summary="Confirm the reviewed receipt.", requires_confirmation=True)
+_GRANT = _option("--grant", summary="Exact grant identifier.", value_name="ID")
+_UNTIL = _option("--until", summary="New absolute ISO 8601 deadline with UTC offset.", value_name="TIMESTAMP")
 
 
 def _leaf(group, action, summary, options, *, mutate=False):
@@ -36,7 +38,9 @@ def commands():
                     _option("--operation", summary="Allowed operation; repeat for multiple operations.", value_name="OP"),
                     _RECEIPT, _CONFIRM), mutate=True),
                 _leaf("access", "revoke", "Preview or confirm a grant revocation.", (
-                    _option("--grant", summary="Exact grant identifier.", value_name="ID"), _RECEIPT, _CONFIRM), mutate=True),
+                    _GRANT, _RECEIPT, _CONFIRM), mutate=True),
+                _leaf("access", "extend", "Review or extend one active temporary grant.", (
+                    _GRANT, _UNTIL, _RECEIPT, _CONFIRM), mutate=True),
             )),
             _node("notes", "Publish or transfer a reviewed selection.", children=(
                 _leaf("notes", "transfer", "Preview or confirm a reviewed transfer plan.", (

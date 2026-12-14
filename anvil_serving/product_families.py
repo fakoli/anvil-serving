@@ -437,6 +437,8 @@ PRODUCT_FAMILIES = (
                         "Access is explained without exposing memory contents."),
             JourneyStep("grant", "Preview a bounded grant.", "sudo anvil-serving memory access grant --bank <ID> --principal <ID> --for 2h",
                         "The owner reviews an exact receipt before confirmation."),
+            JourneyStep("extend", "Review an active temporary grant and choose a later deadline.", "sudo anvil-serving memory access extend",
+                        "The owner confirms one preserved grant identifier and its new absolute deadline."),
             JourneyStep("revoke", "Preview withdrawal of a grant.", "sudo anvil-serving memory access revoke --grant <ID>",
                         "The owner reviews an exact receipt before confirmation."),
             JourneyStep("transfer", "Preview a reviewed same-trust transfer.", "sudo anvil-serving memory notes transfer --plan <ID>",
