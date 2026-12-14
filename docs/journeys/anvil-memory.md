@@ -44,7 +44,7 @@ bank. This example allows the bot to recall facts and save new research.
 sudo anvil-serving memory access grant --principal BOT_ID --bank fleet-imported --for 24h --operation recall --operation retain
 ```
 
-The maximum is 24 hours from preview. Omit both operation flags for recall
+The initial maximum is 24 hours from preview. Omit both operation flags for recall
 only. Check the identity, operations and deadline before confirming with
 `sudo anvil-serving memory access grant --confirm --receipt RECEIPT`.
 The bot uses its existing key and verified node with the returned
@@ -54,7 +54,10 @@ The fixed fleet grants and the bot's home route stay in place.
 Expiry ends access. Research already saved stays in the shared bank.
 
 For an active temporary grant, run `memory access extend` in an owner terminal
-to choose a later absolute deadline. The noninteractive form is
+to choose a later absolute deadline. Select **Extend** to confirm, or use
+the default **Cancel** to leave access unchanged. The deadline can be up to
+seven days from preview for fleet loans and 365 days for other temporary
+grants. Check any client-side deadline as well. The noninteractive form is
 `sudo anvil-serving memory access extend --grant GRANT_ID --until TIMESTAMP`.
 Review the resulting receipt and confirm with only `--confirm --receipt`.
 

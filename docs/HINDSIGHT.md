@@ -573,8 +573,9 @@ For an active temporary grant, the serving owner can run
 `sudo anvil-serving memory access extend` to select that grant and review a
 new absolute deadline. It preserves the grant ID and its existing operations.
 The same journey can be scripted with an exact active grant ID and an ISO 8601
-deadline, then confirmed with its receipt. The borrower may need to refresh
-its tool catalog after the owner confirms an extension.
+deadline, then confirmed with its receipt. Fleet extensions are limited to
+seven days from preview and other extensions to 365 days. Update any earlier
+client-side cutoff separately and refresh cached tool catalogs if needed.
 
 ```sh
 sudo anvil-serving memory access extend --grant GRANT_ID --until 2032-01-15T23:59:00-08:00
