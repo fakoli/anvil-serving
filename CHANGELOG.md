@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- `anvil-serving harness sync clients` no longer refuses a Pi settings file
+  without `enabledModels`. Pi treats the missing setting as all available
+  models, so the sync updates the Anvil models and leaves the setting absent.
+- `anvil-serving harness sync clients` accepts OpenClaw 2026.12 configurations,
+  which replaced `compaction.mode` with an optional `enabled` setting. It still
+  refuses a configuration that turns compaction off.
+- The same sync keeps OpenClaw's `imageModel` when it names a listed Anvil model
+  that accepts images, instead of removing it when `vision.general` is absent.
+
 ## [3.5.0] - 2026-12-13
 
 ### Added

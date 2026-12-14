@@ -1630,6 +1630,33 @@ def test_openclaw_only_accepts_current_safeguard_schema_without_pi(tmp_path):
     assert rendered["agents"]["defaults"]["compaction"] == payload["agents"]["defaults"]["compaction"]
 
 
+@pytest.mark.parametrize("compaction", [
+    {"keepRecentTokens": 30_000},
+    {"enabled": True, "keepRecentTokens": 30_000},
+])
+def test_openclaw_accepts_compaction_schema_without_mode(tmp_path, compaction):
+    openclaw_path, _, _ = _write_inputs(tmp_path)
+    payload = json.loads(openclaw_path.read_text())
+    payload["agents"]["defaults"]["compaction"] = compaction
+    openclaw_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    _run(tmp_path, clients="openclaw", opener=_Opener(*_catalog()), confirm=True, dry_run=False)
+
+    rendered = json.loads(openclaw_path.read_text())
+    assert rendered["agents"]["defaults"]["compaction"] == compaction
+
+
+@pytest.mark.parametrize("change", [{"enabled": False}, {"enabled": None}, {"mode": "off"}])
+def test_openclaw_rejects_disabled_compaction(tmp_path, change):
+    openclaw_path, _, _ = _write_inputs(tmp_path)
+    payload = json.loads(openclaw_path.read_text())
+    payload["agents"]["defaults"]["compaction"] = {"keepRecentTokens": 30_000, **change}
+    openclaw_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ClientCatalogError, match="OpenClaw compaction"):
+        _run(tmp_path, clients="openclaw", opener=_Opener(*_catalog()))
+
+
 def test_openclaw_current_compaction_requires_positive_recent_budget(tmp_path):
     openclaw_path, _, _ = _write_inputs(tmp_path)
     payload = json.loads(openclaw_path.read_text())
@@ -1665,6 +1692,30 @@ def test_pi_only_does_not_require_or_restart_openclaw(tmp_path):
     assert result["changed"] == ["pi_models", "pi_settings"]
     assert result["openclaw_restarted"] is False
     assert restarts == []
+
+
+def test_pi_sync_keeps_missing_enabled_models_unrestricted(tmp_path):
+    _, pi_models_path, pi_settings_path = _write_inputs(tmp_path)
+    settings = json.loads(pi_settings_path.read_text(encoding="utf-8"))
+    del settings["enabledModels"]
+    pi_settings_path.write_text(json.dumps(settings), encoding="utf-8")
+
+    _run(tmp_path, clients="pi", opener=_Opener(*_catalog()), confirm=True, dry_run=False)
+
+    assert json.loads(pi_settings_path.read_text(encoding="utf-8")) == settings
+    models = json.loads(pi_models_path.read_text(encoding="utf-8"))
+    assert "llm.primary" in [row["id"] for row in models["providers"]["anvil"]["models"]]
+
+
+@pytest.mark.parametrize("value", [None, "anvil/*", {}])
+def test_pi_sync_rejects_malformed_enabled_models(tmp_path, value):
+    _, _, pi_settings_path = _write_inputs(tmp_path)
+    settings = json.loads(pi_settings_path.read_text(encoding="utf-8"))
+    settings["enabledModels"] = value
+    pi_settings_path.write_text(json.dumps(settings), encoding="utf-8")
+
+    with pytest.raises(ClientCatalogError, match="enabledModels must be a list"):
+        _run(tmp_path, clients="pi", opener=_Opener(*_catalog()))
 
 
 def test_pi_only_seeds_missing_anvil_provider_from_router_contract(tmp_path):
