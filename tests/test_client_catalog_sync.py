@@ -1630,6 +1630,33 @@ def test_openclaw_only_accepts_current_safeguard_schema_without_pi(tmp_path):
     assert rendered["agents"]["defaults"]["compaction"] == payload["agents"]["defaults"]["compaction"]
 
 
+@pytest.mark.parametrize("compaction", [
+    {"keepRecentTokens": 30_000},
+    {"enabled": True, "keepRecentTokens": 30_000},
+])
+def test_openclaw_accepts_compaction_schema_without_mode(tmp_path, compaction):
+    openclaw_path, _, _ = _write_inputs(tmp_path)
+    payload = json.loads(openclaw_path.read_text())
+    payload["agents"]["defaults"]["compaction"] = compaction
+    openclaw_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    _run(tmp_path, clients="openclaw", opener=_Opener(*_catalog()), confirm=True, dry_run=False)
+
+    rendered = json.loads(openclaw_path.read_text())
+    assert rendered["agents"]["defaults"]["compaction"] == compaction
+
+
+@pytest.mark.parametrize("change", [{"enabled": False}, {"enabled": None}, {"mode": "off"}])
+def test_openclaw_rejects_disabled_compaction(tmp_path, change):
+    openclaw_path, _, _ = _write_inputs(tmp_path)
+    payload = json.loads(openclaw_path.read_text())
+    payload["agents"]["defaults"]["compaction"] = {"keepRecentTokens": 30_000, **change}
+    openclaw_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ClientCatalogError, match="OpenClaw compaction"):
+        _run(tmp_path, clients="openclaw", opener=_Opener(*_catalog()))
+
+
 def test_openclaw_current_compaction_requires_positive_recent_budget(tmp_path):
     openclaw_path, _, _ = _write_inputs(tmp_path)
     payload = json.loads(openclaw_path.read_text())
