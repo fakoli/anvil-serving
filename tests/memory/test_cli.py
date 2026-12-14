@@ -123,6 +123,10 @@ def test_invalid_args_do_not_reflect_operands(owner, capsys, argv, json_mode):
 
 
 def test_extend_without_flags_does_not_open_dialog_in_json_mode(monkeypatch, capsys):
+    # Even with both original streams attached to a terminal, the dispatcher
+    # must keep JSON mode out of the interactive owner flow.
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     interactive_calls = []
     module = ModuleType("anvil_serving.memory.extend_ui")
     module.interactive_extend = lambda _run_owner: interactive_calls.append(True)

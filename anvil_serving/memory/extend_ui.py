@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import sys
 
-from .owner import _deadline as parse_deadline
+from .owner import _deadline as parse_deadline, extension_horizon
 
 try:  # Keep the policy library importable in non-terminal test environments.
     import curses
@@ -116,8 +116,8 @@ def _deadline(screen, grant):
         screen.clear()
         _line(screen, 1, "Extend " + grant["grant_id"])
         _line(screen, 3, "Current UTC deadline: " + grant["expires_at"])
-        limit = "7 days" if grant["bank"] == "fleet-imported" else "365 days"
-        _line(screen, 5, "Policy limit: within " + limit + " from now.")
+        horizon = extension_horizon(grant["bank"])
+        _line(screen, 5, f"Policy limit: within {horizon.days} days from now.")
         _line(screen, 6, "Example: 2030-06-15T18:00:00+02:00. Blank cancels.")
         _line(screen, 8, "> ")
         screen.refresh()
@@ -132,6 +132,8 @@ def _deadline(screen, grant):
             candidate = _utc(raw)
             if candidate <= _utc(grant["expires_at"]):
                 raise ExtendUIError("new deadline must be after the current deadline")
+            if candidate > datetime.now(timezone.utc) + horizon:
+                raise ExtendUIError(f"deadline exceeds the {horizon.days}-day limit")
             return candidate.isoformat().replace("+00:00", "Z")
         except ExtendUIError as error:
             _line(screen, 10, str(error) + ". Press any key to retry.")
@@ -188,9 +190,10 @@ def _preview_matches(grant, preview, until):
 
 
 def _run(screen, run_owner):
-    if curses is None:
-        raise ExtendUIError("curses is unavailable")
-    curses.curs_set(0)
+    try:
+        curses.curs_set(0)
+    except curses.error:
+        pass  # Terminals with a fixed cursor still support keyboard selection.
     curses.mousemask(curses.BUTTON1_CLICKED)
     grants = eligible_grants(run_owner("access show"))
     if not grants:

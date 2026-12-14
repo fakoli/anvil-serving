@@ -143,10 +143,14 @@ def _deadline(value):
         raise StoreError("invalid extension deadline") from exc
 
 
+def extension_horizon(bank_id):
+    return timedelta(days=7 if bank_id == "fleet-imported" else 365)
+
+
 def _extension(document, snapshot, now, reference, deadline):
     current = _revocable_grant(snapshot, reference)
     actor = _subject(document, snapshot, current.subject)
-    horizon = timedelta(days=7 if current.bank_id == "fleet-imported" else 365)
+    horizon = extension_horizon(current.bank_id)
     if (current.permanent or not current.starts_at <= now < current.expires_at < deadline <= now + horizon
             or not all(decide(snapshot, actor, current.bank_id, op, now=now, grant_id=reference)["allowed"]
                        for op in current.operations)):

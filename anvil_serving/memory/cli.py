@@ -68,6 +68,8 @@ def dispatch(argv=None):
             raise ValueError
         command = " ".join(argv[:2])
         if command == "access extend" and len(argv) == 2:
+            # _json_envelope and quiet mode redirect stdout to a non-TTY
+            # even when the original input and output are both terminals.
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
                 raise ValueError
             try:

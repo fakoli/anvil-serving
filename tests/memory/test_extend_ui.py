@@ -97,3 +97,26 @@ def test_confirmation_mouse_can_cancel_from_default_safe_action(monkeypatch):
     screen = Screen([extend_ui.curses.KEY_MOUSE])
     monkeypatch.setattr(extend_ui.curses, "getmouse", lambda: (0, 18, 11, 0, extend_ui.curses.BUTTON1_CLICKED))
     assert extend_ui._confirm(screen, grant(), preview()) is False
+
+
+@pytest.mark.skipif(extend_ui.curses is None, reason="curses is unavailable")
+def test_optional_cursor_control(monkeypatch):
+    def unsupported(*args):
+        raise extend_ui.curses.error()
+    monkeypatch.setattr(extend_ui.curses, "curs_set", unsupported)
+    monkeypatch.setattr(extend_ui.curses, "mousemask", lambda *_: None)
+    result = extend_ui._run(Screen([]), lambda _: {"grants": [], "truncated": False})
+    assert result["reason"] == "no_extendable_grants"
+
+
+@pytest.mark.skipif(extend_ui.curses is None, reason="curses is unavailable")
+@pytest.mark.parametrize("bank,days", [("fleet-imported", 7), ("other", 365)])
+def test_deadline_retries_after_policy_limit(monkeypatch, bank, days):
+    from datetime import timedelta
+    now = datetime.now(timezone.utc)
+    screen = Screen([10])
+    values = iter([(now + timedelta(days=days+1)).isoformat().encode(), b""])
+    screen.getstr = lambda *_: next(values)
+    monkeypatch.setattr(extend_ui.curses, "echo", lambda: None)
+    monkeypatch.setattr(extend_ui.curses, "noecho", lambda: None)
+    assert extend_ui._deadline(screen, grant(bank=bank, expires_at=(now + timedelta(hours=1)).isoformat())) is None
