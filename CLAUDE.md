@@ -2,9 +2,9 @@
 
 ## Product
 
-Anvil Serving is one umbrella product with ten explicit families: Model
+Anvil Serving is one umbrella product with eleven explicit families: Model
 Serving, Capability Gateway, Evaluation & Evidence, Anvil Forge, Anvil Voice, Anvil Media,
-Anvil Scribe, Anvil Agent, Anvil Connect, and Control Plane & Fleet. The families share one package, CLI,
+Anvil Scribe, Anvil Agent, Anvil Memory, Anvil Connect, and Control Plane & Fleet. The families share one package, CLI,
 topology, safety/evidence contract, and release line. Anvil Forge, Anvil Voice, Anvil
 Media, Anvil Scribe and Anvil Agent are first-class branded domains inside the umbrella, not
 separate products.
@@ -253,7 +253,7 @@ validation, and rollback.
 ## Documentation
 
 - `README.md` — product framing and quick start
-- `docs/PRODUCT-FAMILIES.md` — umbrella boundary and all ten user journeys
+- `docs/PRODUCT-FAMILIES.md` — umbrella boundary and all eleven user journeys
 - `docs/forge/DESIGN.md` — Anvil Forge architecture, CLI, schemas, and standalone-repo boundary
 - `docs/META-ROUTER.md` — product category, authority model, and invariants
 - `docs/ARCHITECTURE.md` — current request path and topology

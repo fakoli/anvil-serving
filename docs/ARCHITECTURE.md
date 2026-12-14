@@ -1,8 +1,8 @@
 # Architecture
 
-Anvil Serving is one umbrella product with ten explicit authority domains:
+Anvil Serving is one umbrella product with eleven explicit authority domains:
 Model Serving, Capability Gateway, Evaluation & Evidence, Anvil Forge, Anvil Voice, Anvil
-Media, Anvil Scribe, Anvil Agent, Anvil Connect, and Control Plane & Fleet. The gateway is an explicit capability
+Media, Anvil Scribe, Anvil Agent, Anvil Memory, Anvil Connect, and Control Plane & Fleet. The gateway is an explicit capability
 meta-router implemented as a thin request path; it is not the whole product
 and does not perform semantic model selection.
 
@@ -18,6 +18,7 @@ and does not perform semantic model selection.
 | Anvil Media | Named workflows, durable jobs, cancellation, qualification, and artifacts | Uses one declared worker and typed controller operations. |
 | Anvil Scribe | Capture API, memo store, rewrite profiles, and target allowlist | Transcribes and rewrites only through the gateway with a route-bound key. |
 | Anvil Agent | Glasses turn API, glasses event queue, and the `memomind_glasses` MCP tool | Transcribes only through the gateway with a route-bound key; holds agent credentials server-side and stores no turns. |
+| Anvil Memory | Person and bot enrollment, protected bank inspection, and scoped access grants | The serving owner controls grants; management does not itself grant access to bank content. |
 | Anvil Connect | Local OIDC provider and self-hosted authenticated edge for browser surfaces | Publishes declared loopback apps without origin rewrites or unauthenticated bypass. |
 | Control Plane & Fleet | Topology resolution, controller/MCP dispatch, host utilities, integrations, and fleet state | Preserves the selected resource owner's authority. |
 

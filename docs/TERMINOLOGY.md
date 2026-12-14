@@ -2,7 +2,7 @@
 
 | Term | Definition |
 | --- | --- |
-| Anvil Serving | Umbrella product, package, CLI, documentation site, and release line for ten explicit local-AI product families. |
+| Anvil Serving | Umbrella product, package, CLI, documentation site, and release line for eleven explicit local-AI product families. |
 | Product family | One stable user outcome and authority boundary inside Anvil Serving. Every operational root command belongs to exactly one. |
 | Model Serving | Family that owns artifacts, recipes, serve lifecycle, reservations, switching, and guarded promotion. |
 | Capability meta-router | The Capability Gateway contract: a stable capability alias maps explicitly to one tier, while configured or inference-owned metadata describes the selected serve. It does not imply automatic model selection. |
