@@ -711,15 +711,20 @@ def _render_pi_documents(
     pi_provider["models"] = rendered_rows
 
     rendered_pi_settings = json.loads(json.dumps(pi_settings))
-    enabled_models = rendered_pi_settings.get("enabledModels")
-    if not isinstance(enabled_models, list):
-        raise ClientCatalogError("Pi enabledModels must be a list")
-    retained = [
-        value
-        for value in enabled_models
-        if isinstance(value, str) and not value.startswith("anvil/")
-    ]
-    rendered_pi_settings["enabledModels"] = retained + ["anvil/" + alias for alias in pi_aliases]
+    # Pi treats a missing enabledModels as "all available models". Writing a list
+    # here would hide every other provider, so only an existing list is managed.
+    if "enabledModels" in rendered_pi_settings:
+        enabled_models = rendered_pi_settings["enabledModels"]
+        if not isinstance(enabled_models, list):
+            raise ClientCatalogError("Pi enabledModels must be a list")
+        retained = [
+            value
+            for value in enabled_models
+            if isinstance(value, str) and not value.startswith("anvil/")
+        ]
+        rendered_pi_settings["enabledModels"] = retained + [
+            "anvil/" + alias for alias in pi_aliases
+        ]
     if rendered_pi_settings.get("defaultProvider") == "anvil":
         default_model = rendered_pi_settings.get("defaultModel")
         if default_model not in pi_aliases:

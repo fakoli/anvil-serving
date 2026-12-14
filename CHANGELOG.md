@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- `anvil-serving harness sync clients` no longer refuses a Pi settings file
+  without `enabledModels`. Pi treats the missing setting as all available
+  models, so the sync updates the Anvil models and leaves the setting absent.
+
 ## [3.5.0] - 2026-12-13
 
 ### Added
