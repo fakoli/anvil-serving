@@ -162,7 +162,7 @@ def _confirm(screen, grant, preview):
             return choice == 0
         elif key in (27, ord("q"), ord("Q")):
             return False
-        elif key == curses.KEY_MOUSE:
+        elif key == getattr(curses, "KEY_MOUSE", None):
             try:
                 _, x, y, _, state = curses.getmouse()
             except curses.error:
@@ -194,7 +194,10 @@ def _run(screen, run_owner):
         curses.curs_set(0)
     except curses.error:
         pass  # Terminals with a fixed cursor still support keyboard selection.
-    curses.mousemask(curses.BUTTON1_CLICKED)
+    try:
+        curses.mousemask(curses.BUTTON1_CLICKED)
+    except (AttributeError, curses.error):
+        pass  # Mouse support is optional on keyboard-only terminals.
     grants = eligible_grants(run_owner("access show"))
     if not grants:
         return {"status": "cancelled", "reason": "no_extendable_grants"}

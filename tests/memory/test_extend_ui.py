@@ -100,13 +100,14 @@ def test_confirmation_mouse_can_cancel_from_default_safe_action(monkeypatch):
 
 
 @pytest.mark.skipif(extend_ui.curses is None, reason="curses is unavailable")
-def test_optional_cursor_control(monkeypatch):
+def test_keyboard_selection_without_cursor_or_mouse_control(monkeypatch):
     def unsupported(*args):
         raise extend_ui.curses.error()
     monkeypatch.setattr(extend_ui.curses, "curs_set", unsupported)
-    monkeypatch.setattr(extend_ui.curses, "mousemask", lambda *_: None)
-    result = extend_ui._run(Screen([]), lambda _: {"grants": [], "truncated": False})
-    assert result["reason"] == "no_extendable_grants"
+    monkeypatch.setattr(extend_ui.curses, "mousemask", unsupported)
+    monkeypatch.setattr(extend_ui, "eligible_grants", lambda _: [grant()])
+    result = extend_ui._run(Screen([27]), lambda _: {})
+    assert result == {"status": "cancelled"}
 
 
 @pytest.mark.skipif(extend_ui.curses is None, reason="curses is unavailable")
