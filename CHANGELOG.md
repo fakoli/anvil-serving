@@ -16,6 +16,19 @@ All notable changes to this project are documented here. The format is based on
   refuses a configuration that turns compaction off.
 - The same sync keeps OpenClaw's `imageModel` when it names a listed Anvil model
   that accepts images, instead of removing it when `vision.general` is absent.
+- A native `models pull --cache-dir` finds an installed `hf` at
+  `~/.local/bin/hf` when the `PATH` of the `anvil-serving` process does not
+  include it. A launcher that sets its own `PATH` could make the pull refuse
+  although `hf` worked in the operator's shell. A declared `--hf-executable`
+  is still used as given, and the same identity and version checks apply.
+- When no `hf` is found, the refusal names where it looked, lists the checked
+  locations in `hf_searched` and gives the `--hf-executable` flag to pass. A
+  `--dry-run` refused for this reason still reports the inventory and storage
+  admission.
+- The native preview's `preflight` block reports `incomplete_bytes`, the size
+  of partial downloads already in the cache for the missing files, so an
+  interrupted or running download is visible before a confirmed apply. See
+  [artifact pull](https://github.com/fakoli/anvil-serving/blob/main/docs/cli/models.md#artifact-pull).
 
 ## [3.5.0] - 2026-12-13
 
