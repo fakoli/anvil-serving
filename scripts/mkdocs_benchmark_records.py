@@ -282,7 +282,11 @@ def on_page_markdown(markdown, page, config, files):
     markdown = METRICS_MARKER.sub(metrics, markdown)
     if uri == "benchmarks/compare.md":
         profiles = benchmark_compare.load_profiles(Path(config["docs_dir"]))
-        return markdown.replace("<!-- comparison-data -->", benchmark_compare.render(profiles))
+        style = '<link rel="stylesheet" href="../../stylesheets/benchmark-compare.css">'
+        script = '<script src="../../javascripts/benchmark-compare.js"></script>'
+        return markdown.replace("<!-- comparison-style -->", style).replace(
+            "<!-- comparison-data -->", benchmark_compare.render(profiles) + "\n" + script
+        )
     if uri == "benchmarks/comparison.md" and markdown.startswith("# "):
         heading, _, rest = markdown.partition("\n")
         return heading + "\n\n[Compare up to five models side by side](compare.md){ .md-button .md-button--primary }\n" + rest

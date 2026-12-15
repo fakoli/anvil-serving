@@ -8,7 +8,7 @@ hide:
 
 Pick up to five configurations tested on the same GPUs. Each column shows one measured run.
 
-<link rel="stylesheet" href="../../stylesheets/benchmark-compare.css">
+<!-- comparison-style -->
 <div id="compare" class="av-compare" markdown="0">
   <div class="compare-tools">
     <label>Hardware<select id="compare-hardware"></select></label>
@@ -26,7 +26,6 @@ Pick up to five configurations tested on the same GPUs. Each column shows one me
 
 <!-- comparison-data -->
 
-<script src="../../javascripts/benchmark-compare.js"></script>
 
 ## Reading the numbers
 
