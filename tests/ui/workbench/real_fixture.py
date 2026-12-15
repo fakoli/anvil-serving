@@ -729,7 +729,7 @@ def main():
             "run_id": "context-001",
             "ownership_id": "fixture-campaign",
             "suite": "context",
-            "profile": "fixture-smoke",
+            "profile": "smoke",
             "endpoint": {"base_url": "http://127.0.0.1:8000/v1", "model": "fixture-model"},
             "worker": {"id": "fixture-worker"},
             "submitted_at": "2026-09-19T00:00:00Z",
