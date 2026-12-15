@@ -1,0 +1,275 @@
+{
+  "artifacts/2026-10-05-xeon-model-qualification/matched-a1-swe-native.json": {
+    "model": "GLM-5.3 Flash CSF/QAD",
+    "condition": "SWE · A1 repeat after reload · one of five tasks went ungraded",
+    "metrics": [
+      ["Attempted", "tasks", ["summary", "attempted"]],
+      ["Graded", "tasks", ["summary", "graded"]],
+      ["Resolved", "tasks", ["summary", "resolved"]]
+    ]
+  },
+  "2026-12-09-qwen4-35b-a3b-fp8-single-gpu-evidence/raw/capacity-summary.json": {
+    "model": "Qwen4-35B-A3B FP8",
+    "condition": "Four concurrent shared, warm-cache requests with natural output. Medians except for aggregate throughput.",
+    "metrics": [
+      ["Aggregate output", "tok/s", ["results", "aggregate_output_tok_s"]],
+      ["Effective prefill", "tok/s", ["results", "effective_prefill_tok_s_p50"]],
+      ["Decode", "tok/s", ["results", "decode_tok_s_p50"]],
+      ["First visible text", "ms", ["results", "ttft_p50_ms"]],
+      ["End to end", "ms", ["results", "e2e_p50_ms"]],
+      ["Completion", "tokens", ["results", "completion_tokens_p50"]]
+    ]
+  },
+  "2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/raw/cap4096-low-rw80-c16-4k.json": {"condition": "TP2 · 128 GB host · disk Engram"},
+  "2026-12-05-anvil-forge-qwen4-lora-v2-evidence/raw/training-metrics.json": {
+    "model": "Qwen4-35B-A3B LoRA v2",
+    "condition": "One LoRA training run. Validation used 483 examples and 198,853 trainable tokens.",
+    "metrics": [
+      ["Training duration", "s", ["elapsed_s"]],
+      ["Optimizer steps", "steps", ["optimizer_steps"]],
+      ["Initial loss", "", ["initial_step_loss"]],
+      ["Final 20-step loss", "", ["final_20step_avg_loss"]],
+      ["Validation loss", "", ["post_val", "mean_token_loss"]],
+      ["Validation perplexity", "", ["post_val", "perplexity"]]
+    ]
+  },
+  "2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/raw/qwen4-1p1d-c16-4k.json": {"dossier": "qwen4-35b-a3b", "condition": "Flare 1P1D"},
+  "2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/raw/t3-flare-1p1d-c16-4k.json": {"dossier": "inkling-2-mini", "condition": "Flare 1P1D"},
+  "2026-11-30-glm53-flare-az-focus-evidence/raw/matrix-az-short-c1.json": {},
+  "2026-11-21-glm-derivative-survey-evidence/graphs/sources/az327-natural-c4.json": {},
+  "2026-11-13-tensorfold-mia-runtime-functional-evidence/raw/candidate-c4.json": {},
+  "2026-11-03-rtx5090-campaign-evidence/raw/ignis-budget4096-capacity16-120.json": {"dossier": "rtx5090-campaign-candidates", "condition": "Ignis · short 16-word diagnostic"},
+  "2026-11-02-swift-fp8-dflash2-live-followup-evidence/raw/needle-probes.json": {
+    "model": "Swift FP8 + DFlash2",
+    "condition": "Single medium-reasoning retrieval request. The router rejected a separate 224K probe.",
+    "metrics": [
+      ["Actual prompt", "tokens", ["probes", 1, "actual_prompt_tokens"]],
+      ["Completion", "tokens", ["probes", 1, "completion_tokens"]],
+      ["Reasoning", "tokens", ["probes", 1, "reasoning_tokens"]],
+      ["Total", "tokens", ["probes", 1, "total_tokens"]],
+      ["Elapsed", "s", ["probes", 1, "elapsed_seconds"]]
+    ]
+  },
+  "2026-11-02-swift-fp8-dflash2-evidence/raw/native/dflash2/dflash2-ctx32768-c1.json": {"condition": "DFlash2 · nominal 32K"},
+  "2026-11-01-swift-tp1-gpu0-evidence/raw/native-capacity/mtp3/mtp3-summary-ctx8192-c16-r1-a1.json": {"dossier": "swift15-qwen38-27b"},
+  "2026-11-01-runtime-scouts-evidence/cache-layout/baseline-after-00.json": {"condition": "Cache layout · restored baseline", "dossier": "private-runtime-scouts"},
+  "2026-10-26-ignis-080-preflight-evidence/resource-summary.json": {
+    "model": "Ignis 0.8 / Qwen3.8 Flash Next",
+    "condition": "Required tool checks failed. The minimum covers the recorded snapshots only.",
+    "metrics": [
+      ["Snapshots", "snapshots", ["snapshots"]],
+      ["Candidate GPU memory", "MiB", ["gpu_memory", "measured_candidate_gpu_mib"]],
+      ["GPU total", "MiB", ["gpu_memory", "per_gpu_total_mib"]],
+      ["Minimum available memory", "GiB", ["host_memory", "minimum_mem_available_gib"]]
+    ]
+  },
+  "2026-10-26-flash-next-engine-qualification-evidence/vllm-swe-official-grader-summary.json": {
+    "model": "Qwen3.8 Flash Next · vLLM",
+    "condition": "SWE scout · five submissions included two empty patches",
+    "metrics": [
+      ["Submitted", "tasks", ["submitted_instances"]],
+      ["Completed", "tasks", ["completed_instances"]],
+      ["Resolved", "tasks", ["resolved_instances"]]
+    ]
+  },
+  "2026-10-21-flare-inference-diagnostics-evidence/capacity/flare-control-c1-r1.json": {"condition": "Flare control · first of three blocks"},
+  "2026-10-21-flare-glm53-trial-evidence/raw/flare-natural-ctx10240-c1.json": {},
+  "2026-10-21-flare-glm53-optimization-evidence/capacity/cap16-p2048-fixed2-host32-ctx10240-c1-cold.json": {},
+  "2026-10-19-ignis-072-evidence/raw/quality.json": {"suite": "intelligence"},
+  "2026-10-17-glm53-serving-performance-evidence/native/candidate/candidate-natural-ctx10240-c4.json": {"dossier": "glm53-flash"},
+  "2026-10-17-glm53-nvidia-fp4-ab-evidence/native/baseline/baseline-natural-ctx8192-c1-r1.json": {"condition": "Baseline only · candidate timing unavailable in this trial"},
+  "2026-10-16-sglang-qwen-comparison-evidence/native/qwen-scout-swe5.json": {
+    "model": "Qwen scout",
+    "condition": "SWE scout · one of five tasks went ungraded",
+    "metrics": [
+      ["Attempted", "tasks", ["summary", "attempted"]],
+      ["Graded", "tasks", ["summary", "graded"]],
+      ["Resolved", "tasks", ["summary", "resolved"]]
+    ]
+  },
+  "2026-10-16-quasar-swift15-coding-tools-evidence/native/quasar-text32k-coding-raw.json": {"suite": "quasar-swift15-coding"},
+  "2026-10-13-full-qualification-evidence/baseline-chart/baseline-capacity-code32-32k-c1.json": {"condition": "Baseline measurement"},
+  "2026-10-06-m4-max-voice-quality-qualification-evidence/projections/baseline-llm-semantic-quality.json": {"suite": "english-personal-assistant-semantic-v1", "condition": "Voice assistant baseline", "dossier": "voice-llm-mlx"},
+  "2026-10-05-swift-96gb-baseline-evidence/flash-m50-32k-service-v2-8k-c1.json": {},
+  "2026-09-26-single-gpu-qualification-evidence/raw-run-evidence/single-gpu-swift-iq3-r3-swe-2-swe.json": {
+    "model": "Swift Flash IQ3 r3",
+    "condition": "Single GPU · SWE scout · below the four-task requirement",
+    "metrics": [
+      ["Attempted", "tasks", ["summary", "attempted"]],
+      ["Graded", "tasks", ["summary", "graded"]],
+      ["Resolved", "tasks", ["summary", "resolved"]]
+    ]
+  },
+  "2026-09-23-glm-spark-qwen-next-qualification-evidence/native/qwen-medium-swe-scout5-native.json": {
+    "model": "Qwen · medium reasoning",
+    "condition": "SWE scout · this configuration failed the separate strict capacity test",
+    "metrics": [
+      ["Attempted", "tasks", ["summary", "attempted"]],
+      ["Graded", "tasks", ["summary", "graded"]],
+      ["Resolved", "tasks", ["summary", "resolved"]]
+    ]
+  },
+  "2026-09-23-glm-dcp1-qualification-evidence/r11-startup-gate.json": {
+    "model": "GLM-5.3 Flash · DCP1",
+    "condition": "Startup snapshot · the shared KV pool cannot hold four full context windows",
+    "metrics": [
+      ["Shared KV cache", "tokens", ["kv_tokens"]],
+      ["Configured context", "tokens", ["models", "data", 0, "max_model_len"]],
+      ["Host OOM kills", "events", ["host_memory", "events", "oom_kill"]]
+    ]
+  },
+  "2026-09-21-mimo-v26-qualification-evidence/mimo-v3-sampling-smoke.json": {"suite": "mimo-sampling-smoke", "condition": "Failed sampling probe · one case only", "dossier": "mimo-v26-flash"},
+  "2026-09-19-qwen38-huihui-runtime-followup-evidence/capacity-mtp3-32.json": {},
+  "2026-09-19-qwen38-huihui-ninfer-evidence/quality-nospec-8k.json": {"suite": "intelligence"},
+  "2026-09-19-qwen38-huihui-64k-evidence/capacity-short.json": {"dossier": "qwen38-27b"},
+  "2026-09-19-qwen38-context-envelope-evidence/capacity160-short.json": {},
+  "2026-09-19-glm53-apc-evidence/raw-run-evidence/candidate-shared32k-c4-finalist.json": {},
+  "2026-09-18-glm53-vision-evidence/multimodal.json": {
+    "model": "GLM-5.3 Flash EXL3 vision",
+    "condition": "Two attempts each on five image tasks covering charts, OCR, scenes, spatial counting and UI.",
+    "metrics": [
+      ["Image attempts", "attempts", ["aggregates", "modality", "image", "attempts"]],
+      ["Image passes", "passes", ["aggregates", "modality", "image", "passed"]],
+      ["Image pass rate", "fraction-to-percent", ["aggregates", "modality", "image", "pass_rate"]],
+      ["Image latency p50", "s", ["aggregates", "modality", "image", "latency_p50_seconds"]],
+      ["Image latency p95", "s", ["aggregates", "modality", "image", "latency_p95_seconds"]]
+    ]
+  },
+  "2026-09-17-glm53-mixed35-fix-forward-evidence/candidate-c4-capacity-1.json": {"condition": "First run only · repeat failed"},
+  "2026-09-13-intelligence-context-scout-evidence/native/glm-r7-nospec/strict120-nospec-r1.json": {},
+  "2026-09-12-qwen38-efficient-variants-rtx5090-evidence/incumbent-capacity-32.json": {"dossier": "qwen38-efficient-variants", "condition": "Incumbent control"},
+  "2026-09-11-glm53-v043-native-linux-qualification-evidence/template-c4-short-explicit-delimiter.json": {},
+  "2026-09-09-glm53-ormandj-v042-evidence/candidate/capacity-4k.json": {},
+  "2026-09-09-glm53-native-nccl-p2p-evidence/candidate/capacity-4k.json": {},
+  "2026-09-08-m4-max-voice-refresh-evidence/native/baseline-spoken-quality.json": {"suite": "spoken-assistant-bounded-v1", "condition": "Spoken assistant baseline"},
+  "2026-09-08-glm53-linux-wsl-comparison-evidence/endurance-4k-r60.json": {},
+  "2026-09-03-qwen38-ninfer-nvfp4-rtx5090-evidence/quality-mtp3.json": {"suite": "intelligence"},
+  "2026-09-03-qwen38-27b-rtx5090-quant-bakeoff-evidence/cometkim-mtp3-quality.json": {"suite": "intelligence"},
+  "2026-09-02-glm53-sglang-sm120-qualification-evidence/safe240k-quality-coding-agent-v2-disabled-r3-visible2048.json": {"suite": "deepseek-v4-flash-0731-local-coding-agent-v2"},
+  "2026-08-31-glm53-xgrammar-524k-qualification-evidence/dflash2-quality-all-high-r3.json": {"suite": "intelligence"},
+  "2026-08-28-comfyui-media-qualification-evidence/video-qualification.json": {
+    "model": "Wan 2.2 TI2V 5B",
+    "condition": "One completed workflow on RTX 5090. Counts are telemetry samples. Human quality review remains open.",
+    "dossier": "wan22",
+    "metrics": [
+      ["Latency", "s", ["capacity", "latency_seconds"]],
+      ["Telemetry samples", "samples", ["capacity", "samples"]],
+      ["Peak VRAM", "MiB", ["capacity", "peak_vram_mib"]],
+      ["VRAM capacity", "MiB", ["capacity", "total_vram_mib"]],
+      ["Single-run projection", "tasks/hour", ["capacity", "single_run_reciprocal_tasks_per_hour"]],
+      ["Video duration", "s", ["artifact", "duration_seconds"]]
+    ]
+  },
+  "2026-08-28-comfyui-media-qualification-evidence/image-qualification.json": {
+    "model": "FLUX.2 Klein 4B FP8",
+    "condition": "One completed workflow on RTX 5090. Counts are telemetry samples. Human quality review remains open.",
+    "dossier": "flux2-klein",
+    "metrics": [
+      ["Latency", "s", ["capacity", "latency_seconds"]],
+      ["Telemetry samples", "samples", ["capacity", "samples"]],
+      ["Peak VRAM", "MiB", ["capacity", "peak_vram_mib"]],
+      ["VRAM capacity", "MiB", ["capacity", "total_vram_mib"]],
+      ["Single-run projection", "tasks/hour", ["capacity", "single_run_reciprocal_tasks_per_hour"]],
+      ["Immediate return", "s", ["job", "immediate_return_seconds"]]
+    ]
+  },
+  "2026-08-26-qwen38-flash-next-vision-promotion-evidence/capacity-253952-c1.json": {"legacy": true, "condition": "Text probe · vision results below"},
+  "2026-08-26-qwen38-flash-next-promotion-evidence/summary.json": {
+    "model": "Qwen3.8 Flash Next NVFP4",
+    "condition": "Dual RTX PRO 6000 TP2 promoted profile. C1 cells only. The 128K observation has one sample and the C2 queue diagnostic is outside the configured admission contract.",
+    "dossier": "qwen38-flash-next",
+    "metrics": [
+      ["4K C1 decode", "tok/s", ["capacity", "four_k_c1", "decode_tok_s_p50"]],
+      ["4K C1 TTFT", "ms", ["capacity", "four_k_c1", "ttft_p50_ms"]],
+      ["128K prompt", "tokens", ["capacity", "one_hundred_twenty_eight_k_c1", "prompt_tokens"]],
+      ["128K TTFT", "ms", ["capacity", "one_hundred_twenty_eight_k_c1", "ttft_ms"]],
+      ["Largest accepted prompt", "tokens", ["capacity", "native_boundary", "largest_accepted_prompt_tokens_with_one_output"]],
+      ["KV pool", "tokens", ["recipe", "kv_pool_tokens"]]
+    ]
+  },
+  "2026-08-21-qwen38-27b-gguf-250k-rtx5090-evidence/summary.json": {
+    "model": "Qwen3.8-27B GGUF Q4_0",
+    "condition": "RTX 5090 llama.cpp direct test at C1. MTP-3 and no-spec short runs used matched prompts. The 250K result was a single long prefill observation.",
+    "metrics": [
+      ["MTP-3 decode", "tok/s", ["matched_short", "mtp3", "decode_tps"]],
+      ["No-spec decode", "tok/s", ["matched_short", "no_spec", "decode_tps"]],
+      ["250K prefill", "tok/s", ["long_prefill_250k", "prompt_tps"]],
+      ["250K decode", "tok/s", ["long_prefill_250k", "decode_tps"]],
+      ["MTP acceptance", "fraction-to-percent", ["mtp_acceptance", "cumulative_rate"]],
+      ["Largest accepted prompt", "tokens", ["context", 4, "actual"]]
+    ]
+  },
+  "2026-08-21-deepseek-v4-flash-0731-infernal-r18-1m-promotion-evidence/summary.json": {
+    "model": "DeepSeek V4 Flash 0731",
+    "condition": "Dual RTX PRO 6000 TP2 promotion-era measurement. The 4K and 32K C1 cells are separate from the C8 cell. The 1M context observation used one request.",
+    "dossier": "deepseek-v4-flash",
+    "metrics": [
+      ["4K C1 decode", "tok/s", ["performance", "k5", "4k_c1_decode_p50_tps"]],
+      ["32K C1 decode", "tok/s", ["performance", "k5", "32k_c1_decode_p50_tps"]],
+      ["4K C8 aggregate", "tok/s", ["performance", "k5", "4k_c8_aggregate_output_tps"]],
+      ["Largest tested prompt", "tokens", ["context", 3, "actual_prompt_tokens"]],
+      ["1M request", "s", ["context", 3, "seconds"]],
+      ["KV capacity", "tokens", ["configuration", "kv_cache_capacity_tokens"]]
+    ]
+  },
+  "2026-08-20-qwen38-sharp-template-ab-evidence/sharp-mmlu-pro-r3-thinking-enabled.json": {"suite": "hf-mmlu-pro-10-repeated"},
+  "2026-08-15-qwen38-27b-agentic-swe-scout-evidence/summary.json": {
+    "model": "Qwen3.8-27B-FP8",
+    "condition": "One RTX PRO 6000 · separate agentic and SWE scouts",
+    "metrics": [
+      ["Agentic passes", "passes", ["runs", "agentic_scout", "passed"]],
+      ["Agentic attempts", "attempts", ["runs", "agentic_scout", "attempted"]],
+      ["Agentic pass rate", "fraction-to-percent", ["runs", "agentic_scout", "pass_rate"]],
+      ["SWE resolved", "instances", ["runs", "swe_scout", "resolved"]],
+      ["SWE graded", "instances", ["runs", "swe_scout", "graded"]],
+      ["SWE elapsed", "s", ["runs", "swe_scout", "elapsed_seconds"]]
+    ]
+  },
+  "2026-08-14-qwen38-27b-1m-context-evidence/qualification-summary.json": {
+    "model": "Qwen3.8-27B-FP8",
+    "condition": "Three non-streaming retrieval requests at the 1M target on one RTX PRO 6000.",
+    "metrics": [
+      ["Largest tested prompt", "tokens", ["retrieval_ladder", 3, "actual_prompt_tokens"]],
+      ["Retrieval passes", "passes", ["retrieval_ladder", 3, "passed"]],
+      ["Attempts", "attempts", ["retrieval_ladder", 3, "attempts"]],
+      ["Mean completion", "s", ["retrieval_ladder", 3, "e2e_seconds_mean"]],
+      ["Effective input", "tok/s", ["retrieval_ladder", 3, "effective_input_tokens_per_second_mean"]],
+      ["KV allocation", "tokens", ["startup", "reported_kv_cache_tokens"]]
+    ]
+  },
+  "2026-07-29-agents-a1-qwen-262k-head-to-head-evidence/qwen35-122b-video-262k-capacity-8k-c1.json": {"legacy": true, "dossier": "qwen35-122b", "condition": "Qwen control · thinking disabled"},
+  "2026-07-29-agents-a1-primary-promotion-evidence/quality-protocol-v3-262k-thinking-disabled.json": {"suite": "intelligence", "dossier": "agents-a1"},
+  "2026-07-28-nemotron35-asr-qualification-evidence/nemotron-sequential.json": {
+    "model": "NVIDIA Nemotron Speech ASR",
+    "condition": "Sequential transcription of 90 human and synthetic recordings combined.",
+    "dossier": "nemotron35-asr",
+    "metrics": [
+      ["Requests completed", "requests", ["summary", "all", "successful"]],
+      ["Word error rate", "fraction-to-percent", ["summary", "all", "micro_wer"]],
+      ["Latency p50", "ms", ["summary", "all", "latency_ms", "p50"]],
+      ["Latency p95", "ms", ["summary", "all", "latency_ms", "p95"]],
+      ["Audio processed", "audio s/s", ["summary", "audio_seconds_per_wall_second"]],
+      ["Requests", "requests/s", ["summary", "requests_per_second"]]
+    ]
+  },
+  "2026-07-28-agents-a1-multimodal-qualification-evidence/bf16-mm-quality-protocol-v3-r3.json": {"suite": "intelligence"},
+  "2026-07-18-gpt-oss-puzzle-heavy-promotion-evidence/live-quality-protocol-v3-r3-20260718.json": {"suite": "intelligence", "dossier": "gpt-oss-puzzle-88b"},
+  "2026-07-17-gpt-oss-puzzle-qualification-evidence/candidate-quality.json": {"suite": "intelligence"},
+  "2026-07-17-gemma4-31b-optimization-evidence/vllm-31b-qat-128k-c1-longgen-warm.json": {
+    "model": "Gemma 4 31B QAT",
+    "condition": "Two warm requests reached the 512-token limit. The text check failed.",
+    "dossier": "gemma-4",
+    "metrics": [
+      ["First request", "ms", ["suites", "long-generation-256", "checks", 0, "attempts", 0, "latency_ms"]],
+      ["Second request", "ms", ["suites", "long-generation-256", "checks", 0, "attempts", 1, "latency_ms"]],
+      ["First completion", "tokens", ["suites", "long-generation-256", "checks", 0, "attempts", 0, "usage", "completion_tokens"]]
+    ]
+  },
+  "2026-07-16-gemma4-chat-template-bakeoff-evidence/fast-12b-w4a16-256k-quality-r3.json": {"suite": "intelligence"},
+  "2026-07-13-q36-pro6000-container-recipe-evidence/q36-mmlu-pro-10-r2.json": {"suite": "hf-mmlu-pro-10-repeated"},
+  "2026-07-12-rtx-pro-6000-heavy-eval-v2-evidence/mistral-small4-mmlu10-high-headroom2048.json": {"suite": "hf-mmlu-pro-10-repeated", "dossier": "mistral-small-4"},
+  "2026-07-12-qwen36-27b-eval-baseline-evidence/current-built-in-eval.json": {"dossier": "qwen36-27b", "suite": "intelligence", "condition": "Built-in checks only · invalid session-derived score omitted"},
+  "2026-07-12-nemotron-puzzle-recheck-evidence/deterministic-planning-eval.json": {"suite": "milestone-execution", "dossier": "nemotron-puzzle-75b"},
+  "2026-07-12-heavy-intelligence-challengers-evidence/mistral-small4-arc10.json": {"suite": "hf-arc-challenge-10"},
+  "2026-07-10-blackwell-local-model-bakeoff-evidence/baseline-gpt-oss-120b-vllm-mxfp4-131k.bakeoff.json": {"suite": "intelligence", "condition": "Baseline measurement", "dossier": "gpt-oss-120b"}
+}

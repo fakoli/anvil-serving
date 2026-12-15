@@ -72,7 +72,8 @@ def test_record_views_escape_values_and_show_unrecorded_fields():
 
     latest = hook.render_latest(5, href)
     assert latest.count('class="av-card"') == 1 and "A &lt;b&gt;result&lt;/b&gt;" in latest
-    assert hook.render_table(href).count("<tr>") == 3
+    table = hook.render_table(href)
+    assert table.count("<tr>") == 3 and table.count("Metric cards") == 1
 
 
 def test_latest_markers_render_the_current_policy_on_both_landing_pages():
@@ -162,3 +163,46 @@ def test_flash_metrics_on_comparison_and_dossier_match_standard_run():
         page = SimpleNamespace(file=SimpleNamespace(src_uri=f"benchmarks/{path}"))
         html = hook.on_page_markdown(marker, page, {}, None)
         assert html == hook.render_metrics(metrics) and "6,924,928" in html
+
+
+def test_historical_samples_reuse_their_source_and_keep_denominators():
+    hook = _hook("mkdocs_benchmark_records")
+    samples = hook.benchmark_cards.load_cards(REPO / "docs")
+    qwen, = samples["benchmarks/models/qwen4-35b-a3b.md"]
+    assert samples[f"findings/{qwen['finding']}.md"] == [qwen]
+    assert "32 requests" in qwen["condition"] and "concurrency 16" in qwen["condition"]
+    assert qwen["metrics"][1]["value"] == 867.06
+    assert qwen["metrics"][5]["value"] == 3644  # observed input, not nominal 4K
+    html = hook.render_sample(qwen, "../findings/{}".format, link_finding=True)
+    assert qwen["artifact"] in html and qwen["finding"] + ".md" in html
+    quality, = samples["benchmarks/models/mistral-small-4.md"]
+    assert [(m["value"], m["total"]) for m in quality["metrics"]] == [(3, 10), (14, 30), (5, 10)]
+    assert hook.render_metrics(quality["metrics"]).count("<meter ") == 3
+    speech, = samples["benchmarks/models/nemotron35-asr.md"]
+    assert speech["metrics"][1]["value"] == 6.24 and speech["metrics"][1]["unit"] == "%"
+    failed, = samples["benchmarks/models/mimo-v26-flash.md"]
+    assert failed["metrics"][0]["value"] == 0 and "mimo" in failed["model"]
+    assert len(samples["findings/2026-08-28-comfyui-media-qualification.md"]) == 2
+
+
+def test_card_sources_reject_ineligible_runs_and_invalid_selectors(tmp_path):
+    import pytest
+
+    cards = _hook("mkdocs_benchmark_records").benchmark_cards
+    path = REPO / "docs/findings/2026-12-15-deepseek-v41-flash-1214-evidence/raw/qual/c1-4k.json"
+    failed = json.loads(path.read_text(encoding="utf-8"))
+    for source in ({}, {"legacy": True}, {"metrics": [["Speed", "tok/s", ["metrics", "throughput_tok_s"]]]}):
+        with pytest.raises(ValueError):
+            cards.sample(failed, source, path)
+    with pytest.raises(ValueError):
+        cards.sample({**failed, "performance_eligible": True, "completed": 0}, {}, path)
+    source = {"model": "m", "condition": "probe", "metrics": [["Error", "fraction-to-percent", ["rate"]]]}
+    for value in (True, float("nan"), "2", 10):
+        with pytest.raises(ValueError):
+            cards.sample({"rate": value}, source, path)
+    (tmp_path / "benchmarks").mkdir()
+    (tmp_path / "findings").mkdir()
+    catalog = tmp_path / "benchmarks/card-sources.json"
+    catalog.write_text('{"x-evidence/../../private.json":{}}', encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid benchmark card path"):
+        cards.load_cards(tmp_path)

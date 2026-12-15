@@ -26,6 +26,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from anvil_serving.benchmarking import records  # noqa: E402
+from scripts import benchmark_cards  # noqa: E402
 
 INDEX_URI = "benchmarks/results/index.json"
 RESULTS_PAGE = "benchmarks/results.md"
@@ -67,6 +68,7 @@ _TONES = (
 
 _index: dict | None = None
 _by_finding: dict[str, dict] = {}
+_samples: dict[str, list[dict]] = {}
 
 
 def _text(value) -> str:
@@ -123,9 +125,13 @@ def render_metrics(headlines) -> str:
         unit = escape(_text(item["unit"])) if item["unit"] else ""
         condition = escape(_text(item["condition"])) if item["condition"] else ""
         if isinstance(value, (int, float)) and not isinstance(value, bool):
+            bar = ""
+            total = item.get("total")
+            if type(total) is int and 0 <= value <= total and total > 0:
+                bar = f'<meter aria-hidden="true" min="0" max="{total}" value="{value}"></meter>'
             cards.append(
                 f'<div><dt>{_stat_icon(label)}{escape(label)}</dt>'
-                f'<dd><b>{value:,}</b> {unit}<small>{condition}</small></dd></div>'
+                f'<dd><b>{value:,}</b> {unit}{bar}<small>{condition}</small></dd></div>'
             )
         else:
             notes.append(
@@ -137,7 +143,25 @@ def render_metrics(headlines) -> str:
     )
 
 
-def render_record(record, href) -> str:
+def render_sample(sample, href, *, link_finding=False) -> str:
+    """An example run, with direct links to its conditions and measurements."""
+    slug = sample["finding"]
+    finding = ""
+    if link_finding:
+        url = escape(href(slug + ".md"))
+        finding = f'<a href="{url}">{escape(slug[:10])} finding</a>'
+    source = escape(href(sample["artifact"]))
+    return (
+        '<div class="av-sample">'
+        f'<div class="av-sample__head"><strong>{escape(sample["model"])}</strong>'
+        f'{finding}'
+        f'<a href="{source}">Source JSON</a></div>'
+        f'<p>{escape(sample["condition"])}</p>'
+        f'{render_metrics(sample["metrics"])}</div>'
+    )
+
+
+def render_record(record, href, samples=()) -> str:
     """The standard header shown under the title of every finding with a record."""
     not_recorded = _index["not_recorded"] if _index else records.NOT_RECORDED
     facts = []
@@ -158,6 +182,7 @@ def render_record(record, href) -> str:
         f"{_badges(record)}</div>",
         f'<dl class="av-facts">{"".join(facts)}</dl>',
     ]
+    parts.extend(render_sample(sample, href) for sample in samples)
     if record["headline"]:
         parts.append(render_metrics(record["headline"]))
     notes = []
@@ -182,6 +207,9 @@ def render_table(href) -> str:
         target = record["links"]["finding"] or record["links"]["evidence_index"]
         title = escape(record["title"])
         result = f'<a href="{escape(href(target))}">{title}</a>' if target else title
+        if record["links"]["finding"] and ("findings/" + target in _samples or any(
+                type(item["value"]) in (int, float) for item in record.get("headline", []))):
+            result += ' <span class="av-badge av-badge--info">Metric cards</span>'
         cells = [f"<td>{escape(record['date'])}</td>", f"<td>{result}</td>", f"<td>{_badges(record)}</td>"]
         for _name, group, key in FACTS:
             value = _text(record[group][key])
@@ -219,6 +247,8 @@ def on_files(files, config):
 
     global _index
     _index = records.build_index(Path(config["docs_dir"]) / "findings")
+    _samples.clear()
+    _samples.update(benchmark_cards.load_cards(Path(config["docs_dir"])))
     _by_finding.clear()
     for record in _index["records"]:
         if record["links"]["finding"]:
@@ -264,9 +294,13 @@ def on_page_markdown(markdown, page, config, files):
             .replace(TABLE_MARKER, render_table(href))
         )
     record = _by_finding.get(uri)
-    if record is None:
+    samples = _samples.get(uri, [])
+    if record is not None:
+        header = render_record(record, href, samples)
+    elif samples:
+        header = "\n".join(render_sample(sample, href, link_finding=True) for sample in samples)
+    else:
         return markdown
-    header = render_record(record, href)
     lines = markdown.split("\n")
     for position, line in enumerate(lines):
         if line.startswith("# "):
