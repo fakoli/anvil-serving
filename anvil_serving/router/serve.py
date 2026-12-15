@@ -53,7 +53,7 @@ from .config import (
     RouterConfig,
     Tier,
     _REPLICA_ID_RE,
-    load,
+    load_snapshot,
     load_server_config,
     normalize_model_alias,
 )
@@ -441,9 +441,9 @@ def _auto_concurrency_log(message: str) -> None:
 class _ConcurrencyLimitedBackend:
     """Apply an optional configured in-flight cap to one configured tier."""
 
-    def __init__(self, inner: Backend, max_concurrency: int) -> None:
+    def __init__(self, inner: Backend, max_concurrency: int, *, semaphore=None) -> None:
         self._inner = inner
-        self._sem = threading.BoundedSemaphore(max_concurrency)
+        self._sem = semaphore if semaphore is not None else threading.BoundedSemaphore(max_concurrency)
         self._usage_local = threading.local()
 
     @property
@@ -1059,9 +1059,14 @@ class RoutingBackend:
 
     def route_update_status(self) -> dict:
         with self._route_lock:
-            return {"route_revision": self._active_route_runtime.route_revision,
-                    "effective_route_sha256": self._active_route_runtime.effective_route_sha256,
-                    "holds": [{"update_id": h.update_id, "tier_ids": list(h.tier_ids), "aliases": list(h.aliases)} for h in self._route_holds.values()]}
+            runtime = self._active_route_runtime
+            status = {"route_revision": runtime.route_revision, "effective_route_sha256": runtime.effective_route_sha256,
+                      "holds": [{"update_id": h.update_id, "tier_ids": list(h.tier_ids), "aliases": list(h.aliases)}
+                                for h in self._route_holds.values()]}
+            switches = {t.id: t.prefill_offload.enabled for t in runtime.config.tiers if t.prefill_offload is not None}
+            if switches:
+                status["prefill_offload_enabled"] = switches
+            return status
 
     def route_admission_fingerprint(self) -> str:
         import hashlib
@@ -1098,7 +1103,13 @@ class RoutingBackend:
         for tier in candidate_config.tiers:
             candidate_backend = candidate_backends.get(tier.id)
             if candidate_backend is not None and not tier.replicas and tier.max_concurrency not in (None, MAX_CONCURRENCY_AUTO):
-                candidate_backend = _ConcurrencyLimitedBackend(candidate_backend, tier.max_concurrency)
+                # Old and new request snapshots can overlap during a prefill toggle.
+                # Preserve that logical tier's budget whenever its cap is unchanged.
+                previous = active.backends.get(tier.id)
+                semaphore = (previous._sem if isinstance(previous, _ConcurrencyLimitedBackend)
+                             and old_tiers[tier.id].max_concurrency == tier.max_concurrency else None)
+                candidate_backend = _ConcurrencyLimitedBackend(
+                    candidate_backend, tier.max_concurrency, semaphore=semaphore)
             if candidate_backend is not None:
                 try:
                     candidate_backend._router_admission = self._router_admission
@@ -2458,18 +2469,11 @@ def build_server(
     observe_workloads: bool = True,
 ) -> ThreadingHTTPServer:
     """Load configured capability routes and build an un-started authenticated front door."""
-    config = load(config_path)
-    server_config = load_server_config(config_path)
-    config_bytes = None
+    config, server_config, config_bytes = load_snapshot(config_path)
     if server_config.route_state_path:
-        import tomllib
-        from .config import MAX_ROUTER_CONFIG_BYTES, _parse_server_config, load_bytes
-        with open(config_path, "rb") as config_file:
-            config_bytes = config_file.read(MAX_ROUTER_CONFIG_BYTES + 1)
-        captured_config = load_bytes(config_bytes)
-        captured_server = _parse_server_config(tomllib.loads(config_bytes.decode("utf-8")), config_path)
-        if captured_config != config or captured_server != server_config:
-            raise ConfigError("router configuration changed during startup")
+        with open(os.path.expanduser(config_path), "rb") as config_file:
+            if config_file.read(len(config_bytes) + 1) != config_bytes:
+                raise ConfigError("router configuration changed during startup")
     environ: Mapping[str, str] = os.environ if env is None else env
     auth_token: Optional[str] = None
     if server_config.auth_env:
@@ -2509,6 +2513,17 @@ def build_server(
             # surfaces.  Existing legacy router authentication remains intact.
             scoped_policy = None
 
+    policy_reader = None
+    if config.memory_policy is not None:
+        from ..memory.store import PolicyReader, StoreError
+
+        policy = config.memory_policy
+        try:
+            policy_reader = PolicyReader(policy.directory, policy.witness_directory, reader_gid=policy.reader_gid)
+            policy_reader.snapshot()
+        except (StoreError, RecursionError):
+            raise ConfigError("[router.memory_policy] is unavailable or invalid") from None
+
     injected = backends is not None
     if backends is None:
         backends, _skipped = build_backends(config, env=env, transport=transport)
@@ -2528,8 +2543,13 @@ def build_server(
         admission = _durable_admission(server_config.admission_state_path, config)
     with ExitStack() as cleanup:
         import hashlib
-        configuration_revision = (hashlib.sha256(Path(config_path).read_bytes()).hexdigest()
+        configuration_revision = (hashlib.sha256(config_bytes).hexdigest()
                                   if server_config.router_owner_id else "unmanaged")
+        if server_config.tailscale is not None:
+            # A managed owner that registers its run and then cannot bind is
+            # stranded. Refuse an unusable Serve socket before taking custody.
+            from .tailscale import ingress_path
+            ingress_path(server_config.tailscale)
         router_owner, owner_usage, owner_run = managed_router_admission(server_config, configuration_revision)
         def release_unassembled_owner():
             descriptor = getattr(router_owner, '_owner_descriptor', None)
@@ -2630,7 +2650,17 @@ def build_server(
                                        max_concurrency=config.realtime_max_concurrency, env=env)
         memory: Optional[MemoryRouter] = None
         if config.memory_routes:
-            memory = MemoryRouter(config.memory_routes, env=environ)
+            if policy_reader is None:
+                memory = MemoryRouter(config.memory_routes, env=environ)
+            else:
+                memory = MemoryRouter(config.memory_routes, env=environ, policy_reader=policy_reader)
+            if config.memory_policy is not None and config.memory_policy.workflow_directory is not None:
+                try:
+                    from .memory_workflows import AssistantWorkflows
+                    memory.workflows = AssistantWorkflows(memory, config.memory_policy.workflow_directory,
+                        bot_bindings=config.memory_policy.bot_workflows)
+                except Exception:
+                    raise ConfigError("[router.memory_policy].workflow_directory is unavailable or invalid") from None
         gateway: Optional[ProtocolGateway] = None
         media_worker: Optional[MediaReconciliationLoop] = None
         if server_config.media_principal is not None:

@@ -456,11 +456,10 @@ def test_build_server_capacity_and_metrics_use_existing_owners_without_side_effe
     def forbidden_metrics(_tier):
         raise AssertionError("visibility must not fetch replica metrics")
 
-    monkeypatch.setattr(serve_module, "load", lambda _path: config)
     monkeypatch.setattr(
         serve_module,
-        "load_server_config",
-        lambda _path: ServerConfig(auth_env="ANVIL_TEST_KEY"),
+        "load_snapshot",
+        lambda _path: (config, ServerConfig(auth_env="ANVIL_TEST_KEY"), b"fixture"),
     )
     httpd = serve_module.build_server(
         "synthetic-config.toml",

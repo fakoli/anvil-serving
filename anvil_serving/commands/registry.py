@@ -16,6 +16,7 @@ from .harness import commands as harness_commands
 from .host import commands as host_commands
 from .models import commands as model_commands
 from .media import commands as media_commands
+from .memory import commands as memory_commands
 from .product import commands as product_commands
 from .router import commands as router_commands
 from .scribe import commands as scribe_commands
@@ -48,6 +49,7 @@ ROOT_ORDER = (
     "media",
     "scribe",
     "agent",
+    "memory",
     "fleet",
     "harness",
     "mcp",
@@ -113,6 +115,7 @@ FAMILIES = (
     eval_commands,
     voice_commands,
     media_commands,
+    memory_commands,
     scribe_commands,
     agent_commands,
     harness_commands,

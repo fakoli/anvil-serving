@@ -11,6 +11,15 @@ def commands() -> CommandNode:
         "router",
         "Manage the deployed router and its lifecycle.",
         children=(
+            _node("enroll-bot", "Verify a protected Hindsight bank before enabling its bot key.",
+                handler=_handler("anvil_serving.router.bot_enrollment", attribute="dispatch",
+                                 argv_prefix=(), forward_confirm_flag=True),
+                mutation_class="mutate", execution_policy="offline",
+                options=(_option("--bank", summary="Dedicated bank and bot name.", value_name="NAME"),
+                         _option("--provisioner", summary="Absolute path to trusted operator Python code executed even for preview.", value_name="PATH"),
+                         _option("--prepared-tailscale", summary="Protected device key file (default device-secrets/NAME.key).", value_name="PATH"),
+                         _option("--confirm", summary="Provision, verify, then activate the fixed grant.", requires_confirmation=True)),
+                docs_anchor="docs/HINDSIGHT.md#bot-enrollment"),
             _node("startup-abort", "Abort one never-admitted failed startup while preserving retained accounting.",
                 handler=_handler("anvil_serving.router_startup_abort", attribute="dispatch", argv_prefix=(), forward_confirm_flag=True),
                 mutation_class="mutate", execution_policy="offline",
@@ -77,11 +86,11 @@ def commands() -> CommandNode:
                         action, summary,
                         handler=_handler("anvil_serving.router.keys", attribute="dispatch", argv_prefix=(action,),
                                          forward_confirm_flag=action in {"migrate", "create"}),
-                        mutation_class="mutate" if action in {"init", "create", "revoke", "bind", "grant", "backup", "restore", "migrate"} else "read",
-                        options=(
+                        mutation_class="mutate" if action in {"init", "create", "prepare-tailscale", "revoke", "bind", "grant", "backup", "restore", "migrate"} else "read",
+                        options=(() if action == "prepare-tailscale" else (
                             _option("--config", summary="Router config declaring server.api_keys_path.", value_name="PATH"),
                             _option("--container", summary="Run storage operations as the verified router container user; secret output stays on this host.", value_name="NAME"),
-                        ) + options,
+                        )) + options,
                         docs_anchor="docs/cli/router.md#device-api-keys",
                     )
                     for action, summary, options in (
@@ -95,7 +104,10 @@ def commands() -> CommandNode:
                             _option("--journal-mode", summary="Explicit offline WAL conversion; requires the fixed native SQLite runtime.", value_name="WAL"),
                             _option("--maintenance-receipt", summary="Protected exact legacy-stop receipt to retain unknown pre-accounting coverage.", value_name="PATH"),
                         )),
-                        ("create", "Create a scoped device key and save its secret once to a protected file.", (
+                        ("prepare-tailscale", "Prepare a Tailscale device key without granting access.", (
+                            _option("--out", summary="New protected secret file (required).", value_name="PATH"),
+                        )),
+                        ("create", "Create a scoped device key or enroll a prepared Tailscale key.", (
                             _option("--compose", summary="Selected bounded offline native issuance worker.", value_name="PATH"),
                             _option("--offline", summary="Issue under exclusive producer/writer custody in the stopped native store."),
                             _option("--confirm", summary="Confirm offline unique-key issuance.", requires_confirmation=True),
@@ -103,8 +115,9 @@ def commands() -> CommandNode:
                             _option("--model", summary="Allowed alias, purpose-model name, or audio route id; repeat for multiple grants (required).", value_name="MODEL"),
                             _option("--path", summary="Allowed inference endpoint; repeat for multiple grants (required).", value_name="PATH"),
                             _option("--rpm", summary="Request token bucket capacity and refill per minute (default 60).", value_name="COUNT"),
+                            _option("--prepared-tailscale", summary="Enroll a prepared Tailscale key instead of --out.", value_name="PATH"),
                             _option("--expires-days", summary="Expire the key after this many days.", value_name="DAYS"),
-                            _option("--out", summary="New protected secret file (required); never overwritten.", value_name="PATH"),
+                            _option("--out", summary="New protected secret file unless enrolling a prepared key. Never overwritten.", value_name="PATH"),
                         )),
                         ("list", "List key IDs, grants, and lifecycle state without secrets.", ()),
                         ("revoke", "Revoke a device key for subsequent requests.", (
@@ -350,7 +363,7 @@ def commands() -> CommandNode:
                         options=(_option("--transaction-id", summary="Held transaction ID.", value_name="ID"),
                                  _option("--router-url", summary="Private router base URL.", value_name="URL")),
                         mutation="read", docs_anchor="docs/cli/router.md#live-route-updates"),
-                    _resource_node("rebase", "Rebase stopped protected route authority across a memory-, realtime-, or audio-route-only boot-config migration.",
+                    _resource_node("rebase", "Rebase stopped route authority for a scoped memory, realtime, audio, or prefill-removal migration.",
                         "anvil_serving.router_manage", role="router", argv_prefix=("routes", "rebase"),
                         forward_confirm_flag=True,
                         options=(_option("--old-config", summary="Exact predecessor router TOML accepted by the stop receipt.", value_name="PATH"),
@@ -362,6 +375,7 @@ def commands() -> CommandNode:
                                  _option("--helper-image-id", summary="Optional immutable reviewed native helper image ID (required with --startup-abort-config).", value_name="SHA256"),
                                  _option("--expected-state-sha256", summary="Exact protected route-authority state SHA-256.", value_name="SHA256"),
                                  _option("--expected-plan-sha256", summary="Exact dry-run plan SHA-256 required for apply.", value_name="SHA256"),
+                                 _option("--reverse-current-stop", summary="Reverse the receipt-bound memory policy rebase before successor startup."),
                                  _option("--dry-run", summary="Preview only; never rewrite route authority."),
                                  _option("--confirm", summary="Apply only the exact reviewed rebase plan.", requires_confirmation=True)),
                         mutation="mutate", execution_runtime_roles=("native", "docker"), docs_anchor="docs/cli/router.md#stopped-route-authority-rebase"),

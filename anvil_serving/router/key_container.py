@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-from .keys import KeyStore, KeyStoreError, _write_secret
+from .keys import KeyStore, KeyStoreError, _prepared_verifier, _write_secret
 
 _CONFIG = "/etc/anvil/config.toml"
 _PROC_CMDLINE = "/proc/1/cmdline"
@@ -72,7 +72,7 @@ def dispatch_container(args) -> int:
         path = load_server_config(resolve_config_path(args.config), container_paths=True).api_keys_path
         if not path:
             raise KeyStoreError("router credential store path is not configured")
-        if args.action == "create":
+        if args.action == "create" and args.out is not None:
             from pathlib import Path
             import os
             if os.path.lexists(Path(args.out).expanduser()):
@@ -83,12 +83,17 @@ def dispatch_container(args) -> int:
         payload["store_path"] = path
         if args.action == "create":
             payload.pop("out", None)
+            prepared = payload.pop("prepared_tailscale", None)
+            if prepared is not None:
+                # Old images must refuse rather than silently issue an ordinary key.
+                payload["action"] = "create-tailscale"
+                payload["verifier"] = _prepared_verifier(prepared).hex()
         if args.action in {"backup", "restore"}:
             targets = (args.out, args.snapshot) if args.action == "restore" else (args.out,)
             if any(_container_id(args.container, target) != container_id for target in targets):
                 raise KeyStoreError("router container ownership changed")
         response = _invoke(container_id, payload)
-        if args.action == "create":
+        if payload["action"] == "create":
             try:
                 secret = response["secret"]
                 if not isinstance(secret, str) or not re.fullmatch(r"ask_[A-Za-z0-9_-]{43}", secret):
@@ -108,6 +113,21 @@ def dispatch_container(args) -> int:
         return 2
 
 
+def bot_grant_matches(rows, bank, key_id):
+    """Two matches already prove ambiguity. Bound the private pipe response."""
+    alias = "memory." + bank
+    matches = []
+    for row in rows:
+        # Never reuse a retired key. Retired predecessors with distinct IDs
+        # cannot authorize requests and must not block an approved replacement.
+        if row["key_id"] == key_id or (row["revoked_at"] is None and (
+                row["name"] == bank or any(model.lower() == alias for model in row["models"]))):
+            matches.append(row)
+            if len(matches) == 2:
+                break
+    return matches
+
+
 def main() -> int:
     """Private pipe protocol, executed inside the router with no shell or TTY."""
     try:
@@ -125,6 +145,15 @@ def main() -> int:
             data, response["secret"] = store.create(
                 payload["name"], payload["model"], payload["path"], payload["rpm"], payload["expires_days"],
             )
+        elif action == "create-tailscale":
+            from .keys import _bound_store_path
+            verifier = bytes.fromhex(payload["verifier"])
+            if _bound_store_path(_runtime_config(), verifier, payload["model"], container_paths=True) != path:
+                raise KeyStoreError("router credential store path differs")
+            data, _ = store.create(
+                payload["name"], payload["model"], payload["path"], payload["rpm"], payload["expires_days"],
+                tailscale_verifier=verifier,
+            )
         elif action == "memory-key":
             import os
             from .config import load, load_server_config
@@ -132,14 +161,21 @@ def main() -> int:
             from ..memory_access import resolve
             if set(payload) != {"action", "store_path", "principal", "generation", "epoch", "grant", "secret", "expected_key_id", "apply"} or type(payload["apply"]) is not bool:
                 raise KeyStoreError("invalid memory onboarding request")
-            config = "/etc/anvil/config.toml"
+            config = _runtime_config()
             server = load_server_config(config, container_paths=True)
             check_secret = os.environ.get(server.connect_check_env or "")
-            routes = [route for route in load(config).memory_routes if route.alias == "memory.user"]
+            router = load(config)
+            routes = [route for route in router.memory_routes if route.alias == "memory.user"]
             if server.api_keys_path != path or not check_secret or len(routes) != 1 or not routes[0].access_file:
                 raise KeyStoreError("user memory router configuration is unavailable")
             actor = identity(payload["principal"], payload["generation"], payload["epoch"])
-            _, grant = resolve(routes[0].access_file, actor[0], "banks")
+            policy = getattr(router, "memory_policy", None)
+            if policy is None:
+                _, grant = resolve(routes[0].access_file, actor[0], "banks")
+            else:
+                from ..memory_access import personal_grant
+                grant = personal_grant({"directory": policy.directory, "witness_directory": policy.witness_directory},
+                                       policy.reader_gid, actor[0], actor[2])
             if grant != payload["grant"]:
                 raise KeyStoreError("user memory bank configuration differs")
             store.owner_check = principal_checker(server.connect_home_url, check_secret)
@@ -157,6 +193,8 @@ def main() -> int:
             data = {"key_id": payload["key_id"], "revoked": row is None or store.revoke(row[0])}
         elif action == "list":
             data = store.list_keys()
+            if "bot_bank" in payload:
+                data = bot_grant_matches(data, payload["bot_bank"], payload["key_id"])
         elif action == "usage":
             data = store.usage(payload["key_id"], payload["limit"])
         elif action == "client-readback":

@@ -36,7 +36,14 @@ _TOKEN_VARIABLES = (
 
 
 class NativePullError(ValueError):
-    """Native artifact acquisition cannot satisfy its explicit safety contract."""
+    """Native artifact acquisition cannot satisfy its explicit safety contract.
+
+    Keyword details are JSON-safe facts the CLI adds to its refusal report.
+    """
+
+    def __init__(self, message, **details):
+        super().__init__(message)
+        self.details = details
 
 
 def _safe_ancestry(path: Path) -> None:
@@ -67,14 +74,30 @@ def _cache_path(cache_dir: str) -> Path:
 
 
 def _executable(value: str | None, environ: dict[str, str]) -> str:
-    requested = value or "hf"
-    if not isinstance(requested, str) or not requested or requested.startswith("-") or any(
-        character in requested for character in "\x00\r\n"
-    ):
-        raise NativePullError("--hf-executable must name one installed executable")
-    executable = shutil.which(os.path.expanduser(requested), path=environ.get("PATH", ""))
-    if not executable:
-        raise NativePullError("hf executable is unavailable; declare an installed --hf-executable")
+    search_path = environ.get("PATH", "")
+    if value:
+        if not isinstance(value, str) or value.startswith("-") or any(
+            character in value for character in "\x00\r\n"
+        ):
+            raise NativePullError("--hf-executable must name one installed executable")
+        executable = shutil.which(os.path.expanduser(value), path=search_path)
+        if not executable:
+            raise NativePullError(
+                "--hf-executable does not name an installed executable; "
+                "pass the full path of an installed hf")
+    else:
+        # A launcher may start this process with a narrower PATH than the
+        # operator's shell, so also check where user-level installers put hf.
+        # The absolute candidate keeps the working directory out of the lookup.
+        user_install = os.path.join(os.path.expanduser("~"), ".local", "bin", "hf")
+        executable = shutil.which("hf", path=search_path) or shutil.which(user_install)
+        if not executable:
+            raise NativePullError(
+                "hf executable was not found on this process's PATH or at ~/.local/bin/hf; "
+                "pass --hf-executable /path/to/hf (print it with `command -v hf` in the "
+                "shell where hf works)",
+                hf_searched=[entry for entry in search_path.split(os.pathsep) if entry]
+                + [user_install])
     executable = str(Path(executable).resolve())
     if not Path(executable).is_file():
         raise NativePullError("hf executable must be a regular executable file")
@@ -269,6 +292,14 @@ def _preflight(cache, repo, snapshot, inventory, headroom, disk_usage):
     # Existing incomplete blobs stay in place for hf to resume. No speculative
     # partial-byte credit can understate disk admission if those bytes are bad.
     missing = sum(missing_hashes.values())
+    incomplete = 0
+    for digest in missing_hashes:
+        try:
+            partial = (repo / "blobs" / (digest + ".incomplete")).lstat()
+        except OSError:
+            continue
+        if stat.S_ISREG(partial.st_mode):
+            incomplete += partial.st_size
     required = missing + headroom
     if free < required:
         raise NativePullError("insufficient native-cache space: need %d bytes (%d missing + %d headroom), have %d free"
@@ -276,7 +307,7 @@ def _preflight(cache, repo, snapshot, inventory, headroom, disk_usage):
     return {"expected_bytes": inventory["selected_bytes"], "cached_selected_bytes": cached,
             "missing_bytes": missing, "free_bytes": free, "headroom_bytes": headroom,
             "required_free_bytes": required, "space_ok": True,
-            "partial_credit_bytes": 0}
+            "incomplete_bytes": incomplete, "partial_credit_bytes": 0}
 
 
 def _exact_snapshot_entries(snapshot: Path, inventory: dict) -> None:
@@ -431,10 +462,27 @@ def pull(repo_id, revision, cache_dir, *, hf_executable=None, include=None, excl
             raise NativePullError("native file filters must be one non-option glob")
     environ = dict(os.environ if _environ is None else _environ)
     cache = _cache_path(cache_dir)
-    executable = _executable(hf_executable, environ)
     encoded = "models--" + repo_id.replace("/", "--")
     repo = cache / encoded
     snapshot = repo / "snapshots" / revision
+    opener = _open or urllib.request.urlopen
+    usage = _disk_usage or shutil.disk_usage
+    try:
+        executable = _executable(hf_executable, environ)
+    except NativePullError as refusal:
+        if not dry_run:
+            raise
+        # A preview without a usable downloader still reports what it can
+        # learn, so one dry-run shows the inventory and storage admission too.
+        details = dict(refusal.details)
+        try:
+            details["inventory"] = _inventory(repo_id, revision, include, exclude, None, opener)
+            details["preflight"] = _preflight(cache, repo, snapshot, details["inventory"],
+                                              headroom_bytes, usage)
+        except (NativePullError, OSError) as exc:
+            details["preview_error"] = (str(exc) if isinstance(exc, NativePullError)
+                                        else "native model pull filesystem operation failed")
+        raise NativePullError(str(refusal), **details) from None
     receipt = _receipt_path(cache, encoded, revision, evidence_out)
     argv = [executable, "download", repo_id, "--revision", revision, "--cache-dir", str(cache)]
     if include:
@@ -442,8 +490,7 @@ def pull(repo_id, revision, cache_dir, *, hf_executable=None, include=None, excl
     if exclude:
         argv += ["--exclude", exclude]
     inventory = _inventory(repo_id, revision, include, exclude,
-                           None if no_token or dry_run else token, _open or urllib.request.urlopen)
-    usage = _disk_usage or shutil.disk_usage
+                           None if no_token or dry_run else token, opener)
     preflight = _preflight(cache, repo, snapshot, inventory, headroom_bytes, usage)
     result = {"schema_version": "native-model-pull/v1", "backend": "native",
               "status": "preview", "exit_code": 0, "repo_id": repo_id, "revision": revision,

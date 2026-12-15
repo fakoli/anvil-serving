@@ -276,6 +276,17 @@ attributes, not routing inputs. The OpenClaw adapter contract is documented in
   Scripts may be demos, fixtures, or validation harnesses, but durable operations
   belong behind the `anvil-serving` utility surface.
 
+## Review for owner-authorized delivery
+
+When the owner authorizes a change for publication in this repository, independent
+Anvil Review can approve the outgoing patch and serve as the code review for
+merge. Stage the exact PR text and attachments, check them against the public
+boundary, and validate the case with `anvil-review validate`. Verify the case's
+repository, full head SHA and latest completed verdict of `Approve`. Record
+the case ID and reviewed SHA. A change to the head requires fresh review.
+Required CI, repository protections and any specifically requested human review
+still apply. Publication and model promotion each require their own authority.
+
 ## Upstream contributions
 
 Read and pin the target project's contributor/agent/PR and coordination rules.

@@ -1,5 +1,15 @@
 # Benchmark run catalog
 
+## 2026-12-09 Qwen4-35B-A3B-FP8 single-GPU limited benchmark
+
+- **Report and evidence:** [finding](../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu.md), [artifact index](../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu-evidence/README.md), [summary JSON](../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu-evidence/summary.json).
+- **Hardware:** one NVIDIA RTX PRO 6000 Blackwell Max-Q (`97,887 MiB`).
+- **Decision:** `no-promotion`; incomplete one-GPU direct benchmark record only, not a qualification.
+
+| Stack | Scope & workloads | Key measured outcomes | Notes & limitations |
+| --- | --- | --- | --- |
+| **[`Qwen4-35B-A3B`](models/qwen4-35b-a3b.md) FP8** | direct functional/context/vision checks; warm shared-cache C4/C1; unique 8K C1; 128-item control | `1,048,448` input + `128` reserve marker passed; C4 `417.54` aggregate output tok/s; C1 shared `229.39` decode tok/s p50; 8K C1 `221.54` decode tok/s / `694.28 ms` first visible text p50 (each `n=4`); FP8 and unattested BF16 each `107/128` | Natural output; BF16 identity/seed absent; no matched ranking, qualification, or fleet claim. |
+
 ## 2026-12-05 DeepSeek V4.1 Flash 1017 FLARE TP2 128 GB validation, 1M qualification, and primary promotion
 
 - **Report and evidence:** [2026-12-05 DeepSeek V4.1 Flash 1017 FLARE TP2 benchmark](../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark.md), [artifact index](../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/README.md), [summary JSON](../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/summary.json), [artifact manifest](../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/artifact-manifest.json)

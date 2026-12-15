@@ -7,6 +7,12 @@ coverage control; benchmark results remain in the [run catalog](runs.md).
 
 ## `measured-on`
 
+`docs/findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu.md`;
+`docs/findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu-evidence/README.md`;
+`docs/findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu-evidence/summary.json`;
+`docs/benchmarks/models/qwen4-35b-a3b.md`
+(one RTX PRO 6000 Blackwell Max-Q limited direct functional, context, vision, warm-cache capacity, and bounded BF16-control measurement; `no-promotion`, not a qualification because restoration and BF16-control identity are absent).
+
 `docs/findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark.md`;
 `docs/findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/README.md`;
 `docs/findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/summary.json`;

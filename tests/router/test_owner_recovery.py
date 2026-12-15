@@ -87,12 +87,16 @@ def prior(config, mode):
     return json.loads(result.stdout)
 
 
-@pytest.mark.parametrize('mode', ['clean', 'crash'])
-def test_supported_native_restart_recovers_and_readmits_new_generation(config, monkeypatch, mode):
+@pytest.mark.parametrize('mode,renumbered', [('clean', False), ('crash', False), ('crash', True)])
+def test_supported_native_restart_recovers_and_readmits_new_generation(config, monkeypatch, mode, renumbered):
     original = prior(config, mode)
     config.write_text(config.read_text() + '\n# reviewed successor configuration revision\n')
     settings = load_server_config(str(config))
     store = KeyStore(settings.api_keys_path)
+    if renumbered:
+        # A boot between the crash and this start gave the store's device another number.
+        from tests.router.test_store_binding import earlier_boot
+        earlier_boot(store)
     state = Path(settings.admission_state_path + '.router')
     previous = json.loads(state.read_text())['closure']
     with store._connect() as db:

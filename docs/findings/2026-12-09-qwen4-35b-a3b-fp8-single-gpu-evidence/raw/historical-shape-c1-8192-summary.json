@@ -1,0 +1,16 @@
+{
+  "schema": "anvil-serving.benchmark-summary/v1",
+  "source_schema": "anvil-serving.benchmark/v1",
+  "measurement_path": "direct online endpoint",
+  "cache_state": "unique; seeded historical-shape C1 cell",
+  "seed": 11028193,
+  "requests": 4,
+  "requested_concurrency": 1,
+  "observed_concurrency": 1,
+  "prompt_tokens_p50": 7384,
+  "max_output_tokens": 1024,
+  "results": {"decode_tok_s_p50": 221.53887659918092, "ttft_p50_ms": 694.2806039005518, "e2e_p50_ms": 936.9759573601186, "effective_prefill_tok_s_p50": 25520.168513543616},
+  "historical_reference": {"finding": "docs/findings/2026-11-01-swift-tp1-gpu0.md", "decode_tok_s_p50": 63.44161309729971, "ttft_p50_ms": 2944.310194987338, "requests": 4},
+  "comparison_boundary": "Similar prompt shape and request count only; model, engine, tokenizer, output cap, reasoning protocol, weight/KV formats, speculative configuration, and date differ. This descriptive historical reference is not a matched-engine or general performance ranking.",
+  "limitations": ["Natural output; no controlled-output adherence sample.", "n=4 per lane; p95 is descriptive, not a stable tail estimate.", "Cross-date comparison changes model, engine, tokenizer, weight/KV formats, and speculative configuration."]
+}

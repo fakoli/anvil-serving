@@ -71,11 +71,9 @@ def location(store, run_id):
 
 def binding(store):
     value = _private_json(Path(str(store.path) + '.router-owner'))
-    _validate_store_binding(value, store.path)
     gate = Path(str(store.path) + '.router-writers.lock')
     _secure_database(gate, exists=True)
-    info = gate.stat()
-    require(value['gate_identity'] == [info.st_dev, info.st_ino])
+    _validate_store_binding(value, store.path, gate.stat())
     return value
 
 
@@ -300,7 +298,7 @@ def live_writer(store):
         _private_created_descriptor(fd); _private_created_descriptor(producer)
         _secure_database(Path(b['state_path'] + '.lock'), exists=True, identity=os.fstat(producer))
         _secure_database(gate, exists=True, identity=os.fstat(fd))
-        require([os.fstat(fd).st_dev, os.fstat(fd).st_ino] == b['gate_identity'])
+        _validate_store_binding(b, store.path, os.fstat(fd))
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
             fcntl.flock(producer, fcntl.LOCK_EX | fcntl.LOCK_NB)

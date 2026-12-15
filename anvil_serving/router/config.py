@@ -24,12 +24,14 @@ import urllib.parse
 import unicodedata
 from dataclasses import dataclass, field
 from functools import cached_property
+from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import Any, Mapping, Optional, Union
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .identity import WebUIProfile
+    from .tailscale import ServePolicy
 
 
 # Tier dialect + privacy enums as NAMED constants, defined once here so the bare
@@ -169,6 +171,7 @@ _ROUTER_KEYS = frozenset({
     "audio_max_text_chars",
     "audio_max_concurrency",
     "memory_routes",
+    "memory_policy",
     "realtime_routes",
     "realtime_max_concurrency",
 })
@@ -176,6 +179,7 @@ _REALTIME_ROUTE_KEYS = frozenset({"id", "base_url", "auth_env", "health_path", "
 _MEMORY_ROUTE_KEYS = frozenset({
     "alias", "principal", "backend", "bank", "base_url", "auth_env", "timeout", "access_file",
 })
+_MEMORY_POLICY_KEYS = frozenset({"directory", "witness_directory", "reader_gid", "workflow_directory", "bot_workflows"})
 _MEMORY_ALIAS_RE = re.compile(r"^[a-z][a-z0-9._-]{0,127}$")
 
 
@@ -215,6 +219,7 @@ _REPLICA_IDENTITY_KEYS = frozenset(
 )
 _PREFILL_OFFLOAD_KEYS = frozenset({
     "base_url",
+    "enabled",
     "header",
     "header_value",
     "confirm_header",
@@ -254,6 +259,10 @@ class PrefillOffloadConfig:
     timeout: Optional[float] = None
     on_error: str = PREFILL_ON_ERROR_DECODE_LOCAL
     auth_env: Optional[str] = None
+    # Keep the declared endpoint intact while allowing a live route revision to
+    # bypass all prefill-only work. Omitting this field preserves legacy
+    # configurations' enabled behavior. Kept last for positional compatibility.
+    enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -453,6 +462,27 @@ class MemoryRoute:
 
 
 @dataclass(frozen=True)
+class BotWorkflowBinding:
+    """Explicitly opt one enrolled bot into one human-reviewed workflow."""
+
+    bot_subject: str
+    source_bank: str
+    reviewer_subject: str
+    target_bank: str
+
+
+@dataclass(frozen=True)
+class MemoryPolicyConfig:
+    """Operator-provisioned policy and independently mounted witness directories."""
+
+    directory: str
+    witness_directory: str
+    reader_gid: int
+    workflow_directory: Optional[str] = None
+    bot_workflows: tuple[BotWorkflowBinding, ...] = ()
+
+
+@dataclass(frozen=True)
 class RouterConfig:
     """Validated Capability Gateway configuration.
 
@@ -502,6 +532,7 @@ class RouterConfig:
     unavailable_redirects: Mapping[str, str] = field(
         default_factory=lambda: MappingProxyType({}), hash=False
     )
+    memory_policy: MemoryPolicyConfig | None = None
 
     @cached_property
     def _tiers_by_id(self) -> Mapping[str, Tier]:
@@ -568,6 +599,7 @@ class ServerConfig:
     usage_domain_id: Optional[str] = None
     usage_enabled: bool = False
     usage_metrics_enabled: bool = False
+    tailscale: ServePolicy | None = None
 
 
 _SERVER_KEYS = frozenset({
@@ -581,7 +613,7 @@ _SERVER_KEYS = frozenset({
     "workload_host",
     "authorization_policy_path", "api_keys_path", "connect_keys_env", "connect_home_url", "connect_check_env", "client_limits", "admission_timeout_s",
     "startup_timeout_s", "idle_timeout_s", "total_timeout_s",
-    "heartbeat_interval_s", "trace_export_url", "webui_identity",
+    "heartbeat_interval_s", "trace_export_url", "webui_identity", "tailscale",
     "router_owner_id", "router_owner_backend", "router_owner_roster", "usage_domain_id", "usage_enabled", "usage_metrics_enabled",
 })
 _WORKLOAD_HOST_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
@@ -743,6 +775,16 @@ def _parse_server_config(data: Mapping[str, Any], path: str, *, container_paths:
     except (IdentityError, TypeError, UnicodeError):
         raise ConfigError("invalid [server].webui_identity profile") from None
 
+    tailscale = None
+    if "tailscale" in server:
+        from .tailscale import parse_policy
+        try:
+            if paths["api_keys_path"] is None:
+                raise ValueError
+            tailscale = parse_policy(server["tailscale"])
+        except ValueError:
+            raise ConfigError("invalid [server.tailscale] device key policy") from None
+
     owner_id = server.get("router_owner_id")
     owner_backend = server.get("router_owner_backend", "native-process")
     if type(owner_backend) is not str or owner_backend not in {"native-process", "managed-container"}:
@@ -783,7 +825,7 @@ def _parse_server_config(data: Mapping[str, Any], path: str, *, container_paths:
         connect_check_env=connect_check_env,
         client_limits=MappingProxyType(dict(client_limits)),
         trace_export_url=trace_export_url,
-        webui_identity=webui_identity,
+        webui_identity=webui_identity, tailscale=tailscale,
         router_owner_id=owner_id, router_owner_backend=owner_backend, router_owner_roster=tuple(owner_roster),
         usage_domain_id=usage_domain, usage_enabled=usage_enabled, usage_metrics_enabled=usage_metrics_enabled,
         **durations,
@@ -1033,6 +1075,12 @@ def _parse_prefill_offload(
             f"{label}.base_url must target a distinct endpoint from tier base_url"
         )
 
+    raw_enabled = raw.get("enabled", True)
+    if type(raw_enabled) is not bool:
+        raise ConfigError(
+            f"{label}.enabled must be a boolean or absent, got {raw_enabled!r}"
+        )
+
     header = raw.get("header")
     if (
         not isinstance(header, str)
@@ -1129,6 +1177,7 @@ def _parse_prefill_offload(
     return PrefillOffloadConfig(
         base_url=base_url,
         header=header,
+        enabled=raw_enabled,
         header_value=header_value,
         confirm_header=confirm_header,
         min_body_bytes=min_body_bytes,
@@ -1950,6 +1999,48 @@ def _parse_memory_route(raw: object) -> MemoryRoute:
     )
 
 
+def _parse_memory_policy(raw: object) -> MemoryPolicyConfig:
+    if not isinstance(raw, dict):
+        raise ConfigError("[router.memory_policy] must be a table")
+    _reject_unknown_keys(raw, _MEMORY_POLICY_KEYS, "[router.memory_policy]")
+    paths = []
+    for name in ("directory", "witness_directory", "workflow_directory"):
+        if name == "workflow_directory" and name not in raw:
+            continue
+        value = raw.get(name)
+        if (not isinstance(value, str) or not posixpath.isabs(value) or value.startswith("//")
+                or any(character in value for character in "\x00\r\n") or ".." in PurePosixPath(value).parts):
+            raise ConfigError(f"[router.memory_policy].{name} must be an absolute POSIX path without traversal")
+        paths.append(PurePosixPath(value))
+    directory, witness = paths[:2]
+    if any(left == right or left in right.parents or right in left.parents
+           for index, left in enumerate(paths) for right in paths[index + 1:]):
+        raise ConfigError("[router.memory_policy] requires distinct, non-overlapping policy, witness and workflow directories")
+    gid = raw.get("reader_gid")
+    if type(gid) is not int or gid < 0:
+        raise ConfigError("[router.memory_policy].reader_gid must be a nonnegative integer")
+    raw_bindings = raw.get("bot_workflows", [])
+    if type(raw_bindings) is not list or len(raw_bindings) > 32:
+        raise ConfigError("[router.memory_policy].bot_workflows must be a bounded array")
+    bindings = []
+    for entry in raw_bindings:
+        if (type(entry) is not dict or set(entry) != {"bot_subject", "source_bank", "reviewer_subject", "target_bank"}
+                or type(entry["bot_subject"]) is not str or not re.fullmatch(r"bot:[A-Za-z0-9_.:-]{1,124}", entry["bot_subject"])
+                or type(entry["reviewer_subject"]) is not str or not re.fullmatch(r"human:[0-9a-f]{64}", entry["reviewer_subject"])
+                or any(type(entry[name]) is not str or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", entry[name])
+                       for name in ("source_bank", "target_bank"))
+                or "fleet-imported" in (entry["source_bank"], entry["target_bank"])
+                or entry["source_bank"] == entry["target_bank"]):
+            raise ConfigError("invalid bot workflow binding")
+        bindings.append(BotWorkflowBinding(**entry))
+    if bindings and "workflow_directory" not in raw:
+        raise ConfigError("bot workflows require a workflow directory")
+    if len({binding.bot_subject for binding in bindings}) != len(bindings):
+        raise ConfigError("bot workflows require unique bot subjects")
+    return MemoryPolicyConfig(str(directory), str(witness), gid, str(paths[2]) if len(paths) > 2 else None,
+                              tuple(bindings))
+
+
 def _parse_router_config(
     data: Mapping[str, Any], path: str, *, media_gateway_enabled: bool = False,
     server_config: ServerConfig | None = None,
@@ -2262,6 +2353,12 @@ def _parse_router_config(
     ):
         raise ConfigError("memory routes require [server].auth_env and [server].api_keys_path")
 
+    memory_policy = (
+        _parse_memory_policy(router["memory_policy"]) if "memory_policy" in router else None
+    )
+    if memory_policy is not None and memory_policy.workflow_directory is not None and not memory_routes:
+        raise ConfigError("[router.memory_policy].workflow_directory requires memory routes")
+
     availability_probe_interval = _positive_seconds(
         "availability_probe_interval", 5.0
     )
@@ -2297,10 +2394,11 @@ def _parse_router_config(
         realtime_max_concurrency=realtime_max_concurrency,
         memory_routes=tuple(memory_routes),
         unavailable_redirects=MappingProxyType(unavailable_redirects),
+        memory_policy=memory_policy,
     )
 
 
-def _load_bytes(raw: bytes, path: str) -> RouterConfig:
+def _parse_snapshot(raw: bytes, path: str, *, container_paths: bool = False) -> tuple[RouterConfig, ServerConfig]:
     if type(raw) is not bytes:
         raise ConfigError("router config bytes must be an exact bytes value")
     if len(raw) > MAX_ROUTER_CONFIG_BYTES:
@@ -2312,18 +2410,19 @@ def _load_bytes(raw: bytes, path: str) -> RouterConfig:
         data = tomllib.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"invalid TOML in router config {path!r}: {exc}") from exc
-    server_config = _parse_server_config(data, path)
-    return _parse_router_config(
+    server_config = _parse_server_config(data, path, container_paths=container_paths)
+    router_config = _parse_router_config(
         data,
         path,
         media_gateway_enabled=server_config.media_principal is not None,
         server_config=server_config,
     )
+    return router_config, server_config
 
 
 def load_bytes(raw: bytes) -> RouterConfig:
     """Load a complete router config from one bounded, exact byte snapshot."""
-    return _load_bytes(raw, "<bytes>")
+    return _parse_snapshot(raw, "<bytes>")[0]
 
 
 def load(path: str) -> RouterConfig:
@@ -2332,10 +2431,16 @@ def load(path: str) -> RouterConfig:
     Never reads ``os.environ`` for a secret and never requires any secret to be
     set: it only records each tier's ``auth_env`` env-var NAME.
     """
+    return load_snapshot(path)[0]
+
+
+def load_snapshot(path: str, *, container_paths: bool = False) -> tuple[RouterConfig, ServerConfig, bytes]:
+    """Bind routes, server policy and the revision digest to the same file read."""
     path = os.path.expanduser(path)
     try:
         with open(path, "rb") as handle:
             raw = handle.read(MAX_ROUTER_CONFIG_BYTES + 1)
     except OSError as exc:
         raise ConfigError(f"cannot read router config {path!r}: {exc}") from exc
-    return _load_bytes(raw, path)
+    router, server = _parse_snapshot(raw, path, container_paths=container_paths)
+    return router, server, raw
