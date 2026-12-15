@@ -1,0 +1,332 @@
+{
+  "qwen4": {
+    "gpu": "2 × RTX PRO 6000",
+    "name": "Qwen4 35B A3B",
+    "setup": "Flare · 1P1D",
+    "model": "qwen4-35b-a3b-flare",
+    "folder": "2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/raw",
+    "files": [
+      "qwen4-1p1d-c1-131k.json",
+      "qwen4-1p1d-c1-262k.json",
+      "qwen4-1p1d-c1-310k.json",
+      "qwen4-1p1d-c1-32k.json",
+      "qwen4-1p1d-c1-4k.json",
+      "qwen4-1p1d-c1-524k.json",
+      "qwen4-1p1d-c1-64k.json",
+      "qwen4-1p1d-c1-768k.json",
+      "qwen4-1p1d-c1-960k.json",
+      "qwen4-1p1d-c16-4k.json",
+      "qwen4-1p1d-c2-4k.json",
+      "qwen4-1p1d-c4-4k.json",
+      "qwen4-1p1d-c8-4k.json"
+    ]
+  },
+  "inkling": {
+    "gpu": "2 × RTX PRO 6000",
+    "name": "Inkling 2 Mini",
+    "setup": "Flare · 1P1D",
+    "model": "inkling2-mini-flare-1p1d",
+    "folder": "2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/raw",
+    "files": [
+      "t3-flare-1p1d-c1-131k.json",
+      "t3-flare-1p1d-c1-262k.json",
+      "t3-flare-1p1d-c1-310k.json",
+      "t3-flare-1p1d-c1-32k.json",
+      "t3-flare-1p1d-c1-4k.json",
+      "t3-flare-1p1d-c1-524k.json",
+      "t3-flare-1p1d-c1-768k.json",
+      "t3-flare-1p1d-c1-960k.json",
+      "t3-flare-1p1d-c16-4k.json",
+      "t3-flare-1p1d-c2-4k.json",
+      "t3-flare-1p1d-c4-4k.json"
+    ]
+  },
+  "glm-az": {
+    "gpu": "2 × RTX PRO 6000",
+    "name": "GLM-5.3 Flash AZ",
+    "setup": "TensorFold · EXL3 TP2",
+    "model": "glm53-azfocus-exl3-tp2-327k",
+    "folder": "2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/raw",
+    "files": [
+      "t1-glm53-c1-131k.json",
+      "t1-glm53-c1-262k.json",
+      "t1-glm53-c1-310k.json",
+      "t1-glm53-c1-32k.json",
+      "t1-glm53-c1-4k.json",
+      "t1-glm53-c16-4k.json",
+      "t1-glm53-c2-4k.json",
+      "t1-glm53-c4-4k.json",
+      "t1-glm53-c8-4k.json"
+    ]
+  },
+  "inkling-replicas": {
+    "gpu": "2 × RTX PRO 6000",
+    "name": "Inkling 2 Mini",
+    "setup": "Flare · 2 replicas",
+    "model": "inkling2-mini-flare-2x-tp1",
+    "folder": "2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/raw",
+    "files": [
+      "t4-flare-2xtp1-c1-131k.json",
+      "t4-flare-2xtp1-c1-262k.json",
+      "t4-flare-2xtp1-c1-310k.json",
+      "t4-flare-2xtp1-c1-32k.json",
+      "t4-flare-2xtp1-c1-524k.json",
+      "t4-flare-2xtp1-c1-768k.json",
+      "t4-flare-2xtp1-c1-960k.json",
+      "t4-flare-2xtp1-c2-4k.json",
+      "t4-flare-2xtp1-c4-4k.json"
+    ],
+    "note": "One GPU per replica."
+  },
+  "flash-1214-16": {
+    "gpu": "2 × RTX PRO 6000",
+    "name": "DeepSeek V4.1 Flash 1214",
+    "setup": "Flare · TP2 · 16 slots",
+    "model": "DeepSeek-V4.1-Flash",
+    "folder": "2026-12-15-deepseek-v41-flash-1214-evidence/raw/c16",
+    "files": [
+      "131072-1.json",
+      "32768-1.json",
+      "32768-2.json",
+      "32768-4.json",
+      "32768-8.json"
+    ],
+    "note": "RAM Engram trial. The retained recipe uses disk."
+  },
+  "flash-1214-8": {
+    "gpu": "2 × RTX PRO 6000",
+    "name": "DeepSeek V4.1 Flash 1214",
+    "setup": "Flare · TP2 · 8 slots",
+    "model": "DeepSeek-V4.1-Flash",
+    "folder": "2026-12-15-deepseek-v41-flash-1214-evidence/raw/c8",
+    "files": [
+      "131072-1.json",
+      "32768-1.json",
+      "32768-2.json",
+      "32768-4.json",
+      "32768-8.json"
+    ],
+    "note": "RAM Engram trial. The retained recipe uses disk."
+  },
+  "flash-1017": {
+    "gpu": "2 × RTX PRO 6000",
+    "name": "DeepSeek V4.1 Flash 1017",
+    "setup": "Flare · TP2 · disk Engram",
+    "model": "DeepSeek-V4.1-Flash",
+    "folder": "2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/raw",
+    "files": [
+      "cap4096-low-rw80-c16-4k.json",
+      "cap4096-low-rw80-c2-4k.json",
+      "cap4096-low-rw80-c4-4k.json",
+      "cap4096-low-rw80-c8-4k.json"
+    ]
+  },
+  "glm-dflash": {
+    "gpu": "2 × RTX PRO 6000",
+    "name": "GLM-5.3 Flash",
+    "setup": "TensorFold · DFlash2 TP2",
+    "model": "glm53-tensorfold-exl3-tp2-327k-c4-dflash2-r1",
+    "folder": "2026-11-21-sage-s21-flash-qualification-evidence/native/capacity",
+    "files": [
+      "glm-c4.json",
+      "glm-postrestore-c2.json"
+    ]
+  },
+  "sage-r3": {
+    "gpu": "2 × RTX PRO 6000",
+    "name": "Sage S2.1 Flash",
+    "setup": "TensorFold · TP2 · R3 · 327K",
+    "model": "sage-s21-flash-exl3-tp2-327k-c4-r3",
+    "folder": "2026-11-21-sage-s21-flash-qualification-evidence/native/capacity",
+    "files": [
+      "r3-c4.json"
+    ]
+  },
+  "sage-r4": {
+    "gpu": "2 × RTX PRO 6000",
+    "name": "Sage S2.1 Flash",
+    "setup": "TensorFold · TP2 · R4 · MTP · 327K",
+    "model": "sage-s21-flash-exl3-tp2-mtp1-327k-c2-r4",
+    "folder": "2026-11-21-sage-s21-flash-qualification-evidence/native/capacity",
+    "files": [
+      "r4-c2.json"
+    ]
+  },
+  "sage-r2": {
+    "gpu": "2 × RTX PRO 6000",
+    "name": "Sage S2.1 Flash",
+    "setup": "TensorFold · TP2 · R2 · MTP · 64K",
+    "model": "sage-s21-flash-exl3-tp2-mtp1-r2",
+    "folder": "2026-11-21-sage-s21-flash-qualification-evidence/native/capacity",
+    "files": [
+      "r2-c1.json",
+      "r2-c4.json"
+    ]
+  },
+  "sage-r1": {
+    "gpu": "2 × RTX PRO 6000",
+    "name": "Sage S2.1 Flash",
+    "setup": "TensorFold · TP2 · R1 · 64K",
+    "model": "sage-s21-flash-exl3-tp2-r1",
+    "folder": "2026-11-21-sage-s21-flash-qualification-evidence/native/capacity",
+    "files": [
+      "r1-c1.json",
+      "r1-c4.json"
+    ]
+  },
+  "glm-flare": {
+    "gpu": "2 × RTX PRO 6000",
+    "name": "GLM-5.3 Flash",
+    "setup": "Flare · QAD TP2",
+    "model": "glm53-flare-47581cca-tp2-c4-mtp3",
+    "folder": "2026-10-21-flare-glm53-trial-evidence/raw",
+    "files": [
+      "flare-natural-ctx10240-c1.json",
+      "flare-natural-ctx10240-c4.json",
+      "flare-natural-ctx32768-c1.json",
+      "flare-natural-ctx32768-c4.json"
+    ],
+    "note": "Initial trial before tuning."
+  },
+  "glm-fp4": {
+    "gpu": "2 × RTX PRO 6000",
+    "name": "GLM-5.3 Flash",
+    "setup": "vLLM · FP4 TP2",
+    "model": "glm53-nvidia-fp4-local-tp2-327k-c4-mtp3-r2",
+    "folder": "2026-10-21-flare-glm53-trial-evidence/raw",
+    "files": [
+      "incumbent-natural-ctx10240-c1.json",
+      "incumbent-natural-ctx10240-c4.json",
+      "incumbent-natural-ctx32768-c1.json",
+      "incumbent-natural-ctx32768-c4.json"
+    ]
+  },
+  "swift-fp8-dflash": {
+    "gpu": "1 × RTX PRO 6000",
+    "name": "Swift 1.5 FP8",
+    "setup": "SGLang · DFlash2",
+    "model": "candidate-dflash2",
+    "folder": "2026-11-02-swift-fp8-dflash2-evidence/raw/native/dflash2",
+    "files": [
+      "dflash2-ctx32768-c1.json",
+      "dflash2-ctx32768-c2.json",
+      "dflash2-ctx32768-c4.json",
+      "dflash2-ctx8192-c1.json",
+      "dflash2-ctx8192-c2.json",
+      "dflash2-ctx8192-c4.json"
+    ],
+    "note": "Both FP8 arms failed the strict format check."
+  },
+  "swift-fp8-base": {
+    "gpu": "1 × RTX PRO 6000",
+    "name": "Swift 1.5 FP8",
+    "setup": "SGLang · No draft",
+    "model": "candidate-nospec",
+    "folder": "2026-11-02-swift-fp8-dflash2-evidence/raw/native/nospec",
+    "files": [
+      "nospec-ctx32768-c1.json",
+      "nospec-ctx32768-c2.json",
+      "nospec-ctx32768-c4.json",
+      "nospec-ctx8192-c1.json",
+      "nospec-ctx8192-c2.json",
+      "nospec-ctx8192-c4.json"
+    ],
+    "note": "Both FP8 arms failed the strict format check."
+  },
+  "swift-bf16": {
+    "gpu": "1 × RTX PRO 6000",
+    "name": "Swift 1.5 BF16",
+    "setup": "SGLang · MTP3",
+    "model": "[QUALIFICATION_FINAL_MODEL_ALIAS]",
+    "folder": "2026-11-01-swift-tp1-gpu0-evidence/raw/final-capacity/mtp3",
+    "files": [
+      "mtp3-final-r4-summary-ctx32768-c1-r1-a1.json",
+      "mtp3-final-r4-summary-ctx32768-c16-r1-a1.json",
+      "mtp3-final-r4-summary-ctx32768-c2-r1-a1.json",
+      "mtp3-final-r4-summary-ctx32768-c4-r1-a1.json",
+      "mtp3-final-r4-summary-ctx32768-c8-r1-a1.json",
+      "mtp3-final-r4-summary-ctx8192-c1-r1-a1.json",
+      "mtp3-final-r4-summary-ctx8192-c16-r1-a1.json",
+      "mtp3-final-r4-summary-ctx8192-c2-r1-a1.json",
+      "mtp3-final-r4-summary-ctx8192-c4-r1-a1.json",
+      "mtp3-final-r4-summary-ctx8192-c8-r1-a1.json"
+    ],
+    "note": "Final sweep. Strict formatting failed. At C16 the engine ran at most nine requests at once."
+  },
+  "swift-iq3": {
+    "gpu": "1 × RTX PRO 6000",
+    "name": "Swift Flash IQ3",
+    "setup": "llama.cpp · R3",
+    "model": "swift15-flash-next-iq3-327k-c4-medium-r3",
+    "folder": "2026-09-26-single-gpu-qualification-evidence/raw-run-evidence",
+    "files": [
+      "swift-iq3-r3-final-c1-unique.json",
+      "swift-iq3-r3-final-c4-shared.json",
+      "swift-iq3-r3-final-c4-unique.json"
+    ],
+    "note": "Missed the coding threshold."
+  },
+  "swift-ninfer": {
+    "gpu": "1 × RTX 5090",
+    "name": "Swift 1.5 27B",
+    "setup": "NInfer · DFlash2",
+    "model": "qwen38-swift15-ninfer-dflash2-262k",
+    "folder": "2026-12-03-inkling2-mini-flare-1p1d-four-stack-benchmark-evidence/raw",
+    "files": [
+      "t2-swift15-nothink-c1-131k.json",
+      "t2-swift15-nothink-c1-240k.json",
+      "t2-swift15-nothink-c1-254k.json",
+      "t2-swift15-nothink-c1-32k.json",
+      "t2-swift15-nothink-c1-4k.json",
+      "t2-swift15-nothink-c16-4k.json",
+      "t2-swift15-nothink-c2-4k.json",
+      "t2-swift15-nothink-c4-4k.json",
+      "t2-swift15-nothink-c8-4k.json"
+    ],
+    "note": "Separate single-GPU arm of the four-stack study."
+  },
+  "qwen38": {
+    "gpu": "1 × RTX 5090",
+    "name": "Qwen3.8 27B",
+    "setup": "llama.cpp · Q4 · MTP3",
+    "model": "qwen38-27b-unsloth-ud-q4_k_xl-native-mtp3-262k",
+    "folder": "2026-09-12-qwen38-efficient-variants-rtx5090-evidence",
+    "files": [
+      "incumbent-capacity-32.json"
+    ],
+    "note": "Five-request scout. No challenger passed every gate."
+  },
+  "qwopus": {
+    "gpu": "1 × RTX 5090",
+    "name": "Qwopus Flash",
+    "setup": "llama.cpp · Q6 · No draft",
+    "model": "qwopus38-27b-flash-q6k-nospec-64k",
+    "folder": "2026-09-12-qwen38-efficient-variants-rtx5090-evidence",
+    "files": [
+      "qwopus-capacity-32.json"
+    ],
+    "note": "Five-request scout. No challenger passed every gate."
+  },
+  "signal": {
+    "gpu": "1 × RTX 5090",
+    "name": "Signal 27B",
+    "setup": "llama.cpp · Q6 · No draft",
+    "model": "signal38-27b-q6k-nospec-64k",
+    "folder": "2026-09-12-qwen38-efficient-variants-rtx5090-evidence",
+    "files": [
+      "signal-nospec-capacity-32.json"
+    ],
+    "note": "Five-request scout. No challenger passed every gate."
+  },
+  "swift-q6": {
+    "gpu": "1 × RTX 5090",
+    "name": "Swift 27B",
+    "setup": "llama.cpp · Q6 · No draft",
+    "model": "swift38-27b-q6k-nospec-64k",
+    "folder": "2026-09-12-qwen38-efficient-variants-rtx5090-evidence",
+    "files": [
+      "swift-nospec-capacity-32.json"
+    ],
+    "note": "Five-request scout. No challenger passed every gate."
+  }
+}

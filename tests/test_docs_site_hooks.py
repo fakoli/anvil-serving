@@ -231,3 +231,31 @@ def test_card_sources_validate_selected_native_evidence():
     for schema in cards.evidence.BENCHMARK_SCHEMAS:
         with pytest.raises(ValueError, match="native"):
             cards.sample({"schema": schema, "count": 1}, custom, path)
+
+
+def test_compare_models_uses_measured_arm_and_single_source():
+    compare = _hook("benchmark_compare")
+    profiles = compare.load_profiles(REPO / "docs")
+    by_id = {profile["id"]: profile for profile in profiles}
+    inkling, swift = by_id["inkling"], by_id["swift-ninfer"]
+    assert inkling["finding"] == swift["finding"]
+    assert inkling["gpu"] == "2 × RTX PRO 6000" and swift["gpu"] == "1 × RTX 5090"
+    assert len([p for p in profiles if p["gpu"] == inkling["gpu"]]) >= 5
+    runs = {run["id"]: run for profile in profiles for run in profile["runs"]}
+    qwen = runs["qwen4.4096.16.unique"]
+    assert qwen["requests"] == 32 and qwen["values"]["Aggregate output"] == 867.06
+    assert qwen["values"]["Prompt length"] == 3644
+    assert qwen["source"].endswith("/qwen4-1p1d-c16-4k.json")
+    assert runs["flash-1214-16.32768.1.shared"]["reasoning"] == "high"
+    assert "</script>" not in compare.render(["</script>"]).removesuffix("</script>")
+
+
+def test_compare_models_rejects_mislabeled_or_incomplete_runs():
+    import pytest
+
+    compare = _hook("benchmark_compare")
+    path = REPO / "docs/findings/2026-12-15-deepseek-v41-flash-1214-evidence/raw"
+    with pytest.raises(ValueError, match="model mismatch"):
+        compare._run(path / "c16/32768-1.json", "some-other-model")
+    with pytest.raises(ValueError, match="performance-eligible"):
+        compare._run(path / "qual/c16-4k.json", "DeepSeek-V4.1-Flash")

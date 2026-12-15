@@ -11,7 +11,7 @@ and never promotes a model by itself.
 <div class="av-grid">
 <a class="av-card" href="results/"><span class="av-card__kicker">Explore</span><span class="av-card__title">See the numbers</span><span class="av-card__body">Every finding in one record format, with interactive throughput and time-to-first-token charts.</span><span class="av-card__go">Benchmark results →</span></a>
 <a class="av-card" href="../recipes/"><span class="av-card__kicker">Run</span><span class="av-card__title">Take a measured recipe</span><span class="av-card__body">Every published recipe by hardware, with a download and the findings that measured it.</span><span class="av-card__go">Serve recipes →</span></a>
-<a class="av-card" href="comparison/"><span class="av-card__kicker">Decide</span><span class="av-card__title">Compare models</span><span class="av-card__body">TTFT, throughput, context, and reasoning mode grouped by card and workload.</span><span class="av-card__go">Comparison table →</span></a>
+<a class="av-card" href="compare/"><span class="av-card__kicker">Decide</span><span class="av-card__title">Compare models</span><span class="av-card__body">Choose up to five configurations on the same GPUs. Compare decode, prefill, latency and workload side by side.</span><span class="av-card__go">Open comparison tool →</span></a>
 <a class="av-card" href="voice-models/"><span class="av-card__kicker">Speech</span><span class="av-card__title">Voice model results</span><span class="av-card__body">Speech recognition, speech generation, and spoken answers, with every failed gate retained.</span><span class="av-card__go">Voice results →</span></a>
 </div>
 

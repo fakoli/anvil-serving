@@ -26,7 +26,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from anvil_serving.benchmarking import records  # noqa: E402
-from scripts import benchmark_cards  # noqa: E402
+from scripts import benchmark_cards, benchmark_compare  # noqa: E402
 
 INDEX_URI = "benchmarks/results/index.json"
 RESULTS_PAGE = "benchmarks/results.md"
@@ -280,6 +280,12 @@ def on_page_markdown(markdown, page, config, files):
         return render_metrics(record["headline"])
 
     markdown = METRICS_MARKER.sub(metrics, markdown)
+    if uri == "benchmarks/compare.md":
+        profiles = benchmark_compare.load_profiles(Path(config["docs_dir"]))
+        return markdown.replace("<!-- comparison-data -->", benchmark_compare.render(profiles))
+    if uri == "benchmarks/comparison.md" and markdown.startswith("# "):
+        heading, _, rest = markdown.partition("\n")
+        return heading + "\n\n[Compare up to five models side by side](compare.md){ .md-button .md-button--primary }\n" + rest
     if uri == RESULTS_PAGE:
         counts = _index["counts"]
         summary = (

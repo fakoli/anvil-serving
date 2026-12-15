@@ -160,7 +160,8 @@ nav:
   - Benchmarks:
       - Overview: benchmarks/index.md
       - Explore results: benchmarks/results.md
-      - Compare models: benchmarks/comparison.md
+      - Compare models: benchmarks/compare.md
+      - Comparison guide: benchmarks/comparison.md
       - Voice model results: benchmarks/voice-models.md
       - Model dossiers: benchmarks/models/index.md
       - Hardware:
