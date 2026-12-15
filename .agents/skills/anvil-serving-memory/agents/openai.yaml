@@ -1,0 +1,4 @@
+interface:
+  display_name: "Anvil Memory"
+  short_description: "Inspect banks, access and reviewed transfers"
+  default_prompt: "Use $anvil-serving-memory to inspect current bank access and preview the requested change."

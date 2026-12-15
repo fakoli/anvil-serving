@@ -4,6 +4,14 @@
 
 ## Current status and review date
 
+!!! info "Decision snapshot (2026-12-09 FP8 single-GPU lane)"
+
+    - **Product role:** incomplete `no-promotion` direct benchmark record; it carries no public promotion authorization and records no live route, client assignment, or replacement of the separately recorded DeepSeek primary.
+    - **Selected configuration:** `Qwen/Qwen4-35B-A3B-FP8` at `96ea0a8503cae69ab63ba4710bce595e50d2998e`, vLLM `f247de72ba79b767ef778ec3b8ae042f77f56c13`, FP8 weights, NVFP4 KV, one RTX PRO 6000 Blackwell Max-Q, `1,048,576` configured context, `max_num_seqs=4`, and three speculative draft tokens.
+    - **Evidence and bounded result:** direct functional/context/vision checks passed; `1,048,448` input plus `128` output reserve passed; a warm shared-cache C4 `n=4` cell measured `417.54` aggregate output tok/s, while C1 measured `229.39` decode tok/s p50 (4K shared) and `221.54` tok/s / `694.28 ms` first text (8K unique); a 128-item control recorded FP8 and an unattested BF16 arm at `107/128` each.
+    - **Important limitation:** no matched performance arm, sustained-load memory window, or campaign restoration receipt; the BF16 arm identity and subset seed are missing publicly, so it is not an auditable comparison; the 8K C1 historical reference differs in model, engine, tokenizer, and date; no routed-client acceptance.
+    - **Evidence cutoff and review date:** 2026-12-09.
+
 !!! info "Decision snapshot (2026-12-05 rollback baseline; promoted 2026-12-04)"
 
     - **Product role:** Retained `rollback` primary baseline (`llm.primary`, `llm.auxiliary`, `vision.general`, `vision.ocr`) after the `2026-12-05` promotion of [`DeepSeek V4.1 Flash 1017`](deepseek-v41-flash.md) `TP=2`.
@@ -14,6 +22,8 @@
     - **Important limitation:** Small sweep samples (`n=2..32`); upstream returns HTTP `400` on `reasoning_effort="medium"` or `"none"`; `aider` Go (`alphametics`) scored `0/1` (`16,384`-token reasoning budget exhaustion); `--lossless-kv-compression gpu` is unsupported without embedded core cubins; post-optimization `524K/960K` checks are `n=1` routed probes.
     - **Evidence cutoff:** 2026-12-05.
     - **Review date:** 2026-12-05.
+
+The immutable identity, topology, and recipe sections below describe the retained 2026-12-04 FLARE rollback lane. The bounded identity for the 2026-12-09 FP8 lane is in its snapshot and [dated finding](../../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu.md).
 
 ## Immutable identity
 
@@ -64,5 +74,6 @@ After user authorization (`2026-12-04`), `local-inference-lab/Qwen4-35B-A3B-FLAR
 
 ## Dated run history
 
+- **2026-12-09:** [Qwen4-35B-A3B-FP8 single-GPU direct benchmark record](../../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu.md) (one RTX PRO 6000 Blackwell Max-Q; direct functional, context, vision, C4 warm shared-cache, and 128-item FP8/unattested-BF16 control; incomplete `no-promotion`, not a qualification; [artifact index](../../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu-evidence/README.md)).
 - **2026-12-05:** [Anvil Forge End-to-End v2 Qwen4-35B-A3B LoRA and 3-Arm A/B Evaluation Campaign](../../findings/2026-12-05-anvil-forge-qwen4-lora-v2.md) (`Primary Node`, `2x RTX PRO 6000`, `max_seq_len=4096`, `r=16` BF16 LoRA, `challenger`, `no-promotion`; [artifact index](../../findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/README.md)).
 - **2026-12-04:** [Qwen4-35B-A3B FLARE 1P1D Qualification, 1M Staging Optimization, and Primary Promotion](../../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark.md) (`Primary Node`, `2x RTX PRO 6000`, `1,048,576` context, `C16`, `current`, `promoted`; [artifact index](../../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/README.md)).

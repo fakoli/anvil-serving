@@ -1,0 +1,21 @@
+{
+  "schema": "anvil-serving.benchmark-configuration-reconstruction/v1",
+  "campaign_id": "2026-12-09-qwen4-35b-a3b-fp8-single-gpu",
+  "model": {
+    "repository": "Qwen/Qwen4-35B-A3B-FP8",
+    "revision": "96ea0a8503cae69ab63ba4710bce595e50d2998e",
+    "served_name": "qwen4-35b-a3b-fp8",
+    "weight_format": "FP8"
+  },
+  "runtime": {
+    "engine": "vLLM",
+    "engine_revision": "f247de72ba79b767ef778ec3b8ae042f77f56c13",
+    "image_digest": "sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286",
+    "kv_cache_format": "NVFP4",
+    "speculative_draft_tokens": 3
+  },
+  "hardware": {"gpu_count": 1, "gpu": "NVIDIA RTX PRO 6000 Blackwell Max-Q", "memory_mib": 97887},
+  "bf16_control": {"identity_status": "not recorded in retained public evidence", "repository": null, "revision": null, "engine": null, "engine_revision": null, "image_digest": null, "kv_cache_format": null, "hardware": null, "subset_seed": null, "consequence": "The equal-score observation is not an auditable or reproducible FP8-versus-BF16 comparison."},
+  "configured_limits": {"context_window_tokens": 1048576, "max_num_seqs": 4},
+  "privacy_boundary": "No endpoint, host, container, filesystem, route, or client identity is retained."
+}

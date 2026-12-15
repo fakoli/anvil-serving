@@ -1,0 +1,16 @@
+{
+  "schema": "anvil-serving.benchmark-decision-summary/v1",
+  "campaign_id": "2026-12-09-qwen4-35b-a3b-fp8-single-gpu",
+  "complete": false,
+  "identity": {"model": "Qwen/Qwen4-35B-A3B-FP8@96ea0a8503cae69ab63ba4710bce595e50d2998e", "engine": "vLLM f247de72ba79b767ef778ec3b8ae042f77f56c13", "quantization": "FP8 weights; NVFP4 KV", "hardware": "1x NVIDIA RTX PRO 6000 Blackwell Max-Q"},
+  "workload": {"scope": "direct functional, context-boundary, warm shared-cache C1/C4 capacity, unique-cache 8K C1 capacity, four synthetic multimodal cases, and bounded MCQ control", "context_tokens": 1048576, "concurrency": [1, 4]},
+  "measurement": {"path": "direct online endpoint", "cache_states": {"capacity_c1_shared": "warm/shared", "capacity_c4_shared": "warm/shared", "capacity_c1_unique_8k": "unique"}, "sample_counts": {"capacity_c1_shared": 4, "capacity_c4_shared": 4, "capacity_c1_unique_8k": 4, "context_boundary": 1, "multimodal_cases": 4, "quality_control": 128}, "statistics": ["p50", "p95 descriptive at n=4"]},
+  "gates": [{"name": "functional preflight", "status": "passed"}, {"name": "near-maximum context boundary", "status": "passed"}, {"name": "multimodal", "status": "passed"}, {"name": "bounded FP8/BF16 MCQ observation", "status": "unattested"}],
+  "headline_results": [{"name": "context", "value": "1,048,448 input plus 128 output reserve accepted; 1,048,577 input rejected"}, {"name": "capacity", "value": "417.54 aggregate output tok/s at C4, n=4, shared warm cache; 229.39 decode tok/s p50 at 4K C1 shared, n=4"}, {"name": "unique 8K C1", "value": "221.54 decode tok/s p50 and 694.28 ms time to first visible text p50, n=4"}, {"name": "quality observation", "value": "107/128 FP8 and 107/128 unattested BF16 arm; not an auditable comparison"}],
+  "failures": [],
+  "limitations": ["No matched performance control.", "Capacity samples are n=4 natural output; shared and unique cache cells are not pooled.", "BF16 control repository, revision, runtime, hardware, and subset seed are absent; the equal-count observation is unattested and not auditable.", "Campaign restoration receipt is absent; this blocks qualification or completion.", "Historical 8K reference changes model, engine, tokenizer, weight/KV formats, speculative configuration, and date.", "No fleet or routed-client acceptance claim."],
+  "decision": {"evidence_labels": ["functional", "capacity", "quality"], "decision_labels": ["no-promotion"], "promotion_authorized": false, "next_gate": "Independent sustained-load, restoration, and fleet-convergence evidence before any qualification or broader service claim."},
+  "evidence": ["raw/functional-summary.json", "raw/context-boundary.json", "raw/capacity-summary.json", "raw/capacity-c1-shared-summary.json", "raw/historical-shape-c1-8192-summary.json", "raw/fp8-mcq-summary.json"],
+  "metrics_coverage": {"profile": "limited direct benchmark", "status": "partial", "frozen_plan": null, "required_cells": [], "cells": {}, "missing_required_metrics": ["matched controlled-output performance comparison", "sustained-load memory window", "campaign restoration receipt", "attested BF16 control identity and subset seed", "routed client acceptance"]},
+  "comparison_evidence": null
+}

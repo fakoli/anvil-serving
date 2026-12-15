@@ -1,6 +1,6 @@
 # CLI Reference
 
-`anvil-serving` is the operator interface for all ten product families. This
+`anvil-serving` is the operator interface for all product families. This
 landing page maps user goals to focused references; the executable source of
 truth is `anvil-serving product`, and the exhaustive command surface comes
 from the validated manifest.
@@ -13,7 +13,7 @@ compact manifest contract are recorded in
 ## Command areas
 
 Product discovery is the CLI's cross-family entry point; the remaining rows
-map to the ten product families.
+map to the product families.
 
 | Area | Top-level verbs | Reference |
 | --- | --- | --- |
@@ -26,6 +26,7 @@ map to the ten product families.
 | Anvil Media | `media` | [Media](cli/media.md) |
 | Anvil Scribe | `scribe` | [Scribe](cli/scribe.md) |
 | Anvil Agent | `agent` | [Agent](cli/agent.md) |
+| Anvil Memory | `memory` | [Bank health and scoped access](HINDSIGHT.md#owner-commands) |
 | Anvil Connect | `connect` | [Anvil Connect](cli/connect.md) |
 | Control Plane & Fleet | `fleet`, `harness`, `mcp`, `controller`, `host`, `doctor`, `upgrade`, `topology`, `collectors`, `dashboard`, `edge`, `workbench` | [Control Plane & Fleet](cli/control-plane.md) · [Fleet](cli/fleet.md) · [Host & setup](cli/host.md) |
 
@@ -132,7 +133,7 @@ required operands, choices, and defaults.
 | Command path | Purpose | Class / output | Declared command options |
 |---|---|---|---|
 | `product` | Discover product families, boundaries, and ordered user journeys. | `read` / `bounded` | - |
-| `product families` | List the ten product families and their boundaries. | `read` / `bounded` | - |
+| `product families` | List the product families and their boundaries. | `read` / `bounded` | - |
 | `product journey` | Show the ordered journey for one product family. | `read` / `bounded` | - |
 | `init` | Scaffold the operational config home (or a single-model bring-up with --single-model). | `mutate` / `bounded` | - |
 | `models` | Manage model catalog, artifacts, and recipes. | `read` / `bounded` | - |
@@ -210,6 +211,7 @@ required operands, choices, and defaults.
 | `serves logs` | Read bounded model serve logs. | `read` / `bounded` | `--follow` |
 | `serves multiplex` | Run the single-resident model multiplexer. | `process` / `foreground` | - |
 | `router` | Manage the deployed router and its lifecycle. | `read` / `bounded` | - |
+| `router enroll-bot` | Verify a protected Hindsight bank before enabling its bot key. | `mutate` / `bounded` | `--bank`<br>`--provisioner`<br>`--prepared-tailscale`<br>`--confirm` |
 | `router startup-abort` | Abort one never-admitted failed startup while preserving retained accounting. | `mutate` / `bounded` | `--config`<br>`--preview-out`<br>`--confirm` |
 | `router recovery-status` | Inspect protected custody sidecars without authorizing recovery. | `read` / `bounded` | `--container`<br>`--ledger` |
 | `router export-config` | Export the verified, secret-free configuration mounted by the running router. | `read` / `bounded` | `--container`<br>`--expected-sha256`<br>`--out` |
@@ -222,7 +224,8 @@ required operands, choices, and defaults.
 | `router keys` | Manage local device API keys and inspect bounded access history. | `read` / `bounded` | - |
 | `router keys init` | Initialize protected device-key storage without changing the master key. | `mutate` / `bounded` | `--config`<br>`--container` |
 | `router keys migrate` | Migrate first-bootstrap accounting offline with an absent protected backup. | `mutate` / `bounded` | `--config`<br>`--container`<br>`--backup-out`<br>`--offline`<br>`--confirm`<br>`--compose`<br>`--env-file`<br>`--journal-mode`<br>`--maintenance-receipt` |
-| `router keys create` | Create a scoped device key and save its secret once to a protected file. | `mutate` / `bounded` | `--config`<br>`--container`<br>`--compose`<br>`--offline`<br>`--confirm`<br>`--name`<br>`--model`<br>`--path`<br>`--rpm`<br>`--expires-days`<br>`--out` |
+| `router keys prepare-tailscale` | Prepare a Tailscale device key without granting access. | `mutate` / `bounded` | `--out` |
+| `router keys create` | Create a scoped device key or enroll a prepared Tailscale key. | `mutate` / `bounded` | `--config`<br>`--container`<br>`--compose`<br>`--offline`<br>`--confirm`<br>`--name`<br>`--model`<br>`--path`<br>`--rpm`<br>`--prepared-tailscale`<br>`--expires-days`<br>`--out` |
 | `router keys list` | List key IDs, grants, and lifecycle state without secrets. | `read` / `bounded` | `--config`<br>`--container` |
 | `router keys revoke` | Revoke a device key for subsequent requests. | `mutate` / `bounded` | `--config`<br>`--container`<br>`--key-id` |
 | `router keys bind` | Bind an ordinary key to an operator-controlled owner with revision CAS. | `mutate` / `bounded` | `--config`<br>`--container`<br>`--key-id`<br>`--kind`<br>`--owner-id`<br>`--expected-revision`<br>`--dry-run` |
@@ -249,7 +252,7 @@ required operands, choices, and defaults.
 | `router routes status` | Show durable live route transaction state. | `read` / `bounded` | `--router-url` |
 | `router routes rollback` | Preview rollback to one retained route revision. | `read` / `bounded` | `--revision`<br>`--router-url` |
 | `router routes resume` | Preview recovery of a held route transaction. | `read` / `bounded` | `--transaction-id`<br>`--router-url` |
-| `router routes rebase` | Rebase stopped protected route authority across a memory-, realtime-, or audio-route-only boot-config migration. | `mutate` / `bounded` | `--old-config`<br>`--new-config`<br>`--compose`<br>`--env-file`<br>`--startup-abort-config`<br>`--current-stop-receipt`<br>`--helper-image-id`<br>`--expected-state-sha256`<br>`--expected-plan-sha256`<br>`--dry-run`<br>`--confirm` |
+| `router routes rebase` | Rebase stopped route authority for a scoped memory, realtime, audio, or prefill-removal migration. | `mutate` / `bounded` | `--old-config`<br>`--new-config`<br>`--compose`<br>`--env-file`<br>`--startup-abort-config`<br>`--current-stop-receipt`<br>`--helper-image-id`<br>`--expected-state-sha256`<br>`--expected-plan-sha256`<br>`--reverse-current-stop`<br>`--dry-run`<br>`--confirm` |
 | `router endpoint` | Show the router listen address and this node's Tailscale DNS name. | `read` / `bounded` | - |
 | `router status` | Show router status. | `read` / `bounded` | - |
 | `router fleet-status` | Report which configured capabilities have a reachable backing serve. | `read` / `bounded` | `--config`<br>`--live`<br>`--container`<br>`--installed-config`<br>`--probe-perspective`<br>`--timeout` |
@@ -413,6 +416,19 @@ required operands, choices, and defaults.
 | `agent` | Glasses turns to your own agents, and the memomind_glasses MCP tool. | `read` / `bounded` | - |
 | `agent run` | Run the loopback Anvil Agent service in the foreground. | `process` / `foreground` | `--config` |
 | `agent validate` | Check the Anvil Agent config and its references offline. | `read` / `bounded` | `--config` |
+| `memory` | Inspect banks and manage scoped memory access. | `read` / `bounded` | - |
+| `memory bank` | Inspect and create memory banks and inspect operation receipts. | `read` / `bounded` | - |
+| `memory bank show` | Show bank status or an operation receipt. | `read` / `bounded` | `--bank`<br>`--receipt` |
+| `memory bank check` | Check a named set through a governed client. | `read` / `bounded` | `--set` |
+| `memory bank create` | Create a bank or run an isolated rehearsal. | `mutate` / `bounded` | `--principal`<br>`--template`<br>`--rehearsal`<br>`--receipt`<br>`--confirm` |
+| `memory access` | Inspect or change scoped memory access. | `read` / `bounded` | - |
+| `memory access show` | Show access or explain effective access. | `read` / `bounded` | `--bank`<br>`--principal` |
+| `memory access grant` | Preview or confirm a scoped grant. | `mutate` / `bounded` | `--bank`<br>`--principal`<br>`--for`<br>`--permanent`<br>`--operation`<br>`--receipt`<br>`--confirm` |
+| `memory access revoke` | Preview or confirm a grant revocation. | `mutate` / `bounded` | `--grant`<br>`--receipt`<br>`--confirm` |
+| `memory access extend` | Review or extend one active temporary grant. | `mutate` / `bounded` | `--grant`<br>`--until`<br>`--receipt`<br>`--confirm` |
+| `memory notes` | Publish or transfer a reviewed selection. | `read` / `bounded` | - |
+| `memory notes transfer` | Preview or confirm a reviewed transfer plan. | `mutate` / `bounded` | `--retire-copy`<br>`--plan`<br>`--receipt`<br>`--confirm` |
+| `memory notes publish` | Review or authorize a pinned publication recipe. | `mutate` / `bounded` | `--recipe`<br>`--disable`<br>`--receipt`<br>`--confirm` |
 | `fleet` | Cross-host visibility across the declared operator topology. | `read` / `bounded` | - |
 | `fleet workloads` | Read a bounded canonical workload snapshot from one fleet controller. | `read` / `bounded` | `--controller-url`<br>`--auth-env`<br>`--expected-node`<br>`--owner`<br>`--kind`<br>`--state`<br>`--host`<br>`--active-only`<br>`--recent-seconds`<br>`--limit` |
 | `fleet version` | Report anvil-serving version skew across declared fleet hosts. | `read` / `bounded` | `--host`<br>`--timeout` |

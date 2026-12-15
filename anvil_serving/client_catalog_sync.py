@@ -466,8 +466,12 @@ def _validate_compaction(
     recent_key: str,
     align_reserve: bool = False,
 ) -> None:
-    if label == "OpenClaw" and compaction.get("mode") != "safeguard":
+    # OpenClaw 2026.12 replaced compaction.mode with an optional boolean
+    # "enabled" and rejects the old key, so accept either schema.
+    if label == "OpenClaw" and compaction.get("mode", "safeguard") != "safeguard":
         raise ClientCatalogError("OpenClaw compaction mode must remain safeguard")
+    if label == "OpenClaw" and compaction.get("enabled", True) is not True:
+        raise ClientCatalogError("OpenClaw compaction must remain enabled")
     if label == "Pi" and compaction.get("enabled") is not True:
         raise ClientCatalogError("Pi compaction must remain enabled")
     reserve_declared = reserve_key in compaction
@@ -617,22 +621,28 @@ def _render_openclaw_document(catalog: Mapping, openclaw: Mapping, *, align_comp
         elif not isinstance(image_model, str) or image_model.startswith("anvil/"):
             defaults["imageModel"] = {"primary": "anvil/vision.general"}
     else:
+        # Keep a selection of a still-listed model that accepts images.
+        image_refs = {
+            "anvil/" + alias for alias in openclaw_aliases if "image" in models[alias]["input"]
+        }
+
+        def is_stale(item) -> bool:
+            return isinstance(item, str) and item.startswith("anvil/") and item not in image_refs
+
         image_model = defaults.get("imageModel")
         if isinstance(image_model, dict):
-            primary = image_model.get("primary")
-            if isinstance(primary, str) and primary.startswith("anvil/"):
+            if is_stale(image_model.get("primary")):
                 image_model.pop("primary")
             fallbacks = image_model.get("fallbacks")
             if isinstance(fallbacks, list):
-                retained = [item for item in fallbacks
-                            if not (isinstance(item, str) and item.startswith("anvil/"))]
-                if retained:
+                retained = [item for item in fallbacks if not is_stale(item)]
+                if retained or (not fallbacks and "primary" in image_model):
                     image_model["fallbacks"] = retained
                 else:
                     image_model.pop("fallbacks")
             if not image_model:
                 defaults.pop("imageModel")
-        elif isinstance(image_model, str) and image_model.startswith("anvil/"):
+        elif is_stale(image_model):
             defaults.pop("imageModel")
     compaction_models = [
         models[alias]
@@ -711,15 +721,20 @@ def _render_pi_documents(
     pi_provider["models"] = rendered_rows
 
     rendered_pi_settings = json.loads(json.dumps(pi_settings))
-    enabled_models = rendered_pi_settings.get("enabledModels")
-    if not isinstance(enabled_models, list):
-        raise ClientCatalogError("Pi enabledModels must be a list")
-    retained = [
-        value
-        for value in enabled_models
-        if isinstance(value, str) and not value.startswith("anvil/")
-    ]
-    rendered_pi_settings["enabledModels"] = retained + ["anvil/" + alias for alias in pi_aliases]
+    # Pi treats a missing enabledModels as "all available models". Writing a list
+    # here would hide every other provider, so only an existing list is managed.
+    if "enabledModels" in rendered_pi_settings:
+        enabled_models = rendered_pi_settings["enabledModels"]
+        if not isinstance(enabled_models, list):
+            raise ClientCatalogError("Pi enabledModels must be a list")
+        retained = [
+            value
+            for value in enabled_models
+            if isinstance(value, str) and not value.startswith("anvil/")
+        ]
+        rendered_pi_settings["enabledModels"] = retained + [
+            "anvil/" + alias for alias in pi_aliases
+        ]
     if rendered_pi_settings.get("defaultProvider") == "anvil":
         default_model = rendered_pi_settings.get("defaultModel")
         if default_model not in pi_aliases:

@@ -64,7 +64,7 @@ from .audio import (
     TRANSCRIPTIONS_PATH,
     audio_purpose_for_path,
 )
-from .config import PURPOSE_EMBEDDING, PURPOSE_RERANK, normalize_model_alias
+from .config import PURPOSE_EMBEDDING, PURPOSE_RERANK
 from .front_door_runtime import ClientAdmission, DeliveryWorker
 from .model_metadata import device_model_capabilities, device_router_status
 from .request_control import RequestControl, RequestControlError, RequestDeadlineExceeded
@@ -97,8 +97,10 @@ from .identity import (IdentityError, configured_scope_caller, legacy_caller, lo
 from .usage_store import UsageError, UsageQuery, AuthorityScope
 from ..observability.dashboard.contracts import strict_json
 from .memory import MemoryError, MemoryRouter
+from .memory_governance import OwnerCheckBusy
 from .memory_mcp import MemoryMCP
 from .realtime import REALTIME_PATH, RealtimeError, RealtimeGateway, is_websocket_upgrade
+from .tailscale import forwarded_device_id
 from ..control_plane.authorization import (
     AuthorizationPolicy,
     INFERENCE_USE,
@@ -142,6 +144,36 @@ class _RouterHTTPServer(ThreadingHTTPServer):
     # On Unix retain fast restart, but never load-share with another router.
     allow_reuse_address = os.name != "nt"
     allow_reuse_port = False
+
+    _serve_ingress = None
+
+    def enable_tailscale(self, policy):
+        from .tailscale import bind_ingress
+        self._serve_ingress, self._close_ingress = bind_ingress(policy, self)
+
+    def serve_forever(self, poll_interval=0.5):
+        if self._serve_ingress is None:
+            return super().serve_forever(poll_interval)
+        listener = self._serve_ingress
+        try:
+            thread = threading.Thread(target=listener.serve_forever, args=(poll_interval,), daemon=True)
+            thread.start()
+        except BaseException:
+            # No serving thread exists to shut down or join on startup failure.
+            self._close_ingress()
+            raise
+        try:
+            super().serve_forever(poll_interval)
+        finally:
+            listener.shutdown()
+            thread.join()
+
+    def server_close(self):
+        try:
+            if self._serve_ingress is not None:
+                self._close_ingress()
+        finally:
+            super().server_close()
 
     def __init__(self, server_address, request_handler_class):
         try:
@@ -531,6 +563,16 @@ def _response_headers(request) -> dict[str, str]:
     return headers
 
 
+def _bounded_memory_owner_check(slots, check, owner_identity):
+    """Share the admission budget without waiting while holding a slot."""
+    if not slots.acquire(blocking=False):
+        raise OwnerCheckBusy("Connect account check busy")
+    try:
+        return check(*owner_identity)
+    finally:
+        slots.release()
+
+
 def _make_handler(backend: Backend, timeout: Optional[float],
                   model_routes: Iterable[str], exhaustion_status: int = 503,
                   auth_token: Optional[str] = None,
@@ -546,7 +588,8 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                   server_config=None, api_keys=None, connect_keys=None, connect_verifier=None,
                   usage_store=None, usage_run_id=None, usage_authority=None, webui_bindings=(), usage_domain_id=None, usage_metrics=None, router_admission=None,
                   media_signed_downloads: str | None = None, route_manager=None,
-                  bind_host: str = "127.0.0.1", realtime: Optional[RealtimeGateway] = None):
+                  bind_host: str = "127.0.0.1", realtime: Optional[RealtimeGateway] = None,
+                  memory_review_service=None):
     if gateway is not None:
         signed_downloads = (os.environ.get("ANVIL_MEDIA_SIGNED_DOWNLOADS", "0")
                             if media_signed_downloads is None else media_signed_downloads)
@@ -732,18 +775,30 @@ def _make_handler(backend: Backend, timeout: Optional[float],
         def _device_access(self):
             """Apply device policy before every dispatch, including operator routes."""
             path = self.path.split("?", 1)[0].rstrip("/")
-            if api_keys is None or (self.command == "GET" and path == _HEALTHZ_PATH):
+            bound_ingress = (server_config is not None and server_config.tailscale is not None
+                             and self.connection.family == getattr(socket, "AF_UNIX", None))
+            if bound_ingress:
+                # The auxiliary listener offers no Connect, operator or health exceptions.
+                if api_keys is None or path in {_HEALTHZ_PATH, "/v1/connect/keys", "/v1/connect/memory"}:
+                    self._device_error(403, "key_access_denied", "bound device key required")
+                    return False
+            elif api_keys is None or (self.command == "GET" and path == _HEALTHZ_PATH):
                 return True
             if self.path == "/v1/connect/keys" and connect_keys is not None:
                 if self.command == "POST":
                     return True  # Dedicated assertion validation precedes the bounded body read.
                 self._device_error(401, "authentication_error", "invalid service credential")
                 return False
+            if path == "/v1/connect/memory" and memory_review_service is not None:
+                if self.command == "POST":
+                    return True
+                self._device_error(401, "authentication_error", "invalid service credential")
+                return False
             supplied = _extract_operator_token(self.headers)
             if supplied is None:
                 self._device_error(401, "authentication_error", "invalid or missing API key")
                 return False
-            if hmac.compare_digest(supplied.encode(), auth_token.encode()):
+            if not bound_ingress and hmac.compare_digest(supplied.encode(), auth_token.encode()):
                 if self.command != "GET" and path != TRANSITION_ENDPOINT and not self._admit_key_store():
                     return False
                 self._anvil_client_id = "_legacy"
@@ -751,7 +806,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 return True
             # Generated device keys use a reserved namespace. Existing scoped
             # operator credentials do not depend on availability of this store.
-            if not supplied.startswith("ask_"):
+            if not bound_ingress and not supplied.startswith("ask_"):
                 return True
             if not self._admit_key_store():
                 return False
@@ -759,14 +814,47 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 self._device_error(503, "key_store_unavailable", "API key policy unavailable")
                 return False
             try:
+                workflow_snapshot = (self.command == "POST" and path == MEMORY_MCP_PATH
+                                     and memory_review_service is not None and memory is not None and memory.governed)
                 with self._anvil_key_permit.bind():
-                    principal = api_keys.authenticate(supplied, check_owner=False, snapshot=self._tracked_request())
+                    principal = api_keys.authenticate(supplied, check_owner=False,
+                                                      snapshot=workflow_snapshot or self._tracked_request(),
+                                                      include_tailscale=True)
                 if principal is None:
                     self._device_error(401, "authentication_error", "invalid or missing API key")
                     return False
+                if principal.owner is not None and api_keys.owner_check is not None:
+                    owner_identity = principal.owner
+                    principal = replace(principal, memory_owner_recheck=lambda: _bounded_memory_owner_check(
+                        owner_check_slots, api_keys.owner_check, owner_identity))
                 self._anvil_device = principal
                 self._anvil_client_id = principal.key_id
                 self._start_request_correlation()
+                if principal.key_id.startswith("key_ts_"):
+                    policy = server_config.tailscale if server_config is not None else None
+                    if policy is None or not policy.allows(principal.key_id, self.connection, self.headers):
+                        self._device_error(403, "key_access_denied", "device identity required")
+                        return False
+                    requirement = policy.keys[principal.key_id]
+                    governed_memory = memory is not None and memory.governed
+                    device_id = None
+                    if governed_memory and principal.category == "bot":
+                        if not requirement.login or not requirement.capability:
+                            self._device_error(403, "key_access_denied", "device identity required")
+                            return False
+                        device_id = forwarded_device_id(self.headers)
+                        if device_id is None:
+                            self._device_error(403, "key_access_denied", "device identity required")
+                            return False
+                    principal = replace(principal, verified_tailscale=requirement, verified_device_id=device_id)
+                    self._anvil_device = principal
+                    if memory is None or (memory.configured_aliases(principal) if governed_memory else
+                                          memory.aliases(principal)) != principal.models:
+                        self._device_error(403, "key_access_denied", "fixed memory route required")
+                        return False
+                elif bound_ingress:
+                    self._device_error(403, "key_access_denied", "bound device key required")
+                    return False
                 if not principal.allows_path(self.command, path):
                     self._device_error(403, "key_access_denied", "API key does not grant this endpoint")
                     return False
@@ -827,6 +915,13 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 if self._anvil_device.allows_model(alias)
             )
 
+        def _catalog_device(self):
+            principal = self._anvil_device
+            if (principal is not None and principal.category == "bot"
+                    and memory is not None and memory.governed):
+                return replace(principal, models=self._memory_aliases())
+            return principal
+
         def _memory_header_override(self) -> bool:
             forbidden = {"x-bank-id", "x-consumer-id", "x-memory-bank", "x-memory-principal"}
             return any(name.lower() in forbidden for name in self.headers)
@@ -843,7 +938,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 self._error(400, "invalid_request", "memory route overrides are not allowed")
                 return
             if path == MEMORY_MCP_PATH:
-                result = MemoryMCP(memory, self._anvil_device, self._memory_aliases()).handle(
+                result = MemoryMCP(memory, self._anvil_device, self._anvil_device.models).handle(
                     body, self.headers
                 )
                 if result is None:
@@ -854,13 +949,6 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                     if self._anvil_usage is not None and ("error" in result or result.get("result", {}).get("isError")):
                         self._anvil_usage.capture(None, "rejected" if self._anvil_usage.dispatched is False else "error")
                     self._json(200, result, extra_headers={"Cache-Control": "no-store"})
-                return
-            alias = body.get("alias")
-            if isinstance(alias, str):
-                alias = normalize_model_alias(alias)
-            configured = memory.aliases(self._anvil_device)
-            if isinstance(alias, str) and alias in configured and not self._anvil_device.allows_model(alias):
-                self._error(403, "key_access_denied", "API key does not grant this model")
                 return
             try:
                 self._json(200, memory.dispatch(body, principal=self._anvil_device),
@@ -2642,14 +2730,15 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                     if not callable(metadata_fn):
                         self._json(200, {"object": "list", "data": []})
                         return
-                    if self._anvil_device is not None and any(
-                            not self._anvil_device.allows_model(alias) for alias in query.get("model", [])):
+                    catalog_device = self._catalog_device()
+                    if catalog_device is not None and any(
+                            not catalog_device.allows_model(alias) for alias in query.get("model", [])):
                         self._error(404, "model_not_found", "unknown configured model")
                         return
                     try:
                         metadata = metadata_fn(query)
-                        if self._anvil_device is not None:
-                            metadata = device_model_capabilities(metadata, self._anvil_device)
+                        if catalog_device is not None:
+                            metadata = device_model_capabilities(metadata, catalog_device)
                     except KeyError:
                         self._error(
                             404, "model_not_found", "unknown configured model"
@@ -2679,9 +2768,10 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                         self._error(404, "not_found", f"no route {route}")
                         return
                     status = status_fn()
-                    if self._anvil_device is not None:
+                    catalog_device = self._catalog_device()
+                    if catalog_device is not None:
                         try:
-                            status = device_router_status(status, self._anvil_device)
+                            status = device_router_status(status, catalog_device)
                         except ValueError:
                             self._error(503, "metadata_unavailable", "router catalog metadata unavailable")
                             return
@@ -2817,9 +2907,10 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                         routing = getattr(self.server, "anvil_routing", None)
                         discovery_fn = getattr(routing, "model_discovery", None)
                     payload = discovery_fn() if callable(discovery_fn) else models_payload(model_routes)
-                    if self._anvil_device is not None:
+                    catalog_device = self._catalog_device()
+                    if catalog_device is not None:
                         payload = {**payload, "data": [entry for entry in payload["data"]
-                            if self._anvil_device.allows_model(entry["id"])]}
+                            if catalog_device.allows_model(entry["id"])]}
                     self._json(200, payload, extra_headers={"Cache-Control": "no-store"})
                 elif route == DECISION_SUMMARY_ENDPOINT:
                     query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -2929,10 +3020,78 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 return
             self._json(200, result, extra_headers={"Cache-Control": "no-store"})
 
+        def _connect_memory(self):
+            self.close_connection = True
+            if not self._admit_key_store():
+                return
+            if not connect_slots.acquire(blocking=False):
+                self._device_error(503, "server_busy", "review unavailable")
+                return
+            self._respond_after_release(connect_slots, self._connect_memory_inner)
+
+        def _connect_memory_inner(self):
+            from ..observability.dashboard.contracts import ObservatoryError
+            from .memory_review import MemoryReviewError, dispatch
+
+            try:
+                with self._anvil_key_permit.bind():
+                    assertion = connect_verifier.verify(self.headers, method="POST", target=self.path, consume_replay=False)
+                if assertion.role != "member" or assertion.binding.role != "member":
+                    raise ObservatoryError("denied", "invalid Connect assertion", 401)
+            except ObservatoryError:
+                self._device_error(401, "authentication_error", "invalid Connect assertion")
+                return
+            lengths = self.headers.get_all("Content-Length") or []
+            types = self.headers.get_all("Content-Type") or []
+            if (self.headers.get_all("Transfer-Encoding") or self.headers.get_all("Content-Encoding")
+                    or len(lengths) != 1 or len(lengths[0]) > 10 or not _DIGIT_RE.fullmatch(lengths[0])
+                    or len(types) != 1 or types[0].lower() != "application/json"):
+                self._device_error(400, "invalid_request", "invalid review request")
+                return
+            length = int(lengths[0])
+            if length > 128 * 1024:
+                self._device_error(413, "payload_too_large", "review request too large")
+                return
+            # Consume the signed nonce only after framing is valid, but before
+            # waiting for the body. Replays cannot occupy a body-read slot.
+            try:
+                with self._anvil_key_permit.bind():
+                    consumed = connect_verifier.verify(self.headers, method="POST", target=self.path, consume_replay=True)
+            except ObservatoryError:
+                self._device_error(401, "authentication_error", "invalid Connect assertion")
+                return
+
+            class ConsumedAssertion:
+                def verify(_self, headers, *, method, target, consume_replay):
+                    if (headers is not self.headers or method != "POST" or target != self.path
+                            or consume_replay is not True):
+                        raise ValueError
+                    return consumed
+
+            self.connection.settimeout(5)
+            try:
+                body = self.rfile.read(length)
+                if len(body) != length:
+                    raise ValueError
+                with self._anvil_key_permit.bind():
+                    result = dispatch(ConsumedAssertion(), self.headers, self.path, body, memory_review_service)
+                if type(result) is not dict:
+                    raise ValueError
+                # Ensure serialization cannot fail after beginning the response.
+                if len(json.dumps(result, allow_nan=False).encode("utf-8")) > 192 * 1024:
+                    raise ValueError
+            except (MemoryReviewError, ValueError, TypeError, OSError):
+                self._device_error(503, "service_unavailable", "personal review unavailable")
+                return
+            self._json(200, result, extra_headers={"Cache-Control": "no-store"})
+
         @router_entry
         def do_POST(self) -> None:
             if self.path == "/v1/connect/keys" and connect_keys is not None:
                 self._connect_keys()
+                return
+            if memory_review_service is not None and self.path.split("?", 1)[0].rstrip("/") == "/v1/connect/memory":
+                self._connect_memory()
                 return
             if api_keys is None:
                 self._reset_request_correlation()
@@ -3683,7 +3842,9 @@ def make_server(host: str, port: int,
     if server_config is not None and server_config.api_keys_path is not None:
         if auth_token is None:
             raise ValueError("device API keys require a resolved front-door auth token")
-        api_keys = KeyStore(server_config.api_keys_path)
+        bindings = server_config.tailscale.keys if server_config.tailscale is not None else {}
+        bot_key_ids = frozenset(key for key, binding in bindings.items() if binding.category == "bot")
+        api_keys = KeyStore(server_config.api_keys_path, bot_key_ids=bot_key_ids)
     router_admission = (router_admission or getattr(backend, "_router_admission", None)
                         or getattr(getattr(usage_store, "key_store", None), "_router_admission", None)
                         or getattr(api_keys, "_router_admission", None) or RouterAdmission())
@@ -3719,6 +3880,16 @@ def make_server(host: str, port: int,
         if memory is not None:
             owned_models += list(memory.connect_aliases())
         connect_keys = ConnectKeys(api_keys, owned_models)
+    workflows = getattr(memory, "workflows", None) if memory is not None else None
+    memory_review_service = None
+    if workflows is not None:
+        if connect_verifier is None or api_keys is None or api_keys.owner_check is None:
+            raise ValueError("memory review requires configured Connect identity and account checks")
+        memory_review_service = workflows.review_service(api_keys, api_keys.owner_check)
+        if memory_review_service is None or not callable(getattr(memory_review_service, "dispatch", None)):
+            raise ValueError("memory review service unavailable")
+    if memory is not None and memory.governed and memory.connect_aliases() and (api_keys is None or api_keys.owner_check is None):
+        raise ValueError("governed Connect memory requires a configured account checker")
     if webui_bindings is None:
         webui_bindings = load_webui_bindings(server_config.webui_identity if server_config else ())
     for dispatcher in (backend, purpose, audio, memory):
@@ -3744,8 +3915,15 @@ def make_server(host: str, port: int,
             server_config, api_keys, connect_keys, connect_verifier,
             usage_store, usage_run_id, usage_authority, webui_bindings, usage_domain_id, usage_metrics, router_admission,
                     media_signed_downloads, route_manager, bind_host=host, realtime=realtime,
+                    memory_review_service=memory_review_service,
         ),
     )
+    if server_config is not None and server_config.tailscale is not None:
+        try:
+            httpd.enable_tailscale(server_config.tailscale)
+        except BaseException:
+            httpd.server_close()
+            raise
     httpd.anvil_router_admission = router_admission
     httpd.daemon_threads = True  # don't let connection threads block shutdown
     return httpd

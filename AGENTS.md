@@ -8,7 +8,7 @@
 
 Anvil Serving is one umbrella product for Model Serving, Capability Gateway,
 Evaluation & Evidence, Anvil Forge, Anvil Voice, Anvil Media, Anvil Scribe, Anvil Agent,
-Anvil Connect, and Control Plane & Fleet.
+Anvil Memory, Anvil Connect, and Control Plane & Fleet.
 The capability meta-router is the thin gateway in `anvil_serving/router/`; it
 is one product family, not the whole product.
 (`eval usage`, `models sync`, `serves render`, `eval preflight`, `eval benchmark run`,
@@ -275,6 +275,17 @@ attributes, not routing inputs. The OpenClaw adapter contract is documented in
 - Don't make ad hoc lifecycle or operations scripts the way to run the product.
   Scripts may be demos, fixtures, or validation harnesses, but durable operations
   belong behind the `anvil-serving` utility surface.
+
+## Review for owner-authorized delivery
+
+When the owner authorizes a change for publication in this repository, independent
+Anvil Review can approve the outgoing patch and serve as the code review for
+merge. Stage the exact PR text and attachments, check them against the public
+boundary, and validate the case with `anvil-review validate`. Verify the case's
+repository, full head SHA and latest completed verdict of `Approve`. Record
+the case ID and reviewed SHA. A change to the head requires fresh review.
+Required CI, repository protections and any specifically requested human review
+still apply. Publication and model promotion each require their own authority.
 
 ## Upstream contributions
 

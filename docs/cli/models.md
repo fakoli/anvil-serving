@@ -164,9 +164,28 @@ native-only opt-in keeps Xet scratch under the declared cache filesystem for
 the one writer-held download and removes that owned scratch afterward. HTTP is
 the default transport.
 
-Native pulls discover an already installed `hf` executable on `PATH`; use
-`--hf-executable /operator/engine/bin/hf` to select one explicitly. Anvil installs
-no downloader dependency. Pass either the direct hub-cache path or an existing
+Native pulls discover an already installed `hf` executable: first on the
+`PATH` of the `anvil-serving` process, then at the conventional user install
+location `~/.local/bin/hf`. The second check matters when a launcher starts
+`anvil-serving` with a narrower `PATH` than your shell, where `command -v hf`
+succeeds but the process cannot see it. A symlink or a wrapper script is
+accepted either way; the preview's `hf_argv` shows the resolved file and
+`downloader_identity` records its size and SHA-256. Use
+`--hf-executable /operator/engine/bin/hf` to select one explicitly; a declared
+executable is never replaced by a discovered one. Anvil installs no downloader
+dependency.
+
+If neither location has `hf`, the report is `refused` with exit code 4. Its
+`error` names both locations and the flag to pass, and `hf_searched` lists
+every directory and path that was checked. A `--dry-run` refused for this
+reason still includes the `inventory` and `preflight` blocks, or a
+`preview_error` saying why they could not be computed, so one preview shows
+everything that needs attention. A confirmed apply refuses before any network
+request. Install the Hugging Face CLI or pass `--hf-executable`; do not fall
+back to a bare `hf download`, which skips the pinned inventory, storage
+admission, hash verification, and receipt.
+
+Pass either the direct hub-cache path or an existing
 Hugging Face home containing `hub/`; the resolved hub path is passed to
 `hf download --cache-dir`. Native pulls reject `--volume`, `--image`, mutable
 revisions, and the Docker-only `--expected-bytes` metadata override.
@@ -180,6 +199,23 @@ no speculative disk credit and remain available to `hf` for resumption. Preview
 performs no writes, secret-source reads, downloads, Docker operations, or
 serving lifecycle actions. Authenticated metadata resolution is deferred to
 confirmed apply, so previews require publicly accessible metadata.
+
+The preview's `preflight` block shows what the target cache already holds for
+this repository and commit:
+
+| Field | Meaning |
+| --- | --- |
+| `expected_bytes` | Total size of the selected files. |
+| `cached_selected_bytes` | Selected bytes already present and hash-verified. Equal to `expected_bytes` when the download is complete. |
+| `missing_bytes` | Bytes still to download, counted once per distinct blob. `0` means nothing is left to fetch. |
+| `incomplete_bytes` | Bytes in `.incomplete` partial files for the missing blobs. Nonzero means an earlier download stopped partway or another download is writing now. |
+| `partial_credit_bytes` | Always `0`: partial bytes are never credited against required space. |
+| `free_bytes`, `headroom_bytes`, `required_free_bytes` | Storage admission: `missing_bytes` plus headroom must fit in the free space. |
+
+`incomplete_bytes` cannot tell a stopped download from a running one. Before
+you confirm, make sure no other downloader is writing to the same cache; a
+second managed pull is refused by the writer lock, but a bare `hf download` is
+not.
 
 Apply holds one nonblocking writer lock per repository and resolved cache,
 rechecks storage, and invokes the selected executable directly without a shell.

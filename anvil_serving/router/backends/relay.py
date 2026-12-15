@@ -796,7 +796,7 @@ class RelayBackend:
         self._tier = tier
         self._key = (key or "").strip()  # private; never logged, never in __repr__
         prefill_cfg = tier.prefill_offload
-        if prefill_cfg is not None and prefill_cfg.auth_env:
+        if prefill_cfg is not None and prefill_cfg.enabled and prefill_cfg.auth_env:
             self._prefill_key = (environ.get(prefill_cfg.auth_env) or "").strip()
         else:
             self._prefill_key = self._key
@@ -1279,7 +1279,7 @@ class RelayBackend:
     ) -> None:
         self._thread_local.last_prefill_offload = None
         cfg = self._tier.prefill_offload
-        if cfg is None:
+        if cfg is None or not cfg.enabled:
             return
         body_bytes = len(data)
         if body_bytes < cfg.min_body_bytes:

@@ -1,0 +1,8 @@
+{
+  "schema": "anvil-serving.context-boundary-summary/v1",
+  "measurement_path": "direct online endpoint",
+  "configured_context_window_tokens": 1048576,
+  "accepted": {"input_tokens": 1048448, "reserved_output_tokens": 128, "result": "marker retrieval passed"},
+  "rejected": {"input_tokens": 1048577, "result": "request rejected at configured maximum"},
+  "limitations": ["One accepted boundary probe; no concurrent full-context occupancy claim."]
+}

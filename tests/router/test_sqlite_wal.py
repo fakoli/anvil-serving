@@ -30,7 +30,8 @@ def configured(tmp_path):
 
 
 @native
-def test_pending_permission_and_unapproved_wal_refuse_before_file_sql(tmp_path, monkeypatch):
+@pytest.mark.parametrize('renumbered', [False, True])
+def test_pending_permission_and_unapproved_wal_refuse_before_file_sql(tmp_path, monkeypatch, renumbered):
     store, config = configured(tmp_path)
     # A conversion interruption after permission publication stays closed to
     # normal SQL, and the same fenced operation can finish without deletion.
@@ -44,6 +45,11 @@ def test_pending_permission_and_unapproved_wal_refuse_before_file_sql(tmp_path, 
         keys._migrate_offline(str(config), str(tmp_path / 'before.sqlite3'), journal_mode='WAL')
     marker = Path(str(store.path) + '.sqlite-policy')
     assert marker.exists()
+    if renumbered:
+        # A boot between the interruption and the retry gave the device another number.
+        policy = json.loads(marker.read_text())
+        policy['store_identity'][0] += 1
+        marker.write_text(json.dumps(policy))
     monkeypatch.setattr(keys._WriterConnection, 'execute', original)
     connect = sqlite3.connect
     def no_file_sql(*args, **kwargs):
