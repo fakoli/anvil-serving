@@ -24,6 +24,13 @@ never `pending`. Missing evidence remains visible and limits the claim.
 | Qualification without promotion | yes | yes | yes; `no-promotion` | yes | only if recommendation changes | no |
 | Promotion/rollback/current decision | yes | yes | yes | yes | yes | no |
 
+For every row, reconcile the campaign inventory with the comparison
+catalog. Publish eligible profiles in the same change. Record exclusions
+per configuration, including when a different instrument was used.
+[Browser checks and visual inspection](comparison-qa.md) apply to every
+benchmark publication, including findings without a comparison profile.
+Keep local and authorized public verification receipts separate.
+
 ## Dossier template
 
 Use `templates/dossier.md` for new dossiers and format-only migrations. The
