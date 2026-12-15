@@ -8,22 +8,22 @@ back? The project used a frozen language model, a frozen speech encoder, a
 small trainable input projector, and a text-to-speech component. This page
 turns the process into a reproducible study plan using public data.
 
-You can [try the first audio swap](https://sekoudoumbouya.com/learning-guides/hearing-lab/)
-in a browser. To repeat the wider experiment, use the public sources below
+To repeat the experiment, use the public sources below
 and create your own train and test splits. The original recordings, model
 artifacts and deployment settings stay private.
 
 ## The architecture
 
 ```mermaid
-flowchart LR
-    A[Public recording] --> B[Frozen speech encoder]
+flowchart TD
+    A[One recording] --> B[Frozen Parakeet]
     B --> C[Trainable projector]
-    C --> D[Frozen language model]
+    C -->|Vectors| D[Frozen Qwen4]
+    A --> G[Speech recognition]
+    G -->|Words| D
     D --> E[Written answer]
-    E --> F[Optional text to speech]
-    A --> G[Native ASR control]
-    G --> D
+    E --> F[Optional Kokoro voice]
+    style C fill:#fed7aa,stroke:#9a3412,color:#431407
 ```
 
 The projector is a small mapping from the encoder's acoustic frames to the
@@ -44,10 +44,7 @@ output. The interface between Qwen4 and Kokoro was text. Training changed how
 Qwen4 received speech. Kokoro kept its own voice model.
 
 The earlier [speech-adapter transfer study](speech-projector.md) documents the
-paired-direction balance test and the separate role diagnostics. The
-[interactive learning labs](https://sekoudoumbouya.com/learning-guides/) let
-readers work through hearing, projection, transfer roles, and visible latency
-with public or illustrative examples.
+paired-direction balance test and the separate role diagnostics.
 
 ## A step-by-step study
 
@@ -122,8 +119,7 @@ adjacent pairs and keep an odd final frame intact. For one channel,
 `[2, 4, 8, 10, 14]` becomes `[3, 9, 14]`. Trim the Whisper and Ultravox
 teacher output to its valid length and interpolate along time with
 `align_corners=False` to match the pooled row count. Reject empty sequences
-or mismatched audio digests. The [projector lab](https://sekoudoumbouya.com/learning-guides/projector-lab/)
-demonstrates pooling and fitting with one acoustic feature at 8 kHz.
+or mismatched audio digests.
 
 The first fit can be a regularized affine mapping. Let *X* be normalized speech
 features and *Y* teacher vectors. Fit normalization on training rows only. With *N* aligned rows, the ridge solution is
@@ -170,8 +166,8 @@ Treat the margin weight as a starting point. Save its weight, token
 position rule, generation cap, random seed, actual updates, and every trainable
 parameter name. Use a separate fresh set after model selection.
 
-Use the [paired story lab](https://sekoudoumbouya.com/learning-guides/transfer-lab/)
-to see how memorizing one answer can leave the reversed story broken.
+Try the [paired story worksheet](transfer-exercise.md) to see how a system
+can memorize one answer and still fail on the reversed story.
 
 ### 7. Package the model and evaluate the system people use
 
@@ -183,8 +179,8 @@ positions and reply together. Test the longest input with all components residen
 
 Keep literal transcription, prompted editing, spoken questions and optional
 voice rendering separate. Try a request to change a deadline while preserving
-a second date. The [latency lab](https://sekoudoumbouya.com/learning-guides/latency-lab/)
-lets you move the delay between stages and race a late reply against a correction.
+a second date. Delay the original response until after the correction arrives.
+Verify both the visible draft and the saved copy retain the corrected date.
 
 Score direct audio, recognized-text, and written controls on the same held-out
 clips. Count correct individual answers and complete four-answer stories. For
@@ -222,15 +218,12 @@ text-model adaptation.
 
 ```mermaid
 flowchart TD
-    A[Curated public text examples] --> B[datasets run]
-    B --> C[Manifest and SHA-256 digests]
-    C --> D[forge train validate]
-    D --> E[forge train run --dry-run]
-    E --> F[forge train run --confirm]
-    F --> G[Register candidate adapter]
-    G --> H[Independent three-arm evaluation]
-    H --> I[Candidate package]
-    I --> J[Human promotion decision]
+    A[Build dataset and pin manifest] --> B[Validate and preview]
+    B --> C[Train and register candidate]
+    C --> D[Compare three evaluation arms]
+    D --> E{Meets criteria?}
+    E -->|No| F[Revisit examples]
+    E -->|Yes| G[Human decision]
 ```
 
 The managed workflow deliberately separates successful optimization from
@@ -253,7 +246,7 @@ data and it cannot validate a behavior claim.
 
 ```jsonl
 {"id":"checklist-001","messages":[{"role":"user","content":"Turn this into one task: buy tea."},{"role":"assistant","content":"- [ ] Buy tea"}]}
-{"id":"checklist-002","messages":[{"role":"user","content":"Turn this into one task: call the dentist."},{"role":"assistant","content":"- [ ] Call the dentist"}]}
+{"id":"checklist-004","messages":[{"role":"user","content":"Turn this into one task: call the dentist."},{"role":"assistant","content":"- [ ] Call the dentist"}]}
 ```
 
 Save it as `examples.jsonl`, then make a minimal `dataset.toml` beside it:
@@ -288,6 +281,11 @@ using it.
 ```bash
 anvil-serving datasets run --config ./dataset.toml --confirm --json
 ```
+
+Open `dataset-out/manifest.json` and check the counts. For these exact IDs
+expect `train_records = 1` and `val_records = 1`. Forge can preview an empty
+training split. Stop if either count is zero. The exporter assigns records
+deterministically by ID, so changing a name can change the split.
 
 The resulting `manifest.json` is the input contract for Forge. Copy its digest
 once into the training configuration and commit or archive that configuration

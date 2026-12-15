@@ -6,7 +6,7 @@ What can a small set of trainable weights teach a frozen model? These studies fo
 
 | Study | What changed | What we learned |
 | --- | --- | --- |
-| [Building a speech-capable Qwen with a frozen language model](qwen4-live.md) · December 2026 | A public-safe reconstruction of the Qwen4-live method: frozen speech encoder and language model, trainable projector, controls, and the managed Forge lifecycle for related LoRA work. | Audio use, reasoning, speech output, and visible latency need separate controls. A successful direct-audio exercise does not by itself replace a recognition pipeline. |
+| [How we built Qwen4-live with a frozen language model](qwen4-live.md) · December 2026 | We trained a projector between a frozen speech encoder and Qwen4. Try the audio controls and a separate Forge exercise for text adaptation. | Audio use, reasoning, speech output, and visible latency need separate controls. A successful direct-audio exercise does not by itself replace a recognition pipeline. |
 | [Teaching a speech adapter to track a transfer](speech-projector.md) · December 10, 2026 | A speech projector learned to answer questions about a recording. Later examples varied the giver, recipient and person being asked about. | Teaching a missed story fixed that story. On fresh synthetic stories, training across several kinds of mistakes preserved more complete answers. |
 | [Teaching Qwen4 project workflows with LoRA](../findings/2026-12-05-anvil-forge-qwen4-lora-v2.md) · December 5, 2026 | Forge trained a rank-16 adapter on curated workflow examples and compared it with two reference configurations. | All three passed one of eight tasks. A successful training run supplied a checkpoint and a reason to revisit the examples. |
 
