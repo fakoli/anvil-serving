@@ -155,6 +155,7 @@ nav:
           - Optional Jev assistance: JEV-ASSISTANCE.md
   - Training:
       - Training experiments: training/index.md
+      - Build a speech-capable Qwen: training/qwen4-live.md
       - Teaching a speech adapter to track a transfer: training/speech-projector.md
       - Try the four-answer listening test: training/transfer-exercise.md
   - Benchmarks:
