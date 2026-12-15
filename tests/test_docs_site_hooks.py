@@ -176,6 +176,7 @@ def test_historical_samples_reuse_their_source_and_keep_denominators():
     html = hook.render_sample(qwen, "../findings/{}".format, link_finding=True)
     assert qwen["artifact"] in html and qwen["finding"] + ".md" in html
     quality, = samples["benchmarks/models/mistral-small-4.md"]
+    assert "Suite failed" in quality["condition"]
     assert [(m["value"], m["total"]) for m in quality["metrics"]] == [(3, 10), (14, 30), (5, 10)]
     assert hook.render_metrics(quality["metrics"]).count("<meter ") == 3
     speech, = samples["benchmarks/models/nemotron35-asr.md"]
@@ -206,3 +207,27 @@ def test_card_sources_reject_ineligible_runs_and_invalid_selectors(tmp_path):
     catalog.write_text('{"x-evidence/../../private.json":{}}', encoding="utf-8")
     with pytest.raises(ValueError, match="invalid benchmark card path"):
         cards.load_cards(tmp_path)
+
+
+def test_card_sources_validate_selected_native_evidence():
+    import pytest
+
+    cards = _hook("mkdocs_benchmark_records").benchmark_cards
+    catalog = json.loads((REPO / "docs/benchmarks/card-sources.json").read_text(encoding="utf-8"))
+
+    def report(dossier):
+        artifact, source = next((a, s) for a, s in catalog.items() if s.get("dossier") == dossier)
+        path = REPO / "docs/findings" / artifact
+        return json.loads(path.read_text(encoding="utf-8")), source, path
+
+    capacity, source, path = report("qwen4-35b-a3b")
+    with pytest.raises(ValueError, match="concurrency"):
+        cards.sample({**capacity, "concurrency": 0}, source, path)
+    quality, source, path = report("mistral-small-4")
+    quality["suites"][source["suite"]]["status"] = "not_run"
+    with pytest.raises(ValueError, match="invalid status"):
+        cards.sample(quality, source, path)
+    custom = {"model": "m", "condition": "test", "metrics": [["Count", "items", ["count"]]]}
+    for schema in cards.evidence.BENCHMARK_SCHEMAS:
+        with pytest.raises(ValueError, match="native"):
+            cards.sample({"schema": schema, "count": 1}, custom, path)

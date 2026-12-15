@@ -297,6 +297,9 @@ links their source. Keep the native report and its manifest unchanged.
   finding and explicit `"legacy": true`. Never override a failed check.
 - Use `suite` for a named quality suite. Check items, attempts, threshold
   and failure status separately, especially on older scoring protocols.
+  Show the suite verdict. Treat counts from a report with protocol errors
+  or unexecuted sibling suites as diagnostic only. Never use custom metric
+  paths to bypass native benchmark validation.
 - For other JSON formats, set `model`, `condition` and `metrics`. Each metric
   is `[label, unit, [key, index, ...]]` pointing to a finite number. Use
   `fraction-to-percent` only for ratios from zero to one. Distinguish cold

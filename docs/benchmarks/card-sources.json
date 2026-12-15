@@ -256,14 +256,9 @@
   "2026-07-18-gpt-oss-puzzle-heavy-promotion-evidence/live-quality-protocol-v3-r3-20260718.json": {"suite": "intelligence", "dossier": "gpt-oss-puzzle-88b"},
   "2026-07-17-gpt-oss-puzzle-qualification-evidence/candidate-quality.json": {"suite": "intelligence"},
   "2026-07-17-gemma4-31b-optimization-evidence/vllm-31b-qat-128k-c1-longgen-warm.json": {
-    "model": "Gemma 4 31B QAT",
-    "condition": "Two warm requests reached the 512-token limit. The text check failed.",
-    "dossier": "gemma-4",
-    "metrics": [
-      ["First request", "ms", ["suites", "long-generation-256", "checks", 0, "attempts", 0, "latency_ms"]],
-      ["Second request", "ms", ["suites", "long-generation-256", "checks", 0, "attempts", 1, "latency_ms"]],
-      ["First completion", "tokens", ["suites", "long-generation-256", "checks", 0, "attempts", 0, "usage", "completion_tokens"]]
-    ]
+    "suite": "long-generation-256",
+    "condition": "Gemma 4 31B QAT · Both warm requests reached the 512-token limit. The text check failed.",
+    "dossier": "gemma-4"
   },
   "2026-07-16-gemma4-chat-template-bakeoff-evidence/fast-12b-w4a16-256k-quality-r3.json": {"suite": "intelligence"},
   "2026-07-13-q36-pro6000-container-recipe-evidence/q36-mmlu-pro-10-r2.json": {"suite": "hf-mmlu-pro-10-repeated"},

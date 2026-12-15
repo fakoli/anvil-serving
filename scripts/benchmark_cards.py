@@ -59,15 +59,22 @@ def _capacity(raw, legacy):
 
 def _quality(summary, name):
     matches = [s for s in summary["quality"]["suites"] if s["name"] == name]
-    if len(matches) != 1 or matches[0]["validation_errors"]:
+    if len(matches) != 1:
         raise ValueError(f"expected one valid suite named {name}")
+    # Historical reports can include unexecuted sibling suites. Validate
+    # the selected counts and status independently of those siblings.
+    errors = evidence._validate_summary({"quality": {"suites": matches}})
+    if errors:
+        raise ValueError(", ".join(errors))
     suite = matches[0]
-    if not suite["items"] or not suite["attempts"]:
-        raise ValueError(f"empty quality suite {name}")
+    condition = f"Suite {suite['status']} · {name}"
+    if suite["evidence_use"] == "diagnostic" or summary["validation_errors"]:
+        condition += " · Diagnostic only"
+
     def count(label, numerator, denominator, note):
         return {**_metric(label, f"of {denominator}", numerator, note), "total": denominator}
 
-    return f"Suite · {name}", [
+    return condition, [
         count("Fully correct", suite["fully_correct_items"], suite["items"], "All attempts passed"),
         count("Passing attempts", suite["passed_attempts"], suite["attempts"], "Individual trials"),
         count("Met threshold", suite["threshold_passed_items"], suite["items"], "Suite pass rule"),
@@ -96,13 +103,16 @@ def sample(raw, source, path):
         raise ValueError("conflicting benchmark card sources")
     if "metrics" in source:
         if (raw.get("performance_eligible", True) is not True
-                or raw.get("schema") == "anvil-serving.benchmark/v1"):
-            raise ValueError("use eligible native reports for capacity cards")
+                or raw.get("schema") in evidence.BENCHMARK_SCHEMAS
+                or evidence._artifact_kind(raw) is not None):
+            raise ValueError("use native selectors for benchmark reports")
         return source["model"], source["condition"], _custom_metrics(raw, source["metrics"])
     summary = evidence.summarize_payload(raw, path)
     if "suite" in source:
         condition, metrics = _quality(summary, source["suite"])
     elif summary["kind"] == "capacity":
+        if summary["validation_errors"]:
+            raise ValueError(", ".join(summary["validation_errors"]))
         condition, metrics = _capacity(raw, source.get("legacy") is True)
     else:
         raise ValueError("select a named quality suite or a capacity report")
