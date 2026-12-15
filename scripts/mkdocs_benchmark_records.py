@@ -15,6 +15,7 @@ evidence, so a new finding appears everywhere in the same shape without hand edi
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
@@ -39,13 +40,12 @@ METRICS_MARKER = re.compile(r"<!-- benchmark-records:metrics:([a-z0-9.-]+) -->")
 # Generated and rendered-URL targets live here, not in the Markdown source, so the
 # tracked-link checker only sees files that exist in the repository.
 DOWNLOAD = "[Download the full index as JSON](results/index.json)."
-SCRIPTS = "\n".join(
+CHART_LIBRARIES = "\n".join(
     f'<script src="{src}"></script>'
     for src in (
         "https://cdn.jsdelivr.net/npm/vega@5.30.0",
         "https://cdn.jsdelivr.net/npm/vega-lite@5.21.0",
         "https://cdn.jsdelivr.net/npm/vega-embed@6.26.0",
-        "../../javascripts/benchmark-results.js",
     )
 )
 # Raw evidence bundles and internal planning records stay reachable by link but
@@ -242,6 +242,21 @@ def render_latest(count: int, href) -> str:
     return '<div class="av-grid av-grid--wide">' + "".join(cards) + "</div>"
 
 
+def _asset_url(config, path):
+    """Give the CDN a new cache key exactly when this local asset changes."""
+    digest = hashlib.sha256((Path(config["docs_dir"]) / path).read_bytes()).hexdigest()
+    return f"{path}?v={digest[:16]}"
+
+
+def on_config(config):
+    stylesheet = "stylesheets/extra.css"
+    config["extra_css"] = [
+        _asset_url(config, stylesheet) if href.partition("?")[0] == stylesheet else href
+        for href in config["extra_css"]
+    ]
+    return config
+
+
 def on_files(files, config):
     from mkdocs.structure.files import File
 
@@ -282,12 +297,16 @@ def on_page_markdown(markdown, page, config, files):
     markdown = METRICS_MARKER.sub(metrics, markdown)
     if uri == "benchmarks/compare.md":
         profiles = benchmark_compare.load_profiles(Path(config["docs_dir"]))
-        style = '<link rel="stylesheet" href="../../stylesheets/benchmark-compare.css">'
-        script = '<script src="../../javascripts/benchmark-compare.js"></script>'
+        css = _asset_url(config, "stylesheets/benchmark-compare.css")
+        js = _asset_url(config, "javascripts/benchmark-compare.js")
+        style = f'<link rel="stylesheet" href="../../{css}">'
+        script = f'<script src="../../{js}"></script>'
         return markdown.replace("<!-- comparison-style -->", style).replace(
             "<!-- comparison-data -->", benchmark_compare.render(profiles) + "\n" + script
         )
     if uri == RESULTS_PAGE:
+        js = _asset_url(config, "javascripts/benchmark-results.js")
+        scripts = CHART_LIBRARIES + f'\n<script src="../../{js}"></script>'
         counts = _index["counts"]
         summary = (
             f"**{counts['records']} records**, **{counts['capacity_points']} capacity measurements**, "
@@ -297,7 +316,7 @@ def on_page_markdown(markdown, page, config, files):
         return (
             markdown.replace(SUMMARY_MARKER, summary)
             .replace(DOWNLOAD_MARKER, DOWNLOAD)
-            .replace(SCRIPTS_MARKER, SCRIPTS)
+            .replace(SCRIPTS_MARKER, scripts)
             .replace(TABLE_MARKER, render_table(href))
         )
     record = _by_finding.get(uri)
