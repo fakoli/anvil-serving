@@ -262,3 +262,19 @@ def test_compare_models_rejects_mislabeled_or_incomplete_runs():
             compare._run(path / "c16/32768-1.json", "DeepSeek-V4.1-Flash", wrong_group)
     with pytest.raises(ValueError, match="performance-eligible"):
         compare._run(path / "qual/c16-4k.json", "DeepSeek-V4.1-Flash", "2 × RTX PRO 6000")
+
+
+def test_site_assets_refresh_when_contents_change(tmp_path):
+    hook = _hook("mkdocs_benchmark_records")
+    style = "stylesheets/extra.css"
+    other = "https://example.test/other.css?v=1"
+    config = {"docs_dir": str(tmp_path), "extra_css": [style, other]}
+    path = tmp_path / style
+    path.parent.mkdir()
+    path.write_bytes(b"old")
+    first, unchanged = hook.on_config(config)["extra_css"]
+    assert first.startswith(style + "?v=") and unchanged == other
+    assert hook.on_config(config)["extra_css"][0] == first
+    path.write_bytes(b"new")
+    assert hook.on_config(config)["extra_css"][0] != first
+    assert hook.on_config(config)["extra_css"][0].count("?v=") == 1
