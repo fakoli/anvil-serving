@@ -64,9 +64,10 @@ unavailable browser or failed check leaves that verification open.
 
 The script exercises the comparison controls at 320, 390, 430, 768, 1024,
 1280 and 1440 CSS pixels across light and dark themes. It checks the selected
-runs, numbers, source links, shared URL, five-column limit, reset and layout.
-It also opens the findings and results explorer. Review console warnings and
-the screenshots in the printed temporary directory. Preserve a private
+runs, numbers, source links, shared URL, clipboard denial, five-column limit,
+reset and layout. It also opens the findings and results explorer. Console
+errors fail the check. Review warnings and inspect the screenshots in the
+printed temporary directory. Preserve a private
 receipt before temporary cleanup.
 
 ## Inspect before signing off
@@ -78,9 +79,9 @@ receipt before temporary cleanup.
   the context, concurrency, cache mode, output target, reasoning and caveats.
   Confirm that switching to different workload targets hides the bars.
 - Inspect the finding, model dossier and measured hardware links. Check the
-  results filter, chart labels and export menu. Verify the clipboard fallback
-  when access is denied. Inspect the delivered CSS and JavaScript if the public
-  layout differs from the build. A cache-bypassing test alone is insufficient.
+  results filter, chart labels and export menu. Inspect the delivered CSS and
+  JavaScript if the public layout differs from the build. A cache-bypassing
+  test alone is insufficient.
 - Fix and retest failures. Record the revision, URLs or run IDs, expected and
   excluded configurations, browser, widths, themes, screenshots inspected,
   anomalies, fixes and remaining gaps. Report local and public results

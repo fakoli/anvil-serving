@@ -127,6 +127,14 @@ async function checkControls(page, directory, width) {
   assert.equal(shared, page.url());
   const runs = new URL(shared).searchParams.getAll("run");
   assert.equal(runs.length, 5);
+  if (width === 390) {
+    await page.context().clearPermissions();
+    await page.context().grantPermissions([], {origin});
+    await page.click("#compare-share");
+    await page.waitForFunction(() => document.querySelector("#compare-feedback").textContent.includes("address bar"));
+    assert.equal(page.url(), shared);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {origin});
+  }
   await page.goto(shared);
   assert.deepEqual(await page.locator("#compare-scroll select").evaluateAll(list => list.map(n => n.value)), runs);
   await remove.last().click();
@@ -158,7 +166,8 @@ async function main() {
       if (response.status() >= 400 && url.origin === origin) errors.add(response.status() + " " + url.pathname);
     });
     page.on("console", message => {
-      if (["warning", "error"].includes(message.type())) console.warn(message.text().slice(0, 180));
+      if (message.type() === "error") errors.add(message.text().slice(0, 180));
+      if (message.type() === "warning") console.warn(message.text().slice(0, 180));
     });
     for (const width of [390, 1440, 320, 430, 768, 1024, 1280]) {
       await openPreview(page, compare.href, width, 940, [320, 768, 1440].includes(width));
