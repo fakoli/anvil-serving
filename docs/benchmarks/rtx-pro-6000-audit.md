@@ -7,6 +7,30 @@ coverage control; benchmark results remain in the [run catalog](runs.md).
 
 ## `measured-on`
 
+`docs/findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu.md`;
+`docs/findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu-evidence/README.md`;
+`docs/findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu-evidence/summary.json`;
+`docs/benchmarks/models/qwen4-35b-a3b.md`
+(one RTX PRO 6000 Blackwell Max-Q limited direct functional, context, vision, warm-cache capacity, and bounded BF16-control measurement; `no-promotion`, not a qualification because restoration and BF16-control identity are absent).
+
+`docs/findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark.md`;
+`docs/findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/README.md`;
+`docs/findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/summary.json`;
+`docs/findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/publication-summary.md`;
+`docs/findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/configuration-reconstruction.json`;
+`docs/findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/coverage-and-gaps.md`;
+`docs/findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/friction-log.md`;
+`docs/benchmarks/models/deepseek-v41-flash.md`
+(dual RTX PRO 6000 Blackwell Max-Q Workstation Edition on `Primary Node`, `128 GB` RAM: `DeepSeek-V4.1-Flash-1017-TrellisMX-2.35bpw-FLARE` `TP=2` NVMe disk+`io_uring` Engram across Phase 1 `139/139` 128 GB validation soak, Phase 2 `C=16` `32 GiB` cache `10/10` preflight, `8/8` unique `64K–1.04M` needle ladder, `4×208K` concurrent, `4K C1..C16` & `Mixed C4/C8/C16` shared-cache sweeps, and user-authorized primary promotion to `llm.primary`).
+
+`docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2.md`;
+`docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/README.md`;
+`docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/summary.json`;
+`docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/publication-summary.md`;
+`docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/configuration-reconstruction.json`;
+`docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/raw/ab-comparison-summary.json`
+(dual RTX PRO 6000 Blackwell Max-Q Workstation Edition on `Primary Node`: `Anvil Forge` v2 end-to-end dataset curation (`4,203` ToS-clean records), managed BF16 `r=16` LoRA training at `max_seq_len=4096` (`930` steps, val perplexity `-26.27%`), 3-arm closed-book A/B tie (`1/8` across `live_serve`, `base_bf16`, `adapter_bf16`), and verified `1P1D` FLARE restoration (`1.073s` / `1.032s`); `challenger`, `no-promotion`).
+
 `docs/findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark.md`;
 `docs/findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/README.md`;
 `docs/findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/summary.json`;

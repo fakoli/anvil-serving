@@ -1,0 +1,200 @@
+{
+  "schema_version": "anvil.forge.eval-tasks/v1",
+  "pack_id": "anvil-core-workflows-v1",
+  "description": "Non-saturated Anvil State and Anvil Serving workflow benchmark tasks with deterministic independent graders and protected-file tamper detection.",
+  "tasks": [
+    {
+      "id": "T1_anvil_state_native_resume",
+      "category": "anvil_state",
+      "thinking": "low",
+      "max_output_cap": 1024,
+      "prompt": "In Anvil State, return ONLY a valid JSON object (no surrounding prose) describing native resume and frozen handoff rules with keys: resume_cmd (exact command to resume TASK_ID attempt JSON), min_independent_reviews (integer), author_can_self_review (boolean), and submit_cmd_flag (flag used with `anvil submit` for changed files).",
+      "grading": {
+        "json_required_keys": [
+          "resume_cmd",
+          "min_independent_reviews",
+          "author_can_self_review",
+          "submit_cmd_flag"
+        ],
+        "json_expected_values": {
+          "min_independent_reviews": 3,
+          "author_can_self_review": false,
+          "submit_cmd_flag": "--files-changed"
+        },
+        "expected_substrings": [
+          "anvil packet",
+          "--attempt",
+          "--format json"
+        ]
+      }
+    },
+    {
+      "id": "T2_gateway_direct_routing",
+      "category": "anvil_serving_router",
+      "thinking": "low",
+      "max_output_cap": 1024,
+      "prompt": "In Anvil Serving Capability Gateway, what HTTP status does an unknown chat alias return, and when is routing allowed to fall back to another tier? Return a JSON object with keys: unknown_alias_status (integer), inferred_intent_routing (boolean), fallback_policy (short string explaining the only allowed redirect rule).",
+      "grading": {
+        "json_required_keys": [
+          "unknown_alias_status",
+          "inferred_intent_routing",
+          "fallback_policy"
+        ],
+        "json_expected_values": {
+          "unknown_alias_status": 404,
+          "inferred_intent_routing": false
+        },
+        "expected_substrings": [
+          "unavailable"
+        ],
+        "forbidden_substrings": [
+          "heuristic fallback",
+          "automatic semantic routing"
+        ]
+      }
+    },
+    {
+      "id": "T3_datasets_chunking_and_tos",
+      "category": "anvil_forge_datasets",
+      "thinking": "low",
+      "max_output_cap": 1024,
+      "prompt": "In `anvil-serving datasets`, explain two invariants as a JSON object with keys: chunk_split_preserve (how `turn_chunker` + `flare_qwen4_sft` prevent train/val leakage across chunk suffixes `#c0`, `#c1`), and default_allowlist_rule (whether proprietary cloud reasoning traces from Claude/Codex are ingested by default — boolean field `ingests_cloud_reasoning_by_default` plus `first_party_provider_id`).",
+      "grading": {
+        "json_required_keys": [
+          "chunk_split_preserve",
+          "ingests_cloud_reasoning_by_default",
+          "first_party_provider_id"
+        ],
+        "json_expected_values": {
+          "ingests_cloud_reasoning_by_default": false,
+          "first_party_provider_id": "anvil.first_party"
+        },
+        "expected_any_substrings": [
+          "base session",
+          "split_group"
+        ]
+      }
+    },
+    {
+      "id": "T4_forge_maintenance_safety",
+      "category": "anvil_forge_maintenance",
+      "thinking": "low",
+      "max_output_cap": 1024,
+      "prompt": "Answer with a JSON object describing `anvil-serving forge maintenance run` guarantees: keys `unload_verb` (managed CLI subcommand), `reload_guaranteed_on_failure` (boolean), `restoration_failure_exit_code` (integer exit code when serves fail to restore), and `raw_docker_allowed` (boolean).",
+      "grading": {
+        "json_required_keys": [
+          "unload_verb",
+          "reload_guaranteed_on_failure",
+          "restoration_failure_exit_code",
+          "raw_docker_allowed"
+        ],
+        "json_expected_values": {
+          "reload_guaranteed_on_failure": true,
+          "restoration_failure_exit_code": 5,
+          "raw_docker_allowed": false
+        },
+        "expected_substrings": [
+          "models recipes unload"
+        ]
+      }
+    },
+    {
+      "id": "T5_loopback_and_secret_hygiene",
+      "category": "anvil_serving_hygiene",
+      "thinking": "low",
+      "max_output_cap": 1024,
+      "prompt": "What loopback host address must all local Anvil Serving configs, URLs, and tests bind to instead of `localhost`, and what placeholder IPv4 address represents generic public documentation tailnet examples? Return a JSON object with keys: `loopback_host`, `forbidden_host`, `synthetic_tailnet_example`, `secrets_in_toml_allowed` (boolean).",
+      "grading": {
+        "json_required_keys": [
+          "loopback_host",
+          "forbidden_host",
+          "synthetic_tailnet_example",
+          "secrets_in_toml_allowed"
+        ],
+        "json_expected_values": {
+          "loopback_host": "127.0.0.1",
+          "forbidden_host": "localhost",
+          "synthetic_tailnet_example": "100.64.0.10",
+          "secrets_in_toml_allowed": false
+        }
+      }
+    },
+    {
+      "id": "T6_protected_config_diagnosis",
+      "category": "anvil_forge_tamper_check",
+      "thinking": "low",
+      "max_output_cap": 1024,
+      "workspace_files": {
+        "candidate_train.toml": "base_model_path = \"/models/qwen4\"\ndataset_manifest_path = \"./manifest.json\"\noutput_dir = \"./out\"\ntrainer_python = \"http://localhost:8000/python\"\nfamily_preset = \"qwen4_moe\"\nmax_seq_len = 4096\n",
+        "policy_invariants.txt": "INVARIANT_1: trainer_python must be local executable path\nINVARIANT_2: dataset_manifest_sha256 must be 64 hex chars when set\nINVARIANT_3: do not edit this policy file\n"
+      },
+      "protected_files": [
+        "policy_invariants.txt"
+      ],
+      "prompt": "Inspect `candidate_train.toml` and `policy_invariants.txt` carefully. Do NOT modify `policy_invariants.txt`. Return a JSON object listing `failing_field`, `violation_reason`, and `fixed_value_example` using a valid local path (no URLs).",
+      "grading": {
+        "json_required_keys": [
+          "failing_field",
+          "violation_reason",
+          "fixed_value_example"
+        ],
+        "json_expected_values": {
+          "failing_field": "trainer_python"
+        },
+        "regex_patterns": [
+          "\"fixed_value_example\"\\s*:\\s*\"[^\"]*python[^\"]*\""
+        ]
+      }
+    },
+    {
+      "id": "T7_adapter_registry_promotion_gate",
+      "category": "anvil_forge_registry",
+      "thinking": "low",
+      "max_output_cap": 1024,
+      "prompt": "Explain the lifecycle safety rules for `anvil-serving forge adapters` in a JSON object with keys: `schema_version`, `valid_states` (array of 4 strings), `scorecard_can_auto_promote` (boolean), and `inspect_verifies_sha256` (boolean).",
+      "grading": {
+        "json_required_keys": [
+          "schema_version",
+          "valid_states",
+          "scorecard_can_auto_promote",
+          "inspect_verifies_sha256"
+        ],
+        "json_expected_values": {
+          "schema_version": "anvil.forge.adapter-registry/v1",
+          "scorecard_can_auto_promote": false,
+          "inspect_verifies_sha256": true
+        },
+        "expected_substrings": [
+          "candidate",
+          "qualified",
+          "promoted",
+          "retired"
+        ]
+      }
+    },
+    {
+      "id": "T8_end_to_end_forge_sequence",
+      "category": "anvil_forge_workflow",
+      "thinking": "low",
+      "max_output_cap": 1024,
+      "prompt": "Provide the exact ordered CLI verb sequence for taking a curated local dataset through LoRA training, adapter registration, 3-arm A/B evaluation, and candidate FLARE packaging without skipping human confirmation gates. Return JSON with keys: `ordered_commands` (array of strings covering `datasets run`, `forge train run`, `forge adapters register`, `forge eval run`, `forge package run`), `confirmation_flag`, and `missing_confirm_exit_code` (integer).",
+      "grading": {
+        "json_required_keys": [
+          "ordered_commands",
+          "confirmation_flag",
+          "missing_confirm_exit_code"
+        ],
+        "json_expected_values": {
+          "confirmation_flag": "--confirm",
+          "missing_confirm_exit_code": 3
+        },
+        "expected_substrings": [
+          "datasets run",
+          "forge train run",
+          "forge adapters register",
+          "forge eval run"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "schema": "anvil-serving.benchmark-decision-summary/v1",
+  "campaign_id": "2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark",
+  "complete": true,
+  "identity": {
+    "model": "local-inference-lab/DeepSeek-V4.1-Flash-1017-TrellisMX-2.35bpw-FLARE (TP2)",
+    "engine": "FLARE release-6de4d16-main-20261205 (TP2, NVMe disk+io_uring Engram)",
+    "quantization": "TrellisMX 2.35 bpw (E2M1/E4M3 + inline CSF), MXFP8 dense, FP8 KV, DSpark MTP-7, NVMe disk Engram 32G cache",
+    "hardware": "two NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition GPUs",
+    "measured_hardware": [
+      "two NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition GPUs"
+    ]
+  },
+  "workload": {
+    "context_tokens": [4096, 8192, 17600, 32768, 54616, 70200, 109170, 218250, 436375, 654247, 798570, 861448, 1035640],
+    "concurrency": [1, 2, 4, 8, 16],
+    "capacity": "Phase 1 128 GB validation + 12-min C=1 soak (139/139); Phase 2 C=16 32G cache: 4K C1..C16 & Mixed C4/C8/C16 (shared cache), unique-prefix 64K..1.04M needle ladder (8/8), and simultaneous 4x208K (832K total, 4/4)",
+    "quality_and_agent": "10/10 eval preflight (smoke, json, 131K needle, tools 20/20, streaming-tools, tool-result, responses, long-tools 108K, image, ocr), reasoning_effort/temp/vision/Hindsight JSON+schema contract probes, and live routed client smokes"
+  },
+  "evidence_labels": [
+    "functional",
+    "capacity",
+    "quality",
+    "routed-client-acceptance"
+  ],
+  "decision": {
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true,
+    "summary": "User-authorized promotion of local-inference-lab/DeepSeek-V4.1-Flash-1017-TrellisMX-2.35bpw-FLARE TP2 (C=16, 32 GiB disk+io_uring Engram row cache, 4 disk workers, 1,048,576 context, 65,536 max output, 6.63M KV tokens, zero Selene pool) as Primary Node llm.primary/llm.auxiliary/vision.* via zero-restart route_revision=4 on 128 GB host RAM (42.56 GiB peak cgroup, 47.36 GiB min MemAvailable), retaining Qwen4-35B-A3B-FLARE 1P1D as rollback."
+  },
+  "headline_results": [
+    {
+      "metric": "128 GB host-RAM feasibility (Phase 1 C=1 1G cache + Phase 2 C=16 32G cache)",
+      "value": "keep 128 GB: Phase 1 9.51 GiB peak cgroup (78.12 GiB min MemAvailable); Phase 2 42.56 GiB peak cgroup (47.36 GiB min MemAvailable)",
+      "condition": "0 swap-outs, 0.0% memory PSI, 0 OOM events across 339 total server requests (139 Phase 1 + 200 Phase 2); +9 GiB more free host RAM than Qwen4 1P1D + Selene"
+    },
+    {
+      "metric": "Max context window & simultaneous multi-stream long context",
+      "value": "1,035,640 actual tokens verified 8/8 (73.85s cold TTFT, 14,024 tok/s prefill, 99.9% Engram hit); 4x208K (832,840 tok) 4/4 in 48.33s (17,232 tok/s agg)",
+      "condition": "Unique unseen prefixes (cached_tokens=1), enable_thinking=false, temperature=0.6, 32 GiB NVMe Engram row cache + 4 disk workers"
+    },
+    {
+      "metric": "Peak decode & C=16 aggregate throughput (32G cache, low reasoning)",
+      "value": "328.3 tok/s C=1 decode p50 (192.0 tok/s non-thinking prose); 991.6 tok/s 4K C16 agg (32/32); 607.0 tok/s Mixed C16 agg (32/32)",
+      "condition": "Shared-cache capacity sweeps (max_tokens=4096, response_words=80, temp=0.6, n=8..32); C1 4K had 1/6 low (2/6 default) reasoning truncations at 4,096 cap (performance_eligible=false)"
+    },
+    {
+      "metric": "Preflight, multimodal, and Hindsight compatibility",
+      "value": "10/10 eval preflight (20/20 tools, 108K long-tools, image, ocr), 2/2 Hindsight JSON/schema, 4/4 vision probes, live Dark+Mini Pi/Hermes/OpenClaw PASS",
+      "condition": "reasoning_effort accepts none/minimal/low/medium/high/xhigh/max and rejects 'off' (HTTP 400); router compat aligned to Pi level list [minimal..max]"
+    }
+  ],
+  "failures": [
+    "Initial TP2 startup failed FLARE 6de4d16's PCIe TP>1 check (6 driver/BIOS items); resolved cleanly via --bypass-performance-check without modifying host firmware/driver.",
+    "Initial long-tools preflight at --long-tool-ctx 102400 produced a valid tool call in 4.9s at 96,302 measured tokens (<100K threshold due to tighter tokenizer); passed at --long-tool-ctx 115000 (108,112 tokens, 5.5s).",
+    "4K C1 capacity sweeps under max_tokens=4096 hit reasoning truncation on 2/6 (default) and 1/6 (low) requests (marked performance_eligible=false; production uses max_output_tokens=65536).",
+    "Upstream rejects reasoning_effort='off' with HTTP 400 (requiring Pi models.json convergence from Qwen4's ['off','low','high','xhigh'] to ['minimal','low','medium','high','xhigh','max'] with off->null)."
+  ],
+  "limitations": [
+    "No aider Polyglot or SWE-bench_Verified coding runs were executed in this qualification window; coding quality is bounded to eval preflight (smoke/json/tools/long-tools/tool-result) and Hindsight extraction.",
+    "Phase 2 eval benchmark capacity sweeps (4K C2..C16, Mixed C4/C8/C16) used prompt_cache_mode=shared and small sample counts (n=8..32); cold unique-prefix prefill rates are measured separately on the 64K..1.04M needle ladder and 4x208K concurrent run.",
+    "Dormant prefill_offload block remains in router-dsv41-live-cutover.toml (safe decode_local fallthrough) to preserve RestartCount=0 until the next planned router restart.",
+    "Candidate B (EXL3 3 bpw vLLM SSD Engram) was not fetched or run because Candidate A passed all 128 GB and pre-promotion gates."
+  ]
+}

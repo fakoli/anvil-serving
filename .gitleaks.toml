@@ -286,3 +286,16 @@ paths = [
   '''(^|/)docs/findings/2026\-11\-13\-tensorfold\-mia\-runtime\-functional\-evidence/raw/tool\-guard\-false\.json$''',
 ]
 regexes = ['''^token_sha256":"a18e0299cbe3ff5bd42d4585f2d205e41e4aece0e16206eeb552e81deeb54915"$''']
+
+# Exact non-secret adapter tokenizer-file SHA-256 digests in frozen Forge v2 evidence.
+[[allowlists]]
+description = "Pinned Qwen4 Forge v2 adapter tokenizer file digests"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''(^|/)docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/raw/adapter-registry\.json$''']
+regexes = [
+  '''^\s*"tiktoken\.model": "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315",?$''',
+  '''^\s*"tokenization_qwen4\.py": "ce4252e2cbc736892abbb28b20270c3aa72246c42699367d926de1128e6eaa18",?$''',
+  '''^\s*"tokenizer_config\.json": "41264b7806e471a7d487b67013549fd5ffc509e4af7ea879f545235100e5813e",?$''',
+]

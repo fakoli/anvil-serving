@@ -530,6 +530,7 @@ auth_env = "ANVIL_DECODE_KEY"
 model = "primary-model"
 
 [router.tiers.prefill_offload]
+enabled = true
 base_url = "http://127.0.0.1:30000/v1"
 header = "X-Prefill-Only"
 header_value = "true"
@@ -540,13 +541,21 @@ on_error = "decode_local"
 auth_env = "ANVIL_PREFILL_KEY"
 ```
 
+Set `enabled = false` in a single-worker profile to keep the declared prefill
+endpoint available for later use. Requests of every size go straight to decode.
+For a split prefill/decode deployment, set `enabled = true`. Existing tables
+that omit `enabled` default to true. Use the managed route preview and apply
+commands to switch a ready, admitting direct tier with configured metadata,
+exact model identity, a health path, and static or unset concurrency. Worker
+lifecycle stays with the serving controller.
+
 This contract is serving-engine agnostic and direct-tier only (invalid with
 `replicas`, and `prefill_offload.base_url` must differ in `(scheme, host, port)`
 from the tier's `base_url`). Both `base_url` and `header` are required;
 `header_value` defaults to `"true"` (non-blank printable ASCII), and reserved
 framing, hop-by-hop, auth, and `X-Request-Id` header names are rejected. When
 `timeout` is omitted, prefill inherits the tier's `timeout` (or
-`[router].relay_timeout`). When the serialized request body is at least
+`[router].relay_timeout`). When prefill is enabled and the serialized request body is at least
 `min_body_bytes` (default `8192`), the relay posts the exact same JSON bytes to
 `prefill_offload.base_url` with `header = header_value` before dispatching to
 decode. Caller `4xx` rejections (`400`, `413`, `415`, `422`) always propagate

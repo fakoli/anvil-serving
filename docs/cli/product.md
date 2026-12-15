@@ -24,14 +24,17 @@ the `anvil-serving.product-families/v1` catalog.
 anvil-serving product journey model-serving
 anvil-serving product journey capability-gateway
 anvil-serving product journey evaluation-evidence
+anvil-serving product journey anvil-forge
 anvil-serving product journey anvil-voice
 anvil-serving product journey anvil-media
+anvil-serving product journey anvil-scribe
+anvil-serving product journey anvil-agent
 anvil-serving product journey anvil-connect
 anvil-serving product journey control-plane-fleet
 ```
 
-Short aliases such as `serving`, `gateway`, `eval`, `voice`, `media`,
-`connect`, and `fleet` resolve to those stable ids. An unknown family is a typed usage error;
+Short aliases such as `serving`, `gateway`, `eval`, `forge`, `datasets`, `voice`, `media`,
+`scribe`, `agent`, `connect`, and `fleet` resolve to those stable ids. An unknown family is a typed usage error;
 the command never guesses.
 
 Each step names its stage, intent, CLI template, and expected outcome. Angle
@@ -42,7 +45,7 @@ confirmation policy.
 ## Automation contract
 
 `anvil-serving --command-manifest` carries the same umbrella description and
-seven-family catalog. Every visible operational command record includes one
+ten-family catalog. Every visible operational command record includes one
 `product_family` id; only the read-only `product` discovery commands have a
 null family. Command-tree validation fails when the operational root surface
 and family partition diverge.

@@ -1,0 +1,139 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set-source/v1",
+  "output": "artifact-manifest.json",
+  "closed_inventory": true,
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 10 MiB",
+  "campaign": {
+    "id": "2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark",
+    "date": "2026-12-05",
+    "evidence_labels": [
+      "functional",
+      "capacity",
+      "quality",
+      "routed-client-acceptance"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "anvil-serving.benchmark/v1",
+    "anvil-serving.benchmark-results/v1",
+    "anvil-serving.benchmark-decision-summary/v1",
+    "anvil-serving.benchmark-graph-manifest/v1",
+    "anvil-serving.context-ladder/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        "README.md"
+      ],
+      "reason": "Maps every retained role, chart, and companion finding."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        "source-registry.json"
+      ],
+      "reason": "Records pinned FLARE image digest, checkpoint commit/LFS hash, publisher signing key, and Anvil Serving 3.4.0."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        "graph-manifest.json",
+        "graphs/dsv41-tp2-capacity-matrix.svg",
+        "graphs/dsv41-tp2-capacity-matrix-data.json"
+      ],
+      "reason": "Declarative chart manifest plus deterministic SVG and JSON outputs derived from raw capacity JSONs."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        "frozen-plan.json",
+        "coverage-and-gaps.md"
+      ],
+      "reason": "Defines Phase 1 128 GB validation, Phase 2 pre-promotion qualification, Phase 3 promotion, and explicit gaps."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        "configuration-reconstruction.json"
+      ],
+      "reason": "Reconstructs sanitized TP2 serving recipes (C=1/1G and C=16/32G), cgroup bounds, and promoted router contract."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        "raw/benchmark-results.json",
+        "raw/cap4096-rw80-c1-4k.json",
+        "raw/cap4096-rw80-c1-4k.json.journal.jsonl",
+        "raw/cap4096-low-rw80-c1-4k.json",
+        "raw/cap4096-low-rw80-c1-4k.json.journal.jsonl",
+        "raw/cap4096-low-rw80-c2-4k.json",
+        "raw/cap4096-low-rw80-c2-4k.json.journal.jsonl",
+        "raw/cap4096-low-rw80-c4-4k.json",
+        "raw/cap4096-low-rw80-c4-4k.json.journal.jsonl",
+        "raw/cap4096-low-rw80-c8-4k.json",
+        "raw/cap4096-low-rw80-c8-4k.json.journal.jsonl",
+        "raw/cap4096-low-rw80-c16-4k.json",
+        "raw/cap4096-low-rw80-c16-4k.json.journal.jsonl",
+        "raw/cap4096-low-rw80-mixed-c4.json",
+        "raw/cap4096-low-rw80-mixed-c4.json.journal.jsonl",
+        "raw/cap4096-low-rw80-mixed-c8.json",
+        "raw/cap4096-low-rw80-mixed-c8.json.journal.jsonl",
+        "raw/cap4096-low-rw80-mixed-c16.json",
+        "raw/cap4096-low-rw80-mixed-c16.json.journal.jsonl",
+        "raw/preflight-core.json",
+        "raw/preflight-longtools-115k.json",
+        "raw/preflight-longtools-vision.json",
+        "raw/context-ladder-64k-to-1m.json",
+        "raw/concurrent-4x208k.json",
+        "raw/c1-32g-decode.json",
+        "raw/contract-probes.json"
+      ],
+      "reason": "Sanitized 9-file native capacity dataset with request journals, 10-check preflight receipts, 64K-1.04M needle ladder, 4x208K concurrent run, C=1 prose decode, contract probes, and Phase 1/2 summary JSON."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        "friction-log.md"
+      ],
+      "reason": "Documents PCIe check bypass, Selene shm cleanup, long-tools tokenizer sizing, 4K C1 4096-cap truncation, reasoning_effort compat, monitoring contract, and dormant prefill_offload."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        "restoration.json"
+      ],
+      "reason": "Records Phase 1/2 rollback proofs, user-authorized promotion (route_revision=4, RestartCount=0), client convergence, and Qwen4 rollback retention."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        "summary.json"
+      ],
+      "reason": "Structured decision summary feeding site index generation and cross-reference checks."
+    },
+    {
+      "role": "publication-summary",
+      "status": "retained",
+      "files": [
+        "publication-summary.md"
+      ],
+      "reason": "Compact publication copy and traceable claim ledger."
+    }
+  ]
+}

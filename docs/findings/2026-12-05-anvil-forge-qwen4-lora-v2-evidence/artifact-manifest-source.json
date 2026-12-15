@@ -1,0 +1,105 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set-source/v1",
+  "output": "artifact-manifest.json",
+  "closed_inventory": true,
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 1 MiB",
+  "campaign": {
+    "id": "2026-12-05-anvil-forge-qwen4-lora-v2",
+    "capability": "anvil-forge",
+    "repository_revision": "1bcc2263e16c133ea439e3f718b0884f7b373fe8",
+    "dirty_state": "clean_base_with_untracked_forge_v2_run_artifacts",
+    "started_at": "2026-12-05T12:40:20Z",
+    "completed_at": "2026-12-05T14:17:41Z",
+    "evidence_labels": [
+      "functional",
+      "quality",
+      "restoration"
+    ],
+    "decision_labels": [
+      "challenger",
+      "no-promotion"
+    ],
+    "promotion_authorized": false
+  },
+  "native_evidence_schemas": [
+    "anvil.dataset.manifest/v1",
+    "anvil.forge.training-receipt/v1",
+    "anvil.forge.adapter-registry/v1",
+    "anvil.forge.ab-eval/v1",
+    "anvil-serving.benchmark-decision-summary/v1",
+    "anvil-serving.benchmark-restoration/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": ["README.md"],
+      "reason": "Maps all ten artifact-set roles, sanitized raw JSON receipts, and companion finding."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": ["source-registry.json"],
+      "reason": "Records pinned base checkpoint, FLARE 1P1D revision, dataset manifest SHA-256, adapter SHA-256, and A/B pack SHA-256."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "Offline LoRA training and 8-task closed-book A/B evaluation campaign; no throughput capacity sweep chart emitted."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": ["coverage-and-gaps.md"],
+      "reason": "Documents executed pipeline stages, source omissions (claude/codex ToS exclusion), and explicit scope boundaries."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": ["configuration-reconstruction.json"],
+      "reason": "Reconstructs dataset, training, maintenance, and A/B evaluation parameters with private paths sanitized."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        "raw/dataset-manifest.json",
+        "raw/tokenization-summary.json",
+        "raw/training-metrics.json",
+        "raw/post-lora-eval.json",
+        "raw/adapter-registry.json",
+        "raw/ab-comparison-summary.json",
+        "raw/ab-comparison-report.md",
+        "raw/preflight-p0.json",
+        "raw/preflight-d1.json"
+      ],
+      "reason": "Retains sanitized native dataset, tokenization, training, post-LoRA diagnostic, adapter registry, 3-arm A/B, and post-restoration preflight receipts."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": ["friction-log.md"],
+      "reason": "Captures un-capped CUDA OOM recovery notes, maintenance preflight headroom behavior, post-LoRA Grep repetition trigger, and closed-book A/B misses."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": ["restoration.json"],
+      "reason": "Verifies reverse-order 1P1D FLARE restoration (p0 then d1) and passing post-restoration preflight checks."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": ["summary.json"],
+      "reason": "Machine-readable benchmark decision summary keeping candidate adapter unpromoted (promotion_authorized=false)."
+    },
+    {
+      "role": "publication-summary",
+      "status": "retained",
+      "files": ["publication-summary.md"],
+      "reason": "Derivative public summary with claim-to-evidence ledger."
+    }
+  ]
+}

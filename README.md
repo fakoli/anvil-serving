@@ -7,7 +7,7 @@
 > **Operate, qualify, and expose local AI capabilities through explicit contracts.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Source Version](https://img.shields.io/badge/source-3.3.0-blue.svg)](CHANGELOG.md)
+[![Source Version](https://img.shields.io/badge/source-3.5.0-blue.svg)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/docs-anvilserving.com-blue.svg)](https://anvilserving.com/)
 
 [Quickstart](docs/QUICKSTART-GATEWAY.md) ·
@@ -69,10 +69,10 @@ and Anthropic SDK examples, and fixes for 401, 404, and 403 responses.
 
 ## Product families
 
-Beyond the gateway, Anvil Serving is one local-first product with nine
+Beyond the gateway, Anvil Serving is one local-first product with eleven
 families that share one package, CLI, topology, safety contract, evidence
 policy, and release line while keeping explicit authority boundaries. Anvil
-Voice, Anvil Media, Anvil Scribe and Anvil Agent are first-class domains inside
+Forge, Anvil Voice, Anvil Media, Anvil Scribe and Anvil Agent are first-class domains inside
 the umbrella, not separate products. Together they give a reproducible path from model artifact to
 qualified capability: operate a declared serve, collect independent evidence,
 make a human-gated exposure decision, and present callers with one exact
@@ -83,10 +83,12 @@ endpoint.
 | **Model Serving** | Pin and operate reproducible model serves. | `init`, `models`, `serves` |
 | **Capability Gateway** | Expose exact authenticated capability aliases. | `router` |
 | **Evaluation & Evidence** | Prove compatibility and retain benchmark evidence. | `eval` |
+| **Anvil Forge** | Turn local trajectories into qualified LoRA adapters and candidate packages. | `datasets`, `forge` |
 | **Anvil Voice** | Operate qualified STT, TTS, and realtime voice paths. | `voice` |
 | **Anvil Media** | Run bounded named image/video workflows with durable artifacts. | `media` |
 | **Anvil Scribe** | Record dictation first, then rewrite it on demand with saved profiles. | `scribe` |
 | **Anvil Agent** | Talk to your own agents from smart glasses, and let them drive the HUD. | `agent` |
+| **[Anvil Memory](docs/HINDSIGHT.md#owner-commands)** | Enroll people and bots, inspect bank health and manage scoped access. | `memory` |
 | **Anvil Connect** | Publish local browser surfaces through one self-hosted, authenticated edge. | `connect` |
 | **Control Plane & Fleet** | Resolve ownership and operate declared hosts and integrations. | `topology`, `controller`, `mcp`, `fleet`, `host` |
 

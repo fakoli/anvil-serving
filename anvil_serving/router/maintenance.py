@@ -16,7 +16,7 @@ import tempfile
 import time
 
 from .container_owner import binding, closure, digest, location, require, validate
-from .keys import _private_json, _private_created_descriptor, _secure_directory
+from .keys import _names_file, _private_json, _private_created_descriptor, _secure_directory
 
 REMOTE_MEMORY_TERMINAL_UNKNOWN = object()
 
@@ -301,7 +301,10 @@ def record_legacy(store, receipt, configuration_revision):
     record={'schema':'router-legacy-frontier/v1','receipt':receipt,
             'store_identity':[info.st_dev,info.st_ino], 'configuration_revision':configuration_revision}
     path=_path(store,'.maintenance-legacy.json')
-    if os.path.lexists(path): require(_private_json(path)==record)
+    if os.path.lexists(path):
+        # Idempotent retry; a record from an earlier boot may carry another device number.
+        require(legacy_frontier(store)==digest(receipt)
+                and _private_json(path)['configuration_revision']==configuration_revision)
     else: _publish(path,record)
 
 
@@ -311,7 +314,7 @@ def legacy_frontier(store):
     record=_private_json(path);info=store.path.stat()
     require(type(record) is dict and set(record)=={'schema','receipt','store_identity','configuration_revision'}
             and record['schema']=='router-legacy-frontier/v1'
-            and record['store_identity']==[info.st_dev,info.st_ino]
+            and _names_file(record['store_identity'],info)
             and re.fullmatch('[0-9a-f]{64}',str(record['configuration_revision'])) is not None)
     validate_legacy(record['receipt'])
     return digest(record['receipt'])

@@ -1,0 +1,166 @@
+{
+  "reasoning_effort": {
+    "off": {
+      "http_status": 400,
+      "elapsed_s": 0.0072,
+      "error": "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"reasoning_effort must be an integer from 1 through 100 or low, high, xhigh, or max\",\"param\":null,\"code\":\"invalid_request_error\"}}"
+    },
+    "none": {
+      "http_status": 200,
+      "elapsed_s": 0.0834,
+      "error": null,
+      "finish_reason": "stop",
+      "content": "456",
+      "reasoning_chars": 0,
+      "reasoning_tokens": 0,
+      "completion_tokens": 2,
+      "correct": true
+    },
+    "minimal": {
+      "http_status": 200,
+      "elapsed_s": 0.1602,
+      "error": null,
+      "finish_reason": "stop",
+      "content": "456",
+      "reasoning_chars": 66,
+      "reasoning_tokens": 19,
+      "completion_tokens": 22,
+      "correct": true
+    },
+    "low": {
+      "http_status": 200,
+      "elapsed_s": 0.0849,
+      "error": null,
+      "finish_reason": "stop",
+      "content": "456",
+      "reasoning_chars": 64,
+      "reasoning_tokens": 19,
+      "completion_tokens": 22,
+      "correct": true
+    },
+    "medium": {
+      "http_status": 200,
+      "elapsed_s": 0.1415,
+      "error": null,
+      "finish_reason": "stop",
+      "content": "456",
+      "reasoning_chars": 64,
+      "reasoning_tokens": 19,
+      "completion_tokens": 22,
+      "correct": true
+    },
+    "high": {
+      "http_status": 200,
+      "elapsed_s": 0.0862,
+      "error": null,
+      "finish_reason": "stop",
+      "content": "456",
+      "reasoning_chars": 64,
+      "reasoning_tokens": 19,
+      "completion_tokens": 22,
+      "correct": true
+    },
+    "xhigh": {
+      "http_status": 200,
+      "elapsed_s": 0.0891,
+      "error": null,
+      "finish_reason": "stop",
+      "content": "456",
+      "reasoning_chars": 39,
+      "reasoning_tokens": 14,
+      "completion_tokens": 17,
+      "correct": true
+    },
+    "max": {
+      "http_status": 200,
+      "elapsed_s": 0.1484,
+      "error": null,
+      "finish_reason": "stop",
+      "content": "456",
+      "reasoning_chars": 38,
+      "reasoning_tokens": 13,
+      "completion_tokens": 16,
+      "correct": true
+    }
+  },
+  "temperatures": {
+    "0.0": {
+      "http_status": 200,
+      "elapsed_s": 0.0467,
+      "content": "TEMP_OK",
+      "error": null
+    },
+    "0.6": {
+      "http_status": 200,
+      "elapsed_s": 0.0212,
+      "content": "TEMP_OK",
+      "error": null
+    },
+    "1.0": {
+      "http_status": 200,
+      "elapsed_s": 0.0208,
+      "content": "TEMP_OK",
+      "error": null
+    }
+  },
+  "hindsight_json_object": {
+    "json_object": {
+      "http_status": 200,
+      "elapsed_s": 0.8976,
+      "parsed_ok": true,
+      "fact_count": 4,
+      "error": null
+    },
+    "json_schema": {
+      "http_status": 200,
+      "elapsed_s": 0.8997,
+      "parsed_ok": true,
+      "fact_count": 5,
+      "error": null
+    }
+  },
+  "vision": {
+    "blue_64x64": {
+      "http_status": 200,
+      "elapsed_s": 0.0939,
+      "content": "Blue",
+      "passed": true,
+      "usage": {
+        "prompt_tokens": 202,
+        "completion_tokens": 2,
+        "total_tokens": 204,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "multimodal_tokens": {
+            "image": 169
+          }
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "error": null
+    },
+    "green_256x256": {
+      "http_status": 200,
+      "elapsed_s": 0.0929,
+      "content": "Green",
+      "passed": true,
+      "usage": {
+        "prompt_tokens": 202,
+        "completion_tokens": 2,
+        "total_tokens": 204,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "multimodal_tokens": {
+            "image": 169
+          }
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "error": null
+    }
+  }
+}

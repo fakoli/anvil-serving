@@ -1,0 +1,142 @@
+{
+  "artifacts": {
+    "dropped_report_jsonl": "dropped.jsonl",
+    "train_jsonl": "train.jsonl",
+    "train_sha256": "e597493de6345981b25b4bab60348b8ca0c484794609a02d8d9fa9473aab4f6d",
+    "val_jsonl": "val.jsonl",
+    "val_sha256": "d5c283d78afed90d14bb7dbb073c14078d11204357cea3c45a2b8bfea66a8fb8"
+  },
+  "config_sha256": "bb89b58afffe28ccb07cc985a7f4283c1f83e7e62856a6549f42dc8833ea09f8",
+  "counts": {
+    "dropped_by_plugin": {
+      "dedup_sessions": {
+        "duplicate_session": 1180
+      },
+      "harness_balance": {
+        "harness_cap_exceeded": 3321
+      },
+      "model_allowlist": {
+        "disallowed_source_model": 468
+      },
+      "thinking_loop": {
+        "chunk_repetition_loop": 1,
+        "length_exhausted_thinking": 17,
+        "tail_ngram_loop": 1
+      },
+      "turn_hygiene": {
+        "empty_or_no_valid_turns": 481
+      }
+    },
+    "parse_errors": 0,
+    "sessions_dropped": 5469,
+    "sessions_ingested": 8270,
+    "sessions_kept": 4203,
+    "sources_scanned": 3388,
+    "train_records": 3720,
+    "turns_dropped": 23527,
+    "val_records": 483
+  },
+  "created_at_utc": "2026-12-05T12:40:20Z",
+  "elapsed_ms": 2793,
+  "engine": "rust",
+  "engine_version": "0.1.0",
+  "plugins_applied": [
+    {
+      "config": {
+        "allow_exact": [
+          "llm.primary",
+          "llm.secondary",
+          "llm.thinking",
+          "anvil.first_party"
+        ]
+      },
+      "id": "model_allowlist",
+      "kind": "builtin",
+      "stage": "filter",
+      "version": "1.0.0"
+    },
+    {
+      "config": {
+        "chunk_dup_threshold": 0.2,
+        "max_truncated_thinking_chars": 4000,
+        "min_chars": 1500,
+        "min_compression_ratio": 0.22,
+        "mode": "drop_session",
+        "ngram_dup_threshold": 0.3
+      },
+      "id": "thinking_loop",
+      "kind": "builtin",
+      "stage": "filter",
+      "version": "1.0.0"
+    },
+    {
+      "config": {
+        "max_total_chars": 65536
+      },
+      "id": "turn_hygiene",
+      "kind": "builtin",
+      "stage": "transform",
+      "version": "1.0.0"
+    },
+    {
+      "config": {
+        "max_chunk_chars": 14000,
+        "min_chunk_assistant_turns": 1,
+        "overlap_turns": 1
+      },
+      "id": "turn_chunker",
+      "kind": "builtin",
+      "stage": "transform",
+      "version": "1.0.0"
+    },
+    {
+      "config": {},
+      "id": "dedup_sessions",
+      "kind": "builtin",
+      "stage": "filter",
+      "version": "1.0.0"
+    },
+    {
+      "config": {
+        "max_per_harness": {
+          "anvil_docs": 1800
+        }
+      },
+      "id": "harness_balance",
+      "kind": "builtin",
+      "stage": "filter",
+      "version": "1.0.0"
+    },
+    {
+      "config": {},
+      "id": "redact_secrets",
+      "kind": "builtin",
+      "stage": "transform",
+      "version": "1.0.0"
+    },
+    {
+      "config": {
+        "drop_on_match": false
+      },
+      "id": "redact_secrets_exec",
+      "kind": "exec",
+      "stage": "transform",
+      "version": "1.0.0"
+    }
+  ],
+  "schema_version": "anvil.dataset.manifest/v1",
+  "sources": [
+    "anvil_state",
+    "anvil_docs",
+    "pi",
+    "hermes"
+  ],
+  "target": {
+    "chat_template_contract": "qwen4-flare-v1",
+    "engine": "flare",
+    "exporter": "flare_qwen4_sft",
+    "loss_mask_policy": "assistant_only",
+    "model_family": "qwen4",
+    "val_percent": 10
+  }
+}

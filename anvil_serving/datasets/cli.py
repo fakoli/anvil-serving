@@ -14,6 +14,29 @@ from .plugins import list_plugins
 from .runner import DatasetExecutionError, find_rust_engine_binary, inspect_manifest, run_pipeline
 
 
+def _add_source_override_args(subparser: argparse.ArgumentParser) -> None:
+    subparser.add_argument(
+        "--sources",
+        metavar="LIST",
+        help="Comma-separated sources (pi,hermes,claude,codex,jsonl,anvil_docs,anvil_state).",
+    )
+    subparser.add_argument("--pi-dir", metavar="PATH", help="Override Pi sessions directory.")
+    subparser.add_argument("--hermes-db", metavar="PATH", help="Override Hermes state.db path.")
+    subparser.add_argument("--claude-dir", metavar="PATH", help="Override Claude Code sessions path.")
+    subparser.add_argument("--codex-dir", metavar="PATH", help="Override Codex sessions path.")
+    subparser.add_argument("--jsonl-path", metavar="PATH", help="Override generic JSONL input path.")
+    subparser.add_argument(
+        "--anvil-docs-dir",
+        metavar="PATH",
+        help="Override Anvil documentation directory/file path.",
+    )
+    subparser.add_argument(
+        "--anvil-state-path",
+        metavar="PATH",
+        help="Override Anvil State workspaces directory or state.db path.",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="anvil-serving datasets",
@@ -27,17 +50,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_val = sub.add_parser("validate", help="Validate dataset pipeline config offline.")
     p_val.add_argument("--config", metavar="PATH", help="Optional datasets TOML config.")
-    p_val.add_argument("--sources", metavar="LIST", help="Comma-separated sources (pi,hermes).")
-    p_val.add_argument("--pi-dir", metavar="PATH", help="Override Pi sessions directory.")
-    p_val.add_argument("--hermes-db", metavar="PATH", help="Override Hermes state.db path.")
+    _add_source_override_args(p_val)
     p_val.add_argument("--out-dir", metavar="PATH", help="Override output directory.")
     p_val.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
 
     p_run = sub.add_parser("run", help="Run deterministic extraction, filtering, and FLARE export.")
     p_run.add_argument("--config", metavar="PATH", help="Optional datasets TOML config.")
-    p_run.add_argument("--sources", metavar="LIST", help="Comma-separated sources (pi,hermes).")
-    p_run.add_argument("--pi-dir", metavar="PATH", help="Override Pi sessions directory.")
-    p_run.add_argument("--hermes-db", metavar="PATH", help="Override Hermes state.db path.")
+    _add_source_override_args(p_run)
     p_run.add_argument("--out-dir", metavar="PATH", help="Output directory for JSONL and manifest.")
     p_run.add_argument("--limit", type=int, metavar="N", help="Max sessions per source.")
     p_run.add_argument("--val-percent", type=int, metavar="N", help="Validation split percent (0-100).")
@@ -99,6 +118,11 @@ def run_cli(argv: list[str] | None = None) -> CommandResult:
                 sources=_parse_sources(args.sources),
                 pi_dir=args.pi_dir,
                 hermes_db=args.hermes_db,
+                claude_dir=args.claude_dir,
+                codex_dir=args.codex_dir,
+                jsonl_path=args.jsonl_path,
+                anvil_docs_dir=args.anvil_docs_dir,
+                anvil_state_path=args.anvil_state_path,
                 out_dir=args.out_dir,
             )
         except DatasetConfigError as exc:
@@ -133,6 +157,11 @@ def run_cli(argv: list[str] | None = None) -> CommandResult:
                 sources=_parse_sources(args.sources),
                 pi_dir=args.pi_dir,
                 hermes_db=args.hermes_db,
+                claude_dir=args.claude_dir,
+                codex_dir=args.codex_dir,
+                jsonl_path=args.jsonl_path,
+                anvil_docs_dir=args.anvil_docs_dir,
+                anvil_state_path=args.anvil_state_path,
                 out_dir=args.out_dir,
                 limit=args.limit,
                 val_percent=args.val_percent,

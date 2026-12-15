@@ -1,5 +1,27 @@
 # RTX PRO 6000 benchmark view
 
+## Hardware note — system memory since 2026-12-13
+
+`Primary Node` now has `256 GB` of system memory (`8 x 32 GB` ECC DDR5 at
+`5600 MT/s`, all eight channels populated, about `246.6 GiB` OS-usable). The
+GPUs are unchanged. Every entry below dated before 2026-12-13 was measured with
+`128 GB` (about `122.7 GiB` usable, four channels populated). Their memory
+margins, including the 2026-12-05 `keep 128 GB` result, describe that earlier
+configuration and are not current limits. No result on this page has been
+re-measured with the larger memory.
+
+## 2026-12-09 — Qwen4-35B-A3B-FP8 one-GPU limited benchmark
+
+One RTX PRO 6000 Blackwell Max-Q (`97,887 MiB`) ran the exact FP8 revision through a `1,048,448`-input-token boundary probe plus a `128`-token reserve. A warm shared-cache C4 natural-output cell (`n=4`) measured `417.54` aggregate output tok/s. That C4 cell is not comparable to cold or unique-cache results, nor to a multi-GPU lane. `no-promotion`: absent restoration and BF16-control identity mean this is not a qualification. [Finding](../../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu.md).
+
+## 2026-12-05 — DeepSeek V4.1 Flash 1017 FLARE TP2 128 GB validation, 1M qualification, and primary promotion
+
+Measured directly on `Primary Node` (`2x NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition`, `97,887 MiB` each, `300 W` TDP; `128 GB` / `122.70 GiB` OS-usable RAM; PCIe Gen5 NVMe). User-authorized primary promotion selected `local-inference-lab/DeepSeek-V4.1-Flash-1017-TrellisMX-2.35bpw-FLARE` `TP=2` (`1,048,576` context, `65,536` max output, `C16`, NVMe `O_DIRECT+io_uring` Engram `32 GiB` row cache + `4` disk workers, `6.63M` GPU KV tokens, zero Selene pool): Phase 1 (`C=1`, `1 GiB` cache) passed `139/139` (`9.51 GiB` peak cgroup, `78.12 GiB` min `MemAvailable`, `12`-min soak); Phase 2 (`C=16`, `32 GiB` cache) passed `200/200` server requests (`42.56 GiB` peak cgroup, `47.36 GiB` min `MemAvailable`, `0` swap-outs, `0.0%` PSI, `97.9%` Engram hit rate), `10/10` `eval preflight`, `8/8` unique-prefix needle retrieval through **`1,035,640` actual tokens** (`73.85s` cold TTFT, `14,024 tok/s` prefill, `99.9%` hit), `4/4` concurrent `4×208K` (`832,840` tokens in `48.33s`, `17,232 tok/s` agg), `328.3 tok/s` `C=1` decode p50 (`192.0 tok/s` non-thinking prose), `991.6 tok/s` `4K C16` agg (`32/32`), and `607.0 tok/s` `Mixed C16` agg (`32/32`; shared-cache sweeps, `4K C1` truncated `1/6` `low` / `2/6` `default` at `4096` cap, no `aider`/`SWE` run in this window). See [2026-12-05 DeepSeek V4.1 Flash 1017 FLARE TP2 benchmark](../../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark.md) and [DeepSeek V4.1 Flash dossier](../models/deepseek-v41-flash.md).
+
+## 2026-12-05 — Anvil Forge Qwen4-35B-A3B v2 LoRA & 3-arm A/B evaluation
+
+Measured on `Primary Node` (`2x NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition`, `97,887 MiB` each; `125,645 MiB` host RAM). Inside a managed maintenance window (`4,481.7s` total) over the live `Qwen4-35B-A3B-FLARE` `1P1D` deployment, `anvil-serving forge train run` fine-tuned a BF16 `r=16` LoRA adapter (`qwen4-35b-a3b-forge-v2`, `max_memory_gib=68`, `max_seq_len=4096`, `930` steps, `4,028.6s`) on `4,203` ToS-clean records (`3,720` train / `483` val), lowering held-out validation perplexity `-26.27%` (`6.9847 -> 5.1500`). Across the 8-task `examples/forge/tasks-anvil-core.json` A/B pack (`reasoning_effort=low`), `live_serve`, `base_bf16`, and `adapter_bf16` all scored `1/8` (`12.5%`) with `0` leakage and `0` A/B repetition loops; reverse-order `1P1D` restoration passed post-restoration smoke preflight (`P0` `1.073s`, `D1` `1.032s`). `challenger`, `no-promotion`. See [2026-12-05 Anvil Forge v2 campaign](../../findings/2026-12-05-anvil-forge-qwen4-lora-v2.md) ([artifact index](../../findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/README.md)).
+
 ## 2026-12-04 — Qwen4-35B-A3B FLARE 1P1D vs Inkling 2 Mini 1P1D
 
 Measured directly on `Primary Node` (`2x NVIDIA RTX PRO 6000 Blackwell Workstation Edition`, `96 GiB` each; `GPU0` Prefill + `GPU1` Decode via Selene shared-memory pool). User-authorized primary promotion selected `local-inference-lab/Qwen4-35B-A3B-FLARE` `1P1D` (`1,048,576` context, `65,536` max output, `C16`): `119/119` requests completed across `4K C1..C16`, `Mixed C4/C8`, and `32K–960K` `C1` (`15,056 tok/s` `C1` prefill, `867.1 tok/s` `4K C16` agg in `13.91s`, `Mixed C8` `303.0 tok/s` dec p50 at `3.79 ms` ITL p95 vs `200.8 tok/s` / `5.85 ms` on Inkling 2 Mini `1P1D`), `context` `4/4` (`262K`) & `context-524k` `4/4` (`524K`), native vision + `102/102` `P0->D1` multimodal transfer, `aider` Py `1/1`, `aider` Go `0/1` (`16K` reasoning cap), and 5-task `SWE-bench` `2/4` graded (`2/5` overall). Post-promotion Selene `--memory 6G --staging 16G` buddy rebalancing + `--embedding-table-workers 4` eliminated `NoWindows` (`8 -> 0`) and cut `524K`/`960K` TTFT `2.02x–2.04x` (`32.412s` and `69.236s`, `100%` cached). See [2026-12-04 Qwen4-35B-A3B FLARE 1P1D benchmark](../../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark.md).

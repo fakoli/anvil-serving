@@ -2,16 +2,18 @@
 
 | Term | Definition |
 | --- | --- |
-| Anvil Serving | Umbrella product, package, CLI, documentation site, and release line for seven explicit local-AI product families. |
+| Anvil Serving | Umbrella product, package, CLI, documentation site, and release line for eleven explicit local-AI product families. |
 | Product family | One stable user outcome and authority boundary inside Anvil Serving. Every operational root command belongs to exactly one. |
 | Model Serving | Family that owns artifacts, recipes, serve lifecycle, reservations, switching, and guarded promotion. |
 | Capability meta-router | The Capability Gateway contract: a stable capability alias maps explicitly to one tier, while configured or inference-owned metadata describes the selected serve. It does not imply automatic model selection. |
 | Capability Gateway | Family that implements the capability meta-router request path. |
 | Evaluation & Evidence | Family that owns preflight, routed acceptance, benchmarks, and retained evidence without automatic promotion. |
+| Anvil Forge | Family that owns deterministic local trajectory curation, managed GPU maintenance windows, LoRA training, adapter lineage, 3-arm A/B evaluation, and candidate FLARE/BF16 packaging. |
 | Anvil Voice | Family for STT, TTS, realtime proxy lifecycle, profiles, and voice qualification. |
 | Anvil Media | Family for named image/video workflows, durable jobs, cancellation, qualification, and opaque artifacts. |
 | Anvil Scribe | Family for record-first dictation: raw transcripts, saved rewrite profiles, target allowlist, and a private, evaluation-excluded memo history. |
 | Anvil Agent | Family that bridges a smart-glasses client to the operator's own agents: spoken or typed turns, a bounded glasses event queue, and the `memomind_glasses` MCP tool, with agent credentials held server-side. |
+| Anvil Memory | Family for enrolling people and bots, inspecting bank health, and managing scoped access. Management alone grants no access to bank content. See [owner commands](HINDSIGHT.md#owner-commands). |
 | Anvil Connect | Family that publishes local loopback applications to browsers through a self-hosted edge with your own OIDC provider. See [Anvil Connect](CONNECT-OVERVIEW.md). |
 | Control Plane & Fleet | Family for topology, typed remote dispatch, host utilities, integrations, observability, and fleet state. |
 | Thin capability gateway | The request-path implementation of the capability meta-router: token authentication, protocol translation, readiness, admission, streaming, and relay without an intent classifier or fallback chain. |

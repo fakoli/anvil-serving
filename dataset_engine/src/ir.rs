@@ -47,6 +47,8 @@ pub struct IrMessage {
     pub reasoning_content: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<ToolCall>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub multimodal_parts: Vec<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -61,6 +63,10 @@ pub struct IrMessage {
 pub struct IrMetadata {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejected_response: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub source_models: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -91,10 +97,12 @@ pub struct IrSession {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SourceSpec {
-    pub kind: String, // "pi" | "hermes"
+    pub kind: String, // "pi" | "hermes" | "claude" | "codex" | "jsonl" | "anvil_docs" | "anvil_state"
     pub path: String,
     #[serde(default)]
     pub limit: Option<usize>,
+    #[serde(default)]
+    pub config: Value,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

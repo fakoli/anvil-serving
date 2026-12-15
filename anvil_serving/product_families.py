@@ -81,7 +81,7 @@ PRODUCT_FAMILIES = (
             "Owns model artifacts, recipes, serve lifecycle, and reservations; it does "
             "not choose a capability for callers or promote a candidate automatically."
         ),
-        commands=("init", "models", "serves", "datasets"),
+        commands=("init", "models", "serves"),
         docs_anchor="docs/PRODUCT-FAMILIES.md#model-serving",
         journey=(
             JourneyStep(
@@ -189,6 +189,60 @@ PRODUCT_FAMILIES = (
                 "Inspect retained evidence before any promotion decision.",
                 "anvil-serving eval benchmark evidence list",
                 "Recorded runs can be compared without mutating serving state.",
+            ),
+        ),
+    ),
+    ProductFamily(
+        id="anvil-forge",
+        name="Anvil Forge",
+        promise=(
+            "Turn local ToS-clean session logs and project state into qualified, "
+            "lineage-tracked LoRA adapters and candidate serve packages."
+        ),
+        boundary=(
+            "Owns deterministic dataset pipelines, managed GPU maintenance windows, "
+            "isolated LoRA training, adapter lineage registries, 3-arm A/B evaluation, "
+            "and candidate FLARE/BF16 packaging; it never deploys to callers directly or "
+            "bypasses human promotion gates."
+        ),
+        commands=("datasets", "forge"),
+        docs_anchor="docs/PRODUCT-FAMILIES.md#anvil-forge",
+        journey=(
+            JourneyStep(
+                "extract-dataset",
+                "Preview deterministic extraction, filtering, and FLARE SFT dataset export.",
+                "anvil-serving datasets run --config <FILE> --dry-run",
+                "Dataset source counts and filter pipeline invariants are checked without disk writes.",
+            ),
+            JourneyStep(
+                "snapshot-gpu",
+                "Capture local GPU memory, host RAM, and running managed recipe containers.",
+                "anvil-serving forge maintenance snapshot --json",
+                "Current serving custody is visible before scheduling exclusive GPU work.",
+            ),
+            JourneyStep(
+                "train-adapter",
+                "Preview declarative LoRA training inside an optional maintenance window.",
+                "anvil-serving forge train run --config <FILE> --dry-run",
+                "Manifest SHA-256, worker arguments, and restoration steps are validated offline.",
+            ),
+            JourneyStep(
+                "track-adapters",
+                "List registered LoRA adapters and their artifact checksums.",
+                "anvil-serving forge adapters list",
+                "Candidate, qualified, promoted, and retired lineage stays auditable on disk.",
+            ),
+            JourneyStep(
+                "evaluate-adapter",
+                "Preview a 3-arm deterministic A/B evaluation across base, LoRA, and live serve.",
+                "anvil-serving forge eval run --config <FILE> --dry-run",
+                "Task-pack integrity, deterministic graders, and serve restoration plan are verified.",
+            ),
+            JourneyStep(
+                "package-candidate",
+                "Preview offline LoRA weight merge, Ignition NVFP4/CSF export, and candidate recipe emission.",
+                "anvil-serving forge package run --config <FILE> --dry-run",
+                "Isolated candidate-recipe output and preflight plan are verified without altering promoted serves.",
             ),
         ),
     ),
@@ -364,6 +418,34 @@ PRODUCT_FAMILIES = (
         ),
     ),
     ProductFamily(
+        id="anvil-memory",
+        name="Anvil Memory",
+        promise="Enroll people and bots, inspect protected banks and manage scoped access.",
+        boundary="The serving owner controls grants; management does not itself grant access to bank content.",
+        commands=("memory",),
+        docs_anchor="docs/HINDSIGHT.md#owner-commands",
+        journey=(
+            JourneyStep("inspect", "Inspect banks and recovery state.", "sudo anvil-serving memory bank show",
+                        "The owner receives bounded bank and receipt metadata."),
+            JourneyStep("publish", "Review a scoped recipe.", "sudo anvil-serving memory notes publish --recipe <ID>",
+                        "The owner can enable or suspend a publication. Connect approval remains separate."),
+            JourneyStep("check", "Check a named set through its governed client.", "sudo anvil-serving memory bank check --set <ID>",
+                        "The check uses a separate device credential and does not read content as owner."),
+            JourneyStep("enroll", "Preview protected enrollment.", "sudo anvil-serving memory bank create --principal <ID>",
+                        "The owner verifies identity, bank, readers and protection before confirming."),
+            JourneyStep("access", "Inspect effective grants.", "sudo anvil-serving memory access show",
+                        "Access is explained without exposing memory contents."),
+            JourneyStep("grant", "Preview a bounded grant.", "sudo anvil-serving memory access grant --bank <ID> --principal <ID> --for 2h",
+                        "The owner reviews an exact receipt before confirmation."),
+            JourneyStep("extend", "Review an active temporary grant and choose a later deadline.", "sudo anvil-serving memory access extend",
+                        "The owner confirms one preserved grant identifier and its new absolute deadline."),
+            JourneyStep("revoke", "Preview withdrawal of a grant.", "sudo anvil-serving memory access revoke --grant <ID>",
+                        "The owner reviews an exact receipt before confirmation."),
+            JourneyStep("transfer", "Preview a reviewed same-trust transfer.", "sudo anvil-serving memory notes transfer --plan <ID>",
+                        "Recovery qualification can hold the transfer before export."),
+        ),
+    ),
+    ProductFamily(
         id="anvil-connect",
         name="Anvil Connect",
         promise=(
@@ -485,10 +567,13 @@ _ALIASES = {
     "gateway": "capability-gateway",
     "evaluation": "evaluation-evidence",
     "eval": "evaluation-evidence",
+    "forge": "anvil-forge",
+    "datasets": "anvil-forge",
     "voice": "anvil-voice",
     "media": "anvil-media",
     "scribe": "anvil-scribe",
     "agent": "anvil-agent",
+    "memory": "anvil-memory",
     "connect": "anvil-connect",
     "control": "control-plane-fleet",
     "fleet": "control-plane-fleet",

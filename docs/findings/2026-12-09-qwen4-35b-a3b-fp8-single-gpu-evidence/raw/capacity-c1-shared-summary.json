@@ -1,0 +1,14 @@
+{
+  "schema": "anvil-serving.benchmark-summary/v1",
+  "source_schema": "anvil-serving.benchmark/v1",
+  "measurement_path": "direct online endpoint",
+  "cache_state": "shared; serial C1 cell",
+  "requests": 4,
+  "requested_concurrency": 1,
+  "observed_concurrency": 1,
+  "prompt_tokens_per_request": 3623,
+  "max_output_tokens": 1024,
+  "results": {"aggregate_output_tok_s": 203.45262520121415, "effective_prefill_tok_s_p50": 43738.59061511915, "decode_tok_s_p50": 229.38751912706581, "ttft_p50_ms": 511.18374103680253, "e2e_p50_ms": 709.3201568350196, "completion_tokens_p50": 146},
+  "performance_eligible": true,
+  "limitations": ["Natural output; no controlled-output adherence sample.", "n=4; p95 is descriptive, not a stable tail estimate.", "Shared-cache serial result is not comparable to unique-cache or cold results."]
+}

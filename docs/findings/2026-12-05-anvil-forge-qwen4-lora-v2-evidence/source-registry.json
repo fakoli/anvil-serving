@@ -1,0 +1,36 @@
+{
+  "schema": "anvil-serving.benchmark-source-registry/v1",
+  "campaign_id": "2026-12-05-anvil-forge-qwen4-lora-v2",
+  "observed_at": "2026-12-05T14:17:00Z",
+  "sources": [
+    {
+      "id": "base-bf16",
+      "kind": "local-checkpoint",
+      "ref": "Qwen4-35B-A3B BF16 base (55,983,806,320 params)"
+    },
+    {
+      "id": "live-flare-1p1d",
+      "kind": "model-weights",
+      "ref": "local-inference-lab/Qwen4-35B-A3B-FLARE",
+      "revision": "0580d86d36ef07f1feb54a348e064fa1ba627677"
+    },
+    {
+      "id": "dataset-v2",
+      "kind": "dataset-manifest",
+      "ref": "anvil.dataset.manifest/v1",
+      "sha256": "923f22a91c3535ed50018e83310d9281be563f4c1b77d0bca77800ed08c5d5af"
+    },
+    {
+      "id": "adapter-v2",
+      "kind": "lora-adapter",
+      "ref": "qwen4-35b-a3b-forge-v2",
+      "sha256": "7a4cd16988df82bc774ffd727de09ea40c24921cdfe47c9b9da8f7f17a929485"
+    },
+    {
+      "id": "task-pack-core",
+      "kind": "eval-task-pack",
+      "ref": "examples/forge/tasks-anvil-core.json",
+      "sha256": "573c8536eb8e42e85c1a02b565d3ec0fc97b4564557a536b7fba7170d15e52ee"
+    }
+  ]
+}

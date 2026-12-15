@@ -1,6 +1,6 @@
 # CLI Reference
 
-`anvil-serving` is the operator interface for all seven product families. This
+`anvil-serving` is the operator interface for all product families. This
 landing page maps user goals to focused references; the executable source of
 truth is `anvil-serving product`, and the exhaustive command surface comes
 from the validated manifest.
@@ -13,7 +13,7 @@ compact manifest contract are recorded in
 ## Command areas
 
 Product discovery is the CLI's cross-family entry point; the remaining rows
-map to the seven product families.
+map to the product families.
 
 | Area | Top-level verbs | Reference |
 | --- | --- | --- |
@@ -21,9 +21,14 @@ map to the seven product families.
 | Model Serving | `init`, `models`, `serves` | [Models & recipes](cli/models.md) · [Model serves](cli/serves.md) |
 | Capability Gateway | `router` | [Router](cli/router.md) |
 | Evaluation & Evidence | `eval` | [Evaluation & benchmarks](cli/eval.md) |
+| Anvil Forge | `datasets`, `forge` | [Datasets](cli/datasets.md) · [Forge](cli/forge.md) |
 | Anvil Voice | `voice` | [Voice](cli/voice.md) |
 | Anvil Media | `media` | [Media](cli/media.md) |
-| Control Plane & Fleet | `fleet`, `harness`, `mcp`, `controller`, `host`, `doctor`, `upgrade`, `topology`, `collectors`, `dashboard`, `edge`, `connect`, `workbench` | [Control Plane & Fleet](cli/control-plane.md) · [Fleet](cli/fleet.md) · [Host & setup](cli/host.md) · [Anvil Connect](cli/connect.md) |
+| Anvil Scribe | `scribe` | [Scribe](cli/scribe.md) |
+| Anvil Agent | `agent` | [Agent](cli/agent.md) |
+| Anvil Memory | `memory` | [Bank health and scoped access](HINDSIGHT.md#owner-commands) |
+| Anvil Connect | `connect` | [Anvil Connect](cli/connect.md) |
+| Control Plane & Fleet | `fleet`, `harness`, `mcp`, `controller`, `host`, `doctor`, `upgrade`, `topology`, `collectors`, `dashboard`, `edge`, `workbench` | [Control Plane & Fleet](cli/control-plane.md) · [Fleet](cli/fleet.md) · [Host & setup](cli/host.md) |
 
 The canonical promises, boundaries, and cross-family handoffs are in
 [Product families and user journeys](PRODUCT-FAMILIES.md).
@@ -128,7 +133,7 @@ required operands, choices, and defaults.
 | Command path | Purpose | Class / output | Declared command options |
 |---|---|---|---|
 | `product` | Discover product families, boundaries, and ordered user journeys. | `read` / `bounded` | - |
-| `product families` | List the seven product families and their boundaries. | `read` / `bounded` | - |
+| `product families` | List the product families and their boundaries. | `read` / `bounded` | - |
 | `product journey` | Show the ordered journey for one product family. | `read` / `bounded` | - |
 | `init` | Scaffold the operational config home (or a single-model bring-up with --single-model). | `mutate` / `bounded` | - |
 | `models` | Manage model catalog, artifacts, and recipes. | `read` / `bounded` | - |
@@ -156,9 +161,29 @@ required operands, choices, and defaults.
 | `models cache remove` | Preview Docker revisions or remove a guarded native-cache revision or dedicated volume. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--discard-volume`<br>`--expected-volume-fingerprint`<br>`--writers-quiesced`<br>`--auxiliary-caches-reviewed`<br>`--non-model-root-view` |
 | `datasets` | Extract, filter, and export local session logs for FLARE fine-tuning. | `read` / `bounded` | - |
 | `datasets plugins` | List built-in and configured dataset pipeline plugins. | `read` / `bounded` | `--config` |
-| `datasets validate` | Validate dataset pipeline configuration offline. | `read` / `bounded` | `--config`<br>`--sources`<br>`--pi-dir`<br>`--hermes-db`<br>`--out-dir` |
-| `datasets run` | Run deterministic extraction, filtering, and FLARE SFT export. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--config`<br>`--sources`<br>`--pi-dir`<br>`--hermes-db`<br>`--out-dir`<br>`--limit`<br>`--val-percent`<br>`--engine`<br>`--exec-plugin` |
+| `datasets validate` | Validate dataset pipeline configuration offline. | `read` / `bounded` | `--config`<br>`--sources`<br>`--pi-dir`<br>`--hermes-db`<br>`--claude-dir`<br>`--codex-dir`<br>`--jsonl-path`<br>`--anvil-docs-dir`<br>`--anvil-state-path`<br>`--out-dir` |
+| `datasets run` | Run deterministic extraction, filtering, and FLARE SFT export. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--config`<br>`--sources`<br>`--pi-dir`<br>`--hermes-db`<br>`--claude-dir`<br>`--codex-dir`<br>`--jsonl-path`<br>`--anvil-docs-dir`<br>`--anvil-state-path`<br>`--out-dir`<br>`--limit`<br>`--val-percent`<br>`--engine`<br>`--exec-plugin` |
 | `datasets inspect` | Inspect a generated dataset manifest.json artifact. | `read` / `bounded` | `--manifest` |
+| `forge` | Manage GPU maintenance windows, LoRA training, and promotion workflows. | `read` / `bounded` | - |
+| `forge maintenance` | Unload promoted serves cleanly via managed verbs, run bounded work, and guarantee restoration. | `read` / `bounded` | - |
+| `forge maintenance snapshot` | Capture GPU VRAM, host RAM, and running recipe state. | `read` / `bounded` | - |
+| `forge maintenance validate` | Validate a maintenance-window configuration offline. | `read` / `bounded` | `--config`<br>`--recipe`<br>`--container`<br>`--registry`<br>`--workload-cmd`<br>`--workload-cwd`<br>`--workload-timeout`<br>`--health-timeout`<br>`--preflight-timeout`<br>`--preflight-base-url`<br>`--preflight-model`<br>`--preflight-checks`<br>`--no-preflight`<br>`--receipt` |
+| `forge maintenance run` | Run bounded GPU work inside a maintenance window with guaranteed restoration. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--config`<br>`--recipe`<br>`--container`<br>`--registry`<br>`--workload-cmd`<br>`--workload-cwd`<br>`--workload-timeout`<br>`--health-timeout`<br>`--preflight-timeout`<br>`--preflight-base-url`<br>`--preflight-model`<br>`--preflight-checks`<br>`--no-preflight`<br>`--receipt` |
+| `forge train` | Validate declarative LoRA configs, verify dataset digests, and run isolated training. | `read` / `bounded` | - |
+| `forge train validate` | Validate a LoRA training config and verify pinned dataset manifest digests. | `read` / `bounded` | `--config`<br>`--dataset-manifest`<br>`--expected-manifest-sha256`<br>`--base-model`<br>`--output-dir`<br>`--trainer-python`<br>`--maintenance-config`<br>`--max-seq-len`<br>`--epochs`<br>`--dry-run-tokenize` |
+| `forge train run` | Run declarative LoRA training in an isolated trainer Python environment. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--config`<br>`--dataset-manifest`<br>`--expected-manifest-sha256`<br>`--base-model`<br>`--output-dir`<br>`--trainer-python`<br>`--maintenance-config`<br>`--max-seq-len`<br>`--epochs`<br>`--dry-run-tokenize` |
+| `forge adapters` | Track, verify, and retire LoRA adapters and their dataset/training lineage. | `read` / `bounded` | - |
+| `forge adapters list` | List registered LoRA adapters. | `read` / `bounded` | `--registry`<br>`--state`<br>`--base-model` |
+| `forge adapters inspect` | Inspect a registered adapter and verify SHA-256 artifact integrity. | `read` / `bounded` | `--registry`<br>`--no-verify` |
+| `forge adapters register` | Register a LoRA adapter with verified SHA-256 digests and lineage. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--id`<br>`--adapter-dir`<br>`--base-model`<br>`--base-model-revision`<br>`--family-preset`<br>`--dataset-manifest`<br>`--dataset-manifest-sha256`<br>`--training-receipt`<br>`--state`<br>`--notes`<br>`--overwrite`<br>`--registry` |
+| `forge adapters retire` | Mark a registered LoRA adapter as retired. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--reason`<br>`--registry` |
+| `forge eval` | Validate and run 3-arm A/B evaluations with tamper-resistant grading. | `read` / `bounded` | - |
+| `forge eval validate` | Validate an A/B eval config, task pack, and optional adapter lineage. | `read` / `bounded` | `--config`<br>`--arms`<br>`--task-pack`<br>`--output-dir`<br>`--adapter-id`<br>`--registry`<br>`--maintenance-config`<br>`--live-base-url`<br>`--live-model`<br>`--reasoning-effort` |
+| `forge eval run` | Run a 3-arm A/B evaluation across live_serve, base_bf16, and adapter_bf16. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--config`<br>`--arms`<br>`--task-pack`<br>`--output-dir`<br>`--adapter-id`<br>`--registry`<br>`--maintenance-config`<br>`--live-base-url`<br>`--live-model`<br>`--reasoning-effort` |
+| `forge eval report` | Render a Markdown scorecard from comparison-summary.json. | `read` / `bounded` | `--summary` |
+| `forge package` | Merge LoRA weights, export candidate FLARE packages, and emit candidate serve recipes. | `read` / `bounded` | - |
+| `forge package validate` | Validate a FLARE packaging config, adapter digests, and promotion guards. | `read` / `bounded` | `--config`<br>`--output-dir`<br>`--adapter-id`<br>`--registry`<br>`--candidate-recipe`<br>`--export-format`<br>`--maintenance-config`<br>`--run-preflight`<br>`--overwrite-candidate` |
+| `forge package run` | Execute offline weight merge, optional ignition export, and candidate recipe generation. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--config`<br>`--output-dir`<br>`--adapter-id`<br>`--registry`<br>`--candidate-recipe`<br>`--export-format`<br>`--maintenance-config`<br>`--run-preflight`<br>`--overwrite-candidate` |
 | `serves` | Manage local model serve lifecycle. | `read` / `bounded` | - |
 | `serves render` | Render a model serve definition. | `mutate` / `bounded` | - |
 | `serves up` | Start manifest-owned model serves. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--no-deps` |
@@ -186,6 +211,7 @@ required operands, choices, and defaults.
 | `serves logs` | Read bounded model serve logs. | `read` / `bounded` | `--follow` |
 | `serves multiplex` | Run the single-resident model multiplexer. | `process` / `foreground` | - |
 | `router` | Manage the deployed router and its lifecycle. | `read` / `bounded` | - |
+| `router enroll-bot` | Verify a protected Hindsight bank before enabling its bot key. | `mutate` / `bounded` | `--bank`<br>`--provisioner`<br>`--prepared-tailscale`<br>`--confirm` |
 | `router startup-abort` | Abort one never-admitted failed startup while preserving retained accounting. | `mutate` / `bounded` | `--config`<br>`--preview-out`<br>`--confirm` |
 | `router recovery-status` | Inspect protected custody sidecars without authorizing recovery. | `read` / `bounded` | `--container`<br>`--ledger` |
 | `router export-config` | Export the verified, secret-free configuration mounted by the running router. | `read` / `bounded` | `--container`<br>`--expected-sha256`<br>`--out` |
@@ -198,7 +224,8 @@ required operands, choices, and defaults.
 | `router keys` | Manage local device API keys and inspect bounded access history. | `read` / `bounded` | - |
 | `router keys init` | Initialize protected device-key storage without changing the master key. | `mutate` / `bounded` | `--config`<br>`--container` |
 | `router keys migrate` | Migrate first-bootstrap accounting offline with an absent protected backup. | `mutate` / `bounded` | `--config`<br>`--container`<br>`--backup-out`<br>`--offline`<br>`--confirm`<br>`--compose`<br>`--env-file`<br>`--journal-mode`<br>`--maintenance-receipt` |
-| `router keys create` | Create a scoped device key and save its secret once to a protected file. | `mutate` / `bounded` | `--config`<br>`--container`<br>`--compose`<br>`--offline`<br>`--confirm`<br>`--name`<br>`--model`<br>`--path`<br>`--rpm`<br>`--expires-days`<br>`--out` |
+| `router keys prepare-tailscale` | Prepare a Tailscale device key without granting access. | `mutate` / `bounded` | `--out` |
+| `router keys create` | Create a scoped device key or enroll a prepared Tailscale key. | `mutate` / `bounded` | `--config`<br>`--container`<br>`--compose`<br>`--offline`<br>`--confirm`<br>`--name`<br>`--model`<br>`--path`<br>`--rpm`<br>`--prepared-tailscale`<br>`--expires-days`<br>`--out` |
 | `router keys list` | List key IDs, grants, and lifecycle state without secrets. | `read` / `bounded` | `--config`<br>`--container` |
 | `router keys revoke` | Revoke a device key for subsequent requests. | `mutate` / `bounded` | `--config`<br>`--container`<br>`--key-id` |
 | `router keys bind` | Bind an ordinary key to an operator-controlled owner with revision CAS. | `mutate` / `bounded` | `--config`<br>`--container`<br>`--key-id`<br>`--kind`<br>`--owner-id`<br>`--expected-revision`<br>`--dry-run` |
@@ -225,7 +252,7 @@ required operands, choices, and defaults.
 | `router routes status` | Show durable live route transaction state. | `read` / `bounded` | `--router-url` |
 | `router routes rollback` | Preview rollback to one retained route revision. | `read` / `bounded` | `--revision`<br>`--router-url` |
 | `router routes resume` | Preview recovery of a held route transaction. | `read` / `bounded` | `--transaction-id`<br>`--router-url` |
-| `router routes rebase` | Rebase stopped protected route authority across a memory-, realtime-, or audio-route-only boot-config migration. | `mutate` / `bounded` | `--old-config`<br>`--new-config`<br>`--compose`<br>`--env-file`<br>`--startup-abort-config`<br>`--current-stop-receipt`<br>`--helper-image-id`<br>`--expected-state-sha256`<br>`--expected-plan-sha256`<br>`--dry-run`<br>`--confirm` |
+| `router routes rebase` | Rebase stopped route authority for a scoped memory, realtime, audio, or prefill-removal migration. | `mutate` / `bounded` | `--old-config`<br>`--new-config`<br>`--compose`<br>`--env-file`<br>`--startup-abort-config`<br>`--current-stop-receipt`<br>`--helper-image-id`<br>`--expected-state-sha256`<br>`--expected-plan-sha256`<br>`--reverse-current-stop`<br>`--dry-run`<br>`--confirm` |
 | `router endpoint` | Show the router listen address and this node's Tailscale DNS name. | `read` / `bounded` | - |
 | `router status` | Show router status. | `read` / `bounded` | - |
 | `router fleet-status` | Report which configured capabilities have a reachable backing serve. | `read` / `bounded` | `--config`<br>`--live`<br>`--container`<br>`--installed-config`<br>`--probe-perspective`<br>`--timeout` |
@@ -389,6 +416,19 @@ required operands, choices, and defaults.
 | `agent` | Glasses turns to your own agents, and the memomind_glasses MCP tool. | `read` / `bounded` | - |
 | `agent run` | Run the loopback Anvil Agent service in the foreground. | `process` / `foreground` | `--config` |
 | `agent validate` | Check the Anvil Agent config and its references offline. | `read` / `bounded` | `--config` |
+| `memory` | Inspect banks and manage scoped memory access. | `read` / `bounded` | - |
+| `memory bank` | Inspect and create memory banks and inspect operation receipts. | `read` / `bounded` | - |
+| `memory bank show` | Show bank status or an operation receipt. | `read` / `bounded` | `--bank`<br>`--receipt` |
+| `memory bank check` | Check a named set through a governed client. | `read` / `bounded` | `--set` |
+| `memory bank create` | Create a bank or run an isolated rehearsal. | `mutate` / `bounded` | `--principal`<br>`--template`<br>`--rehearsal`<br>`--receipt`<br>`--confirm` |
+| `memory access` | Inspect or change scoped memory access. | `read` / `bounded` | - |
+| `memory access show` | Show access or explain effective access. | `read` / `bounded` | `--bank`<br>`--principal` |
+| `memory access grant` | Preview or confirm a scoped grant. | `mutate` / `bounded` | `--bank`<br>`--principal`<br>`--for`<br>`--permanent`<br>`--operation`<br>`--receipt`<br>`--confirm` |
+| `memory access revoke` | Preview or confirm a grant revocation. | `mutate` / `bounded` | `--grant`<br>`--receipt`<br>`--confirm` |
+| `memory access extend` | Review or extend one active temporary grant. | `mutate` / `bounded` | `--grant`<br>`--until`<br>`--receipt`<br>`--confirm` |
+| `memory notes` | Publish or transfer a reviewed selection. | `read` / `bounded` | - |
+| `memory notes transfer` | Preview or confirm a reviewed transfer plan. | `mutate` / `bounded` | `--retire-copy`<br>`--plan`<br>`--receipt`<br>`--confirm` |
+| `memory notes publish` | Review or authorize a pinned publication recipe. | `mutate` / `bounded` | `--recipe`<br>`--disable`<br>`--receipt`<br>`--confirm` |
 | `fleet` | Cross-host visibility across the declared operator topology. | `read` / `bounded` | - |
 | `fleet workloads` | Read a bounded canonical workload snapshot from one fleet controller. | `read` / `bounded` | `--controller-url`<br>`--auth-env`<br>`--expected-node`<br>`--owner`<br>`--kind`<br>`--state`<br>`--host`<br>`--active-only`<br>`--recent-seconds`<br>`--limit` |
 | `fleet version` | Report anvil-serving version skew across declared fleet hosts. | `read` / `bounded` | `--host`<br>`--timeout` |

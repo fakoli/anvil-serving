@@ -4,16 +4,26 @@
 
 ## Current status and review date
 
-!!! info "Decision snapshot (2026-12-04 Primary Node promotion & 1M staging optimization)"
+!!! info "Decision snapshot (2026-12-09 FP8 single-GPU lane)"
 
-    - **Product role:** User-authorized `current`, `promoted` primary deployment (`llm.primary`, `llm.auxiliary`, `vision.general`, `vision.ocr`).
+    - **Product role:** incomplete `no-promotion` direct benchmark record; it carries no public promotion authorization and records no live route, client assignment, or replacement of the separately recorded DeepSeek primary.
+    - **Selected configuration:** `Qwen/Qwen4-35B-A3B-FP8` at `96ea0a8503cae69ab63ba4710bce595e50d2998e`, vLLM `f247de72ba79b767ef778ec3b8ae042f77f56c13`, FP8 weights, NVFP4 KV, one RTX PRO 6000 Blackwell Max-Q, `1,048,576` configured context, `max_num_seqs=4`, and three speculative draft tokens.
+    - **Evidence and bounded result:** direct functional/context/vision checks passed; `1,048,448` input plus `128` output reserve passed; a warm shared-cache C4 `n=4` cell measured `417.54` aggregate output tok/s, while C1 measured `229.39` decode tok/s p50 (4K shared) and `221.54` tok/s / `694.28 ms` first text (8K unique); a 128-item control recorded FP8 and an unattested BF16 arm at `107/128` each.
+    - **Important limitation:** no matched performance arm, sustained-load memory window, or campaign restoration receipt; the BF16 arm identity and subset seed are missing publicly, so it is not an auditable comparison; the 8K C1 historical reference differs in model, engine, tokenizer, and date; no routed-client acceptance.
+    - **Evidence cutoff and review date:** 2026-12-09.
+
+!!! info "Decision snapshot (2026-12-05 rollback baseline; promoted 2026-12-04)"
+
+    - **Product role:** Retained `rollback` primary baseline (`llm.primary`, `llm.auxiliary`, `vision.general`, `vision.ocr`) after the `2026-12-05` promotion of [`DeepSeek V4.1 Flash 1017`](deepseek-v41-flash.md) `TP=2`.
     - **Selected configuration:** `local-inference-lab/Qwen4-35B-A3B-FLARE` (`revision 0580d86d36ef07f1feb54a348e064fa1ba627677`) in disaggregated `1P1D` mode (`GPU0` Prefill + `GPU1` Decode via `Selene` `--memory 6G --staging 16G` + `Anvil Serving` `prefill_offload` `min_body_bytes=8192`), `--max-concurrency 4` per rank (`C16` router tier), `--mtp-draft-tokens 5`, `--embedding-table-workers 4`, `1,048,576` context, `65,536` max output, native `qwen` vision (`images_per_request=8`), `temperature=1.0`, `top_p=0.95`, `supportedReasoningEfforts=["off", "low", "high", "xhigh"]`.
     - **Measured hardware:** `Primary Node` (`2x NVIDIA RTX PRO 6000 Blackwell Workstation Edition`, `96 GiB` each).
     - **Evidence and bounded result:** `functional`, `capacity`, `quality`, `routed-client-acceptance`; `119/119` across `4K C1..C16`, `Mixed C4/C8`, and `32K–960K C1` (`15,056 tok/s` `C1` prefill, `303.0 tok/s` `Mixed C8` decode p50 at `3.79 ms` ITL p95), `context` `4/4` (`262K`/`524K`), native vision + `102/102` `P0->D1` multimodal KV transfer, `SWE-bench_Verified` 5-task `scout` `2/4` graded (`2/5` overall), `aider` Py `1/1`, and post-promotion `6G+16G` optimization cutting `524K`/`960K` TTFT `2.02x–2.04x` (`32.412s` and `69.236s`, `100%` cached, `NoWindows=0`).
-    - **Decision:** `current`, `promoted` on `Primary Node`; [`JMNI-Labs/Inkling-2-Mini-FLARE`](inkling-2-mini.md) `1P1D` retained as rollback.
+    - **Decision:** `rollback` on `Primary Node` as of `2026-12-05` (superseded by [`DeepSeek V4.1 Flash 1017`](deepseek-v41-flash.md) `TP=2`; `current`, `promoted` as of `2026-12-04`).
     - **Important limitation:** Small sweep samples (`n=2..32`); upstream returns HTTP `400` on `reasoning_effort="medium"` or `"none"`; `aider` Go (`alphametics`) scored `0/1` (`16,384`-token reasoning budget exhaustion); `--lossless-kv-compression gpu` is unsupported without embedded core cubins; post-optimization `524K/960K` checks are `n=1` routed probes.
-    - **Evidence cutoff:** 2026-12-04.
-    - **Review date:** 2026-12-04.
+    - **Evidence cutoff:** 2026-12-05.
+    - **Review date:** 2026-12-05.
+
+The immutable identity, topology, and recipe sections below describe the retained 2026-12-04 FLARE rollback lane. The bounded identity for the 2026-12-09 FP8 lane is in its snapshot and [dated finding](../../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu.md).
 
 ## Immutable identity
 
@@ -41,13 +51,18 @@
 - **Max-context `C1` ladder (`32K–960K`):** Initial `16G+6G` Selene sweep hit `100%` pool transfer through `310K` (`16,682–18,522 tok/s` prefill) but fell back to `D1` prefill at `>=524K` (`NoWindows = 8`). After rebalancing to `--memory 6G --staging 16G` + `--embedding-table-workers 4`, live `:8000` single-stream probes verified `100%` `P0->D1` transfer (`NoWindows = 0`), reducing `524K` TTFT from `66.03s` to **`32.412s` (`2.04x`)** and `960K` TTFT from `140.15s` to **`69.236s` (`2.02x`)**.
 - **Software suites:** `context` `4/4` (`262K`), `context-524k` `4/4` (`524K`), `aider` Py `1/1`, `aider` Go `alphametics` `0/1` (`low/0.6` and `high/1.0`), `SWE-bench_Verified` 5-task `scout` (`high`, 60-step cap) `2/4` graded (`50%`, `2/5` overall, resolving `sympy__sympy-12096` and `pydata__xarray-4356`).
 
+### 2026-12-05 Anvil Forge v2 BF16 LoRA & 3-arm A/B evaluation (unpromoted candidate)
+
+- **SFT corpus & training (`forge train run`, `Primary Node`):** Curated `4,203` ToS-clean records (`anvil_docs` `1,800`, `anvil_state` `1,262`, `hermes` `899`, `pi` `242`; `claude`/`codex` excluded via `model_allowlist`) and trained `qwen4-35b-a3b-forge-v2` (`r=16`, `alpha=32`, `1` epoch, `max_seq_len=4096`, `max_memory_gib=68`, `930` steps, `4,028.6s`), cutting held-out validation perplexity **`-26.27%`** (`6.9847 -> 5.1500`; mean loss `1.943722 -> 1.638991`).
+- **3-arm A/B (`forge eval run`, `tasks-anvil-core.json`, `8` tasks, `low`, `promotion_applied=false`):** All three arms (`live_serve`, `base_bf16`, `adapter_bf16`) tied at `1/8` (`12.5%`, passing `T6` only) with `0` tool leakage and `0` A/B repetition loops (`adapter_bf16` completed in `213.817s` / `2,507` tok vs `245.191s` / `3,454` tok on `base_bf16`). Live `1P1D` FLARE was restored in reverse order (`P0` `1.073s`, `D1` `1.032s`, `PASS`); candidate remains unpromoted (`challenger`, `no-promotion`).
+
 ## Decision and promotion state
 
 !!! warning "Promotion remains human-gated"
 
     Benchmark reports, dossier entries, and artifacts never authorize live promotion or routing changes on their own.
 
-After user authorization (`2026-12-04`), `local-inference-lab/Qwen4-35B-A3B-FLARE` `1P1D` is **`current`, `promoted`** on `Primary Node` (`llm.primary`, `llm.auxiliary`, `vision.general`, `vision.ocr`) via `route_revision = 2` (`RestartCount = 0`), with [`JMNI-Labs/Inkling-2-Mini-FLARE`](inkling-2-mini.md) `1P1D` retained for rollback.
+After user authorization (`2026-12-04`), `local-inference-lab/Qwen4-35B-A3B-FLARE` `1P1D` served as `current`, `promoted` primary on `Primary Node` (`route_revision = 2`). Following the `2026-12-05` promotion of [`DeepSeek V4.1 Flash 1017`](deepseek-v41-flash.md) `TP=2` (`route_revision = 4`; see [2026-12-05 finding](../../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark.md)), `Qwen4-35B-A3B-FLARE` `1P1D` (weights, P0/D1 recipes, stopped `selene-1p1d-qwen4`, and cutover config) is retained as **`rollback`**.
 
 ## Failures and gotchas
 
@@ -59,4 +74,6 @@ After user authorization (`2026-12-04`), `local-inference-lab/Qwen4-35B-A3B-FLAR
 
 ## Dated run history
 
+- **2026-12-09:** [Qwen4-35B-A3B-FP8 single-GPU direct benchmark record](../../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu.md) (one RTX PRO 6000 Blackwell Max-Q; direct functional, context, vision, C4 warm shared-cache, and 128-item FP8/unattested-BF16 control; incomplete `no-promotion`, not a qualification; [artifact index](../../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu-evidence/README.md)).
+- **2026-12-05:** [Anvil Forge End-to-End v2 Qwen4-35B-A3B LoRA and 3-Arm A/B Evaluation Campaign](../../findings/2026-12-05-anvil-forge-qwen4-lora-v2.md) (`Primary Node`, `2x RTX PRO 6000`, `max_seq_len=4096`, `r=16` BF16 LoRA, `challenger`, `no-promotion`; [artifact index](../../findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/README.md)).
 - **2026-12-04:** [Qwen4-35B-A3B FLARE 1P1D Qualification, 1M Staging Optimization, and Primary Promotion](../../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark.md) (`Primary Node`, `2x RTX PRO 6000`, `1,048,576` context, `C16`, `current`, `promoted`; [artifact index](../../findings/2026-12-04-qwen4-35b-a3b-flare-1p1d-benchmark-evidence/README.md)).

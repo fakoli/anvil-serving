@@ -1,0 +1,75 @@
+{
+  "base_url": "http://127.0.0.1:39361/v1",
+  "budget": {
+    "max_completion_tokens": 1280,
+    "reasoning_headroom_tokens": 1024,
+    "visible_answer_tokens": 256
+  },
+  "checks": [
+    "smoke"
+  ],
+  "evidence_policy": {
+    "allowed_finish_reasons": [
+      "stop",
+      "tool_calls"
+    ],
+    "errors": [],
+    "reasoning": "any"
+  },
+  "image_expect": [],
+  "model": "qwen4-35b-a3b-flare",
+  "multimodal_input": null,
+  "observations": [
+    {
+      "content": "```python\nsum(xs)\n```\n\nIf you specifically need a callable (e.g., to pass around as a function), wrap it in a lambda:\n\n```python\nf = lambda xs: sum(xs)\n```\n\nA couple of notes:\n\n- `sum()` is a built-in, so no import is required, and it works on any iterable (`list`, `tuple`, generator, etc.), not just lists.\n- It starts from `0`, so it also works on an empty list (returns `0`). Pass `start=` to change that, e.g. `sum(xs, 0.0)` to force a float result.\n- For floats where precision matters over very long lists, `math.fsum(xs)` is more accurate (Python 3.12+ also has `math.sumprod`, and `statistics.fsum` is an alias for `math.fsum`).",
+      "content_chars": 637,
+      "content_excerpt": "```python\nsum(xs)\n```\n\nIf you specifically need a callable (e.g., to pass around as a function), wrap it in a lambda:\n\n```python\nf = lambda xs: sum(xs)\n```\n\nA couple of notes:\n\n- `sum()` is a built-in",
+      "finish_reason": "stop",
+      "passed": true,
+      "reasoning_chars": 437,
+      "reasoning_excerpt": "The user wants a Python one-liner that returns the sum of a list `xs`. Simple: `sum(xs)`. But they say \"returns\" \u2014 maybe they want a lambda or a function. Let me give the simplest answer plus a couple",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": 115,
+      "seconds": 1.073,
+      "test": "smoke",
+      "usage": {
+        "completion_tokens": 303,
+        "completion_tokens_details": {
+          "reasoning_tokens": 115
+        },
+        "prompt_tokens": 38,
+        "prompt_tokens_details": {
+          "cached_tokens": 38
+        },
+        "total_tokens": 341
+      },
+      "validation_detail": "contains sum("
+    }
+  ],
+  "ocr_expect": [],
+  "passed": true,
+  "results": [
+    {
+      "detail": "1.1s got='```python\\nsum(xs)\\n```\\n\\nIf you specifically need a ' finish='stop' visible=637 reasoning_chars=437 reasoning_tokens=115",
+      "name": "smoke (short coding)",
+      "passed": true
+    }
+  ],
+  "sampling": {
+    "temperature": 0.0
+  },
+  "schema_version": "preflight/v2",
+  "thinking": {
+    "chat_template_kwargs": null,
+    "mode": "default",
+    "reasoning_effort": null
+  },
+  "tool_choice": {
+    "mode": "auto",
+    "oracle_revision": "tool-call/v2-exact-weather",
+    "raw_sse_capture": "unsupported",
+    "transport_capture": "disabled"
+  },
+  "video_expect": [],
+  "video_input": null
+}

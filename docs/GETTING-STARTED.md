@@ -83,7 +83,7 @@ anvil-serving product journey evaluation-evidence
 anvil-serving product journey control-plane-fleet
 ```
 
-The seven-family boundary and cross-family handoffs are documented in
+The ten-family boundary and cross-family handoffs are documented in
 [Product families and user journeys](PRODUCT-FAMILIES.md).
 
 ## Windows client

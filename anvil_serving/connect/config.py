@@ -656,6 +656,36 @@ def manifest_warnings(data: dict[str, Any]) -> list[str]:
             "(loopback for tunnel origins, \":443\" for deliberate direct exposure)."]
 
 
+def _memory_policy(memory: dict[str, Any], config_root: str, *,
+                   access_file: str, auth_file: str) -> dict[str, str]:
+    from ..memory.receipts import _IDENTIFIER as receipt_identifier
+    from ..memory_access import NATIVE_OPERATIONS
+
+    path = "$.memory.policy"
+    directory_names = ("directory", "witness_directory", "receipt_directory")
+    raw = _mapping(memory["policy"], path, {*directory_names, "owner"})
+    directories = {name: _abs_path(raw[name], f"{path}.{name}") for name in directory_names}
+    _paths_disjoint({**directories, "config_root": config_root}, path)
+    _paths_disjoint({**directories, "access_file": access_file}, path)
+    _paths_disjoint({**directories, "auth_file": auth_file}, path)
+    owner = _string(raw["owner"], path + ".owner")
+    if not receipt_identifier.fullmatch(owner):
+        raise _error(path + ".owner", "must be a receipt scope identifier")
+    if "router" not in memory:
+        raise _error(path, "requires memory.router")
+    for name in ("key_directory", "store_path"):
+        _paths_disjoint({**directories, name: memory["router"][name]}, path)
+    if memory["default_banks"]:
+        raise _error("$.memory.default_banks", "shared defaults are unavailable with memory.policy")
+    # Provisioning checks that each opt-in matches the account's creation receipt.
+    if any(len(banks) > 1 or any(not re.fullmatch(r"user-[0-9a-f]{48}", bank)
+                                or not set(operations) <= NATIVE_OPERATIONS
+                                for bank, operations in banks.items())
+           for banks in memory["shared_banks"].values()):
+        raise _error("$.memory.shared_banks", "with memory.policy, only personal native operation opt-ins are allowed")
+    return {**directories, "owner": owner}
+
+
 def validate_manifest(value: Any) -> dict[str, Any]:
     """Validate and normalize a closed deployment manifest without side effects."""
     _reject_literal_credentials(value)
@@ -1211,7 +1241,10 @@ def validate_manifest(value: Any) -> dict[str, Any]:
 
     result = {"schema": SCHEMA, "binary": binary, "components": components, "config_root": config_root, "environment_files": environment_files, "gateway": gateway, "connectors": connectors, "clients": clients, "caddy": caddy, "authelia": authelia}
     if "memory" in raw:
-        memory = _mapping(raw["memory"], "$.memory", {"base_url", "auth_file", "access_file", "default_banks", "shared_banks", "reader_gid"} | ({"router"} if isinstance(raw["memory"], dict) and "router" in raw["memory"] else set()))
+        memory_fields = {"base_url", "auth_file", "access_file", "default_banks", "shared_banks", "reader_gid"}
+        if isinstance(raw["memory"], dict):
+            memory_fields.update({"router", "policy"}.intersection(raw["memory"]))
+        memory = _mapping(raw["memory"], "$.memory", memory_fields)
         from .memory_backend import origin
         try:
             base_url = origin(memory["base_url"])
@@ -1248,6 +1281,8 @@ def validate_manifest(value: Any) -> dict[str, Any]:
         if "router" in memory:
             from .user_memory_key import validate
             result["memory"]["router"] = validate(memory["router"])
+        if "policy" in memory:
+            result["memory"]["policy"] = _memory_policy(memory, config_root, access_file=access_file, auth_file=auth_file)
     if "application_role_bindings" in raw:
         bindings = _list(raw["application_role_bindings"], "$.application_role_bindings", 16)
         declared = {item["rule"]["id"]: item["rule"] for item in resources}

@@ -1,0 +1,29 @@
+{
+  "elapsed_s": 3.47,
+  "max_seq_len": 4096,
+  "run_id": "e6c02167f6e449bdac1ba48b4aa558ac",
+  "train": {
+    "avg_seq_len": 1404.5,
+    "avg_trainable_len": 408.0,
+    "dropped_zero_trainable": 0,
+    "error_samples": [],
+    "errors": 0,
+    "kept": 3720,
+    "source": "<FORGE_WORK_DIR>/dataset-v2/train.jsonl",
+    "total_tokens": 5224712,
+    "trainable_tokens": 1517829,
+    "truncated": 777
+  },
+  "val": {
+    "avg_seq_len": 1532.4,
+    "avg_trainable_len": 411.7,
+    "dropped_zero_trainable": 0,
+    "error_samples": [],
+    "errors": 0,
+    "kept": 483,
+    "source": "<FORGE_WORK_DIR>/dataset-v2/val.jsonl",
+    "total_tokens": 740157,
+    "trainable_tokens": 198853,
+    "truncated": 117
+  }
+}

@@ -6,40 +6,164 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- `anvil-serving harness sync clients` no longer refuses a Pi settings file
+  without `enabledModels`. Pi treats the missing setting as all available
+  models, so the sync updates the Anvil models and leaves the setting absent.
+- `anvil-serving harness sync clients` accepts OpenClaw 2026.12 configurations,
+  which replaced `compaction.mode` with an optional `enabled` setting. It still
+  refuses a configuration that turns compaction off.
+- The same sync keeps OpenClaw's `imageModel` when it names a listed Anvil model
+  that accepts images, instead of removing it when `vision.general` is absent.
+- A native `models pull --cache-dir` finds an installed `hf` at
+  `~/.local/bin/hf` when the `PATH` of the `anvil-serving` process does not
+  include it. A launcher that sets its own `PATH` could make the pull refuse
+  although `hf` worked in the operator's shell. A declared `--hf-executable`
+  is still used as given, and the same identity and version checks apply.
+- When no `hf` is found, the refusal names where it looked, lists the checked
+  locations in `hf_searched` and gives the `--hf-executable` flag to pass. A
+  `--dry-run` refused for this reason still reports the inventory and storage
+  admission.
+- The native preview's `preflight` block reports `incomplete_bytes`, the size
+  of partial downloads already in the cache for the missing files, so an
+  interrupted or running download is visible before a confirmed apply. See
+  [artifact pull](https://github.com/fakoli/anvil-serving/blob/main/docs/cli/models.md#artifact-pull).
+
+## [3.5.0] - 2026-12-13
+
 ### Added
 
+- **Anvil Memory** is a product family (`anvil-memory`,
+  `anvil-serving product journey anvil-memory`). The serving owner enrolls
+  people and bots with verified banks, previews and confirms time-bounded
+  grants, inspects effective access and bank health, and withdraws a grant,
+  all through `anvil-serving memory`. Managing access does not itself read
+  bank content. Personal banks are isolated per device, fleet memory routes
+  and import checkpoints are protected, and emergency access is audited. See
+  [owner commands](https://github.com/fakoli/anvil-serving/blob/main/docs/HINDSIGHT.md#owner-commands)
+  and the [command reference](https://github.com/fakoli/anvil-serving/blob/main/docs/cli/memory.md).
+- Memory review and publication: an assistant can explain which memories it
+  was authorized to use and bind a proposal to human review by the signed-in
+  Connect member; reviewed corrections and reversible fact changes reconcile;
+  scoped publication recipes, reviewed lesson jobs, governed role templates
+  and knowledge workflows are authorized by the owner; and bounded, cited
+  handoffs are built from authorized records only. Retrieval and answer
+  quality can be checked through a separate device credential.
+- A receipt-bound memory policy cutover and a Memory workflow configuration
+  change can each be applied to a stopped router, with protected mount
+  custody; workflow storage isolation is verified on monitored Linux hosts.
+- A direct tier's `[router.tiers.prefill_offload]` declaration accepts
+  `enabled`. An operator can switch a declared prefill endpoint on a live
+  route through route preview and apply; in-flight requests finish on their
+  original configuration, and the switch persists across restart. A stopped
+  router can also remove one tier's retired prefill endpoint through the
+  existing route-state rebase.
+- Anvil Scribe accepts native 16 kHz mono PCM16 WAV recordings, keeps the raw
+  recording, and returns formatted drafts from stateless authenticated
+  previews while recording continues.
+- Anvil Workbench pins the pi-web 0.21.0 host bridge and adds a Training
+  section for adapter experiments and exercises.
+- Linux routers can require a Tailscale Serve login, app capability or both
+  alongside a newly issued device key. Existing Connect credentials retain
+  their current authorization policy.
+
+### Fixed
+
+- A router with `[server].tailscale` no longer fails to start on the Serve
+  socket file a killed predecessor left behind. It replaces the file only when
+  nothing accepts connections on it, and still refuses a socket with a live
+  listener or a path that is not a socket. A managed router now makes this
+  check before it registers ownership, so an unusable socket path no longer
+  strands a registered run.
+- Memory discovery works again for a fresh MCP session on the fixed fleet
+  path with governance enabled.
+- Anvil Scribe keeps spoken corrections scoped to the requested task-list
+  items, keeps a single task list after a conversational aside, and keeps
+  task deadlines out of the action when it returns a single checklist.
+
+### Security
+
+- Anvil Connect 0.3.1 updates `github.com/go-jose/go-jose/v4` from 4.1.5 to
+  4.1.6 for GO-2026-6810, a denial of service when parsing JWKs with RSA keys.
+  Connect reaches the affected code through credential key checks, OIDC
+  sign-in and identity assertion parsing.
+- A managed router's credential store binding no longer depends on the
+  kernel's block device number. Linux can give one filesystem another number
+  at each boot; after such a boot the router and every native command refused
+  with a changed-ownership error until a later boot restored the number. The
+  binding now matches when the key store and writer gate inodes match and the
+  two files share a device exactly as they did at bind time. The WAL policy
+  record and the legacy maintenance frontier follow the inode in the same way.
+  Existing binding records are read as they are and never rewritten, so
+  custody digests stay valid and an older runtime can still read them. A
+  replaced or copied store still refuses. A block-level clone of the whole
+  filesystem is not told apart from the original; the old check noticed one
+  only when it appeared under another device number. See
+  [recovery after a host reboot](https://github.com/fakoli/anvil-serving/blob/main/docs/cli/router.md#recovery-after-a-host-reboot).
+
+## [3.4.0] - 2026-12-05
+
+### Added
+
+- **Anvil Forge** promoted to a first-class product family (`anvil-forge`,
+  owning `datasets` and `forge`, `anvil-serving product journey anvil-forge`)
+  with standalone-repo-ready architecture and API documentation in
+  `docs/forge/DESIGN.md`, a curated user journey in
+  `docs/journeys/anvil-forge.md`, managed GPU maintenance windows
+  (`forge maintenance`), declarative isolated BF16/PEFT LoRA training
+  (`forge train` with optional `max_memory_gib` per-GPU cap), SHA-256 adapter
+  lineage registry (`forge adapters`), isolated 3-arm A/B evaluation
+  (`forge eval`), and FLARE NVFP4/CSF & BF16 packaging (`forge package`).
+- Optional `preflight_reasoning_headroom_tokens` (`0..65280`, respecting the
+  default `256` visible-answer allocation under the `65536` combined limit) on
+  `forge maintenance` targets and `forge package` configurations to forward
+  `--reasoning-headroom-tokens N` during managed `eval preflight` gates so
+  thinking models do not clip short smoke completions.
+- Pluggable deterministic dataset extraction, normalization, and export
+  pipeline (`anvil-serving datasets plugins|validate|run|inspect`) backed by a
+  compiled Rust batch engine (`dataset_engine/`) with stdlib Python parity:
+  - Read-only extractors for `pi`, `hermes`, `claude`, `codex`, `jsonl`,
+    `anvil_docs`, and `anvil_state` into `anvil.dataset.ir/v1` with
+    `IrMetadata.split_group` leakage protection (`anvil_state:<ws>:<prd_id>`,
+    `anvil_docs:<rel>`).
+  - Built-in plugins `model_allowlist` (including `anvil.first_party`),
+    `thinking_loop`, `turn_hygiene`, `redact_secrets`, `quality_filter`,
+    `dedup_sessions`, `turn_chunker`, and `harness_balance`, plus the
+    `anvil.dataset.plugin/v1` external `exec` protocol and example plugin.
+  - Canonical `tool_schemas` and `multimodal_policy` (`strip_with_placeholder`,
+    `drop_session`, `preserve_metadata`), plus `flare_qwen4_sft`
+    (`qwen4-flare-v1`, `assistant_only` loss-mask metadata), `openai_sft`
+    (`openai-chat-v1`), and `preference_jsonl` (`preference-dpo-v1`) exporters
+    with SHA-256 checksummed `anvil.dataset.manifest/v1` output.
+- Published the sanitized end-to-end Anvil Forge v2 Qwen4-35B-A3B LoRA and
+  3-arm A/B campaign finding and 10-role evidence bundle
+  (`docs/findings/2026-12-05-anvil-forge-qwen4-lora-v2.md`, `challenger`,
+  `no-promotion`, verified `1P1D` FLARE restoration).
 - Sanctioned `same-boot-restart-stop` router maintenance recovery
   (`router-same-boot-restart-authorization/v1`, `router-managed-incarnation/v3`)
   for managed-container incarnations restarted on the same host boot outside
   lifecycle custody, guarded by fenced ledger/sidecar correlation, restarted
   Docker identity binding, and repeated unrestricted root PID-namespace
   extinction proofs, plus `same_boot_live_candidates` in
-  `router recovery-status --ledger`.
+  `router recovery-status --ledger` (`#864`).
 - `router routes rebase` support for `[[router.audio_routes]]` (and
   `audio_max_*` gateway caps) as an isolated non-projected migration family,
   plus clean `current-instrumented-stop` rebases without requiring a failed
-  startup-abort declaration.
-- Pluggable deterministic dataset extraction, filtering, and FLARE SFT export
-  pipeline (`anvil-serving datasets plugins|validate|run|inspect`) backed by a
-  compiled Rust batch engine (`dataset_engine/`) with stdlib Python parity:
-  - Read-only `pi` branching JSONL and `hermes` SQLite extractors into
-    `anvil.dataset.ir/v1`.
-  - Built-in `model_allowlist` (ToS-clean local-model allowlist),
-    `thinking_loop` (GLM-5.3 repetitive and length-exhausted thinking filter),
-    and `turn_hygiene` plugins, plus an `anvil.dataset.plugin/v1` external
-    `exec` plugin protocol with a reusable secret-redaction example plugin.
-  - `flare_qwen4_sft` exporter aligned with `qwen4-flare-v1`
-    (`reasoning_effort` in `{"high","off"}`, `preserve_thinking`, JSON-object
-    tool arguments, and `assistant_only` loss-mask metadata) with SHA-256
-    checksummed `anvil.dataset.manifest/v1` output.
+  startup-abort declaration (`#864`).
 - `anvil-serving mcp serve --server-version-policy` (`strict`, `same-major`,
   or `any`; default `same-major`) selects the controller identity version
   gate of the packaged TypeScript MCP bridge in proxy mode. Protocol
   compatibility remains enforced by the pinned `2026-07-28` negotiation
-  regardless of policy.
+  regardless of policy (`#866`).
 
 ### Changed
 
+- Updated `examples/datasets/datasets.example.toml`,
+  `examples/forge/qwen4-lora.example.toml`,
+  `examples/forge/flare-package.example.toml`, and `docs/cli/forge.md` to match
+  the ToS-clean v2 pipeline, `max_memory_gib`, and
+  `preflight_reasoning_headroom_tokens`.
 - The MCP bridge controller identity check no longer requires the endpoint
   to report the exact installed client version by default. `serverInfo.name`
   remains a hard requirement under every policy; `same-major` accepts
@@ -51,6 +175,19 @@ All notable changes to this project are documented here. The format is based on
   text — are token-redacted, control-escaped, and length-bounded; ordinary
   tool results forwarded from the controller are unchanged. See the ADR-0031
   addendum and issue #865.
+
+### Upgrade notes
+
+- Upgrade host CLIs (`pip install --upgrade anvil-serving` / rebuild Docker
+  images for `anvil-serving:3.4.0`) to pick up the `datasets` and `forge`
+  families alongside router `same-boot-restart-stop` and `audio_routes` rebase
+  support.
+- `anvil-serving mcp serve` defaults to `--server-version-policy same-major`
+  (accepting `3.x` controller drift with a bounded notice); pass
+  `--server-version-policy strict` to restore exact `x.y.z` controller version
+  pinning.
+- Existing Scribe/Agent/Router client contracts remain backwards-compatible;
+  Connect stays on `connect-v0.3.0`.
 
 ## [3.3.0] - 2026-12-04
 
@@ -3252,7 +3389,13 @@ The `harness-router` PRD (all 18 tasks, milestones M0–M3) landed in this relea
 - **The T017 traffic fixture is synthetic.** Traffic-metrics behavior is exercised against a
   synthetic fixture, not yet against real routed production traffic.
 
-[Unreleased]: https://github.com/fakoli/anvil-serving/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/fakoli/anvil-serving/compare/v3.5.0...HEAD
+[3.5.0]: https://github.com/fakoli/anvil-serving/compare/v3.4.0...v3.5.0
+[3.4.0]: https://github.com/fakoli/anvil-serving/compare/v3.3.0...v3.4.0
+[3.3.0]: https://github.com/fakoli/anvil-serving/compare/v3.2.1...v3.3.0
+[3.2.1]: https://github.com/fakoli/anvil-serving/compare/v3.2.0...v3.2.1
+[3.2.0]: https://github.com/fakoli/anvil-serving/compare/v3.1.0...v3.2.0
+[3.1.0]: https://github.com/fakoli/anvil-serving/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/fakoli/anvil-serving/compare/v2.0.2...v3.0.0
 [2.0.2]: https://github.com/fakoli/anvil-serving/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/fakoli/anvil-serving/compare/v2.0.0...v2.0.1

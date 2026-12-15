@@ -1,4 +1,4 @@
-# Example configuration for `anvil-serving datasets run`
+# Example configuration for `anvil-serving datasets run` (ToS-clean v2 SFT pipeline)
 out_dir = "~/.anvil-serving/datasets/qwen4-sft"
 
 [target]
@@ -6,6 +6,15 @@ engine = "flare"
 model_family = "qwen4"
 exporter = "flare_qwen4_sft"
 val_percent = 10
+
+[[sources]]
+kind = "anvil_state"
+path = "~/.anvil/workspaces"
+
+[[sources]]
+kind = "anvil_docs"
+# Relative to examples/datasets/; resolves to the repository docs/ directory.
+path = "../../docs"
 
 [[sources]]
 kind = "pi"
@@ -22,7 +31,7 @@ kind = "builtin"
 version = "1.0.0"
 
 [plugins.config]
-allow_exact = ["llm.primary", "llm.secondary", "llm.thinking"]
+allow_exact = ["llm.primary", "llm.secondary", "llm.thinking", "anvil.first_party"]
 
 [[plugins]]
 id = "thinking_loop"
@@ -48,7 +57,43 @@ version = "1.0.0"
 max_total_chars = 65536
 
 [[plugins]]
+id = "turn_chunker"
+stage = "transform"
+kind = "builtin"
+version = "1.0.0"
+
+[plugins.config]
+max_chunk_chars = 14000
+min_chunk_assistant_turns = 1
+overlap_turns = 1
+
+[[plugins]]
+id = "dedup_sessions"
+stage = "filter"
+kind = "builtin"
+version = "1.0.0"
+
+[plugins.config]
+
+[[plugins]]
+id = "harness_balance"
+stage = "filter"
+kind = "builtin"
+version = "1.0.0"
+
+[plugins.config]
+max_per_harness = { anvil_docs = 1800 }
+
+[[plugins]]
 id = "redact_secrets"
+stage = "transform"
+kind = "builtin"
+version = "1.0.0"
+
+[plugins.config]
+
+[[plugins]]
+id = "redact_secrets_exec"
 stage = "transform"
 kind = "exec"
 version = "1.0.0"

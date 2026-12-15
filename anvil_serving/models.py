@@ -1625,7 +1625,8 @@ def _native_pull_main(args, *, result_sink=None):
         )
     except (model_pull_native.NativePullError, OSError) as exc:
         message = str(exc) if isinstance(exc, model_pull_native.NativePullError) else "native model pull filesystem operation failed"
-        report = {"schema_version": "native-model-pull/v1", "backend": "native",
+        report = {**getattr(exc, "details", {}),
+                  "schema_version": "native-model-pull/v1", "backend": "native",
                   "status": "refused", "exit_code": 4, "error": message}
     if result_sink is not None:
         result_sink.append(report)
@@ -1663,7 +1664,7 @@ def pull_main(argv, *, _result_sink=None):
     ap.add_argument("--cache-dir", metavar="PATH",
                     help="native HF home containing hub/ or direct hub cache; no Docker")
     ap.add_argument("--hf-executable", metavar="PATH",
-                    help="native installed hf executable (default: discover hf on PATH)")
+                    help="native installed hf executable (default: hf on PATH, then ~/.local/bin/hf)")
     ap.add_argument("--evidence-out", metavar="FILE",
                     help="native JSON receipt at a new file outside the hub cache; otherwise retained beside it")
     ap.add_argument("--revision", default=None,

@@ -17,6 +17,7 @@ from . import operator_config, router_manage
 from .observability.dashboard.contracts import strict_json
 from .operator_output import CommandResult, UsageError
 from .router.container_owner import digest, require, validate
+from .router.keys import _binding_names
 
 
 def _metadata(path, uid, *, directory=False):
@@ -301,8 +302,7 @@ def recovery_status(container=router_manage.DEFAULT_CONTAINER, *, ledger=False, 
         and all(type(binding[k]) is list and len(binding[k]) == 2
                 and all(type(v) is int and v >= 0 for v in binding[k])
                 for k in ('store_identity', 'gate_identity'))
-        and binding['store_identity'] == [identity.st_dev, identity.st_ino]
-        and binding['gate_identity'] == [gate.st_dev, gate.st_ino]
+        and _binding_names(binding, identity, gate)
         and binding['state_path'] == settings['admission_state_path'] + '.router'
         and binding['owner_id'] == settings['router_owner_id'])
     folder = Path(str(store) + '.router-incarnations')

@@ -170,7 +170,7 @@ api_keys_path = "/var/lib/anvil-serving/router-keys/keys.sqlite3"
 For the standard Compose deployment, use the dedicated durable
 `anvil-router-keys:/var/lib/anvil-serving/router-keys` mount from the updated
 Compose template. The image seeds it with the router user and private permissions.
-For an existing installation, update only the router image to `anvil-serving:3.3.0`
+For an existing installation, update only the router image to `anvil-serving:3.5.0`
 and add the following entries to the existing operator-home `docker-compose.yml`
 once, retaining its other services, ports, and settings. Do not rerun `init` over
 customized configuration to acquire this mount.
@@ -186,7 +186,7 @@ volumes:
 
 This is a partial configuration delta; merge these entries into the existing
 `services.router.volumes` list and top-level `volumes` mapping. After building or
-installing the 3.3.0 image, preview and recreate the router while retaining its
+installing the 3.5.0 image, preview and recreate the router while retaining its
 current installed router configuration:
 
 ```bash
@@ -210,6 +210,13 @@ selects another file. In container mode, its absolute `api_keys_path` is the
 its writable persistent mount, then executes as the router user. The generated
 secret travels through a captured pipe into the host `--out` file; it is never
 printed or passed in process arguments. Keep issued files out of Git.
+
+For an additional login or device requirement, use
+[Tailscale-bound router keys](../TAILSCALE-NETWORKING.md#tailscale-bound-router-keys).
+`router keys prepare-tailscale --out PATH` prepares an inactive key.
+`router keys create --prepared-tailscale PATH` takes that file in place of
+`--out` for local or running-container enrollment. Offline Compose issuance
+supports ordinary keys only.
 
 A key granted `/v1/audio/transcriptions` or `/v1/audio/speech` is bound to
 audio routes: its `--model` grants name the `[[router.audio_routes]]` ids it
@@ -694,6 +701,19 @@ requests through the ledger's recovery operation, preserves committed rows and
 registers the real successor. The old closure stays durable through that
 verification; transfer persists a new closed generation with a new barrier.
 Live, foreign, incomparable or unknown old runs refuse before transfer.
+
+The store binding is the protected `router-store-owner/v1` record beside the key
+store. It names the owner, the admission state path, and the key store and
+writer gate files by inode, with the device number each file had when the
+binding was written. Linux numbers block devices in probe order, so one
+filesystem can carry another device number after a reboot. A recorded device
+number is therefore never compared with the current one. The binding matches
+when both inodes match and the two files share a device now exactly when they
+did at bind time. A replaced or copied key store or gate has another inode
+and refuses. So does a re-created one, unless the filesystem hands out the
+same inode number again. The record is written once and never rewritten;
+custody records carry its digest, so any edit to it refuses recovery.
+
 The default `server.router_owner_backend="native-process"` requires the same
 verified boot, PID/user namespaces and unrestricted procfs view. A replacement
 namespace remains UNKNOWN in that mode. The opt-in `managed-container` mode uses
@@ -951,7 +971,9 @@ independently and its native offline schema and custody check runs with the
 retained old bind sources before launch. Simultaneous image and configuration
 content changes require separate maintenance operations. Existing mounts of the
 same configuration may follow the new source at their original destinations.
-All other declarations, writable storage, owner identities and physical storage
+A separate memory policy rebase may add or remove only the two read-only
+policy and witness mounts described below. All other declarations, writable
+storage, owner identities and physical storage
 lineage remain fixed. The successor image, configuration and Compose hashes must
 match the receipt. Preview performs fenced native readback without publishing
 custody, starting a successor or changing admission. Confirmation starts the new
@@ -1061,6 +1083,31 @@ local requests retain interrupted/unknown outcomes. Remote work remains UNKNOWN
 and `drained` remains false. Readmission still needs its separate fresh machine
 preview and phase authorization.
 
+A reboot can also give the filesystem that holds the key store another device
+number, for example when two NVMe drives probe in the other order. Runtimes up
+to and including 3.4.0 compared that number. After such a boot the router
+refused to start, and every native command, `recovery-status` included,
+refused with a changed-ownership or unavailable-custody error until a later
+boot happened to restore the old number. Later runtimes accept the renumbered
+device without an operator step and keep the binding record as written. The
+router logs `event=store_binding_device_renumbered recorded_device=N
+current_device=N` once at each start in that state. The values are the decimal
+device numbers that `stat -c %d` prints.
+
+For a host that is refusing for this reason, upgrade the host tool and use the
+fixed router image as the pinned successor, then follow the reboot recovery
+above. The host tool and the image both read the binding, so both need the
+fix. Plain `recovery-status` accepts the binding as soon as the host tool is
+upgraded. `reboot-stop` checks the binding with the code inside the pinned
+successor image, so it also needs the fixed image pinned as the successor.
+`recovery-status --ledger` reads the ledger with the code inside the running
+router's image, so it keeps refusing while that image is 3.4.0 or older, until
+the fixed image has replaced it. Do not edit, delete or
+re-create the binding record, and do not reboot to roll the number back. A
+refusal that remains once both the host tool and the image carry the fix means an inode,
+the owner, the state path or a custody digest differs. Treat that as a
+replaced or copied store, not as a renumbered device.
+
 ## Live route updates
 
 After the one-time managed install initializes `[server].route_state_path`, an
@@ -1096,6 +1143,24 @@ changed boot bytes against an existing route authority. Restart-only configurati
 evolution requires a separately initialized authority for the new boot config;
 initialization never overwrites an existing revision history.
 
+### Enable or disable prefill on a direct tier
+
+Keep the prefill endpoint in `[router.tiers.prefill_offload]` and set
+`enabled = false` for single-worker decode or `enabled = true` for split
+prefill/decode. Preview the candidate TOML with `router routes preview`.
+For a single switch change the preview reports `prefill_toggle` and shows
+the old and new flags. Confirm the preview using `router routes apply`.
+Requests bound before publication finish on their original route. New
+requests use the selected setting and share the tier's existing concurrency
+limit. The tier must be ready and admitting with configured metadata, exact
+model identity, a health path, and static or unset concurrency. `router routes status` reports each declared tier’s effective flag in
+`runtime.prefill_offload_enabled`. The saved flag survives router restart.
+
+The endpoint, authentication reference, and forwarding policy must match the
+existing declaration. Changing the endpoint requires a managed config reload.
+Switching multiple tiers together or combining a switch with another supported
+tier change uses the normal scoped replacement and drain. An optional prefill configuration never starts a worker.
+
 ### Scoped direct-tier request settings
 
 The existing `router routes preview` and `router routes apply` flow may update a
@@ -1125,13 +1190,15 @@ route contracts are not broadened by this setting scope.
 Restoring a legacy authority preserves its pinned boot TOML bytes, revision,
 and effective-route hash unchanged. Restore loads the legacy runtime state but
 does not rewrite its authority. The first confirmed new route mutation writes
-the v2 authority envelope and emits a v2 projection; a legacy resume or cancel
+the v2 authority envelope. A configuration with disabled prefill emits a v3
+projection listing the disabled tiers. With all declared endpoints enabled,
+the original v2 projection and digest are preserved. A legacy resume or cancel
 retains the legacy projection and hash exactly. A legacy pending transaction is
 never silently converted or rewritten: a legacy readmitted or alias-pending
 state requires an explicit fresh resume before a new mutation.
 
-After that first v2 write, an older router binary cannot recover the authority.
-Fix forward with a router image that understands v2; do not replace the state
+After that first versioned write, an older router binary cannot recover the authority.
+Use a router image that understands the stored projection version; do not replace the state
 with a legacy projection. The one-time router software upgrade that introduces
 v2 requires a managed router restart with unchanged boot TOML. Once that
 upgrade is complete, the allowlisted direct-tier request-setting updates above
@@ -1167,9 +1234,8 @@ published revision remains a separate, newly previewed route change.
 
 When a selected successor has been stopped cleanly through `current-instrumented-stop`
 (or via the protected failed-startup path with `--startup-abort-config` and
-`--helper-image-id`), a memory-route-only, realtime-route-only, or
-audio-route-only boot-config migration can rebase its protected route
-authority without starting a listener:
+`--helper-image-id`), a scoped boot-config migration can rebase its protected
+route authority without starting a listener:
 
 ```bash
 anvil-serving router routes rebase --old-config /protected/predecessor.toml --new-config /protected/successor.toml --compose /protected/successor-compose.yml --env-file /protected/router.env --current-stop-receipt /protected/current-stop.json --expected-state-sha256 STATE_SHA256 --dry-run
@@ -1186,8 +1252,60 @@ configured image, writable storage owner, and the original predecessor
 configuration digest are rechecked before the helper runs. It accepts only a
 strict add or remove of `router.memory_routes`, a change limited to
 `router.realtime_routes` and `realtime_max_concurrency`, or a change limited to
-`router.audio_routes` and `audio_max_*` limits; every other parsed TOML setting
+`router.audio_routes` and `audio_max_*` limits, or removal of `prefill_offload`
+from exactly one direct tier. For prefill removal, derive the successor from the
+mounted boot TOML. The helper carries the settled routing projection forward,
+including any model selected since boot. If a retained projection still needs
+the disabled declaration, the helper reports `route_prefill_declaration_required`
+and preserves the authority. Keep the declaration to retain that history.
+Adding or retargeting an offload is refused.
+An independent rebase can add or remove the validated `[router.memory_policy]`
+table after a clean `current-instrumented-stop`. The failed-startup path
+refuses memory-policy changes. The policy and witness directories must be
+root-owned with mode 0750 and the configured reader GID. Use distinct physical
+directories with no overlap with other binds. Linux mount information must
+show that every bind source in both Compose declarations is outside any
+subdirectory bind alias and has no mount boundary at or beneath it. On
+addition, mount both policy directories read-only in the successor. The plan
+binds the relevant mount identities and directory custody. A change requires
+a new preview.
+After confirming the rebase and verifying state, preview the exact successor
+with `router up --compose SUCCESSOR --current-stop-receipt RECEIPT --dry-run`
+and the same environment. Replace `--dry-run` with `--confirm` to start closed.
+Verify the access projection before separately readmitting traffic.
+An installed table permits only the [workflow configuration change](../HINDSIGHT.md#change-the-workflow-configuration).
+Use the same image and preserve policy and witness custody. Add or remove
+`workflow_directory` with its private writable mount, or change `bot_workflows`
+while retaining that directory. Verify the exact workflow scope before readmission.
+A simultaneous route change is refused. The rebase preserves route revision and history.
+For one fixed memory route, its matching Tailscale binding may be added or
+removed in the same direction when no retained route uses that principal.
+The first binding adds the dedicated socket and the last removes it. Existing
+bindings and retained sockets must stay unchanged. Upgrade the router image
+with the existing configuration first so the stopped helper understands the
+new server policy before attempting this migration.
+For each migration every other parsed TOML setting
 must remain semantically equal. It never starts or readmits the router.
+
+If a memory-policy rebase completed but the successor has not started, recover
+the exact receipt-bound predecessor by previewing the inverse with the same
+`--old-config`, `--new-config`, successor `--compose`, environment and
+`--current-stop-receipt` used for the forward operation. Add
+`--reverse-current-stop --dry-run` and supply the current route-state digest as
+`--expected-state-sha256`. Review the returned plan, then use
+`--reverse-current-stop --confirm --expected-plan-sha256 PLAN_SHA256` with the
+same inputs. The reverse checks the original stopped incarnation, unconsumed
+death proof, custody and state digest; it only reverses the memory-policy
+configuration binding. It cannot restore policy records or earlier grants.
+After verified reverse readback, preview and confirm the exact predecessor with
+`router up --rollback-current-stop` as described above. For a workflow change,
+verify the predecessor directory and reviewer bindings. For a return to legacy
+access, compare effective permissions with approved grants and revocations
+before readmission.
+Keep admission closed if rollback would restore unauthorized access.
+If the rebase outcome is uncertain, inspect the protected route state before
+choosing a direction; do not replay either operation blindly. A successor that
+has started requires its own supported recovery procedure.
 
 ## Failed startup recovery
 
@@ -1235,7 +1353,8 @@ newest rollback snapshot:
 anvil-serving router keys migrate --compose router-worker.json --backup-out /var/lib/anvil-serving/router-keys/pre-wal.sqlite3 --journal-mode WAL --offline --confirm
 ```
 
-WAL conversion binds a protected mode record to the actual database inode. A
+WAL conversion binds a protected mode record to the actual database inode. The
+record follows that inode when a reboot renumbers the device. A
 pending or unsupported policy refuses rather than being guessed or downgraded.
 Read leases exclude conversion; the native helper can read through only its
 own still-held exclusive gate. Default checkpoint behavior stays enabled.

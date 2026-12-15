@@ -1,0 +1,24 @@
+# Example declarative 3-arm A/B evaluation specification (`anvil-serving forge eval`).
+eval_id = "qwen4-forge-core-ab"
+arms = ["live_serve", "base_bf16", "adapter_bf16"]
+task_pack_path = "./tasks-anvil-core.json"
+output_dir = "./ab-eval-out"
+runner = "direct_openai"
+reasoning_effort = "low"
+timeout_seconds = 180
+max_output_cap = 1536
+
+# Live serve arm (runs before maintenance unloads serves)
+live_base_url = "http://127.0.0.1:30001/v1"
+live_model = "primary-candidate"
+
+# Candidate BF16 + LoRA arms (wrapped in maintenance window when set)
+trainer_python = "/opt/anvil-trainer/venv/bin/python"
+base_model_path = "/models/qwen4-35b-a3b-bf16-base"
+adapter_dir = "./artifacts/adapter"
+base_model_id = "qwen4-base-bf16"
+adapter_model_id = "qwen4-lora-bf16"
+ab_server_port = 39399
+# maintenance_config_path = "./maintenance.toml"
+# adapter_id = "qwen4-v2"
+# qualify_on_pass = false

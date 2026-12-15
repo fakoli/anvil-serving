@@ -1,0 +1,172 @@
+{
+  "charts": [
+    {
+      "metric": "metrics.decode_tok_s_p50",
+      "series": [
+        {
+          "label": "DeepSeek V4.1 Flash TP2 (C=16, 32G Engram)",
+          "points": [
+            {
+              "artifact": "raw/cap4096-low-rw80-c2-4k.json",
+              "artifact_sha256": "7d5f842e9bd5b3122ce963c775e5062a6875baa468c9e019824476a058063c76",
+              "value": 209.67648153048066,
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/cap4096-low-rw80-c4-4k.json",
+              "artifact_sha256": "389581b6dcabbfd1b5e0b3d28eee408c5d28037e3dbe8d5d2ae9eb0ab70efdfc",
+              "value": 137.65714850559178,
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/cap4096-low-rw80-c8-4k.json",
+              "artifact_sha256": "0ac0e4f7842cf42c9cc11e1e844344bec56a5ca8f7c8c96c982e88788b0c0dbd",
+              "value": 109.00793246323181,
+              "x": "C8"
+            },
+            {
+              "artifact": "raw/cap4096-low-rw80-c16-4k.json",
+              "artifact_sha256": "0a5be8f7a26726861cdf33ab20a8d7f8e079bb0ffb9506b03af6cf3e8282be4f",
+              "value": 77.00381104010152,
+              "x": "C16"
+            }
+          ]
+        }
+      ],
+      "title": "4K concurrency decode speed (C2..C16, low)",
+      "x_label": "4K fixed-context concurrency",
+      "y_label": "Tokens/sec p50 (higher is better)"
+    },
+    {
+      "metric": "metrics.throughput_tok_s",
+      "series": [
+        {
+          "label": "DeepSeek V4.1 Flash TP2 (C=16, 32G Engram)",
+          "points": [
+            {
+              "artifact": "raw/cap4096-low-rw80-c2-4k.json",
+              "artifact_sha256": "7d5f842e9bd5b3122ce963c775e5062a6875baa468c9e019824476a058063c76",
+              "value": 377.54798030281034,
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/cap4096-low-rw80-c4-4k.json",
+              "artifact_sha256": "389581b6dcabbfd1b5e0b3d28eee408c5d28037e3dbe8d5d2ae9eb0ab70efdfc",
+              "value": 527.310000879205,
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/cap4096-low-rw80-c8-4k.json",
+              "artifact_sha256": "0ac0e4f7842cf42c9cc11e1e844344bec56a5ca8f7c8c96c982e88788b0c0dbd",
+              "value": 789.748077687663,
+              "x": "C8"
+            },
+            {
+              "artifact": "raw/cap4096-low-rw80-c16-4k.json",
+              "artifact_sha256": "0a5be8f7a26726861cdf33ab20a8d7f8e079bb0ffb9506b03af6cf3e8282be4f",
+              "value": 991.6204054779722,
+              "x": "C16"
+            }
+          ]
+        }
+      ],
+      "title": "4K aggregate output throughput (C2..C16, low)",
+      "x_label": "4K fixed-context concurrency",
+      "y_label": "Aggregate tok/s (higher is better)"
+    },
+    {
+      "metric": "metrics.mean_inter_token_latency_ms_p95",
+      "series": [
+        {
+          "label": "DeepSeek V4.1 Flash TP2",
+          "points": [
+            {
+              "artifact": "raw/cap4096-low-rw80-c2-4k.json",
+              "artifact_sha256": "7d5f842e9bd5b3122ce963c775e5062a6875baa468c9e019824476a058063c76",
+              "value": 5.451748151779442,
+              "x": "4K C2"
+            },
+            {
+              "artifact": "raw/cap4096-low-rw80-c4-4k.json",
+              "artifact_sha256": "389581b6dcabbfd1b5e0b3d28eee408c5d28037e3dbe8d5d2ae9eb0ab70efdfc",
+              "value": 7.911806423217058,
+              "x": "4K C4"
+            },
+            {
+              "artifact": "raw/cap4096-low-rw80-c8-4k.json",
+              "artifact_sha256": "0ac0e4f7842cf42c9cc11e1e844344bec56a5ca8f7c8c96c982e88788b0c0dbd",
+              "value": 10.438548517583884,
+              "x": "4K C8"
+            },
+            {
+              "artifact": "raw/cap4096-low-rw80-c16-4k.json",
+              "artifact_sha256": "0a5be8f7a26726861cdf33ab20a8d7f8e079bb0ffb9506b03af6cf3e8282be4f",
+              "value": 16.178965844071417,
+              "x": "4K C16"
+            },
+            {
+              "artifact": "raw/cap4096-low-rw80-mixed-c4.json",
+              "artifact_sha256": "8f09ea0061b0a4a313cd54d18cff7d3fe105eec0a3d585eaa4bd1197e5fc78fe",
+              "value": 9.205787251389081,
+              "x": "Mix C4"
+            },
+            {
+              "artifact": "raw/cap4096-low-rw80-mixed-c8.json",
+              "artifact_sha256": "74b292466d0503f94f20c4c8c08b9f40544deb30e9e9e7f6ce3e467b6741f2ea",
+              "value": 12.09231900891715,
+              "x": "Mix C8"
+            },
+            {
+              "artifact": "raw/cap4096-low-rw80-mixed-c16.json",
+              "artifact_sha256": "29e1b898725e8de0d4758754b6842ba846a6c97a15c4ff5f754903523985fd43",
+              "value": 22.74595607993546,
+              "x": "Mix C16"
+            }
+          ]
+        }
+      ],
+      "title": "4K & Mixed p95 ITL tail latency (low)",
+      "x_label": "Workload & concurrency",
+      "y_label": "Milliseconds p95 (lower is better)"
+    },
+    {
+      "metric": "metrics.throughput_tok_s",
+      "series": [
+        {
+          "label": "DeepSeek V4.1 Flash TP2 (C=16, 32G Engram)",
+          "points": [
+            {
+              "artifact": "raw/cap4096-low-rw80-mixed-c4.json",
+              "artifact_sha256": "8f09ea0061b0a4a313cd54d18cff7d3fe105eec0a3d585eaa4bd1197e5fc78fe",
+              "value": 379.36070850888524,
+              "x": "Mix C4"
+            },
+            {
+              "artifact": "raw/cap4096-low-rw80-mixed-c8.json",
+              "artifact_sha256": "74b292466d0503f94f20c4c8c08b9f40544deb30e9e9e7f6ce3e467b6741f2ea",
+              "value": 599.2781200873357,
+              "x": "Mix C8"
+            },
+            {
+              "artifact": "raw/cap4096-low-rw80-mixed-c16.json",
+              "artifact_sha256": "29e1b898725e8de0d4758754b6842ba846a6c97a15c4ff5f754903523985fd43",
+              "value": 607.0349093321978,
+              "x": "Mix C16"
+            }
+          ]
+        }
+      ],
+      "title": "Mixed-context aggregate throughput (C4..C16, low)",
+      "x_label": "Mixed-context concurrency",
+      "y_label": "Aggregate tok/s (higher is better)"
+    }
+  ],
+  "metric_semantics": {
+    "decode_tok_s_p50": "Native capacity decode_tok_s_p50 (tok/s, higher is better).",
+    "mean_inter_token_latency_ms_p95": "Native capacity mean_inter_token_latency_ms_p95 (ms, lower is better).",
+    "throughput_tok_s": "Native capacity aggregate output throughput_tok_s across completed requests (tok/s, higher is better)."
+  },
+  "schema": "anvil-serving.benchmark-graph-data/v1",
+  "subtitle": "2026-12-05 Primary Node (2x RTX PRO 6000 Blackwell Max-Q, 128 GB RAM, C=16, 32 GiB NVMe Engram cache). All 7 plotted cells are performance_eligible=true shared-cache sweeps (max_tokens=4096, response_words=80, low reasoning, temp=0.6, n=8..32).",
+  "title": "DeepSeek V4.1 Flash 1017 FLARE TP2 Capacity & Saturation Matrix"
+}

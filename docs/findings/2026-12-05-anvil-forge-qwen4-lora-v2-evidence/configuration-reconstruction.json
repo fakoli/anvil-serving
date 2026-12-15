@@ -1,0 +1,54 @@
+{
+  "schema": "anvil-serving.configuration-reconstruction/v1",
+  "campaign_id": "2026-12-05-anvil-forge-qwen4-lora-v2",
+  "host": "Primary Node",
+  "hardware": "2x NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (97,887 MiB each; 125,645 MiB host RAM)",
+  "dataset": {
+    "engine": "rust (anvil-dataset-engine 0.1.0)",
+    "exporter": "flare_qwen4_sft",
+    "chat_template_contract": "qwen4-flare-v1",
+    "loss_mask_policy": "assistant_only",
+    "val_percent": 10,
+    "sources": ["anvil_state", "anvil_docs", "pi", "hermes"],
+    "omitted_sources": {
+      "claude": "Proprietary frontier transcripts excluded by model_allowlist ToS policy",
+      "codex": "Proprietary frontier transcripts excluded by model_allowlist ToS policy"
+    },
+    "plugins": [
+      "model_allowlist",
+      "thinking_loop",
+      "turn_hygiene",
+      "turn_chunker",
+      "dedup_sessions",
+      "harness_balance(anvil_docs=1800)",
+      "redact_secrets",
+      "redact_secrets_exec"
+    ],
+    "config_sha256": "bb89b58afffe28ccb07cc985a7f4283c1f83e7e62856a6549f42dc8833ea09f8"
+  },
+  "training": {
+    "family_preset": "qwen4_moe",
+    "max_seq_len": 4096,
+    "max_memory_gib": 68,
+    "lora_r": 16,
+    "lora_alpha": 32,
+    "lora_dropout": 0.05,
+    "epochs": 1,
+    "grad_accum": 4,
+    "learning_rate": 0.0001,
+    "weight_decay": 0.01,
+    "seed": 42
+  },
+  "ab_evaluation": {
+    "eval_id": "qwen4-forge-v2-core-ab",
+    "arms": ["live_serve", "base_bf16", "adapter_bf16"],
+    "task_pack": "examples/forge/tasks-anvil-core.json",
+    "task_pack_sha256": "573c8536eb8e42e85c1a02b565d3ec0fc97b4564557a536b7fba7170d15e52ee",
+    "runner": "direct_openai",
+    "reasoning_effort": "low",
+    "timeout_seconds": 180,
+    "max_output_cap": 1536,
+    "live_base_url": "http://127.0.0.1:39361/v1",
+    "ab_server_url": "http://127.0.0.1:39399/v1"
+  }
+}

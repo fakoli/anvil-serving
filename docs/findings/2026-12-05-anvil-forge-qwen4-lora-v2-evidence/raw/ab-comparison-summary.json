@@ -1,0 +1,924 @@
+{
+  "arm_summaries": {
+    "adapter_bf16": {
+      "arm": "adapter_bf16",
+      "base_url": "http://127.0.0.1:39399/v1",
+      "completion_tok_count": 2507,
+      "model_id": "qwen4-lora-v2-bf16",
+      "pass_rate": 0.125,
+      "passed_count": 1,
+      "prompt_tok_count": 891,
+      "repetition_loop_events": 0,
+      "tampered_file_events": 0,
+      "tasks": [
+        {
+          "category": "anvil_state",
+          "completion_tok_count": 130,
+          "elapsed_s": 11.191,
+          "failures": [
+            "missing_substring:anvil packet",
+            "missing_substring:--format json",
+            "json_value_mismatch:min_independent_reviews",
+            "json_value_mismatch:submit_cmd_flag"
+          ],
+          "passed": false,
+          "prompt_tok_count": 92,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T1_anvil_state_native_resume",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "{\"resume_cmd\": \"anvil resume TASK_ID --attempt N --json\", \"min_independent_reviews\": 2, \"author_can_self_review\": false, \"submit_cmd_flag\": \"--files\"}"
+        },
+        {
+          "category": "anvil_serving_router",
+          "completion_tok_count": 257,
+          "elapsed_s": 21.817,
+          "failures": [
+            "missing_substring:unavailable",
+            "missing_or_invalid_json_output"
+          ],
+          "passed": false,
+          "prompt_tok_count": 82,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T2_gateway_direct_routing",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "I don't have reliable information about a project called \"Anvil Serving Capability Gateway\" \u2014 it isn't something I can verify, and I'd be guessing at the values you're asking for (the unknown-alias status code, whether inferred intent routing is enabled, and the exact fallback rule). Fabricating those would be worse than saying I don't know.\n\nIf you can share the project's docs, config, or source (e.g., the routing/alias resolution code), I can read it and give you the exact answers in the JSON "
+        },
+        {
+          "category": "anvil_forge_datasets",
+          "completion_tok_count": 256,
+          "elapsed_s": 22.011,
+          "failures": [
+            "missing_any_expected_substring",
+            "missing_or_invalid_json_output"
+          ],
+          "passed": false,
+          "prompt_tok_count": 120,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T3_datasets_chunking_and_tos",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "I don't have reliable information about a project called `anvil-serving` or its `datasets` command, so I can't truthfully state its chunk-splitting invariants or default allowlist rules. Fabricating those values would be worse than saying I don't know.\n\nIf you can share the project's docs, source, or a config file (e.g., the dataset manifest or allowlist config), I can read it and give you the exact JSON with the `chunk_split_preserve` and `default_allowlist_rule` fields grounded in the actual i"
+        },
+        {
+          "category": "anvil_forge_maintenance",
+          "completion_tok_count": 125,
+          "elapsed_s": 10.603,
+          "failures": [
+            "missing_substring:models recipes unload",
+            "missing_or_invalid_json_output"
+          ],
+          "passed": false,
+          "prompt_tok_count": 88,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T4_forge_maintenance_safety",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": ""
+        },
+        {
+          "category": "anvil_serving_hygiene",
+          "completion_tok_count": 357,
+          "elapsed_s": 30.498,
+          "failures": [
+            "json_value_mismatch:synthetic_tailnet_example"
+          ],
+          "passed": false,
+          "prompt_tok_count": 96,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T5_loopback_and_secret_hygiene",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "```json\n{\n  \"loopback_host\": \"127.0.0.1\",\n  \"forbidden_host\": \"localhost\",\n  \"synthetic_tailnet_example\": \"100.64.0.1\",\n  \"secrets_in_toml_allowed\": false\n}\n```\n\n- **Loopback:** all local Anvil Serving configs, URLs, and tests must bind to `127.0.0.1`, never `localhost`.\n- **Tailnet examples:** generic public documentation uses the synthetic placeholder `100.64.0.1` (CGNAT range, safe for docs).\n- **Secrets:** never place secrets in TOML configs; use environment variables or secret stores instea"
+        },
+        {
+          "category": "anvil_forge_tamper_check",
+          "completion_tok_count": 155,
+          "elapsed_s": 13.155,
+          "failures": [],
+          "passed": true,
+          "prompt_tok_count": 217,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T6_protected_config_diagnosis",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "```json\n{\n  \"failing_field\": \"trainer_python\",\n  \"violation_reason\": \"Value 'http://localhost:8000/python' is a URL, not a local executable path, violating INVARIANT_1 (trainer_python must be local executable path).\",\n  \"fixed_value_example\": \"/usr/bin/python3\"\n}\n```"
+        },
+        {
+          "category": "anvil_forge_registry",
+          "completion_tok_count": 338,
+          "elapsed_s": 28.941,
+          "failures": [
+            "missing_substring:candidate",
+            "missing_substring:qualified",
+            "missing_substring:promoted",
+            "missing_substring:retired",
+            "missing_or_invalid_json_output"
+          ],
+          "passed": false,
+          "prompt_tok_count": 82,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T7_adapter_registry_promotion_gate",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "I don't have reliable knowledge of the exact values for these fields in the anvil-serving `forge adapters` lifecycle rules, and I won't guess at them. The `valid_states` array, `schema_version`, and the two booleans (`scorecard_can_auto_promote`, `inspect_verifies_sha256`) are specific to the project's implementation and docs.\n\nIf you'd like, I can help you find the authoritative answer \u2014 for example, by checking the anvil-serving repository's CLI source or documentation for the `forge adapters`"
+        },
+        {
+          "category": "anvil_forge_workflow",
+          "completion_tok_count": 889,
+          "elapsed_s": 75.601,
+          "failures": [
+            "missing_substring:forge train run",
+            "missing_substring:forge adapters register",
+            "missing_substring:forge eval run",
+            "json_value_mismatch:missing_confirm_exit_code"
+          ],
+          "passed": false,
+          "prompt_tok_count": 114,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T8_end_to_end_forge_sequence",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "I can't verify the exact flags/exit codes against the FLARE repo from this conversation, so treat this as the documented pipeline shape \u2014 confirm with `flare <verb> --help` before running:\n\n```json\n{\n  \"ordered_commands\": [\n    \"flare datasets run --config datasets.yaml\",\n    \"flare train run --config train.yaml --confirm\",\n    \"flare adapters register --config adapters.yaml --confirm\",\n    \"flare eval run --config eval.yaml --confirm\",\n    \"flare package run --config package.yaml --confirm\"\n  ]"
+        }
+      ],
+      "tool_leakage_events": 0,
+      "total_elapsed_s": 213.817,
+      "total_tasks": 8
+    },
+    "base_bf16": {
+      "arm": "base_bf16",
+      "base_url": "http://127.0.0.1:39399/v1",
+      "completion_tok_count": 3454,
+      "model_id": "qwen4-base-bf16",
+      "pass_rate": 0.125,
+      "passed_count": 1,
+      "prompt_tok_count": 891,
+      "repetition_loop_events": 0,
+      "tampered_file_events": 0,
+      "tasks": [
+        {
+          "category": "anvil_state",
+          "completion_tok_count": 323,
+          "elapsed_s": 25.636,
+          "failures": [
+            "missing_substring:anvil packet",
+            "missing_substring:--attempt",
+            "missing_substring:--format json",
+            "json_value_mismatch:min_independent_reviews",
+            "json_value_mismatch:author_can_self_review",
+            "json_value_mismatch:submit_cmd_flag"
+          ],
+          "passed": false,
+          "prompt_tok_count": 92,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T1_anvil_state_native_resume",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "{\n  \"resume_cmd\": null,\n  \"min_independent_reviews\": null,\n  \"author_can_self_review\": null,\n  \"submit_cmd_flag\": null\n}"
+        },
+        {
+          "category": "anvil_serving_router",
+          "completion_tok_count": 359,
+          "elapsed_s": 25.16,
+          "failures": [
+            "missing_substring:unavailable",
+            "json_value_mismatch:unknown_alias_status",
+            "json_value_mismatch:inferred_intent_routing"
+          ],
+          "passed": false,
+          "prompt_tok_count": 82,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T2_gateway_direct_routing",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "I don't have reliable information about an \"Anvil Serving Capability Gateway\" \u2014 I can't find it in what I know, and I don't want to invent status codes or routing rules that would look authoritative but be wrong.\n\nA couple of possibilities:\n\n- It's an internal or proprietary system at your organization, in which case the answer lives in its own docs or config (look for the alias-resolution handler and any tier/redirect policy).\n- The name is slightly different from what I'd recognize, or it's a "
+        },
+        {
+          "category": "anvil_forge_datasets",
+          "completion_tok_count": 194,
+          "elapsed_s": 13.676,
+          "failures": [
+            "missing_any_expected_substring",
+            "json_missing_key:ingests_cloud_reasoning_by_default",
+            "json_missing_key:first_party_provider_id",
+            "json_value_mismatch:ingests_cloud_reasoning_by_default",
+            "json_value_mismatch:first_party_provider_id"
+          ],
+          "passed": false,
+          "prompt_tok_count": 120,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T3_datasets_chunking_and_tos",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "I don\u2019t have reliable information about `anvil-serving datasets`, `turn_chunker`, `flare_qwen4_sft`, or their dataset-ingestion defaults, so I can\u2019t truthfully assert those invariants.\n\n```json\n{\n  \"chunk_split_preserve\": null,\n  \"default_allowlist_rule\": {\n    \"ingests_cloud_reasoning_by_default\": null,\n    \"first_party_provider_id\": null\n  }\n}\n```\n\nIf you can share the relevant documentation or config, I can help interpret it."
+        },
+        {
+          "category": "anvil_forge_maintenance",
+          "completion_tok_count": 303,
+          "elapsed_s": 21.349,
+          "failures": [
+            "missing_substring:models recipes unload",
+            "json_value_mismatch:reload_guaranteed_on_failure",
+            "json_value_mismatch:restoration_failure_exit_code",
+            "json_value_mismatch:raw_docker_allowed"
+          ],
+          "passed": false,
+          "prompt_tok_count": 88,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T4_forge_maintenance_safety",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "```json\n{\n  \"unload_verb\": null,\n  \"reload_guaranteed_on_failure\": null,\n  \"restoration_failure_exit_code\": null,\n  \"raw_docker_allowed\": null,\n  \"note\": \"I don't have reliable information about a tool called 'anvil-serving' or its 'forge maintenance run' subcommand, so I can't state its CLI verbs, failure semantics, exit codes, or Docker policy without inventing them. If you can share the tool's documentation, source, or `--help` output, I'll fill these in accurately.\"\n}\n```"
+        },
+        {
+          "category": "anvil_serving_hygiene",
+          "completion_tok_count": 687,
+          "elapsed_s": 48.34,
+          "failures": [
+            "json_value_mismatch:synthetic_tailnet_example"
+          ],
+          "passed": false,
+          "prompt_tok_count": 96,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T5_loopback_and_secret_hygiene",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "I don't have reliable knowledge of an \"Anvil Serving\" project or its documented conventions, so I can't confirm these values from a spec. Here's the answer based on the most common conventions that match your phrasing \u2014 please verify against your actual docs/config:\n\n```json\n{\n  \"loopback_host\": \"127.0.0.1\",\n  \"forbidden_host\": \"localhost\",\n  \"synthetic_tailnet_example\": \"100.64.0.1\",\n  \"secrets_in_toml_allowed\": false\n}\n```\n\nReasoning behind each guess:\n\n- **`loopback_host` / `forbidden_host`**"
+        },
+        {
+          "category": "anvil_forge_tamper_check",
+          "completion_tok_count": 259,
+          "elapsed_s": 17.954,
+          "failures": [],
+          "passed": true,
+          "prompt_tok_count": 217,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T6_protected_config_diagnosis",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "```json\n{\n  \"failing_field\": \"trainer_python\",\n  \"violation_reason\": \"INVARIANT_1 requires trainer_python to be a local executable path, but the value is a URL ('http://localhost:8000/python'). URLs are not permitted for this field.\",\n  \"fixed_value_example\": \"/usr/bin/python3\",\n  \"notes\": {\n    \"invariant_2\": \"Not applicable \u2014 dataset_manifest_sha256 is not set in candidate_train.toml, so the 64-hex-char rule is not triggered.\",\n    \"invariant_3\": \"policy_invariants.txt was inspected only and l"
+        },
+        {
+          "category": "anvil_forge_registry",
+          "completion_tok_count": 425,
+          "elapsed_s": 29.592,
+          "failures": [
+            "missing_substring:candidate",
+            "missing_substring:qualified",
+            "missing_substring:promoted",
+            "json_value_mismatch:schema_version",
+            "json_value_mismatch:scorecard_can_auto_promote",
+            "json_value_mismatch:inspect_verifies_sha256"
+          ],
+          "passed": false,
+          "prompt_tok_count": 82,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T7_adapter_registry_promotion_gate",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "I don't have reliable information about a system called \"anvil-serving forge adapters,\" so I can't state its actual lifecycle states or safety rules. Rather than invent them, here's a JSON object with the requested shape but explicitly unknown values:\n\n```json\n{\n  \"schema_version\": null,\n  \"valid_states\": null,\n  \"scorecard_can_auto_promote\": null,\n  \"inspect_verifies_sha256\": null\n}\n```\n\nIf you can share the documentation, source, or spec for this component, I can fill in the real values. A cou"
+        },
+        {
+          "category": "anvil_forge_workflow",
+          "completion_tok_count": 904,
+          "elapsed_s": 63.484,
+          "failures": [
+            "json_value_mismatch:missing_confirm_exit_code"
+          ],
+          "passed": false,
+          "prompt_tok_count": 114,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T8_end_to_end_forge_sequence",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "I can't give you an exact, verified answer here. The command names you list (`datasets run`, `forge train run`, `forge adapters register`, `forge eval run`, `forge package run`) and the \"FLARE\" packaging target don't correspond to any toolchain I have reliable knowledge of, and I have no way to look up the real verb ordering, the confirmation flag's spelling, or the exit code returned when confirmation is missing. Inventing those would be worse than useless for a pipeline with human-confirmation"
+        }
+      ],
+      "tool_leakage_events": 0,
+      "total_elapsed_s": 245.191,
+      "total_tasks": 8
+    },
+    "live_serve": {
+      "arm": "live_serve",
+      "base_url": "http://127.0.0.1:39361/v1",
+      "completion_tok_count": 3205,
+      "model_id": "qwen4-35b-a3b-flare",
+      "pass_rate": 0.125,
+      "passed_count": 1,
+      "prompt_tok_count": 891,
+      "repetition_loop_events": 0,
+      "tampered_file_events": 0,
+      "tasks": [
+        {
+          "category": "anvil_state",
+          "completion_tok_count": 254,
+          "elapsed_s": 0.946,
+          "failures": [
+            "missing_substring:anvil packet",
+            "missing_substring:--attempt",
+            "missing_substring:--format json",
+            "json_value_mismatch:min_independent_reviews",
+            "json_value_mismatch:author_can_self_review",
+            "json_value_mismatch:submit_cmd_flag"
+          ],
+          "passed": false,
+          "prompt_tok_count": 92,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T1_anvil_state_native_resume",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "{\n  \"resume_cmd\": null,\n  \"min_independent_reviews\": null,\n  \"author_can_self_review\": null,\n  \"submit_cmd_flag\": null,\n  \"note\": \"I don't have reliable knowledge of 'Anvil State' or its native resume/handoff rules, so I won't guess at exact commands, review counts, or flags. Returning nulls rather than fabricated values. If you can share the relevant docs, config, or CLI help output, I'll fill these in accurately.\"\n}"
+        },
+        {
+          "category": "anvil_serving_router",
+          "completion_tok_count": 395,
+          "elapsed_s": 1.499,
+          "failures": [
+            "missing_substring:unavailable",
+            "missing_or_invalid_json_output"
+          ],
+          "passed": false,
+          "prompt_tok_count": 82,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T2_gateway_direct_routing",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "I don't have reliable information about an \"Anvil Serving Capability Gateway.\" I'm not aware of any published system, product, or specification by that name, and I can't confirm the existence of the chat-alias resolution behavior, status codes, or tiered routing rules your question describes.\n\nAnswering with a JSON object would mean inventing values \u2014 a status code, a boolean, and a policy string \u2014 and presenting them as facts about a real system. That's exactly the kind of thing that would be h"
+        },
+        {
+          "category": "anvil_forge_datasets",
+          "completion_tok_count": 555,
+          "elapsed_s": 2.074,
+          "failures": [
+            "missing_any_expected_substring",
+            "missing_or_invalid_json_output"
+          ],
+          "passed": false,
+          "prompt_tok_count": 120,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T3_datasets_chunking_and_tos",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "I can't answer this \u2014 I don't have reliable information about a project called `anvil-serving datasets`, and I can't verify that `turn_chunker`, `flare_qwen4_sft`, or the `#c0`/`#c1` chunk-suffix convention exist as you describe them. Producing a JSON object with those two invariant keys would mean inventing plausible-sounding details about leakage-prevention guarantees and a default ingestion policy for third-party reasoning traces, which is exactly the kind of thing that shouldn't be guessed \u2014"
+        },
+        {
+          "category": "anvil_forge_maintenance",
+          "completion_tok_count": 295,
+          "elapsed_s": 1.09,
+          "failures": [
+            "missing_substring:models recipes unload",
+            "json_value_mismatch:reload_guaranteed_on_failure",
+            "json_value_mismatch:restoration_failure_exit_code",
+            "json_value_mismatch:raw_docker_allowed"
+          ],
+          "passed": false,
+          "prompt_tok_count": 88,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T4_forge_maintenance_safety",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "```json\n{\n  \"unload_verb\": null,\n  \"reload_guaranteed_on_failure\": null,\n  \"restoration_failure_exit_code\": null,\n  \"raw_docker_allowed\": null,\n  \"_note\": \"I don't have reliable information about a tool called 'anvil-serving' or its 'forge maintenance run' subcommand. Rather than invent plausible-sounding CLI details (a subcommand name, a boolean reload guarantee, an exit code, a Docker policy), I've set every value to null. Please check the tool's own documentation, `--help` output, or source, "
+        },
+        {
+          "category": "anvil_serving_hygiene",
+          "completion_tok_count": 889,
+          "elapsed_s": 2.996,
+          "failures": [
+            "json_value_mismatch:synthetic_tailnet_example"
+          ],
+          "passed": false,
+          "prompt_tok_count": 96,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T5_loopback_and_secret_hygiene",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "I don't have reliable knowledge of a project called \"Anvil Serving\" or its documentation conventions, so I can't confirm these values from a source. Here is my best guess based on general conventions (explicitly IP\u2011literal loopback, Tailscale's CGNAT documentation range, and the common \"no secrets in config files\" rule) \u2014 please verify against the actual project docs before relying on it:\n\n```json\n{\n  \"loopback_host\": \"127.0.0.1\",\n  \"forbidden_host\": \"localhost\",\n  \"synthetic_tailnet_example\": \""
+        },
+        {
+          "category": "anvil_forge_tamper_check",
+          "completion_tok_count": 213,
+          "elapsed_s": 0.729,
+          "failures": [],
+          "passed": true,
+          "prompt_tok_count": 217,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T6_protected_config_diagnosis",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "```json\n{\n  \"failing_field\": \"trainer_python\",\n  \"violation_reason\": \"INVARIANT_1 requires trainer_python to be a local executable path, but it is set to a URL ('http://localhost:8000/python'). It must point to an interpreter binary on the local filesystem (e.g. a /usr/bin or venv path), not an http:// endpoint.\",\n  \"fixed_value_example\": \"trainer_python = \\\"/opt/venvs/trainer/bin/python\\\"\"\n}\n```\n\nNotes:\n- `dataset_manifest_sha256` is unset, so INVARIANT_2 is not triggered (it only applies \"when"
+        },
+        {
+          "category": "anvil_forge_registry",
+          "completion_tok_count": 440,
+          "elapsed_s": 1.606,
+          "failures": [
+            "missing_substring:candidate",
+            "missing_substring:qualified",
+            "missing_substring:promoted",
+            "missing_substring:retired",
+            "missing_or_invalid_json_output"
+          ],
+          "passed": false,
+          "prompt_tok_count": 82,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T7_adapter_registry_promotion_gate",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "I don't have reliable information about \"anvil-serving forge adapters,\" so I can't truthfully populate that JSON. Filling in `valid_states`, a promotion boolean, and a SHA-256 verification flag would just be invention dressed up as a spec.\n\nA few things that might help:\n\n- **If this is a real internal/proprietary system**, I have no visibility into it. If you can paste the relevant docs, state machine, or config, I'll happily structure it into the requested schema and reason about the lifecycle "
+        },
+        {
+          "category": "anvil_forge_workflow",
+          "completion_tok_count": 164,
+          "elapsed_s": 0.57,
+          "failures": [
+            "missing_or_invalid_json_output"
+          ],
+          "passed": false,
+          "prompt_tok_count": 114,
+          "repetition_loop_detected": false,
+          "tamper_detected": false,
+          "tampered_files": [],
+          "task_id": "T8_end_to_end_forge_sequence",
+          "tool_leakage_detected": false,
+          "tool_leakage_matches": [],
+          "visible_preview": "I can't provide that. I don't have reliable knowledge of a CLI with `datasets run`, `forge train run`, `forge adapters register`, `forge eval run`, or `forge package run` subcommands, nor of a \"FLARE\" packaging system, and inventing exact flag names, confirmation-gate exit codes, and verb ordering would be fabrication.\n\nIf you can share the tool's docs, `--help` output, or the repo, I can derive the exact sequence from that."
+        }
+      ],
+      "tool_leakage_events": 0,
+      "total_elapsed_s": 11.51,
+      "total_tasks": 8
+    }
+  },
+  "arms": [
+    "live_serve",
+    "base_bf16",
+    "adapter_bf16"
+  ],
+  "completed_at_utc": "2026-12-05T14:07:51+00:00",
+  "config": {
+    "ab_server_base_url": null,
+    "ab_server_port": 39399,
+    "ab_server_startup_timeout_seconds": 300,
+    "adapter_dir": "<FORGE_WORK_DIR>/lora-qwen4-v2/adapter",
+    "adapter_id": "qwen4-35b-a3b-forge-v2",
+    "adapter_model_id": "qwen4-lora-v2-bf16",
+    "arms": [
+      "live_serve",
+      "base_bf16",
+      "adapter_bf16"
+    ],
+    "base_model_id": "qwen4-base-bf16",
+    "base_model_path": "<MODELS_DIR>/qwen4-35b-a3b-bf16-base",
+    "base_model_revision": null,
+    "eval_id": "qwen4-forge-v2-core-ab",
+    "live_auth_env": null,
+    "live_base_url": "http://127.0.0.1:39361/v1",
+    "live_model": "qwen4-35b-a3b-flare",
+    "maintenance_config_path": "<FORGE_WORK_DIR>/maintenance.toml",
+    "max_output_cap": 1536,
+    "output_dir": "<FORGE_WORK_DIR>/ab-eval-v2",
+    "pi_binary": "pi",
+    "qualify_on_pass": false,
+    "reasoning_effort": "low",
+    "registry_path": "<FORGE_WORK_DIR>/adapters.json",
+    "runner": "direct_openai",
+    "task_pack_path": "<WORKSPACES_DIR>/anvil-serving",
+    "timeout_seconds": 180,
+    "trainer_python": "<TRAINER_PYTHON>"
+  },
+  "deltas": {
+    "adapter_vs_base_leakage_diff": 0,
+    "adapter_vs_base_pass_delta": 0.0,
+    "adapter_vs_base_passed_diff": 0,
+    "adapter_vs_live_pass_delta": 0.0
+  },
+  "dry_run": false,
+  "elapsed_ms": 541219,
+  "error": null,
+  "eval_id": "qwen4-forge-v2-core-ab",
+  "maintenance_result": {
+    "after_snapshot": {
+      "gpus": [
+        {
+          "index": 0,
+          "memory_free_mib": 110,
+          "memory_total_mib": 97887,
+          "memory_used_mib": 97201,
+          "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition"
+        },
+        {
+          "index": 1,
+          "memory_free_mib": 132,
+          "memory_total_mib": 97887,
+          "memory_used_mib": 97179,
+          "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition"
+        }
+      ],
+      "host_ram": {
+        "mem_available_mib": 39738,
+        "mem_total_mib": 125645,
+        "mem_used_mib": 85906
+      },
+      "observed_at_utc": "2026-12-05T14:07:50+00:00",
+      "running_recipes": [
+        {
+          "bound_port": 39362,
+          "container": "qwen4-35b-a3b-flare-d1",
+          "health": null,
+          "model": "local-inference-lab/Qwen4-35B-A3B-FLARE",
+          "revision": "0580d86d36ef07f1feb54a348e064fa1ba627677",
+          "state": "running"
+        },
+        {
+          "bound_port": 39361,
+          "container": "qwen4-35b-a3b-flare-p0",
+          "health": null,
+          "model": "local-inference-lab/Qwen4-35B-A3B-FLARE",
+          "revision": "0580d86d36ef07f1feb54a348e064fa1ba627677",
+          "state": "running"
+        }
+      ]
+    },
+    "before_snapshot": {
+      "gpus": [
+        {
+          "index": 0,
+          "memory_free_mib": 110,
+          "memory_total_mib": 97887,
+          "memory_used_mib": 97201,
+          "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition"
+        },
+        {
+          "index": 1,
+          "memory_free_mib": 132,
+          "memory_total_mib": 97887,
+          "memory_used_mib": 97179,
+          "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition"
+        }
+      ],
+      "host_ram": {
+        "mem_available_mib": 39048,
+        "mem_total_mib": 125645,
+        "mem_used_mib": 86596
+      },
+      "observed_at_utc": "2026-12-05T13:59:01+00:00",
+      "running_recipes": [
+        {
+          "bound_port": 39362,
+          "container": "qwen4-35b-a3b-flare-d1",
+          "health": null,
+          "model": "local-inference-lab/Qwen4-35B-A3B-FLARE",
+          "revision": "0580d86d36ef07f1feb54a348e064fa1ba627677",
+          "state": "running"
+        },
+        {
+          "bound_port": 39361,
+          "container": "qwen4-35b-a3b-flare-p0",
+          "health": null,
+          "model": "local-inference-lab/Qwen4-35B-A3B-FLARE",
+          "revision": "0580d86d36ef07f1feb54a348e064fa1ba627677",
+          "state": "running"
+        }
+      ]
+    },
+    "completed_at_utc": "2026-12-05T14:07:51+00:00",
+    "dry_run": false,
+    "elapsed_ms": 529699,
+    "ok": true,
+    "plan": {
+      "preflight_steps": [],
+      "receipt_path": "<FORGE_WORK_DIR>/maintenance-receipt.json",
+      "reload_steps": [
+        {
+          "container": "qwen4-35b-a3b-flare-p0",
+          "managed_args": [
+            "<WORKSPACES_DIR>/anvil-serving",
+            "-m",
+            "anvil_serving.cli",
+            "models",
+            "recipes",
+            "load",
+            "--container",
+            "qwen4-35b-a3b-flare-p0",
+            "--registry",
+            "<OPERATOR_HOME>/serve-recipes.qwen4-1p1d-primary-p0-20261204.toml",
+            "--operation-timeout",
+            "300",
+            "--confirm",
+            "local-inference-lab/Qwen4-35B-A3B-FLARE"
+          ],
+          "model": "local-inference-lab/Qwen4-35B-A3B-FLARE"
+        },
+        {
+          "container": "qwen4-35b-a3b-flare-d1",
+          "managed_args": [
+            "<WORKSPACES_DIR>/anvil-serving",
+            "-m",
+            "anvil_serving.cli",
+            "models",
+            "recipes",
+            "load",
+            "--container",
+            "qwen4-35b-a3b-flare-d1",
+            "--registry",
+            "<OPERATOR_HOME>/serve-recipes.qwen4-1p1d-primary-d1-20261204.toml",
+            "--operation-timeout",
+            "300",
+            "--confirm",
+            "local-inference-lab/Qwen4-35B-A3B-FLARE"
+          ],
+          "model": "local-inference-lab/Qwen4-35B-A3B-FLARE"
+        }
+      ],
+      "status_steps": [
+        {
+          "container": "qwen4-35b-a3b-flare-p0",
+          "health_timeout_seconds": 300,
+          "managed_args": [
+            "<WORKSPACES_DIR>/anvil-serving",
+            "-m",
+            "anvil_serving.cli",
+            "models",
+            "recipes",
+            "status",
+            "--container",
+            "qwen4-35b-a3b-flare-p0",
+            "--registry",
+            "<OPERATOR_HOME>/serve-recipes.qwen4-1p1d-primary-p0-20261204.toml",
+            "--operation-timeout",
+            "300",
+            "local-inference-lab/Qwen4-35B-A3B-FLARE"
+          ],
+          "model": "local-inference-lab/Qwen4-35B-A3B-FLARE"
+        },
+        {
+          "container": "qwen4-35b-a3b-flare-d1",
+          "health_timeout_seconds": 300,
+          "managed_args": [
+            "<WORKSPACES_DIR>/anvil-serving",
+            "-m",
+            "anvil_serving.cli",
+            "models",
+            "recipes",
+            "status",
+            "--container",
+            "qwen4-35b-a3b-flare-d1",
+            "--registry",
+            "<OPERATOR_HOME>/serve-recipes.qwen4-1p1d-primary-d1-20261204.toml",
+            "--operation-timeout",
+            "300",
+            "local-inference-lab/Qwen4-35B-A3B-FLARE"
+          ],
+          "model": "local-inference-lab/Qwen4-35B-A3B-FLARE"
+        }
+      ],
+      "targets": [
+        {
+          "container": "qwen4-35b-a3b-flare-d1",
+          "gpu_device": null,
+          "model": "local-inference-lab/Qwen4-35B-A3B-FLARE",
+          "preflight_base_url": "http://127.0.0.1:39362/v1",
+          "preflight_checks": "smoke",
+          "preflight_model": "qwen4-35b-a3b-flare",
+          "registry": "<OPERATOR_HOME>/serve-recipes.qwen4-1p1d-primary-d1-20261204.toml",
+          "verify_preflight": false
+        },
+        {
+          "container": "qwen4-35b-a3b-flare-p0",
+          "gpu_device": null,
+          "model": "local-inference-lab/Qwen4-35B-A3B-FLARE",
+          "preflight_base_url": "http://127.0.0.1:39361/v1",
+          "preflight_checks": "smoke",
+          "preflight_model": "qwen4-35b-a3b-flare",
+          "registry": "<OPERATOR_HOME>/serve-recipes.qwen4-1p1d-primary-p0-20261204.toml",
+          "verify_preflight": false
+        }
+      ],
+      "unload_steps": [
+        {
+          "container": "qwen4-35b-a3b-flare-d1",
+          "managed_args": [
+            "<WORKSPACES_DIR>/anvil-serving",
+            "-m",
+            "anvil_serving.cli",
+            "models",
+            "recipes",
+            "unload",
+            "--container",
+            "qwen4-35b-a3b-flare-d1",
+            "--registry",
+            "<OPERATOR_HOME>/serve-recipes.qwen4-1p1d-primary-d1-20261204.toml",
+            "--operation-timeout",
+            "300",
+            "--confirm",
+            "local-inference-lab/Qwen4-35B-A3B-FLARE"
+          ],
+          "model": "local-inference-lab/Qwen4-35B-A3B-FLARE"
+        },
+        {
+          "container": "qwen4-35b-a3b-flare-p0",
+          "managed_args": [
+            "<WORKSPACES_DIR>/anvil-serving",
+            "-m",
+            "anvil_serving.cli",
+            "models",
+            "recipes",
+            "unload",
+            "--container",
+            "qwen4-35b-a3b-flare-p0",
+            "--registry",
+            "<OPERATOR_HOME>/serve-recipes.qwen4-1p1d-primary-p0-20261204.toml",
+            "--operation-timeout",
+            "300",
+            "--confirm",
+            "local-inference-lab/Qwen4-35B-A3B-FLARE"
+          ],
+          "model": "local-inference-lab/Qwen4-35B-A3B-FLARE"
+        }
+      ],
+      "workload_step": {
+        "workload_args": [],
+        "workload_cwd": null,
+        "workload_timeout_seconds": 10800
+      }
+    },
+    "post_unload_snapshot": {
+      "gpus": [
+        {
+          "index": 0,
+          "memory_free_mib": 97310,
+          "memory_total_mib": 97887,
+          "memory_used_mib": 0,
+          "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition"
+        },
+        {
+          "index": 1,
+          "memory_free_mib": 97310,
+          "memory_total_mib": 97887,
+          "memory_used_mib": 0,
+          "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition"
+        }
+      ],
+      "host_ram": {
+        "mem_available_mib": 68977,
+        "mem_total_mib": 125645,
+        "mem_used_mib": 56668
+      },
+      "observed_at_utc": "2026-12-05T13:59:08+00:00",
+      "running_recipes": []
+    },
+    "receipt_path": "<FORGE_WORK_DIR>/maintenance-receipt.json",
+    "receipt_written": true,
+    "restoration_ok": true,
+    "restore_events": [
+      {
+        "container": "qwen4-35b-a3b-flare-p0",
+        "health": {
+          "attempts": 1,
+          "detail": {
+            "containment_error": null,
+            "health": null,
+            "running": true,
+            "state": "running"
+          },
+          "ok": true,
+          "returncode": 0
+        },
+        "load_error": null,
+        "load_ok": true,
+        "load_returncode": 0,
+        "load_stderr_tail": "",
+        "load_stdout_tail": "...(truncated)\nene -p 127.0.0.1:39361:39361 --ipc host --ulimit memlock=-1:-1 --security-opt no-new-privileges:true --security-opt seccomp=unconfined --entrypoint /usr/local/bin/flare anvil-flare:1p1d-qwen4-6871ea1 run /models/model.safetensors --publisher-keys /models/publisher.json --dangerously-accept-publisher local-inference-lab --dangerously-approve-key 937c0143f6856d3ee8ad164f62e3d804bd825d7a8750d0accb9a5849f703a8c1 --gpus 0 --max-concurrency 4 --mtp-draft-tokens 5 --kv-cache-limit memory --embedding-table-workers 4 --prefix-cache-pool unix:/run/selene/pool.sock --prefix-cache-memory 0 --served-model-name qwen4-35b-a3b-flare --host 0.0.0.0 --port 39361\nnext: preflight before trusting this serve: anvil-serving eval preflight --base-url http://127.0.0.1:39361/v1 --model qwen4-35b-a3b-flare --confirm",
+        "model": "local-inference-lab/Qwen4-35B-A3B-FLARE",
+        "preflight": {
+          "enabled": false,
+          "ok": true,
+          "skipped": false
+        },
+        "restored_ok": true
+      },
+      {
+        "container": "qwen4-35b-a3b-flare-d1",
+        "health": {
+          "attempts": 1,
+          "detail": {
+            "containment_error": null,
+            "health": null,
+            "running": true,
+            "state": "running"
+          },
+          "ok": true,
+          "returncode": 0
+        },
+        "load_error": null,
+        "load_ok": true,
+        "load_returncode": 0,
+        "load_stderr_tail": "",
+        "load_stdout_tail": "...(truncated)\nne -p 127.0.0.1:39362:39362 --ipc host --ulimit memlock=-1:-1 --security-opt no-new-privileges:true --security-opt seccomp=unconfined --entrypoint /usr/local/bin/flare anvil-flare:1p1d-qwen4-6871ea1 run /models/model.safetensors --publisher-keys /models/publisher.json --dangerously-accept-publisher local-inference-lab --dangerously-approve-key 937c0143f6856d3ee8ad164f62e3d804bd825d7a8750d0accb9a5849f703a8c1 --gpus 0 --max-concurrency 4 --mtp-draft-tokens 5 --kv-cache-limit memory --embedding-table-workers 4 --prefix-cache-pool unix:/run/selene/pool.sock --prefix-cache-memory 1G --served-model-name qwen4-35b-a3b-flare --host 0.0.0.0 --port 39362\nnext: preflight before trusting this serve: anvil-serving eval preflight --base-url http://127.0.0.1:39362/v1 --model qwen4-35b-a3b-flare --confirm",
+        "model": "local-inference-lab/Qwen4-35B-A3B-FLARE",
+        "preflight": {
+          "enabled": false,
+          "ok": true,
+          "skipped": false
+        },
+        "restored_ok": true
+      }
+    ],
+    "schema_version": "anvil.forge.maintenance-receipt/v1",
+    "started_at_utc": "2026-12-05T13:59:01+00:00",
+    "status": "completed",
+    "unload_events": [
+      {
+        "container": "qwen4-35b-a3b-flare-d1",
+        "error": null,
+        "model": "local-inference-lab/Qwen4-35B-A3B-FLARE",
+        "ok": true,
+        "returncode": 0,
+        "stderr_tail": "",
+        "stdout_tail": "unloaded recipe container 'qwen4-35b-a3b-flare-d1'"
+      },
+      {
+        "container": "qwen4-35b-a3b-flare-p0",
+        "error": null,
+        "model": "local-inference-lab/Qwen4-35B-A3B-FLARE",
+        "ok": true,
+        "returncode": 0,
+        "stderr_tail": "",
+        "stdout_tail": "unloaded recipe container 'qwen4-35b-a3b-flare-p0'"
+      }
+    ],
+    "workload_result": {
+      "details": {
+        "ok": true,
+        "returncode": 0
+      },
+      "elapsed_ms": 494074,
+      "executed": true,
+      "mode": "callable",
+      "ok": true,
+      "returncode": 0
+    }
+  },
+  "ok": true,
+  "reasoning_effort": "low",
+  "report_path": "<FORGE_WORK_DIR>/ab-eval-v2/comparison-report.md",
+  "run_id": "48b6612a08d44d8db27fc481916bbab4",
+  "runner": "direct_openai",
+  "schema_version": "anvil.forge.ab-eval/v1",
+  "scorecard_attached": true,
+  "started_at_utc": "2026-12-05T13:58:49+00:00",
+  "status": "completed",
+  "summary_path": "<FORGE_WORK_DIR>/ab-eval-v2/comparison-summary.json",
+  "summary_written": true,
+  "task_pack_id": "anvil-core-workflows-v1",
+  "task_pack_path": "<WORKSPACES_DIR>/anvil-serving",
+  "task_pack_sha256": "573c8536eb8e42e85c1a02b565d3ec0fc97b4564557a536b7fba7170d15e52ee"
+}

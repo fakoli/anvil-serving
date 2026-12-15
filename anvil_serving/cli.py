@@ -117,6 +117,7 @@ _HANDLER_PROGS = {
     "anvil_serving.eval": "anvil-serving eval",
     "anvil_serving.external_benchmarks.cli": "anvil-serving eval benchmark external",
     "anvil_serving.fleet": "anvil-serving fleet",
+    "anvil_serving.forge.cli": "anvil-serving forge",
     "anvil_serving.gpus": "anvil-serving host gpus",
     "anvil_serving.gpu_sharing": "anvil-serving host gpu-sharing inspect",
     "anvil_serving.harness": "anvil-serving harness",
@@ -1391,6 +1392,17 @@ def _dispatch(
     if node.handler is None:
         _print_focused_help(path)
         return 0
+    if path[0].name == "memory" and any(
+        token.partition("=")[0] in {*_RESOLUTION_VALUE_OPTIONS, "--allow-ssh-fallback", "--experimental-model-workload"}
+        for token in rest
+    ):
+        error = UsageError("Invalid memory command arguments; use focused help.", code="memory_invalid_arguments")
+        if execution_meta is not None:
+            execution_meta["error"] = error
+            execution_meta["data"] = None
+        if not output_options.json_mode:
+            print(error.message, file=sys.stderr)
+        return error.exit_code
     if workload_leaf:
         try:
             result = _workload_command([path[0].name, *rest])
@@ -1671,6 +1683,9 @@ def _main(
         return 0
     path, rest, unknown, siblings = _resolve(argv)
     if unknown is not None:
+        if path and path[0].name == "memory":
+            print("anvil-serving memory: unknown or incomplete command; use focused help.", file=sys.stderr)
+            return 2
         return _unknown_command(unknown, path, siblings)
     if not path:
         _print_help()
@@ -1706,7 +1721,7 @@ def _json_envelope(argv: Sequence[str], options: OutputOptions) -> int:
     canonical = _command_name(path)
     # These metadata surfaces accept private origins and manifest paths. Their
     # family labels remain operand-free even when a leaf is missing/misspelled.
-    protected_family = bool(path) and path[0].name in ("router", "edge", "connect")
+    protected_family = bool(path) and path[0].name in ("router", "edge", "connect", "memory")
     protected_family = protected_family or canonical == "eval benchmark speed"
     protected_leaf = canonical in {
         "router diagnose", "edge bundle validate", "edge bundle render",
@@ -1715,6 +1730,7 @@ def _json_envelope(argv: Sequence[str], options: OutputOptions) -> int:
         "router workloads", "fleet workloads",
         "eval benchmark speed plan",
     }
+    protected_leaf = protected_leaf or bool(path and path[0].name == "memory")
     diagnostic_leaf = canonical in _DIAGNOSTIC_LEAVES
     workload_leaf = canonical in _WORKLOAD_LEAVES
     protected_family = protected_family or protected_leaf

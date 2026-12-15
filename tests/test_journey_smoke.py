@@ -102,6 +102,49 @@ def test_signal_termination_is_a_crash(monkeypatch) -> None:
     assert smoke._run(["example"], {})["status"] == "crash"
 
 
+def test_owner_journeys_check_help_without_executing_sudo(monkeypatch) -> None:
+    calls = []
+    def run(argv, _env):
+        calls.append(argv)
+        return {"command": " ".join(argv), "status": "ok", "exit_code": 0,
+                "seconds": 0, "last_line": "help", "tail": "help"}
+    monkeypatch.setattr(smoke, "_run", run)
+    rows = smoke._journeys("gateway", {})
+    owner = [row for row in rows if row["family"] == "anvil-memory"]
+    commands = {
+        "inspect": "bank show",
+        "check": "bank check",
+        "publish": "notes publish",
+        "enroll": "bank create",
+        "access": "access show",
+        "grant": "access grant",
+        "extend": "access extend",
+        "revoke": "access revoke",
+        "transfer": "notes transfer",
+    }
+    assert sorted(row["stage"] for row in owner) == sorted(commands)
+    assert all(row["status"] == "owner_only" and row["documented"].startswith("sudo ") for row in owner)
+    for row in owner:
+        assert row["command"] == f"anvil-serving memory {commands[row['stage']]} --help"
+    quality_step = next(row for row in owner if row["stage"] == "check")
+    assert quality_step["documented"] == "sudo anvil-serving memory bank check --set <ID>"
+    owner_calls = [argv for argv in calls if argv[:2] == ["anvil-serving", "memory"]]
+    assert sorted(owner_calls) == sorted(
+        ["anvil-serving", "memory", *command.split(), "--help"] for command in commands.values()
+    )
+    assert all(argv[0] != "sudo" for argv in calls)
+
+
+def test_owner_help_failure_does_not_pass_smoke() -> None:
+    report = {"install": "ok", "version_status": "ok", "expected_steps": sorted(STEPS),
+              "quickstart": [{"check": name, "ok": True, "detail": ""} for name in smoke.QUICKSTART_CHECKS],
+              "steps": [_step(persona, family, stage, "ok")
+                        for persona in ("gateway", "operator") for family, stage in sorted(STEPS)]}
+    row = next(row for row in report["steps"] if row["family"] == "anvil-memory")
+    row.update(owner_discovery=True, status="refused")
+    assert any("owner command help failed" in problem for problem in smoke.failures(report))
+
+
 def test_complete_report_passes_but_missing_or_duplicate_step_fails() -> None:
     report = {"install": "ok", "version_status": "ok", "expected_steps": sorted(STEPS),
               "quickstart": [{"check": name, "ok": True, "detail": ""}
