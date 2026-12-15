@@ -32,7 +32,19 @@ function expectedReport(file) {
     id: [key, raw.context_tokens, raw.concurrency, raw.prompt_cache_mode].join(".")};
 }
 
+async function openPreview(page, url, width, height, dark) {
+  await page.setViewportSize({width, height});
+  const scheme = dark ? "slate" : "default";
+  await page.goto(url);
+  // Material remembers the selected palette across navigations.
+  if (await page.locator("body").getAttribute("data-md-color-scheme") !== scheme) {
+    await page.locator('[data-md-component="palette"] label:visible').click();
+  }
+  await page.waitForSelector('body[data-md-color-scheme="' + scheme + '"]');
+}
+
 async function inspect(page, directory, name, selector) {
+  await page.evaluate(() => document.fonts.ready);
   const failures = await page.evaluate(() => {
     const problems = [];
     if (document.documentElement.scrollWidth > innerWidth + 1) problems.push("page overflow");
@@ -53,8 +65,8 @@ async function inspect(page, directory, name, selector) {
     }
     return problems;
   });
+  await page.evaluate(() => scrollTo(0, 0));
   await page.locator(selector).first().evaluate(n => scrollBy(0, n.getBoundingClientRect().top - 115));
-  await page.evaluate(() => document.fonts.ready);
   // Let the sticky navigation finish switching titles after scrolling.
   await page.waitForTimeout(300);
   await page.screenshot({path: path.join(directory, name + ".png")});
@@ -145,9 +157,7 @@ async function main() {
       if (["warning", "error"].includes(message.type())) console.warn(message.text().slice(0, 180));
     });
     for (const width of [390, 1440, 320, 430, 768, 1024, 1280]) {
-      await page.setViewportSize({width, height: 940});
-      await page.emulateMedia({colorScheme: [320, 768, 1440].includes(width) ? "dark" : "light"});
-      await page.goto(compare);
+      await openPreview(page, compare, width, 940, [320, 768, 1440].includes(width));
       await checkControls(page, directory, width);
       await inspect(page, directory, width + "-compare", "#compare-scroll");
       if (width !== 390 && width !== 1440) continue;
@@ -162,8 +172,7 @@ async function main() {
       }
     }
     for (const width of [320, 1440]) {
-      await page.setViewportSize({width, height: 960});
-      await page.goto(origin + "/benchmarks/results/");
+      await openPreview(page, origin + "/benchmarks/results/", width, 960, width === 1440);
       await page.waitForSelector("#benchmark-tradeoff svg.marks");
       await page.waitForSelector("#benchmark-ttft svg.marks");
       const menu = page.locator("#benchmark-tradeoff summary");
