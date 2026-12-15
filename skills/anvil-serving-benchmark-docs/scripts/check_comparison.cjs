@@ -85,6 +85,7 @@ async function checkRun(page, target) {
   await page.selectOption("#compare-add", key);
   await page.selectOption("#compare-scroll select", id);
   assert.equal(await page.locator("#compare-scroll strong").innerText(), profile.name);
+  assert.equal(await page.locator("#compare-scroll thead th:not(:first-child) small").textContent(), profile.setup);
   const links = await page.locator("#compare-scroll td a").evaluateAll(nodes => nodes.map(n => n.href));
   assert.deepEqual(links, [origin + "/findings/" + finding + "/", origin + "/findings/" + source]);
   const response = await page.request.get(links[1]);
@@ -97,6 +98,14 @@ async function checkRun(page, target) {
     assert(Number.isFinite(value) && Math.abs(Number(cells[i].replaceAll(",", "")) - value) <= 0.005001,
       source + " mismatched " + (numberKeys[i] || "requests"));
   });
+  const details = [
+    raw.prompt_cache_mode,
+    raw.response_words ? raw.response_words + " words" : "Natural length",
+    raw.max_tokens.toLocaleString("en-US") + " tokens",
+    raw.serve_flags.reasoning_effort || raw.serve_flags.thinking_mode,
+  ];
+  if (profile.note) details.push(profile.note);
+  assert.deepEqual(cells.slice(8, -1), details, "Configuration differs from " + source);
   const peer = await page.locator("#compare-add option").nth(1).count();
   if (peer) {
     await page.selectOption("#compare-add", {index: 1});
@@ -151,6 +160,12 @@ async function main() {
   const reports = values["finding-only"] ? [] : positionals.map(expectedReport);
   const findings = new Set(reports.length ? reports.map(r => r.finding) : positionals);
   for (const slug of findings) assert(/^\d{4}-\d\d-\d\d-[a-z0-9.-]+$/.test(slug), "Invalid finding slug");
+  if (values["finding-only"]) {
+    for (const profile of Object.values(catalog)) {
+      const slug = profile.folder.split("/")[0].replace(/-evidence$/, "");
+      assert(!findings.has(slug), "Supply the expected comparison reports for " + slug);
+    }
+  }
   const {chromium} = createRequire(path.join(root, "browser_owner/package.json"))("playwright");
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "benchmark-qa-"));
   console.log("Screenshots for visual review", directory);
