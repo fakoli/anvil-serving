@@ -14,6 +14,10 @@ artifacts and deployment settings stay private.
 
 ## The architecture
 
+For a controlled reproduction, use identical language-model weights and
+precision on both paths. Follow the same recording down each side of the
+diagram. Only the orange block learns during projector training.
+
 ```mermaid
 flowchart TD
     A[One recording] --> B[Frozen Parakeet]
@@ -44,7 +48,10 @@ output. The interface between Qwen4 and Kokoro was text. Training changed how
 Qwen4 received speech. Kokoro kept its own voice model.
 
 The earlier [speech-adapter transfer study](speech-projector.md) documents the
-paired-direction balance test and the separate role diagnostics.
+paired-direction balance test and the separate role diagnostics. In that
+experiment the direct path and written control used BF16 Qwen4-35B-A3B,
+while the transcription pipeline used FP8 Qwen4. That comparison included
+a change in precision. We cannot attribute the gap to the projector alone.
 
 ## A step-by-step study
 
@@ -52,12 +59,10 @@ paired-direction balance test and the separate role diagnostics.
 
 Start with a behavior that can fail in a diagnostic way. A transfer is useful
 because a correct total can conceal a wrong assignment of people to amounts.
-Write two recordings with the direction reversed. Score the ending balance of
-each named person in each direction. That is four scored answers: person A
-after A gives to B, person B after A gives to B, person A after B gives to A,
-and person B after B gives to A. Ask who gave and who received as separate
-role-binding diagnostics. A total alone is insufficient: it can be correct
-when the model has assigned the amount to the wrong person. A complete paired
+Record two versions with the direction reversed. Score the ending balance of
+each named person in each direction. For instance, start with 41 and 19 stamps. When A gives B three, expect
+38 and 22. Reset the story, let B give A three and expect 44 and 16. Ask who gave and who received as separate
+role-binding diagnostics. The total stays at 60 even when the model has reversed the transfer. A complete paired
 story passes only when all four balance answers are correct.
 
 Reserve the test stories, all variants of a story, and whole speakers before
@@ -166,8 +171,12 @@ Treat the margin weight as a starting point. Save its weight, token
 position rule, generation cap, random seed, actual updates, and every trainable
 parameter name. Use a separate fresh set after model selection.
 
-Try the [paired story worksheet](transfer-exercise.md) to see how a system
-can memorize one answer and still fail on the reversed story.
+The [published training comparison](speech-projector.md) shows why we kept
+both objectives. On 48 fresh synthetic questions, training only to repeat
+produced two correct answers. Adding answer supervision brought that to
+35, while the pipeline scored 43. On the later balance task, one wrong answer
+selected its entire four-question group for rehearsal. Reserve all versions
+of the final evaluation stories before making those selections.
 
 ### 7. Package the model and evaluate the system people use
 
@@ -232,17 +241,17 @@ behavioral evaluation. The documented [Qwen4 LoRA campaign](../findings/2026-12-
 is one example. Its three evaluation arms tied on the target task, so it
 remained a candidate.
 
-## CLI walkthrough
+## CLI walkthrough for the checklist task
 
-These commands are designed to be run from a clean project directory after
-you have curated your own permitted public text examples. They do not download
-data or select a model for you.
+When a correct transcript still produces the wrong checklist, test the text
+step in isolation. This exercise prepares one such task for LoRA. Start in
+a clean directory with Anvil Serving installed. You can reach the preview
+without a GPU or model download.
 
 ### 1. Prepare an auditable dataset
 
-For an offline smoke exercise, make a tiny text-only JSONL file. It proves the
-manifest and LoRA command contracts. It is **not** speech-projector training
-data and it cannot validate a behavior claim.
+Use two invented checklists to test the file format and split. A real
+behavior study needs more examples, including corrections and held-out tasks.
 
 ```jsonl
 {"id":"checklist-001","messages":[{"role":"user","content":"Turn this into one task: buy tea."},{"role":"assistant","content":"- [ ] Buy tea"}]}
@@ -358,36 +367,12 @@ and repeat validation and preview before running the following command.
 anvil-serving forge train run --config ./train.toml --confirm --json
 ```
 
-If the configuration declares a maintenance window, Forge runs the training
-inside that declared lifecycle and restores the managed serves afterwards. Read
-the preview before confirming. Do not use an ad hoc process stop for a managed
-serve.
-
-### 5. Treat the adapter as a candidate
-
-After a real run, the training receipt points to the `adapter/` subdirectory.
-Preview registration with the receipt. Replace `--dry-run` with `--confirm`
-only after verifying the candidate and its lineage.
-
-```bash
-anvil-serving forge adapters register \
-  --id your-adapter \
-  --training-receipt ./artifacts/your-adapter/training-receipt.json \
-  --dry-run --json
-```
-
-Prepare `ab-eval.toml` and a task pack following the [evaluation example](../cli/forge.md#eval).
-Compare the existing service, the base model and the adapter on identical
-prompts with a grader independent of the model. Preview that separate job with
-
-```bash
-anvil-serving forge eval run --config ./ab-eval.toml --dry-run --json
-```
-
-See the [Forge CLI reference](../cli/forge.md) for the full set of contracts,
-including packaging. Packaging writes a candidate recipe and does not promote a
-route. Promotion remains a human decision backed by the evaluation and
-restoration evidence.
+A finished run produces a training receipt and a candidate adapter. Follow
+the [registry instructions](../cli/forge.md#adapters-register) to verify its
+lineage. Use the [three-arm evaluation](../cli/forge.md#eval) to compare the
+existing service, base model and adapter on the same unseen checklist edits.
+Grade each draft for lost tasks, stale deadlines and changed check marks.
+A human reviews the evidence before any promotion.
 
 ## What to keep in the record
 
