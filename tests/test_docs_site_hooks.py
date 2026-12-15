@@ -134,6 +134,16 @@ def test_flash_metrics_on_comparison_and_dossier_match_standard_run():
     slug = "2026-12-15-deepseek-v41-flash-1214"
     bundle = REPO / "docs" / "findings" / f"{slug}-evidence"
     report = json.loads((bundle / "raw/lil-standard.json").read_text())
+    config = json.loads((bundle / "configuration.json").read_text())
+    pull = config["verified_pull"]
+    assert pull["revision"] == config["revision"] and pull["repo_id"] == config["model"]
+    assert pull["index"]["verified"] and pull["index"]["observed_hash"] == report["flare"]["package"]["file"]["sha256"]
+    assert report["image"] == {"reference": config["image"], "revision": config["revision_flare"]}
+    assert report["server"]["options"] == config["options"]
+    assert report["flare"]["startup"] == {
+        "ranks": config["tensor_parallel_size"], "kv_tokens": report["kv_tokens"],
+        "concurrency": config["profiles"]["disk16"]["slots"],
+    }
     metrics = json.loads((bundle / "summary.json").read_text())["headline_results"]
     results = report["summary"]
     empty = {row["concurrency"]: row for row in results["decode"] if row["context"] == 0}

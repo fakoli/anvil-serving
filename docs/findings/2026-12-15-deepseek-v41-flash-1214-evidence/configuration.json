@@ -53,5 +53,19 @@
       "engram": "ram",
       "host_prefix_budget_gib": 4
     }
+  },
+  "verified_pull": {
+    "repo_id": "local-inference-lab/DeepSeek-V4.1-Flash-1214-TrellisMX-2.35bpw-FLARE",
+    "revision": "434250a58613881b610df760cc76e141bfb7fb9e",
+    "status": "verified",
+    "index": {
+      "expected_hash": "f379a06512128c570d74b35cb6c491312937ce76e4ae774d513a890b44243b5a",
+      "hash_algorithm": "sha256",
+      "observed_hash": "f379a06512128c570d74b35cb6c491312937ce76e4ae774d513a890b44243b5a",
+      "path": "model.safetensors",
+      "size_bytes": 13658137,
+      "verified": true
+    },
+    "verified_file_count": 168
   }
 }

@@ -22,6 +22,11 @@ The [trial log](friction-log.md) records failures and operational observations.
 
 * [Standard run extract](raw/lil-standard.json) and [decode chart](graphs/decode.svg).
   The two public links above point to the same submitted run.
+  Match its Flare package file SHA-256 to the verified pull entry in
+  [configuration.json](configuration.json). That entry ties the package index
+  to the full 1214 repository revision. The run also records the image digest,
+  engine revision, selected server options and startup allocation. The package
+  index hash identifies one file. It does not reverify every shard at run time.
 * [Core](raw/preflight-core.json), [vision](raw/preflight-vision.json),
   [long retrieval](raw/preflight-needle-1m.json) and [reasoning levels](raw/effort-levels.txt).
 * [Short-budget comparison](raw/compare-1017.txt) with ineligible 1214 reports at

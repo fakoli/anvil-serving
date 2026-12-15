@@ -1,4 +1,42 @@
 {
+  "run_id": "555ce886-2562-4237-a5c6-d7e12a6f8040",
+  "image": {
+    "reference": "ghcr.io/local-inference-lab/flare@sha256:4a43375c7258f30a1c641ca9c19c5e15cc1811b78efdae05a0657ef5b4d7d3fe",
+    "revision": "1204b6d1e03941487feb877e937a622cb47aea5b"
+  },
+  "flare": {
+    "package": {
+      "file": {
+        "name": "model.safetensors",
+        "sha256": "f379a06512128c570d74b35cb6c491312937ce76e4ae774d513a890b44243b5a",
+        "size": 13658137,
+        "readable": true
+      }
+    },
+    "startup": {
+      "concurrency": 16,
+      "kv_tokens": 6924928,
+      "ranks": 2
+    }
+  },
+  "server": {
+    "options": {
+      "bypass-performance-check": true,
+      "max-concurrency": "16",
+      "mtp-draft-tokens": "7",
+      "mtp-adaptive-verification": true,
+      "mtp-max-verification-token-budget": "64",
+      "mtp-adaptive-verification-alpha": "1.0",
+      "scheduler-policy": "balanced",
+      "embedding-table-storage": "disk",
+      "embedding-table-cache-size": "64G",
+      "embedding-table-resident-scales": true,
+      "embedding-table-workers": "4",
+      "prefix-cache-memory": "64G",
+      "kv-cache-limit": "memory",
+      "served-model-name": "DeepSeek-V4.1-Flash"
+    }
+  },
   "profile": "standard",
   "started": "2026-12-15T07:53:50.739376+00:00",
   "finished": "2026-12-15T08:00:51.573412+00:00",

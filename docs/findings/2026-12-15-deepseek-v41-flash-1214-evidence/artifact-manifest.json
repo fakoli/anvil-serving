@@ -25,8 +25,8 @@
       "files": [
         {
           "path": "README.md",
-          "sha256": "62c573417d928e3f54b97c8a34e5247b5d022eb3b47e45bbf261ff3349342935",
-          "bytes": 2742
+          "sha256": "69f873696d6498adbce906899683e4676a1766be618f9fc3f891d76f55394411",
+          "bytes": 3127
         }
       ],
       "reason": "Public evidence map and sanitization notes."
@@ -72,8 +72,8 @@
       "files": [
         {
           "path": "configuration.json",
-          "sha256": "c06e8ca79e829bfebba466cf5d1490438139aabb5cd36527597e09e32cb6e665",
-          "bytes": 1814
+          "sha256": "5883d9d4c53f206556e13fec8621e90fd712fd54d1002aa621fbc6a2d95b4014",
+          "bytes": 2370
         }
       ],
       "reason": "Model, engine, hardware and profiles."
@@ -224,8 +224,8 @@
         },
         {
           "path": "raw/lil-standard.json",
-          "sha256": "2cc4ba66129a8f7d95e9f41b2125d228a259aaabae48d068ef73625c022181f8",
-          "bytes": 104204
+          "sha256": "d646ff03714e488e2f7834fa4ec2071d93aef5936943165e7cee97e90d4f96aa",
+          "bytes": 105400
         },
         {
           "path": "raw/llm.auxiliary.json",
