@@ -25,8 +25,8 @@
       "files": [
         {
           "path": "README.md",
-          "sha256": "69f873696d6498adbce906899683e4676a1766be618f9fc3f891d76f55394411",
-          "bytes": 3127
+          "sha256": "eacdf81fd0039f7ebdd4222c1820b1cec077a3d76770a88e7c51c5b623f63492",
+          "bytes": 3201
         }
       ],
       "reason": "Public evidence map and sanitization notes."
@@ -248,6 +248,11 @@
           "bytes": 2342
         },
         {
+          "path": "raw/post-run-memory.txt",
+          "sha256": "0e61561063a7aa5ca518489bda892a15f808505a9324dd3cd9832a42e8a4883b",
+          "bytes": 207
+        },
+        {
           "path": "raw/prefill-pairs.json",
           "sha256": "588f2549dffcd120dde3700dfbf6383c227bb39afcc5b0333fc57cd502bbb0e4",
           "bytes": 1214
@@ -353,8 +358,8 @@
       "files": [
         {
           "path": "restoration.json",
-          "sha256": "bf2a1ccb607d2fa5f1bdfcf20fa84465e6ac0fdc26223936025b73c168448488",
-          "bytes": 1073
+          "sha256": "5f8010e810fa0308fba78eeffa5bae575a1e4f4d35bf443ee38db2380596eaa4",
+          "bytes": 1106
         }
       ],
       "reason": "Return to disk with direct and routed checks."

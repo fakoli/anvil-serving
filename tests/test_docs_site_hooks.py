@@ -120,12 +120,14 @@ def test_metric_cards_preserve_units_conditions_and_text_results():
     hook = _hook("mkdocs_benchmark_records")
     headlines = [
         {"metric": "KV <cache>", "value": 12345, "unit": "tokens & more", "condition": "<shared>"},
+        {"metric": "Flag", "value": True, "unit": None, "condition": None},
         {"metric": "Answer", "value": "x < y", "unit": None, "condition": "a & b"},
     ]
     html = hook.render_metrics(headlines)
     assert "12,345" in html and "tokens &amp; more" in html and "&lt;shared&gt;" in html
     assert "KV &lt;cache&gt;" in html and 'aria-hidden="true"' in html
     assert "<li>Answer" in html and "x &lt; y" in html and "a &amp; b" in html
+    assert "Flag: <b>True" in html and html.count("<dt>") == 1
     assert hook.render_metrics([]) == ""
 
 
@@ -133,8 +135,8 @@ def test_flash_metrics_on_comparison_and_dossier_match_standard_run():
     hook = _hook("mkdocs_benchmark_records")
     slug = "2026-12-15-deepseek-v41-flash-1214"
     bundle = REPO / "docs" / "findings" / f"{slug}-evidence"
-    report = json.loads((bundle / "raw/lil-standard.json").read_text())
-    config = json.loads((bundle / "configuration.json").read_text())
+    report = json.loads((bundle / "raw/lil-standard.json").read_text(encoding="utf-8"))
+    config = json.loads((bundle / "configuration.json").read_text(encoding="utf-8"))
     pull = config["verified_pull"]
     assert pull["revision"] == config["revision"] and pull["repo_id"] == config["model"]
     assert pull["index"]["verified"] and pull["index"]["observed_hash"] == report["flare"]["package"]["file"]["sha256"]
@@ -144,7 +146,7 @@ def test_flash_metrics_on_comparison_and_dossier_match_standard_run():
         "ranks": config["tensor_parallel_size"], "kv_tokens": report["kv_tokens"],
         "concurrency": config["profiles"]["disk16"]["slots"],
     }
-    metrics = json.loads((bundle / "summary.json").read_text())["headline_results"]
+    metrics = json.loads((bundle / "summary.json").read_text(encoding="utf-8"))["headline_results"]
     results = report["summary"]
     empty = {row["concurrency"]: row for row in results["decode"] if row["context"] == 0}
     assert [item["value"] for item in metrics] == [
@@ -156,7 +158,7 @@ def test_flash_metrics_on_comparison_and_dossier_match_standard_run():
     hook._by_finding[f"findings/{slug}.md"] = {"headline": metrics}
     marker = f"<!-- benchmark-records:metrics:{slug} -->"
     for path in ("comparison.md", "models/deepseek-v41-flash.md", "hardware/rtx-pro-6000.md"):
-        assert marker in (REPO / "docs/benchmarks" / path).read_text()
+        assert marker in (REPO / "docs/benchmarks" / path).read_text(encoding="utf-8")
         page = SimpleNamespace(file=SimpleNamespace(src_uri=f"benchmarks/{path}"))
         html = hook.on_page_markdown(marker, page, {}, None)
         assert html == hook.render_metrics(metrics) and "6,924,928" in html

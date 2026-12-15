@@ -20,7 +20,8 @@
       "raw/llm.auxiliary.json",
       "raw/vision.general.json",
       "raw/vision.ocr.json",
-      "raw/routed-primary.json"
+      "raw/routed-primary.json",
+      "raw/post-run-memory.txt"
     ]
   },
   "differences": [

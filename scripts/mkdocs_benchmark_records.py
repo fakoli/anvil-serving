@@ -122,7 +122,7 @@ def render_metrics(headlines) -> str:
         label, value = _text(item["metric"]), item["value"]
         unit = escape(_text(item["unit"])) if item["unit"] else ""
         condition = escape(_text(item["condition"])) if item["condition"] else ""
-        if isinstance(value, (int, float)):
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
             cards.append(
                 f'<div><dt>{_stat_icon(label)}{escape(label)}</dt>'
                 f'<dd><b>{value:,}</b> {unit}<small>{condition}</small></dd></div>'

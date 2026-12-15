@@ -98,6 +98,7 @@
         "raw/llm.primary.json",
         "raw/memory.json",
         "raw/pcie-windows.json",
+        "raw/post-run-memory.txt",
         "raw/prefill-pairs.json",
         "raw/preflight-core.json",
         "raw/preflight-needle-1m.json",

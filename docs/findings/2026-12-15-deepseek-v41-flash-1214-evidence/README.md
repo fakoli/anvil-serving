@@ -48,5 +48,6 @@ The [trial log](friction-log.md) records failures and operational observations.
 
 [Restoration](restoration.json) covers [direct](raw/direct.json),
 [primary](raw/llm.primary.json), [auxiliary](raw/llm.auxiliary.json),
-[vision](raw/vision.general.json), [OCR](raw/vision.ocr.json) and
-[post-benchmark checks](raw/routed-primary.json).
+[vision](raw/vision.general.json), [OCR](raw/vision.ocr.json),
+[post-benchmark checks](raw/routed-primary.json) and the
+[sanitized memory write and recall receipt](raw/post-run-memory.txt).
