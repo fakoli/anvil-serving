@@ -35,6 +35,7 @@ from ..memory.policy import decide
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 _MAX_RECALL_BYTES = 32 * 1024
 _MAX_CONCURRENCY = 4
+_BOT_WRITER_PREFIX = "writer:bot:"
 _TAG_RE = re.compile(r"^[A-Za-z0-9._:/=-]+$")
 _PATHS = {
     "retain": "/memories",
@@ -254,21 +255,24 @@ class MemoryRouter:
             raise MemoryError(503, "memory_busy", "selected memory route is busy")
         try:
             # Re-read the protected grants at the dispatch boundary, including MCP.
+            bot_home = None
             if bot_imported:
-                self._check_bot_identity(principal)
+                bot_home = self._check_bot_identity(principal)
             if governed:
                 if operation == "banks":
                     grant = self._owned_inventory(principal)
                     if grant["default_bank"] != bank:
                         raise PermissionError()
                 else:
-                    self._owned_check(principal, bank, operation)
+                    bot_home = self._owned_check(principal, bank, operation)
             elif route.access_file:
                 try:
                     bank, grant = memory_access.resolve(route.access_file, principal.owner[0],
                         operation, body.get("bank"))
                 except PermissionError:
                     raise MemoryError(403, "memory_forbidden", "memory bank is not available to this user") from None
+            if operation == "retain":
+                _stamp_bot_writer(payload, bot_home)
             if native_inventory:
                 names = sorted(name for name, ops in grant["banks"].items() if {"list", "detail"} <= set(ops))
                 return {"alias": route.alias, "backend": "hindsight", "operation": "banks", "result": {
@@ -414,12 +418,14 @@ class MemoryRouter:
     def _owned_check(self, principal, bank, operation):
         self._verify_authority()
         snapshot = self._policy_reader.snapshot()
-        actor = memory_governance.actor(snapshot, principal)
+        actor, bot_home = memory_governance.actor_with_bot_home(snapshot, principal)
         if not decide(snapshot, actor, bank, operation, now=self._clock())["allowed"]:
             raise PermissionError("memory bank unavailable")
+        return bot_home
 
     def _check_bot_identity(self, principal):
-        memory_governance.actor(self._policy_reader.snapshot(), principal)
+        _, bot_home = memory_governance.actor_with_bot_home(self._policy_reader.snapshot(), principal)
+        return bot_home
 
     def _owned_inventory(self, principal):
         self._verify_authority()
@@ -430,7 +436,7 @@ class MemoryRouter:
         if self._policy_reader is None:
             raise PermissionError("memory policy unavailable")
         snapshot = self._policy_reader.snapshot()
-        actor = memory_governance.actor(snapshot, principal)
+        actor, bot_home = memory_governance.actor_with_bot_home(snapshot, principal)
         grants = [grant for grant in snapshot.grants if grant.grant_id == grant_id]
         if len(grants) != 1 or not memory_access.BANK.fullmatch(grants[0].bank_id):
             raise PermissionError("memory grant unavailable")
@@ -441,7 +447,7 @@ class MemoryRouter:
         decision = decide(snapshot, actor, grant.bank_id, operation, now=self._clock(), grant_id=grant_id)
         if not decision["allowed"]:
             raise PermissionError("memory grant unavailable")
-        return grant.bank_id
+        return grant.bank_id, bot_home
 
     def granted_operations(self, principal, *, raise_busy=False) -> dict:
         """Advertise only current opaque grants usable by this authenticated key."""
@@ -541,12 +547,14 @@ class MemoryRouter:
         payload = _payload(operation, body["arguments"])
         with _policy_errors("memory grant is unavailable"):
             route, token = self._governed_transport(principal)
-            bank = self._grant(principal, grant_id, operation)
+            bank, bot_home = self._grant(principal, grant_id, operation)
         if not self._limit.acquire(blocking=False):
             raise MemoryError(503, "memory_busy", "selected memory route is busy")
         try:
-            if self._grant(principal, grant_id, operation) != bank:
+            if self._grant(principal, grant_id, operation) != (bank, bot_home):
                 raise PermissionError()
+            if operation == "retain":
+                _stamp_bot_writer(payload, bot_home)
             invocation = getattr(self._tracking, "invocation", None)
             if invocation is not None:
                 from .usage_store import RouteAssociation
@@ -559,7 +567,7 @@ class MemoryRouter:
             result = json.loads(raw.decode("utf-8"))
             if not isinstance(result, dict):
                 raise ValueError("invalid response")
-            if self._grant(principal, grant_id, operation) != bank:
+            if self._grant(principal, grant_id, operation) != (bank, bot_home):
                 raise PermissionError()
             if operation == "recall":
                 bounded = _recall_result(result)
@@ -584,7 +592,7 @@ class MemoryRouter:
             raise MemoryError(504, "memory_timeout", "selected memory route timed out") from None
         except BackendClientError as exc:
             with _policy_errors("memory grant is unavailable"):
-                if self._grant(principal, grant_id, operation) != bank:
+                if self._grant(principal, grant_id, operation) != (bank, bot_home):
                     raise PermissionError()
             if exc.status in {400, 413, 422}:
                 raise MemoryError(exc.status, "memory_rejected", "selected memory route rejected the request") from None
@@ -676,6 +684,14 @@ def tool_schemas(aliases: Sequence[str], *, user_banks: bool = False) -> tuple[d
     return tools
 
 
+def _stamp_bot_writer(payload: dict, bot_home: str | None) -> None:
+    if bot_home is None:
+        return
+    if not memory_access.BANK.fullmatch(bot_home):
+        raise PermissionError("invalid bot home")
+    payload["items"][0].setdefault("tags", []).append(_BOT_WRITER_PREFIX + bot_home)
+
+
 def _payload(operation: str, arguments: Any) -> dict:
     if not isinstance(arguments, Mapping):
         raise MemoryError(422, "invalid_request", "memory arguments must be an object")
@@ -688,6 +704,8 @@ def _payload(operation: str, arguments: Any) -> dict:
             item["context"] = _string(arguments["context"], "context", 1024)
         if "tags" in arguments:
             item["tags"] = _tags(arguments["tags"])
+            if any(tag.lower().startswith(_BOT_WRITER_PREFIX) for tag in item["tags"]):
+                raise MemoryError(422, "invalid_request", "bot writer tags are reserved")
         return {"items": [item], "async": False}
     allowed = {"query", "budget", "max_tokens", "tags"}
     _exact_keys(arguments, allowed)
