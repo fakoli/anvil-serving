@@ -8,10 +8,13 @@ const {parseArgs} = require("node:util");
 
 const root = path.resolve(__dirname, "../../..");
 const {values, positionals} = parseArgs({
-  options: {live: {type: "boolean"}, "finding-only": {type: "boolean"}},
+  options: {port: {type: "string"}, live: {type: "boolean"}, "finding-only": {type: "boolean"}},
   allowPositionals: true,
 });
-const origin = values.live ? "https://anvilserving.com" : "http://127.0.0.1:8000";
+assert(!(values.live && values.port !== undefined), "Choose --live or a local --port");
+const port = values.port ?? "8765";
+assert(/^[1-9][0-9]{0,4}$/.test(port) && Number(port) <= 65535, "Invalid preview port");
+const origin = values.live ? "https://anvilserving.com" : new URL("http://127.0.0.1:" + port).origin;
 const compare = origin + "/benchmarks/compare/";
 const catalog = JSON.parse(fs.readFileSync(path.join(root, "docs/benchmarks/comparison-sources.json")));
 const numberKeys = ["decode_tok_s_p50", "throughput_tok_s", "effective_prefill_tok_s_p50",

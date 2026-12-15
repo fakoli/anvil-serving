@@ -40,10 +40,12 @@ npm exec --prefix browser_owner -- playwright install chromium
 ```
 
 After the strict MkDocs build, serve its output in a separate terminal.
-Use an isolated preview and stop it after testing.
+Use an isolated preview and stop it after testing. If port 8765 is busy,
+choose a free port for the server and pass the same number to the local
+check with `--port`. Leave existing services running.
 
 ```sh
-python -m http.server 8000 --bind 127.0.0.1 --directory site
+python -m http.server 8765 --bind 127.0.0.1 --directory site
 ```
 
 Run the check below with **the actual expected report paths from the campaign**.
