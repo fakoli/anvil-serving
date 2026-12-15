@@ -1,6 +1,6 @@
 ---
 name: anvil-serving-benchmark-docs
-description: Publish and maintain hardware-first, publication-ready benchmark documentation in anvil-serving, including visual metric cards and historical evidence backfills. Use whenever a model is newly configured, served, benchmarked, qualified, promoted, rolled back, or fails meaningfully, including LLM, vision, Omni, STT, and TTS results. Separates measured hardware from protected/co-resident topology and local evidence from research priors; never authorizes a serve or route change.
+description: Publish hardware-first Anvil Serving benchmark findings, metric cards, run catalogs, dossiers and comparison profiles. Use for new model benchmarks, qualification, failures, promotions, rollbacks and archive updates. Includes browser automation and visual review before and after website publication. Never authorizes serving changes.
 ---
 
 # Anvil Serving Benchmark Docs
@@ -241,8 +241,12 @@ For every meaningful result:
 - add or update the immutable dated finding and raw artifact links;
 - update `docs/findings/README.md`;
 - add the run to `docs/benchmarks/runs.md`;
-- create or update its dossier under `docs/benchmarks/models/`; and
-- update the measured hardware page.
+- create or update its dossier under `docs/benchmarks/models/`;
+- update the measured hardware page;
+- add every eligible configuration to the comparison tool in this change,
+  recording a reason for each excluded configuration; and
+- run the [browser checks and visual review](references/comparison-qa.md)
+  on the strict build and repeat on the public site after authorized deployment.
 
 Update `docs/BENCHMARKS.md` only when the current recommendation, reference
 deployment, or reader-facing comparison changes. Update
@@ -314,20 +318,21 @@ index, filter for `Metric cards`. Check the card values, denominators,
 model links and source links against the retained files in both the local
 build and any authorized publication.
 
-### Side-by-side comparison
+### Side-by-side comparison and visual checks
 
-For the [model picker](../../docs/benchmarks/compare.md), add a stable profile
-key in `docs/benchmarks/comparison-sources.json` with the exact measured GPU
-count and type, public model ID, display name, setup, evidence folder and
-complete native capacity files. Check each arm against the finding. One
-campaign can span different GPU counts and hosts. Keep controls, revisions
-and slot settings distinct. Add a note for failed gates or unusual conditions.
-Only select performance-eligible, fixed-context runs. The key, context,
-concurrency and cache mode identify a shared URL. Preserve existing links.
+At campaign closure, inventory each model, revision, recipe and measured
+GPU group from the run plan and retained reports. For each one, follow
+[comparison publication and visual review](references/comparison-qa.md).
+The [model picker](../../docs/benchmarks/compare.md) uses an explicit
+`docs/benchmarks/comparison-sources.json` catalog. A finding, dossier,
+headline card or results-index entry alone does not put it in the picker.
 
-Exercise the hardware picker, fifth slot, removal and shared link. Check
-that different workload targets hide bars and that phone widths keep the
-row labels readable. Compare displayed metrics with the selected source JSON.
+Include complete, performance-eligible fixed-context capacity runs even
+for a challenger that was never promoted. Preserve quality failures and
+other limitations. Never publish a private identity, substitute a control
+for the candidate, or turn a failed run into a speed claim. Record the
+profile and exact sources or the exclusion and reason in the campaign
+coverage record. Fix missing eligible entries before closing publication.
 
 ### Promotion publication closure
 
@@ -518,5 +523,7 @@ python scripts/audit_cli_references.py --update --scope full
 python scripts/audit_cli_references.py --check --scope full
 ```
 
-Then run the repository's Ruff and full pytest gates. Report incomplete live
-evidence separately from documentation/test success.
+Run the [comparison and visual checks](references/comparison-qa.md) with
+the expected artifacts from the campaign inventory. Inspect the screenshots
+and record the result. Run the repository's Ruff and full pytest gates.
+Distinguish local build, public verification and live model evidence.

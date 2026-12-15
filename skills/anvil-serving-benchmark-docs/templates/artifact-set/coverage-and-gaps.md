@@ -36,3 +36,17 @@ single scout from repeated finalist or quality evidence. A focused smoke or
 quality-only check may scope performance out and explain why it was not
 remeasured. It is not a full serving comparison. A full comparison is complete
 only when every required metric in every frozen cell is measured.
+
+## Website publication
+
+Account for every measured configuration. Keep the website check separate
+from the serving-comparison metric matrix and promotion decision.
+
+| Model, revision, recipe and measured GPU count/type | Exact public reports | Comparison profile and run IDs or reason excluded | Finding and dossier |
+|---|---|---|---|
+| CONFIGURATION | RELATIVE LINKS | PROFILE AND RUNS OR EXCLUSION | LINKS |
+
+Record the local build revision, browser checks, viewport and theme coverage,
+screenshots inspected, failures and retests. After authorized publication,
+record the deployed revision, public URLs and repeat checks in the delivery
+receipt. Keep local paths and unsanitized screenshots out of public files.
