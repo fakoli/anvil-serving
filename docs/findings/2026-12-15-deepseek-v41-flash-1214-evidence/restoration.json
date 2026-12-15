@@ -1,0 +1,36 @@
+{
+  "schema": "anvil-serving.benchmark-restoration/v1",
+  "campaign_id": "2026-12-15-deepseek-v41-flash-1214",
+  "status": "verified",
+  "mutation_required": true,
+  "starting_state": {
+    "captured": true,
+    "profile": "Flash 1017 TP2 disk",
+    "evidence": [
+      "raw/compare-1017.txt"
+    ]
+  },
+  "ending_state": {
+    "captured": true,
+    "profile": "Flash 1214 TP2 disk, 16 slots, 300 W per GPU",
+    "evidence": [
+      "configuration.json",
+      "raw/direct.json",
+      "raw/llm.primary.json",
+      "raw/llm.auxiliary.json",
+      "raw/vision.general.json",
+      "raw/vision.ocr.json",
+      "raw/routed-primary.json",
+      "raw/post-run-memory.txt"
+    ]
+  },
+  "differences": [
+    "Owner selected 1214 over 1017. Both temporary RAM profiles removed. PCIe relaxed ordering enabled after reboot."
+  ],
+  "post_run_checks": [
+    "Restored disk configuration passed seven direct and eight routed checks",
+    "After standard benchmark, routed smoke, JSON and tools passed. Shared memory write and independent recall succeeded."
+  ],
+  "verified": true,
+  "not_applicable_reason": null
+}

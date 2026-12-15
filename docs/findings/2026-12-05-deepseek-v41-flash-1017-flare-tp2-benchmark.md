@@ -1,5 +1,7 @@
 # DeepSeek V4.1 Flash 1017 FLARE TP2 128 GB Validation, 1M Context Qualification, and Primary Promotion
 
+> **December 15 update** — [Flash 1214 replaced 1017](2026-12-15-deepseek-v41-flash-1214.md) on the 256 GB configuration. This report preserves the original 128 GB results.
+
 - **Date:** 2026-12-05
 - **Promoted primary target:** `local-inference-lab/DeepSeek-V4.1-Flash-1017-TrellisMX-2.35bpw-FLARE` (`revision 441d66d52659eba55714d981988161af0327adb8`, `gb202`, `TP=2`, `1,048,576` tokens context, `65,536` max output tokens, `C16` native concurrency, NVMe `O_DIRECT+io_uring` Engram `32 GiB` row cache + `4` workers)
 - **Measured hardware:** `Primary Node` (`2x NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition`, `96 GiB` / `97,887 MiB` each, `300 W` TDP; `128 GB` / `122.70 GiB` OS-usable system RAM; PCIe Gen5 NVMe)

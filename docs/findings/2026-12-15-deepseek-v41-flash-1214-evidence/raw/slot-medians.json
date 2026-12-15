@@ -1,0 +1,182 @@
+{
+  "32768-1": {
+    "c16": {
+      "ttft_ms": 2421.46,
+      "time_to_first_output_ms": 1074.45,
+      "prompt_tokens": 23400,
+      "decode_tok_s": 230.97,
+      "e2e_ms": 2541.87,
+      "output_tokens": 357,
+      "completed": 3,
+      "peak": 1,
+      "counts": {
+        "prefill_tokens": 70197,
+        "generated_tokens": 1041,
+        "requests_admitted": 3,
+        "requests_failed": 0,
+        "cache_reused_tokens": 3
+      }
+    },
+    "c8": {
+      "ttft_ms": 1901.87,
+      "time_to_first_output_ms": 1039.9,
+      "prompt_tokens": 23400,
+      "decode_tok_s": 238.52,
+      "e2e_ms": 2129.98,
+      "output_tokens": 234,
+      "completed": 3,
+      "peak": 1,
+      "counts": {
+        "prefill_tokens": 70199,
+        "generated_tokens": 720,
+        "requests_admitted": 3,
+        "requests_failed": 0,
+        "cache_reused_tokens": 1
+      }
+    }
+  },
+  "32768-2": {
+    "c16": {
+      "ttft_ms": 692.71,
+      "time_to_first_output_ms": 14.51,
+      "prompt_tokens": 23400.0,
+      "decode_tok_s": 197.17,
+      "e2e_ms": 865.31,
+      "output_tokens": 171.0,
+      "completed": 2,
+      "peak": 2,
+      "counts": {
+        "prefill_tokens": 0,
+        "generated_tokens": 342,
+        "requests_admitted": 2,
+        "requests_failed": 0,
+        "cache_reused_tokens": 46800
+      }
+    },
+    "c8": {
+      "ttft_ms": 808.05,
+      "time_to_first_output_ms": 38.07,
+      "prompt_tokens": 23400.0,
+      "decode_tok_s": 175.74,
+      "e2e_ms": 1041.64,
+      "output_tokens": 184.0,
+      "completed": 2,
+      "peak": 2,
+      "counts": {
+        "prefill_tokens": 0,
+        "generated_tokens": 368,
+        "requests_admitted": 2,
+        "requests_failed": 0,
+        "cache_reused_tokens": 46800
+      }
+    }
+  },
+  "32768-4": {
+    "c16": {
+      "ttft_ms": 2079.68,
+      "time_to_first_output_ms": 15.08,
+      "prompt_tokens": 23400.0,
+      "decode_tok_s": 109.8,
+      "e2e_ms": 2548.24,
+      "output_tokens": 262.0,
+      "completed": 4,
+      "peak": 4,
+      "counts": {
+        "prefill_tokens": 23400,
+        "generated_tokens": 1430,
+        "requests_admitted": 4,
+        "requests_failed": 0,
+        "cache_reused_tokens": 70201
+      }
+    },
+    "c8": {
+      "ttft_ms": 2171.51,
+      "time_to_first_output_ms": 29.99,
+      "prompt_tokens": 23400.0,
+      "decode_tok_s": 94.95,
+      "e2e_ms": 2405.47,
+      "output_tokens": 155.5,
+      "completed": 4,
+      "peak": 4,
+      "counts": {
+        "prefill_tokens": 23400,
+        "generated_tokens": 732,
+        "requests_admitted": 4,
+        "requests_failed": 0,
+        "cache_reused_tokens": 70201
+      }
+    }
+  },
+  "32768-8": {
+    "c16": {
+      "ttft_ms": 7259.5,
+      "time_to_first_output_ms": 2958.3,
+      "prompt_tokens": 23400.5,
+      "decode_tok_s": 65.67,
+      "e2e_ms": 7649.34,
+      "output_tokens": 231.0,
+      "completed": 8,
+      "peak": 8,
+      "counts": {
+        "prefill_tokens": 93599,
+        "generated_tokens": 2153,
+        "requests_admitted": 8,
+        "requests_failed": 0,
+        "cache_reused_tokens": 93605
+      }
+    },
+    "c8": {
+      "ttft_ms": 7827.3,
+      "time_to_first_output_ms": 2295.55,
+      "prompt_tokens": 23400.5,
+      "decode_tok_s": 61.84,
+      "e2e_ms": 8224.43,
+      "output_tokens": 231.5,
+      "completed": 8,
+      "peak": 8,
+      "counts": {
+        "prefill_tokens": 93599,
+        "generated_tokens": 2358,
+        "requests_admitted": 8,
+        "requests_failed": 0,
+        "cache_reused_tokens": 93605
+      }
+    }
+  },
+  "131072-1": {
+    "c16": {
+      "ttft_ms": 4886.63,
+      "time_to_first_output_ms": 4258.69,
+      "prompt_tokens": 99122.0,
+      "decode_tok_s": 220.08,
+      "e2e_ms": 5018.49,
+      "output_tokens": 169.5,
+      "completed": 2,
+      "peak": 1,
+      "counts": {
+        "prefill_tokens": 198242,
+        "generated_tokens": 339,
+        "requests_admitted": 2,
+        "requests_failed": 0,
+        "cache_reused_tokens": 2
+      }
+    },
+    "c8": {
+      "ttft_ms": 4899.75,
+      "time_to_first_output_ms": 4283.47,
+      "prompt_tokens": 99122.0,
+      "decode_tok_s": 223.38,
+      "e2e_ms": 5034.65,
+      "output_tokens": 168.5,
+      "completed": 2,
+      "peak": 1,
+      "counts": {
+        "prefill_tokens": 198242,
+        "generated_tokens": 337,
+        "requests_admitted": 2,
+        "requests_failed": 0,
+        "cache_reused_tokens": 2
+      }
+    }
+  }
+}

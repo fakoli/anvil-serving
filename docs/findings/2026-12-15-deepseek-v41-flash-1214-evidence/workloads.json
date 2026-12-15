@@ -1,0 +1,76 @@
+{
+  "scope": "Retrospective reconstruction from separate local runs. No single frozen serving-comparison plan.",
+  "standard": {
+    "version": "0.9.2",
+    "prompt_style": "single",
+    "duration_per_test": 30.0,
+    "max_tokens": 2048,
+    "ignore_eos": true,
+    "decode_warmup_seconds": 3.0,
+    "temperature": null,
+    "concurrency_levels": [
+      1,
+      8,
+      16
+    ],
+    "context_lengths": [
+      0,
+      65536,
+      131072
+    ]
+  },
+  "short_decode": {
+    "context_target": 32768,
+    "concurrency": 16,
+    "duration_seconds": 20,
+    "power_w_per_gpu": 300,
+    "order": [
+      "disk16",
+      "ram16",
+      "ram16-repeat"
+    ]
+  },
+  "cold_prefill": {
+    "target_tokens": [
+      8192,
+      32768,
+      65536,
+      131072
+    ],
+    "duration_target_seconds": 4,
+    "concurrency": 1,
+    "order": [
+      "ram8",
+      "disk16"
+    ]
+  },
+  "interactive": {
+    "order": [
+      "ram16",
+      "ram8"
+    ],
+    "reasoning": "high",
+    "seed": 17,
+    "max_tokens": 16384,
+    "prompt_cache_mode": "shared",
+    "cases": [
+      "32768-1",
+      "32768-2",
+      "32768-4",
+      "32768-8",
+      "131072-1"
+    ]
+  },
+  "short_answer": {
+    "target_tokens": 4096,
+    "max_tokens": 4096,
+    "reasoning": "low",
+    "response_words": 80,
+    "policy": "observe",
+    "requests": [
+      6,
+      16,
+      32
+    ]
+  }
+}

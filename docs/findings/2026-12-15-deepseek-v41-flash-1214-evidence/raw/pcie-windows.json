@@ -1,0 +1,108 @@
+{
+  "observed": "2026-12-14T22:34:32.138213-08:00",
+  "runs": {
+    "stock300": {
+      "max_temp_c": 74.45,
+      "thermal_throttle": false,
+      "power_w": [
+        300.0
+      ],
+      "min_free_kv_tokens": 6375424,
+      "max_queued": 0,
+      "failures_evictions_demotions": [
+        0,
+        0,
+        0
+      ],
+      "windows": [
+        {
+          "c": 16,
+          "avg_running": 16,
+          "errors": 0,
+          "underfilled": false,
+          "capacity_limited": false,
+          "prior_tps": 832.3,
+          "post_tps": 824.79,
+          "change_pct": -0.9,
+          "exclude": false
+        }
+      ]
+    },
+    "tuned325": {
+      "max_temp_c": 84.71,
+      "thermal_throttle": false,
+      "power_w": [
+        325.0
+      ],
+      "min_free_kv_tokens": 6215808,
+      "max_queued": 0,
+      "failures_evictions_demotions": [
+        0,
+        0,
+        0
+      ],
+      "windows": [
+        {
+          "c": 1,
+          "avg_running": 1,
+          "errors": 0,
+          "underfilled": false,
+          "capacity_limited": false,
+          "prior_tps": 207.65,
+          "post_tps": 201.11,
+          "change_pct": -3.15,
+          "exclude": false
+        },
+        {
+          "c": 8,
+          "avg_running": 8.9,
+          "errors": 0,
+          "underfilled": false,
+          "capacity_limited": false,
+          "prior_tps": 582.75,
+          "post_tps": 550.41,
+          "change_pct": -5.55,
+          "exclude": true
+        },
+        {
+          "c": 16,
+          "avg_running": 16,
+          "errors": 0,
+          "underfilled": false,
+          "capacity_limited": false,
+          "prior_tps": 845.82,
+          "post_tps": 836.97,
+          "change_pct": -1.05,
+          "exclude": false
+        }
+      ]
+    },
+    "repeat8": {
+      "max_temp_c": 83.09,
+      "thermal_throttle": false,
+      "power_w": [
+        325.0
+      ],
+      "min_free_kv_tokens": 6123648,
+      "max_queued": 0,
+      "failures_evictions_demotions": [
+        0,
+        0,
+        0
+      ],
+      "windows": [
+        {
+          "c": 8,
+          "avg_running": 8,
+          "errors": 0,
+          "underfilled": false,
+          "capacity_limited": false,
+          "prior_tps": 582.75,
+          "post_tps": 597.79,
+          "change_pct": 2.58,
+          "exclude": false
+        }
+      ]
+    }
+  }
+}

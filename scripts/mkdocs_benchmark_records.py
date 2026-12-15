@@ -34,6 +34,7 @@ SUMMARY_MARKER = "<!-- benchmark-records:summary -->"
 DOWNLOAD_MARKER = "<!-- benchmark-records:download -->"
 SCRIPTS_MARKER = "<!-- benchmark-records:scripts -->"
 LATEST_MARKER = re.compile(r"<!-- benchmark-records:latest:(\d+) -->")
+METRICS_MARKER = re.compile(r"<!-- benchmark-records:metrics:([a-z0-9.-]+) -->")
 # Generated and rendered-URL targets live here, not in the Markdown source, so the
 # tracked-link checker only sees files that exist in the repository.
 DOWNLOAD = "[Download the full index as JSON](results/index.json)."
@@ -97,11 +98,52 @@ def _badges(record, limit: int | None = None) -> str:
     return "".join(badges[:limit] if limit else badges)
 
 
+def _stat_icon(metric: str) -> str:
+    """Small, decorative line drawings. Only the fixed paths enter the SVG."""
+    label = metric.lower()
+    if "cache" in label:
+        path = "M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5"
+    elif "prefill" in label:
+        path = "M4 4h10M4 9h7M4 14h5M4 19h5 M12 14h10m-5-5 5 5-5 5"
+    elif "stream" in label:
+        path = "M2 12h4l3-8 5 16 3-8h5"
+    else:
+        path = "M4 20v-5m5 5V9m5 11v-8m5 8V4"
+    return (
+        '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        f'stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="{path}"/></svg>'
+    )
+
+
+def render_metrics(headlines) -> str:
+    """Use cards for measured numbers and retain prose for text-valued results."""
+    cards, notes = [], []
+    for item in headlines:
+        label, value = _text(item["metric"]), item["value"]
+        unit = escape(_text(item["unit"])) if item["unit"] else ""
+        condition = escape(_text(item["condition"])) if item["condition"] else ""
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            cards.append(
+                f'<div><dt>{_stat_icon(label)}{escape(label)}</dt>'
+                f'<dd><b>{value:,}</b> {unit}<small>{condition}</small></dd></div>'
+            )
+        else:
+            notes.append(
+                f"<li>{escape(label)}: <b>{escape(_text(value))} {unit}</b>"
+                f"<span>{condition}</span></li>"
+            )
+    return (f'<dl class="av-metrics">{"".join(cards)}</dl>' if cards else "") + (
+        f'<ul class="av-record__metrics">{"".join(notes)}</ul>' if notes else ""
+    )
+
+
 def render_record(record, href) -> str:
     """The standard header shown under the title of every finding with a record."""
     not_recorded = _index["not_recorded"] if _index else records.NOT_RECORDED
     facts = []
     for name, group, key in FACTS:
+        if group == "workload" and record["artifacts"]["capacity"]:
+            name = f"Anvil {name.lower()}"
         value = _text(record[group][key])
         gap = ' class="is-gap"' if value == not_recorded else ""
         facts.append(f"<div><dt>{name}</dt><dd{gap}>{escape(value)}</dd></div>")
@@ -117,12 +159,7 @@ def render_record(record, href) -> str:
         f'<dl class="av-facts">{"".join(facts)}</dl>',
     ]
     if record["headline"]:
-        items = []
-        for item in record["headline"]:
-            unit = f" {escape(_text(item['unit']))}" if item["unit"] else ""
-            condition = f"<span>{escape(_text(item['condition']))}</span>" if item["condition"] else ""
-            items.append(f"<li>{escape(_text(item['metric']))}: <b>{escape(_text(item['value']))}{unit}</b>{condition}</li>")
-        parts.append(f'<ul class="av-record__metrics">{"".join(items)}</ul>')
+        parts.append(render_metrics(record["headline"]))
     notes = []
     if record["limitations"]:
         notes.append(f"<strong>Main limitation:</strong> {escape(_text(record['limitations'][0]))}")
@@ -204,6 +241,15 @@ def on_page_markdown(markdown, page, config, files):
         return target.url_relative_to(page.file)
 
     markdown = LATEST_MARKER.sub(lambda match: render_latest(int(match.group(1)), href), markdown)
+
+    def metrics(match: re.Match) -> str:
+        key = f"findings/{match.group(1)}.md"
+        record = _by_finding.get(key)
+        if not record or not record["headline"]:
+            raise ValueError(f"{uri} requests missing benchmark metrics from {key}")
+        return render_metrics(record["headline"])
+
+    markdown = METRICS_MARKER.sub(metrics, markdown)
     if uri == RESULTS_PAGE:
         counts = _index["counts"]
         summary = (

@@ -1,0 +1,37 @@
+{
+  "schema": "anvil-serving.benchmark-source-registry/v1",
+  "campaign_id": "2026-12-15-deepseek-v41-flash-1214",
+  "observed_at": "2026-12-15T08:07:00Z",
+  "sources": [
+    {
+      "name": "Pinned gb202 package",
+      "url": "https://huggingface.co/local-inference-lab/DeepSeek-V4.1-Flash-1214-TrellisMX-2.35bpw-FLARE/tree/434250a58613881b610df760cc76e141bfb7fb9e",
+      "role": "Model identity"
+    },
+    {
+      "name": "Flare",
+      "revision": "1204b6d1e03941487feb877e937a622cb47aea5b",
+      "image": "ghcr.io/local-inference-lab/flare@sha256:4a43375c7258f30a1c641ca9c19c5e15cc1811b78efdae05a0657ef5b4d7d3fe",
+      "role": "Engine identity"
+    },
+    {
+      "name": "llm_decode_bench 0.8.0",
+      "sha256": "1abaf62aae74bc528ca456ea0674331b3bcfb8a95383f0365830d9a9f9cd3a74",
+      "role": "Short local diagnostics"
+    },
+    {
+      "name": "lil-bench 1.7.1 and llm_decode_bench 0.9.2",
+      "url": "https://github.com/local-inference-lab/llm-inference-bench/tree/13ffdf582ef271645a8b75fa7902ecf15f600c24",
+      "role": "Standard workload"
+    },
+    {
+      "name": "Published standard run",
+      "url": "https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p.json",
+      "role": "Local measurements, independently accessible copy of the same run"
+    },
+    {
+      "name": "Local qualification and restoration records",
+      "role": "Preflight, 4K failures, host memory, PCIe and slot diagnostics. Hardware and paths generalized."
+    }
+  ]
+}

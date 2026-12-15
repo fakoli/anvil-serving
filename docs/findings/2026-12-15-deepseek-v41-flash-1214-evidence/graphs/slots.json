@@ -1,0 +1,272 @@
+{
+  "charts": [
+    {
+      "metric": "metrics.ttft_p50_ms",
+      "series": [
+        {
+          "label": "16 slots",
+          "points": [
+            {
+              "artifact": "raw/c16/32768-1.json",
+              "artifact_sha256": "b284801be18850b92ee847487e9890a65cb65fc444e139b9bd0133377cc7be2a",
+              "value": 2421.461752000141,
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/c16/32768-2.json",
+              "artifact_sha256": "3e0e842c8c5ba9143e86c1706606fbc8aa467e140e7f8a9cef44e1821ae77514",
+              "value": 564.3518470001254,
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/c16/32768-4.json",
+              "artifact_sha256": "580adfbafbabae9f119b799cef66ba347eb57fed153fec44f311c915b85baecf",
+              "value": 1065.251268999873,
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/c16/32768-8.json",
+              "artifact_sha256": "5c4153fbd4aa6355a83b55804086984588f9efa89c0802e13063eb214316904b",
+              "value": 7037.198854999588,
+              "x": "C8"
+            }
+          ]
+        },
+        {
+          "label": "8 slots",
+          "points": [
+            {
+              "artifact": "raw/c8/32768-1.json",
+              "artifact_sha256": "b0706cb01fc17f328103b107facb56427e94cb60a43a9a41d95162b2ebe12a7e",
+              "value": 1901.8686479998905,
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/c8/32768-2.json",
+              "artifact_sha256": "6d40e53f743c8e13ea46751a87948a2865657e9fa2f3d3698ce596f97a1bb6e4",
+              "value": 546.9867870001508,
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/c8/32768-4.json",
+              "artifact_sha256": "5402126e1aae8dcb035c522c096229d101bea04fd1061d37b7371d5cf395a282",
+              "value": 1421.2761110002248,
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/c8/32768-8.json",
+              "artifact_sha256": "8b3557651b356acf1826716281961fa9c875494b88d9c255e64bd013d02befc6",
+              "value": 7465.655390000393,
+              "x": "C8"
+            }
+          ]
+        }
+      ],
+      "title": "First visible text \u00b7 p50",
+      "x_label": "Concurrent requests",
+      "y_label": "Milliseconds"
+    },
+    {
+      "metric": "metrics.ttft_p95_ms",
+      "series": [
+        {
+          "label": "16 slots",
+          "points": [
+            {
+              "artifact": "raw/c16/32768-1.json",
+              "artifact_sha256": "b284801be18850b92ee847487e9890a65cb65fc444e139b9bd0133377cc7be2a",
+              "value": 3231.9521469999017,
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/c16/32768-2.json",
+              "artifact_sha256": "3e0e842c8c5ba9143e86c1706606fbc8aa467e140e7f8a9cef44e1821ae77514",
+              "value": 821.0676620001323,
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/c16/32768-4.json",
+              "artifact_sha256": "580adfbafbabae9f119b799cef66ba347eb57fed153fec44f311c915b85baecf",
+              "value": 5506.600505999813,
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/c16/32768-8.json",
+              "artifact_sha256": "5c4153fbd4aa6355a83b55804086984588f9efa89c0802e13063eb214316904b",
+              "value": 9280.321958000059,
+              "x": "C8"
+            }
+          ]
+        },
+        {
+          "label": "8 slots",
+          "points": [
+            {
+              "artifact": "raw/c8/32768-1.json",
+              "artifact_sha256": "b0706cb01fc17f328103b107facb56427e94cb60a43a9a41d95162b2ebe12a7e",
+              "value": 1983.4904670001379,
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/c8/32768-2.json",
+              "artifact_sha256": "6d40e53f743c8e13ea46751a87948a2865657e9fa2f3d3698ce596f97a1bb6e4",
+              "value": 1069.1124080003647,
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/c8/32768-4.json",
+              "artifact_sha256": "5402126e1aae8dcb035c522c096229d101bea04fd1061d37b7371d5cf395a282",
+              "value": 2984.4025140000667,
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/c8/32768-8.json",
+              "artifact_sha256": "8b3557651b356acf1826716281961fa9c875494b88d9c255e64bd013d02befc6",
+              "value": 9232.1112059999,
+              "x": "C8"
+            }
+          ]
+        }
+      ],
+      "title": "First visible text \u00b7 p95",
+      "x_label": "Concurrent requests",
+      "y_label": "Milliseconds"
+    },
+    {
+      "metric": "metrics.decode_tok_s_p50",
+      "series": [
+        {
+          "label": "16 slots",
+          "points": [
+            {
+              "artifact": "raw/c16/32768-1.json",
+              "artifact_sha256": "b284801be18850b92ee847487e9890a65cb65fc444e139b9bd0133377cc7be2a",
+              "value": 230.9723720749214,
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/c16/32768-2.json",
+              "artifact_sha256": "3e0e842c8c5ba9143e86c1706606fbc8aa467e140e7f8a9cef44e1821ae77514",
+              "value": 176.5180786528228,
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/c16/32768-4.json",
+              "artifact_sha256": "580adfbafbabae9f119b799cef66ba347eb57fed153fec44f311c915b85baecf",
+              "value": 100.97729583607138,
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/c16/32768-8.json",
+              "artifact_sha256": "5c4153fbd4aa6355a83b55804086984588f9efa89c0802e13063eb214316904b",
+              "value": 56.504820618374815,
+              "x": "C8"
+            }
+          ]
+        },
+        {
+          "label": "8 slots",
+          "points": [
+            {
+              "artifact": "raw/c8/32768-1.json",
+              "artifact_sha256": "b0706cb01fc17f328103b107facb56427e94cb60a43a9a41d95162b2ebe12a7e",
+              "value": 238.51525165873207,
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/c8/32768-2.json",
+              "artifact_sha256": "6d40e53f743c8e13ea46751a87948a2865657e9fa2f3d3698ce596f97a1bb6e4",
+              "value": 149.8073435428972,
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/c8/32768-4.json",
+              "artifact_sha256": "5402126e1aae8dcb035c522c096229d101bea04fd1061d37b7371d5cf395a282",
+              "value": 81.4670528267493,
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/c8/32768-8.json",
+              "artifact_sha256": "8b3557651b356acf1826716281961fa9c875494b88d9c255e64bd013d02befc6",
+              "value": 60.4598025031638,
+              "x": "C8"
+            }
+          ]
+        }
+      ],
+      "title": "Per-request decode \u00b7 p50",
+      "x_label": "Concurrent requests",
+      "y_label": "Tokens per second"
+    },
+    {
+      "metric": "metrics.mean_inter_token_latency_ms_p50",
+      "series": [
+        {
+          "label": "16 slots",
+          "points": [
+            {
+              "artifact": "raw/c16/32768-1.json",
+              "artifact_sha256": "b284801be18850b92ee847487e9890a65cb65fc444e139b9bd0133377cc7be2a",
+              "value": 4.329522145945776,
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/c16/32768-2.json",
+              "artifact_sha256": "3e0e842c8c5ba9143e86c1706606fbc8aa467e140e7f8a9cef44e1821ae77514",
+              "value": 4.590742071769546,
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/c16/32768-4.json",
+              "artifact_sha256": "580adfbafbabae9f119b799cef66ba347eb57fed153fec44f311c915b85baecf",
+              "value": 8.430418592499791,
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/c16/32768-8.json",
+              "artifact_sha256": "5c4153fbd4aa6355a83b55804086984588f9efa89c0802e13063eb214316904b",
+              "value": 13.363251913668517,
+              "x": "C8"
+            }
+          ]
+        },
+        {
+          "label": "8 slots",
+          "points": [
+            {
+              "artifact": "raw/c8/32768-1.json",
+              "artifact_sha256": "b0706cb01fc17f328103b107facb56427e94cb60a43a9a41d95162b2ebe12a7e",
+              "value": 4.192604007691723,
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/c8/32768-2.json",
+              "artifact_sha256": "6d40e53f743c8e13ea46751a87948a2865657e9fa2f3d3698ce596f97a1bb6e4",
+              "value": 4.958671870077867,
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/c8/32768-4.json",
+              "artifact_sha256": "5402126e1aae8dcb035c522c096229d101bea04fd1061d37b7371d5cf395a282",
+              "value": 9.222636252907039,
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/c8/32768-8.json",
+              "artifact_sha256": "8b3557651b356acf1826716281961fa9c875494b88d9c255e64bd013d02befc6",
+              "value": 15.818738571428197,
+              "x": "C8"
+            }
+          ]
+        }
+      ],
+      "title": "Time per output token \u00b7 p50",
+      "x_label": "Concurrent requests",
+      "y_label": "Milliseconds"
+    }
+  ],
+  "metric_semantics": {},
+  "schema": "anvil-serving.benchmark-graph-data/v1",
+  "subtitle": "23,400 prompt tokens \u00b7 high reasoning \u00b7 shared cache \u00b7 n = 3, 2, 4, 8 per ceiling. Small samples, variable reuse.",
+  "title": "Flash 1214 \u00b7 RAM Engram"
+}

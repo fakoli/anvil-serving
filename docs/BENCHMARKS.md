@@ -1,5 +1,9 @@
 # Benchmark results
 
+## 2026-12-15 — Flash 1214 with disk Engram and 16 slots
+
+The [upgrade campaign](findings/2026-12-15-deepseek-v41-flash-1214.md) selected Flash 1214 on two RTX PRO 6000 Max-Q GPUs with 256 GB host RAM. The [public standard run](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance) reached 791.8 aggregate tok/s at 16 streams with empty context. RAM Engram left less space for other work with little change in short throughput tests. Flash 1017 became the rollback option. The 4K answer-budget runs failed performance eligibility.
+
 ## 2026-12-09 — Qwen4-35B-A3B-FP8 single-GPU limited benchmark
 
 The [Qwen4 FP8 direct benchmark record](findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu.md) on one RTX PRO 6000 Blackwell Max-Q passed the direct functional suite, four synthetic eight-image cases, and a marker retrieval at `1,048,448` input tokens with a `128`-token reserve; `1,048,577` inputs was rejected at the configured maximum. A warm shared-cache C4 natural-output cell (`n=4`) measured `417.54` aggregate output tok/s. C1 `n=4` cells measured `229.39` decode tok/s p50 at shared 4K and `221.54` tok/s / `694.28 ms` time to first visible text at unique 8K. A bounded 128-item control recorded `107/128` for FP8 and an unattested BF16 arm; the BF16 identity and subset seed were not retained publicly, so it is not an auditable comparison. This is an incomplete `no-promotion` record, not a qualification, matched speed comparison, sustained-memory window, or fleet-convergence claim. [Evidence](findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu-evidence/README.md).

@@ -1,5 +1,11 @@
 # Benchmark run catalog
 
+## 2026-12-15 DeepSeek V4.1 Flash upgrade
+
+| Capability | Measured configuration | Evidence | Decision | Reports |
+| --- | --- | --- | --- | --- |
+| Text, tools and vision | Flash 1214 · Flare TP2 · 2× RTX PRO 6000 Max-Q · 256 GB host | `functional`, `capacity` · [standard run](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance) | `current`, `promoted` · 1017 `rollback` | [Dossier](models/deepseek-v41-flash.md) · [Finding](../findings/2026-12-15-deepseek-v41-flash-1214.md) |
+
 ## 2026-12-09 Apple M4 Max voice comparison
 
 Direct component tests on one 40-core GPU with 48 GiB unified memory. The [configuration](../findings/2026-12-09-m4-max-voice-model-bakeoff.md#configuration) records revisions and runtime settings. No model was promoted.

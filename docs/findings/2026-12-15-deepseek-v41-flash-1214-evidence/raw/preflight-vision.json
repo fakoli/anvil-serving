@@ -1,0 +1,136 @@
+{
+  "base_url": "http://127.0.0.1:8000/v1",
+  "budget": {
+    "max_completion_tokens": 2304,
+    "reasoning_headroom_tokens": 2048,
+    "visible_answer_tokens": 256
+  },
+  "checks": [
+    "image",
+    "ocr"
+  ],
+  "evidence_policy": {
+    "allowed_finish_reasons": [
+      "stop",
+      "tool_calls"
+    ],
+    "errors": [],
+    "reasoning": "any"
+  },
+  "image_expect": [
+    "anvil"
+  ],
+  "model": "DeepSeek-V4.1-Flash",
+  "multimodal_input": {
+    "bytes": 463335,
+    "mime": "image/png",
+    "sha256": "4929f4c329d7b54bacd65262e0f94464e9dd90e96a619561cb437841c8b07f98"
+  },
+  "observations": [
+    {
+      "content": "[withheld]",
+      "content_chars": 1197,
+      "content_excerpt": "[withheld]",
+      "expected": [
+        "anvil"
+      ],
+      "finish_reason": "stop",
+      "image": {
+        "bytes": 463335,
+        "mime": "image/png",
+        "sha256": "4929f4c329d7b54bacd65262e0f94464e9dd90e96a619561cb437841c8b07f98"
+      },
+      "passed": true,
+      "reasoning_chars": 1667,
+      "reasoning_excerpt": "[withheld]",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": 400,
+      "seconds": 2.896,
+      "test": "image",
+      "usage": {
+        "completion_tokens": 665,
+        "completion_tokens_details": {
+          "reasoning_tokens": 400
+        },
+        "prompt_tokens": 598,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "multimodal_tokens": {
+            "image": 527
+          }
+        },
+        "total_tokens": 1263
+      },
+      "validation_detail": "all expected text present"
+    },
+    {
+      "content": "[withheld]",
+      "content_chars": 72,
+      "content_excerpt": "[withheld]",
+      "expected": [
+        "anvil"
+      ],
+      "finish_reason": "stop",
+      "image": {
+        "bytes": 463335,
+        "mime": "image/png",
+        "sha256": "4929f4c329d7b54bacd65262e0f94464e9dd90e96a619561cb437841c8b07f98"
+      },
+      "passed": true,
+      "reasoning_chars": 995,
+      "reasoning_excerpt": "[withheld]",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": 252,
+      "seconds": 1.141,
+      "test": "ocr",
+      "usage": {
+        "completion_tokens": 271,
+        "completion_tokens_details": {
+          "reasoning_tokens": 252
+        },
+        "prompt_tokens": 599,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "multimodal_tokens": {
+            "image": 527
+          }
+        },
+        "total_tokens": 870
+      },
+      "validation_detail": "all expected text present"
+    }
+  ],
+  "ocr_expect": [
+    "anvil"
+  ],
+  "passed": true,
+  "results": [
+    {
+      "detail": "2.9s all expected text present finish='stop' visible=1197 reasoning_chars=1667 reasoning_tokens=400",
+      "name": "general image understanding",
+      "passed": true
+    },
+    {
+      "detail": "1.1s all expected text present finish='stop' visible=72 reasoning_chars=995 reasoning_tokens=252",
+      "name": "verbatim image OCR",
+      "passed": true
+    }
+  ],
+  "sampling": {
+    "temperature": 0.0
+  },
+  "schema_version": "preflight/v2",
+  "thinking": {
+    "chat_template_kwargs": null,
+    "mode": "default",
+    "reasoning_effort": null
+  },
+  "tool_choice": {
+    "mode": "auto",
+    "oracle_revision": "tool-call/v2-exact-weather",
+    "raw_sse_capture": "unsupported",
+    "transport_capture": "disabled"
+  },
+  "video_expect": [],
+  "video_input": null
+}

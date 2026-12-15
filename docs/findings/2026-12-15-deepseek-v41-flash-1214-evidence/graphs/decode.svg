@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 225" role="img" aria-labelledby="title desc">
+<title id="title">Flash 1214 · Empty context decode</title>
+<desc id="desc">Output tokens per second, on a common scale from zero to 800. Each pair shows aggregate and per-stream output.</desc>
+<rect width="680" height="225" rx="12" fill="#10161d"/>
+<g font-family="system-ui,sans-serif" font-size="16" fill="#e9eef3">
+<text x="22" y="31" font-weight="bold">Decode · tok/s</text>
+<circle cx="343" cy="25" r="5" fill="#62cfdd"/><text x="355" y="31">All streams</text>
+<circle cx="505" cy="25" r="5" fill="#ffb454"/><text x="517" y="31">Per stream</text>
+<text x="22" y="74">1 stream</text>
+<rect x="126" y="56" width="460" height="11" rx="4" fill="#24323d"/><rect x="126" y="56" width="107.35" height="11" rx="4" fill="#62cfdd"/><text x="654" y="67" text-anchor="end" fill="#62cfdd">186.7</text>
+<rect x="126" y="76" width="460" height="11" rx="4" fill="#24323d"/><rect x="126" y="76" width="107.35" height="11" rx="4" fill="#ffb454"/><text x="654" y="87" text-anchor="end" fill="#ffb454">186.7</text>
+<text x="22" y="129">8 streams</text>
+<rect x="126" y="111" width="460" height="11" rx="4" fill="#24323d"/><rect x="126" y="111" width="325.92" height="11" rx="4" fill="#62cfdd"/><text x="654" y="122" text-anchor="end" fill="#62cfdd">566.8</text>
+<rect x="126" y="131" width="460" height="11" rx="4" fill="#24323d"/><rect x="126" y="131" width="40.74" height="11" rx="4" fill="#ffb454"/><text x="654" y="142" text-anchor="end" fill="#ffb454">70.9</text>
+<text x="22" y="184">16 streams</text>
+<rect x="126" y="166" width="460" height="11" rx="4" fill="#24323d"/><rect x="126" y="166" width="455.26" height="11" rx="4" fill="#62cfdd"/><text x="654" y="177" text-anchor="end" fill="#62cfdd">791.8</text>
+<rect x="126" y="186" width="460" height="11" rx="4" fill="#24323d"/><rect x="126" y="186" width="28.45" height="11" rx="4" fill="#ffb454"/><text x="654" y="197" text-anchor="end" fill="#ffb454">49.5</text>
+</g></svg>

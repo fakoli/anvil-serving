@@ -1,0 +1,7 @@
+none '391' reasoning_chars 0 out 2
+minimal '391' reasoning_chars 57 out 21
+low '391' reasoning_chars 57 out 21
+medium '391' reasoning_chars 40 out 17
+high '391' reasoning_chars 40 out 17
+xhigh '391' reasoning_chars 51 out 20
+max '391' reasoning_chars 40 out 17

@@ -7,8 +7,17 @@
 GPUs are unchanged. Every entry below dated before 2026-12-13 was measured with
 `128 GB` (about `122.7 GiB` usable, four channels populated). Their memory
 margins, including the 2026-12-05 `keep 128 GB` result, describe that earlier
-configuration and are not current limits. No result on this page has been
-re-measured with the larger memory.
+configuration and are not current limits. The following campaign used the larger memory.
+
+## 2026-12-15 — Flash 1214 with 256 GB of host RAM
+
+Two 96 GB Max-Q GPUs shared the model over PCIe 5.0 x16 at 300 W per GPU.
+The [disk vs RAM trials](../../findings/2026-12-15-deepseek-v41-flash-1214.md) left 91.5 GiB available
+after returning to 16 slots and disk Engram, up from 25.6 GiB with eight slots
+and RAM Engram. The slot ceiling and prefix cache also changed.
+[Model dossier](../models/deepseek-v41-flash.md) · [Local Inference Lab run](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance)
+
+<!-- benchmark-records:metrics:2026-12-15-deepseek-v41-flash-1214 -->
 
 ## 2026-12-09 — Qwen4-35B-A3B-FP8 one-GPU limited benchmark
 

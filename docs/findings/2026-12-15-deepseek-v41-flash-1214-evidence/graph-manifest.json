@@ -1,0 +1,209 @@
+{
+  "schema": "anvil-serving.benchmark-graph-manifest/v1",
+  "title": "Flash 1214 · RAM Engram",
+  "subtitle": "23,400 prompt tokens · high reasoning · shared cache · n = 3, 2, 4, 8 per ceiling. Small samples, variable reuse.",
+  "charts": [
+    {
+      "title": "First visible text · p50",
+      "metric": "metrics.ttft_p50_ms",
+      "x_label": "Concurrent requests",
+      "y_label": "Milliseconds",
+      "series": [
+        {
+          "label": "16 slots",
+          "points": [
+            {
+              "artifact": "raw/c16/32768-1.json",
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/c16/32768-2.json",
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/c16/32768-4.json",
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/c16/32768-8.json",
+              "x": "C8"
+            }
+          ]
+        },
+        {
+          "label": "8 slots",
+          "points": [
+            {
+              "artifact": "raw/c8/32768-1.json",
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/c8/32768-2.json",
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/c8/32768-4.json",
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/c8/32768-8.json",
+              "x": "C8"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "First visible text · p95",
+      "metric": "metrics.ttft_p95_ms",
+      "x_label": "Concurrent requests",
+      "y_label": "Milliseconds",
+      "series": [
+        {
+          "label": "16 slots",
+          "points": [
+            {
+              "artifact": "raw/c16/32768-1.json",
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/c16/32768-2.json",
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/c16/32768-4.json",
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/c16/32768-8.json",
+              "x": "C8"
+            }
+          ]
+        },
+        {
+          "label": "8 slots",
+          "points": [
+            {
+              "artifact": "raw/c8/32768-1.json",
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/c8/32768-2.json",
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/c8/32768-4.json",
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/c8/32768-8.json",
+              "x": "C8"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Per-request decode · p50",
+      "metric": "metrics.decode_tok_s_p50",
+      "x_label": "Concurrent requests",
+      "y_label": "Tokens per second",
+      "series": [
+        {
+          "label": "16 slots",
+          "points": [
+            {
+              "artifact": "raw/c16/32768-1.json",
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/c16/32768-2.json",
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/c16/32768-4.json",
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/c16/32768-8.json",
+              "x": "C8"
+            }
+          ]
+        },
+        {
+          "label": "8 slots",
+          "points": [
+            {
+              "artifact": "raw/c8/32768-1.json",
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/c8/32768-2.json",
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/c8/32768-4.json",
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/c8/32768-8.json",
+              "x": "C8"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Time per output token · p50",
+      "metric": "metrics.mean_inter_token_latency_ms_p50",
+      "x_label": "Concurrent requests",
+      "y_label": "Milliseconds",
+      "series": [
+        {
+          "label": "16 slots",
+          "points": [
+            {
+              "artifact": "raw/c16/32768-1.json",
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/c16/32768-2.json",
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/c16/32768-4.json",
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/c16/32768-8.json",
+              "x": "C8"
+            }
+          ]
+        },
+        {
+          "label": "8 slots",
+          "points": [
+            {
+              "artifact": "raw/c8/32768-1.json",
+              "x": "C1"
+            },
+            {
+              "artifact": "raw/c8/32768-2.json",
+              "x": "C2"
+            },
+            {
+              "artifact": "raw/c8/32768-4.json",
+              "x": "C4"
+            },
+            {
+              "artifact": "raw/c8/32768-8.json",
+              "x": "C8"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "output": "graphs/slots.svg",
+  "data_output": "graphs/slots.json"
+}

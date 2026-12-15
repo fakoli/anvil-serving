@@ -4,25 +4,30 @@
 
 ## Current status and review date
 
-!!! info "Decision snapshot (2026-12-05 Primary Node 128 GB validation, 1M qualification, & promotion)"
+!!! info "Decision snapshot · 2026-12-15"
 
-    - **Product role:** User-authorized `current`, `promoted` primary deployment (`llm.primary`, `llm.auxiliary`, `vision.general`, `vision.ocr`).
-    - **Selected configuration:** `local-inference-lab/DeepSeek-V4.1-Flash-1017-TrellisMX-2.35bpw-FLARE` (`revision 441d66d52659eba55714d981988161af0327adb8`, `gb202`, signed & verified) in single-instance `TP=2` mode on `ghcr.io/local-inference-lab/flare@sha256:562819fe86fbd1db4c3c753b754a6e94ff257ed6f81904b3bed542f3a3aeb6d5` (`release-6de4d16-main-20261205`), `--gpus 0,1`, `--max-concurrency 16`, DSpark `MTP-7` adaptive verification, NVMe disk+`io_uring` Engram (`32 GiB` row cache + `5.72 GiB` resident RAM scales, `4` disk workers), `--prefix-cache-memory 0`, `--kv-cache-limit memory` (`11.1 GiB` / `6,626,304` KV tokens), `--bypass-performance-check`, `1,048,576` context, `65,536` max output, `["text", "image"]` (`images_per_request=8`), `temperature=0.6`, `top_p=0.95`, `supportedReasoningEfforts=["minimal", "low", "medium", "high", "xhigh", "max"]` (direct API also accepts `"none"`).
-    - **Measured hardware:** `Primary Node` (`2x NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition`, `96 GiB` each; `128 GB` / `122.7 GiB` host RAM; PCIe Gen5 NVMe).
-    - **Evidence and bounded result:** `functional`, `capacity`, `quality`, `routed-client-acceptance`; **`keep 128 GB`** (`139/139` Phase 1 soak at `9.51 GiB` peak cgroup / `78.12 GiB` min `MemAvailable`; `200/200` Phase 2 `C=16` `32 GiB` cache at `42.56 GiB` peak cgroup / `47.36 GiB` min `MemAvailable`, `0` swap-outs, `0.0%` memory PSI), `10/10` `eval preflight` (`20/20` tools, `108K` `long-tools`, `image`, `ocr`), **`8/8` unique-prefix needle retrieval through `1,035,640` actual tokens** (`73.85s` cold TTFT, `14,024 tok/s` prefill, `99.9%` Engram hit), **`4/4` concurrent `4×208K`** (`832,840` tokens in `48.33s`, `17,232 tok/s` agg), `328.3 tok/s` `C=1` decode p50 (`192.0 tok/s` non-thinking prose), **`991.6 tok/s`** `4K C16` agg (`32/32`), and **`607.0 tok/s`** `Mixed C16` agg (`32/32`).
-    - **Decision:** `current`, `promoted` on `Primary Node`; [`local-inference-lab/Qwen4-35B-A3B-FLARE`](qwen4-35b-a3b.md) `1P1D` retained as rollback.
-    - **Important limitation:** Phase 2 capacity sweeps (`4K C2..C16`, `Mixed C4/C8/C16`) used `prompt_cache_mode=shared` and small samples (`n=8..32`); `4K C1` under `max_tokens=4096` truncated `1/6` (`low`) and `2/6` (`default`) inside `<think>` (`performance_eligible=false`); no `aider` Polyglot or `SWE-bench_Verified` run in this window; upstream rejects `reasoning_effort="off"` (HTTP `400`); `--bypass-performance-check` used on unmodified host PCIe settings.
-    - **Evidence cutoff:** 2026-12-05.
-    - **Review dates:** 2026-12-05 (FLARE TP2 promotion); 2026-10-15 (historical EXL3 2.7 bpw diagnostics).
+    - **Product role** — Flash 1214 replaced 1017 for text, tool use and vision in this campaign.
+    - **Selected configuration** — Flare TP2, disk Engram and 16 slots on two RTX PRO 6000 Max-Q GPUs with 256 GB host RAM.
+    - **Evidence and bounded result** — The [public standard run](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance) sustained all nine decode cells. Short prefill tests differed by less than 3% across the RAM and disk profiles.
+    - **Decision** — `current`, `promoted` with owner approval. 1017 became the `rollback` option.
+    - **Important limitation** — Seven short-budget answers failed. Coding quality remains unmeasured.
+    - **Evidence cutoff and review date** — 2026-12-15.
+
+[Upgrade campaign](../../findings/2026-12-15-deepseek-v41-flash-1214.md) · [Local Inference Lab measurements](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance)
+
+<!-- benchmark-records:metrics:2026-12-15-deepseek-v41-flash-1214 -->
 
 ### Review narrative
 
-This dossier is distinct from the historical [DeepSeek V4 Flash 0731](deepseek-v4-flash.md) dossier. It tracks two separate lineages on `Primary Node`'s dual RTX PRO 6000 Blackwell Max-Q pair:
+This dossier is distinct from the historical [DeepSeek V4 Flash 0731](deepseek-v4-flash.md) dossier. It tracks these trials on `Primary Node`'s dual RTX PRO 6000 Blackwell Max-Q pair:
 
-1. **2026-12-05 FLARE TrellisMX 2.35 bpw TP2 (promoted):** Solved the 128 GB host-RAM constraint cleanly via NVMe `O_DIRECT+io_uring` Engram with resident RAM scales (`5.72 GiB`) and a bounded row cache (`1 GiB` in Phase 1 validation, `32 GiB` in Phase 2 qualification and promotion), eliminating Selene shared-memory staging and leaving `47.36–50.11 GiB` free host RAM while qualifying `1,035,640` actual context tokens and `C=16` native concurrency. See [the 2026-12-05 finding](../../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark.md).
-2. **2026-10-15 EXL3 2.7 bpw diagnostics (historical, rejected/unqualified):** Earlier EXL3 diagnostics (`sudoingx/DeepSeek-V4.1-Flash-EXL3-2.7bpw@f7451e96`) retained compatibility-only Stage 2, bounded Stage 3 dummy-path (`r12`), Stage 4 checksum/basic diagnostics (`r7/r8`), full-role `r2/r3` resource-policy failures, and `r4` first-round Oracle8 failure. See [the 2026-10-15 replacement evaluation](../../findings/2026-10-15-replacement-evaluation.md).
+1. **2026-12-15 Flash 1214.** After testing both Engram storage modes and two slot limits, we kept the larger prefix cache and disk-backed tables. [See the results](../../findings/2026-12-15-deepseek-v41-flash-1214.md).
+2. **2026-12-05 FLARE TrellisMX 2.35 bpw TP2 (promoted):** Solved the 128 GB host-RAM constraint cleanly via NVMe `O_DIRECT+io_uring` Engram with resident RAM scales (`5.72 GiB`) and a bounded row cache (`1 GiB` in Phase 1 validation, `32 GiB` in Phase 2 qualification and promotion), eliminating Selene shared-memory staging and leaving `47.36–50.11 GiB` free host RAM while qualifying `1,035,640` actual context tokens and `C=16` native concurrency. See [the 2026-12-05 finding](../../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark.md).
+3. **2026-10-15 EXL3 2.7 bpw diagnostics (historical, rejected/unqualified):** Earlier EXL3 diagnostics (`sudoingx/DeepSeek-V4.1-Flash-EXL3-2.7bpw@f7451e96`) retained compatibility-only Stage 2, bounded Stage 3 dummy-path (`r12`), Stage 4 checksum/basic diagnostics (`r7/r8`), full-role `r2/r3` resource-policy failures, and `r4` first-round Oracle8 failure. See [the 2026-10-15 replacement evaluation](../../findings/2026-10-15-replacement-evaluation.md).
 
 ## Immutable identity
+
+**2026-12-15** · `local-inference-lab/DeepSeek-V4.1-Flash-1214-TrellisMX-2.35bpw-FLARE` at `434250a58613881b610df760cc76e141bfb7fb9e` (pre-QAD `gb202`). [Full image and package identity](../../findings/2026-12-15-deepseek-v41-flash-1214-evidence/configuration.json).
 
 ### 2026-12-05 promoted FLARE TrellisMX 2.35 bpw (`gb202`)
 - **Model artifact:** `local-inference-lab/DeepSeek-V4.1-Flash-1017-TrellisMX-2.35bpw-FLARE` (`revision 441d66d52659eba55714d981988161af0327adb8`, `model.safetensors` LFS SHA-256 `6fbca703944263dc4f1f15ca005f6e085b596268aba92d78af54a1663b3e4afe`, `364 GiB` on disk).
@@ -38,10 +43,14 @@ This dossier is distinct from the historical [DeepSeek V4 Flash 0731](deepseek-v
 
 ## Tested hardware and topology
 
+Flash 1214 used two 96 GB Max-Q GPUs in TP2 with 256 GB of host RAM. See the [RTX PRO 6000 measurements](../hardware/rtx-pro-6000.md).
+
 - **2026-12-05 promoted TP2 topology:** `Primary Node` (`2x NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition`, `96 GiB` / `97,887 MiB` each, `300 W` TDP; `128 GB` / `122.70 GiB` OS-usable system RAM; PCIe Gen5 NVMe XFS). Single-instance `TP=2` across both GPUs (`176.4 GiB` allocated GPU memory + `11.1 GiB` GPU KV pool) with NVMe-backed Engram and zero Selene shared-memory pool.
 - **2026-10-15 historical EXL3 diagnostics:** Stage 2 used one RTX PRO 6000 Max-Q GPU; Stages 3–4 and full-role `r2/r3/r4` used the dual-GPU TP2 pair.
 
 ## Engine, quantization, KV, context, and concurrency recipe
+
+**Flash 1214** · Flare 0.7.4 build `1204b6d1`, TrellisMX 2.35 bpw, adaptive MTP-7, 1,048,576 tokens per request, 16 slots and memory-limited FP8 KV. Disk Engram used four workers, resident scales and a 64 GiB row cache. The host prefix budget was another 64 GiB.
 
 ### Promoted FLARE TP2 recipe (`2026-12-05`)
 - **Router contract (`llm.primary`, `llm.auxiliary`, `vision.general`, `vision.ocr`):** `served_model_name = "DeepSeek-V4.1-Flash"`, `1,048,576` context, `65,536` max output tokens, `C16` concurrency, `kv_cache_capacity_tokens = 6,626,304`, `modalities = ["text", "image"]` (`images_per_request = 8`), `supportedReasoningEfforts = ["minimal", "low", "medium", "high", "xhigh", "max"]` (direct API also accepts `"none"`), `extra_body_defaults = { temperature = 0.6, top_p = 0.95 }`.
@@ -52,6 +61,13 @@ This dossier is distinct from the historical [DeepSeek V4 Flash 0731](deepseek-v
 - Stage 3/4 configured EXL3 2.7 bpw, TP2, C1, 64K context, text-only, 512 MiB KV, `FULL_DECODE_ONLY`. Full-role `r2/r3/r4` configured 327680/C4, 8 images, 2 GiB/1.5 GiB KV override, and 2048 batch tokens; see [2026-10-15 configuration reconstruction](../../findings/2026-10-15-replacement-evaluation/configuration-reconstruction.json).
 
 ## Evidence by measurement class
+
+### 2026-12-15 Flash 1214
+
+- **Status** — `functional` and `capacity` checks, with a separate standard benchmark.
+- **Measured** — Core 4/4, vision 2/2 and retrieval at 900,065 actual prompt tokens. See the [public run](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance) for cold prefill and sustained decode.
+- **Limits** — The 4K output budget left 7/54 answers empty. No matched quality comparison.
+- **Evidence** — [Finding](../../findings/2026-12-15-deepseek-v41-flash-1214.md) and [artifact index](../../findings/2026-12-15-deepseek-v41-flash-1214-evidence/README.md).
 
 ### 2026-12-05 FLARE TP2 — 128 GB feasibility & 12-minute soak (Phase 1)
 - **Status:** `functional`, `capacity` (`keep 128 GB` verdict; rollback verified).
@@ -84,9 +100,11 @@ This dossier is distinct from the historical [DeepSeek V4 Flash 0731](deepseek-v
 
     Benchmark reports, dossier entries, and artifacts never authorize live promotion or routing changes on their own.
 
-After explicit user authorization (`2026-12-05`), `local-inference-lab/DeepSeek-V4.1-Flash-1017-TrellisMX-2.35bpw-FLARE` `TP=2` is **`current`, `promoted`** on `Primary Node` (`llm.primary`, `llm.auxiliary`, `vision.general`, `vision.ocr`) via zero-restart `route_revision = 4` (`RestartCount = 0`), with [`local-inference-lab/Qwen4-35B-A3B-FLARE`](qwen4-35b-a3b.md) `1P1D` retained for rollback.
+The owner approved 1214 on December 14. The final disk profile passed seven direct and eight routed checks. We retained 1017 as the rollback configuration.
 
 ## Failures and gotchas
+
+Two Flare 0.7.4 images behaved differently on 1214. Pin the digest and verify Engram partitions before switching. See the [trial log](../../findings/2026-12-15-deepseek-v41-flash-1214-evidence/friction-log.md).
 
 - **FLARE `6de4d16` TP>1 PCIe preflight check:** First startup exited before loading weights due to 6 host PCIe settings (`EnablePCIERelaxedOrderingMode=0`, Resizable BAR off, 4 P2P `RegistryDwords`); resolved cleanly with `--bypass-performance-check` without touching host BIOS/driver.
 - **`reasoning_effort = "off"` rejected (HTTP `400`):** Unlike `Qwen4-35B-A3B-FLARE` (which accepted `"off"` and rejected `"none"`/`"medium"`), DeepSeek accepts `["none", "minimal", "low", "medium", "high", "xhigh", "max"]` and rejects `"off"`. Router compat declares `["minimal", "low", "medium", "high", "xhigh", "max"]` so `anvil-serving harness sync clients` maps Pi's `"off"` to `null` while direct API callers may still send `"none"`.
@@ -96,6 +114,8 @@ After explicit user authorization (`2026-12-05`), `local-inference-lab/DeepSeek-
 - **Historical EXL3 caveats (`2026-10-15`):** Dummy text has no quality meaning, and engine-reported KV token counts do not substitute for measured long-context or concurrency tests.
 
 ## Dated run history
+
+- **2026-12-15** · [Flash 1214 vs 1017, disk vs RAM and slot limits](../../findings/2026-12-15-deepseek-v41-flash-1214.md).
 
 - **2026-12-05:** [DeepSeek V4.1 Flash 1017 FLARE TP2 128 GB Validation, 1M Context Qualification, and Primary Promotion](../../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark.md) (`Primary Node`, `2x RTX PRO 6000 Max-Q`, `128 GB` RAM, `1,048,576` context, `C16`, `32 GiB` NVMe Engram cache, `current`, `promoted`; [artifact index](../../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark-evidence/README.md)).
 - **2026-10-15:** [replacement evaluation](../../findings/2026-10-15-replacement-evaluation.md): historical EXL3 2.7 bpw Stage 2 compatibility-only, Stage 3 `r12` dummy-path pass, Stage 4 `r7/r8` diagnostics, full-role `r2/r3` resource failures, `r4` Oracle8 failure (`no-promotion`).
