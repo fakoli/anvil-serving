@@ -66,9 +66,10 @@ The script exercises the comparison controls at 320, 390, 430, 768, 1024,
 1280 and 1440 CSS pixels across light and dark themes. It checks the selected
 runs, numbers, source links, shared URL, clipboard denial, five-column limit,
 reset and layout. It also opens the findings and results explorer. Console
-errors fail the check. Review warnings and inspect the screenshots in the
-printed temporary directory. Preserve a private
-receipt before temporary cleanup.
+errors fail the check except for HTTP 403 or 429 on the two optional GitHub
+repository badges. These generate warnings under anonymous rate limits.
+Review warnings and inspect the screenshots in the printed temporary
+directory. Preserve a private receipt before temporary cleanup.
 
 ## Inspect before signing off
 

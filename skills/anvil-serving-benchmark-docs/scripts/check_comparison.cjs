@@ -166,8 +166,15 @@ async function main() {
       if (response.status() >= 400 && url.origin === origin) errors.add(response.status() + " " + url.pathname);
     });
     page.on("console", message => {
-      if (message.type() === "error") errors.add(message.text().slice(0, 180));
-      if (message.type() === "warning") console.warn(message.text().slice(0, 180));
+      if (!["error", "warning"].includes(message.type())) return;
+      const text = message.text().slice(0, 180);
+      // Material fetches optional repository badges under GitHub's anonymous quota.
+      const repository = "https://api.github.com/repos/fakoli/anvil-serving";
+      const optionalBadge = [repository, repository + "/releases/latest"].includes(message.location().url)
+        && /^Failed to load resource: .*status of (403|429)\b/.test(text);
+      if (optionalBadge) console.warn("GitHub badge unavailable:", text);
+      else if (message.type() === "error") errors.add(text);
+      else console.warn(text);
     });
     for (const width of [390, 1440, 320, 430, 768, 1024, 1280]) {
       await openPreview(page, compare.href, width, 940, [320, 768, 1440].includes(width));
