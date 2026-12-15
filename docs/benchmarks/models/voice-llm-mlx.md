@@ -4,7 +4,9 @@
 
 ## Current status and review date
 
-Latest additional review, 2026-10-06: no LLM replacement is qualified. Stock 0.32.0/MLX 0.32.3 and private-cache0 profiles are distinct from the September runtime/revisions below. Retain existing 4B, without newly qualifying it.
+Reviewed 2026-12-14 using the December 9 [M4 Max comparison](../../findings/2026-12-09-m4-max-voice-model-bakeoff.md). The control was retained. No replacement qualified.
+
+Earlier review, 2026-10-06: no LLM replacement is qualified. Stock 0.32.0/MLX 0.32.3 and private-cache0 profiles are distinct from the September runtime/revisions below. Retain existing 4B, without newly qualifying it.
 
 !!! info "Decision snapshot"
 
@@ -87,6 +89,12 @@ public reproduction bundle. Reconstruct and review them before any managed load.
 - **Limits:** neither lane has an eligible capacity result or promotion decision.
 
 ## Evidence by measurement class
+
+### 2026-12-09 — Answer model on Apple M4 Max
+
+Gemma 4 12B passed 135 of 144 attempts against Qwen3-4B’s 132 at roughly twice the median latency. Bolt and Granite answered faster but passed fewer attempts. The strict format and 8K capacity tests were not repeated.
+
+The direct component tests measured quality and function. They did not cover an end-to-end voice turn. [Answer model](../../findings/2026-12-09-m4-max-voice-model-bakeoff.md#answer-model) · [Per-case evidence](../../findings/2026-12-09-m4-max-voice-model-bakeoff-evidence/results.json).
 
 ### Qwen3.5-9B functional, quality, and capacity
 
@@ -179,6 +187,8 @@ public reproduction bundle. Reconstruct and review them before any managed load.
   endpoint details remain operator-private; public evidence records outcomes only.
 
 ## Dated run history
+
+- 2026-12-09 — [Answer model](../../findings/2026-12-09-m4-max-voice-model-bakeoff.md#answer-model) on Apple M4 Max.
 
 - 2026-10-06 — [English voice qualification](../../findings/2026-10-06-m4-max-voice-quality-qualification.md#llm-results).
 

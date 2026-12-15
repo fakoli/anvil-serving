@@ -4,7 +4,9 @@
 
 ## Current status and review date
 
-Latest additional review, 2026-10-06: existing Kokoro FastAPI 0.8.2/MPS control retained, with no human naturalness winner or new control qualification. The older RTX snapshot below remains historical.
+Reviewed 2026-12-14 using the December 9 [M4 Max comparison](../../findings/2026-12-09-m4-max-voice-model-bakeoff.md). The control was retained. No replacement qualified.
+
+Earlier review, 2026-10-06: existing Kokoro FastAPI 0.8.2/MPS control retained, with no human naturalness winner or new control qualification. The older RTX snapshot below remains historical.
 
 !!! info "Decision snapshot"
 
@@ -89,6 +91,12 @@ qualification or a new deployment decision.
 
 ## Evidence by measurement class
 
+### 2026-12-09 — Speech generation on Apple M4 Max
+
+On 60 prompts, Phonon returned complete clips in 211 ms at the median against Kokoro’s 1,140 ms. Similar transcription error rates do not establish listener preference. MagpieTTS had higher error and latency. ZONOS3-Mini failed one request and produced 11 clips with empty transcriptions.
+
+The direct component tests measured quality and function. They did not cover an end-to-end voice turn. [Speech generation](../../findings/2026-12-09-m4-max-voice-model-bakeoff.md#speech-generation) · [Per-case evidence](../../findings/2026-12-09-m4-max-voice-model-bakeoff-evidence/results.json).
+
 ### Co-resident TTS path
 
 - **Status:** `functional`, bounded `capacity`.
@@ -140,6 +148,8 @@ qualification or a new deployment decision.
   do not describe the retained Dark result.
 
 ## Dated run history
+
+- 2026-12-09 — [Speech generation](../../findings/2026-12-09-m4-max-voice-model-bakeoff.md#speech-generation) on Apple M4 Max.
 
 - 2026-10-06 — [English voice qualification](../../findings/2026-10-06-m4-max-voice-quality-qualification.md#tts-results).
 

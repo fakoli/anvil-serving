@@ -38,7 +38,7 @@
    "metric": "Nemotron Unified ASR 0.6B holdout human WER",
    "value": 2.629,
    "unit": "%",
-   "condition": "120 human utterances; C1 p50 46 ms vs control 47 ms"
+   "condition": "120 human holdout utterances; holdout p50 46 ms vs control 47 ms"
   },
   {
    "metric": "Phonon-31m complete-clip p50",
@@ -56,7 +56,7 @@
    "metric": "MagpieTTS 357M v2607 ASR-proxy fidelity WER",
    "value": 10.793,
    "unit": "%",
-   "condition": "Kokoro control 8.118%; paired delta +2.68 pp [+0.31, +5.25]; whole-clip response p50 1337 ms"
+   "condition": "Kokoro control 8.118%; paired delta +2.68 pp [+0.32, +5.20]; whole-clip response p50 1337 ms"
   },
   {
    "metric": "Gemma 4 12B semantic pass",

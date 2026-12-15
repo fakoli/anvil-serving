@@ -1,5 +1,15 @@
 # Benchmark run catalog
 
+## 2026-12-09 Apple M4 Max voice comparison
+
+Direct component tests on one 40-core GPU with 48 GiB unified memory. The [configuration](../findings/2026-12-09-m4-max-voice-model-bakeoff.md#configuration) records revisions and runtime settings. No model was promoted.
+
+| Component | Comparison | Evidence |
+| --- | --- | --- |
+| Speech recognition | Cohere Transcribe 2.0 led on 120 human holdout utterances (2.361% WER against Parakeet’s 3.433%) at about twice the latency. Nano and Nemotron both scored 2.629%. Only the full Cohere 2.0 model had a holdout interval excluding zero. Fluid Speech Pro had no holdout run. | [Dossier](models/parakeet.md#evidence-by-measurement-class) · [Finding](../findings/2026-12-09-m4-max-voice-model-bakeoff.md#speech-recognition) |
+| Speech generation | On 60 prompts, Phonon returned complete clips in 211 ms at the median against Kokoro’s 1,140 ms. Similar transcription error rates do not establish listener preference. MagpieTTS had higher error and latency. ZONOS3-Mini failed one request and produced 11 clips with empty transcriptions. | [Dossier](models/kokoro.md#evidence-by-measurement-class) · [Finding](../findings/2026-12-09-m4-max-voice-model-bakeoff.md#speech-generation) |
+| Answer model | Gemma 4 12B passed 135 of 144 attempts against Qwen3-4B’s 132 at roughly twice the median latency. Bolt and Granite answered faster but passed fewer attempts. The strict format and 8K capacity tests were not repeated. | [Dossier](models/voice-llm-mlx.md#evidence-by-measurement-class) · [Finding](../findings/2026-12-09-m4-max-voice-model-bakeoff.md#answer-model) |
+
 ## 2026-12-09 Qwen4-35B-A3B-FP8 single-GPU limited benchmark
 
 - **Report and evidence:** [finding](../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu.md), [artifact index](../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu-evidence/README.md), [summary JSON](../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu-evidence/summary.json).

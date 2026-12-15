@@ -6,6 +6,12 @@ statements are historical, with no current live-state or code-release claim.
 This page reports only the measured same-host Apple Silicon lane;
 it does not describe the RTX fleet or the reference Mini-to-Dark topology.
 
+## 2026-12-09 Voice component comparison
+
+The [December study](../../findings/2026-12-09-m4-max-voice-model-bakeoff.md) used the 40-core Apple GPU and 48 GiB of unified memory. Three recognizers reduced observed holdout word error. Phonon returned complete clips faster than Kokoro, and Gemma passed three more semantic attempts than Qwen3-4B at about twice the latency. These direct measurements leave microphone performance, human preference and sustained operation open. No model was promoted.
+
+[Run catalog and dossiers](../runs.md#2026-12-09-apple-m4-max-voice-comparison) · [Retained evidence](../../findings/2026-12-09-m4-max-voice-model-bakeoff-evidence/README.md).
+
 ## VoiceChat feasibility stop
 
 On 2026-09-19, the VoiceChat MLX candidate was inspected but not acquired,

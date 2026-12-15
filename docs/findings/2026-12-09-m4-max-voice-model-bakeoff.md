@@ -1,13 +1,13 @@
 # Apple M4 Max voice model bakeoff — 2026-12-09
 
-**Decision:** no-promotion. Recent speech recognition (STT), speech generation (TTS) and small answer models (LLM) were compared with the existing controls on the frozen October corpora. Two candidates are worth a follow-up, but no service changed.
+**Decision:** no-promotion. Recent speech recognition (STT), speech generation (TTS) and small answer models (LLM) were compared with the existing controls on the frozen October corpora. The results support follow-up tests. No service changed.
 
 ## Outcome
 
-- **STT:** two candidates beat Parakeet TDT 0.6B v3 on the 120-utterance human holdout.
+- **STT:** three candidates had lower observed WER than Parakeet TDT 0.6B v3 on the 120-utterance human holdout.
   - Cohere Transcribe 2.0 (2B) is the most accurate: 2.361% vs 3.433% word error rate (WER), and the paired interval excludes zero. It costs about twice the latency and almost three times the memory.
-  - Nemotron Unified ASR 0.6B reaches 2.629% at the same latency and memory as Parakeet. Its interval ends at zero.
-- **TTS:** Gradium Phonon-31m returned complete clips about 5× faster than Kokoro (p50 211 ms vs 1140 ms). It used a small fraction of the memory, with equivalent ASR-proxy fidelity (8.210% vs 8.118% WER). Nobody has listened to it yet, and listening decides this.
+  - Cohere Transcribe 2.0 Nano and Nemotron Unified ASR 0.6B both reached 2.629%. Both paired intervals touch zero in the reproducible analysis below. Holdout p50 was 42 ms for Nano, 46 ms for Nemotron and 47 ms for Parakeet.
+- **TTS:** Gradium Phonon-31m returned complete clips about 5× faster than Kokoro (p50 211 ms vs 1140 ms). It used a small fraction of the memory, with similar observed ASR-proxy WER (8.210% vs 8.118% WER). Nobody has listened to it yet, and listening decides this.
   - NVIDIA MagpieTTS 357M was slower to first audio than Kokoro (p50 1337 ms vs 1139 ms) and less faithful (10.793% vs 8.118%; the paired interval excludes zero). It is not a candidate.
 - **LLM:** Qwen3-4B remains the best balance.
   - Gemma 4 12B scored higher (135/144 vs 132/144) at twice the latency.
@@ -27,7 +27,7 @@
 
 ## Configuration
 
-All runs used one Apple M4 Max (40-core GPU, 48 GiB unified memory) on the same day. The controls are the live production services. Their October numbers reproduced exactly for STT and TTS fidelity, and for LLM pass counts.
+All runs used one Apple M4 Max (40-core GPU, 48 GiB unified memory) on the same day. The controls were the production services on the test date. Their exact loaded checkpoint revisions were not independently attested. Their October numbers reproduced exactly for STT and TTS fidelity, and for LLM pass counts.
 
 - **Controls:**
   - STT: Parakeet TDT 0.6B v3 on parakeet.cpp Metal.
@@ -36,7 +36,7 @@ All runs used one Apple M4 Max (40-core GPU, 48 GiB unified memory) on the same 
 - **MLX Audio candidates:** MLX Audio 0.6.10 (`602f00a469c025b8f48d6d95565f593aa49e12b6`) on MLX 0.32.5, through the pinned loopback [audio runtime launcher](../MLX-AUDIO-RUNTIME.md). TTS candidates used [`voice.tts.streaming_interval`](../cli/voice.md#tts-corpus) = 0.32 s so that first-audio latency is not hidden by the 2 s default chunk.
 - **MagpieTTS:** NVIDIA NeMo-Speech.cpp 0.3.1, the macOS arm64 Metal release (checksum verified), serving the v2607 f16 GGUF with the NanoCodec 22 kHz f16 decoder on loopback. Fixed seed 20261006, default speaker 0. Its OpenAI-compatible speech route returns the whole clip in one response, so first audio and complete clip are the same.
 - **LLM candidates:** mlx-lm 0.32.2 (`93e6d4a`), with C1 decode and prompt cache size 0.
-- **Weights:** every candidate came through `anvil-serving models pull` at the exact revision listed below, with hash verification. MagpieTTS came through `nemo-speech pull`, which checks the size and SHA-256 of each file at the revision pinned in that release.
+- **Weights:** all candidates except MagpieTTS came through `anvil-serving models pull` at the exact revision listed below, with hash verification. MagpieTTS came through `nemo-speech pull`, which checks the size and SHA-256 of each file at the revision pinned in that release.
 
 | Role | Model | Revision | Runtime |
 |---|---|---|---|
@@ -56,12 +56,12 @@ All runs used one Apple M4 Max (40-core GPU, 48 GiB unified memory) on the same 
 | Model | Canonical WER | Δ vs control [95% CI] | Holdout WER | Δ vs control [95% CI] | C1 p50 / p95 ms | C4 p50 ms | Synthetic WER | Memory |
 |---|---|---|---|---|---|---|---|---|
 | Parakeet TDT 0.6B v3 (control) | 3.064% | — | 3.433% | — | 46 / 80 | — | 0.00% | 1.6 GB |
-| Cohere Transcribe 2.0 | **2.228%** | −0.84 [−2.43, +0.43] | **2.361%** | **−1.07 [−2.07, −0.24]** | 101 / 170 | 367 | 3.45% | 4.5 GB |
-| Nemotron Unified ASR 0.6B | 2.507% | −0.56 [−1.77, +0.52] | 2.629% | −0.81 [−1.74, 0.00] | 47 / 79 | 179 | 3.45% | 1.6 GB |
-| Cohere Transcribe 2.0 Nano | 3.064% | 0.00 [−1.06, +1.18] | 2.629% | −0.81 [−1.80, −0.05] | 43 / 79 | 156 | 6.90% | 1.0 GB |
+| Cohere Transcribe 2.0 | **2.228%** | −0.84 [−2.40, +0.41] | **2.361%** | **−1.07 [−2.07, −0.22]** | 101 / 170 | 366 | 3.45% | 4.5 GB |
+| Nemotron Unified ASR 0.6B | 2.507% | −0.56 [−1.73, +0.52] | 2.629% | −0.81 [−1.73, 0.00] | 47 / 79 | 179 | 3.45% | 1.6 GB |
+| Cohere Transcribe 2.0 Nano | 3.064% | 0.00 [−1.06, +1.20] | 2.629% | −0.81 [−1.80, 0.00] | 43 / 79 | 156 | 6.90% | 1.0 GB |
 | Fluid Speech Pro (f32 GGUF) | 3.343% | +0.28 [0.00, +0.95] | not run | — | 50 / 86 | 181 | 27.59% | 2.7 GB |
 
-Δ is in percentage points. Memory is the macOS physical footprint at the end of the run. Every request succeeded.
+Δ is in percentage points. The C1 and C4 latency columns use only canonical human utterances, with linearly interpolated percentiles. The control has no C4 run. The separate holdout medians above use all 120 human utterances. Memory is the macOS physical footprint at the end of the run. Every request succeeded.
 
 Synthetic WER covers six agent-style utterances. Most of the candidate "errors" there are digits written where the reference spells the number out (`$20` for "twenty dollars"). The frozen scorer counts these as errors. An answer model reads digits without trouble, so this matters less than the human WER.
 
@@ -79,7 +79,7 @@ First PCM is the first complete PCM frame over HTTP, not acoustic playback. Phon
 MagpieTTS is not a candidate:
 
 - It returns each clip whole, so a listener waits for the full sentence. The median wait was 1337 ms, against 1139 ms for Kokoro's first audio, and long answers waited up to 6.4 s.
-- Fidelity was 2.68 points worse than Kokoro, with a paired interval of [+0.31, +5.25].
+- Fidelity was 2.68 points worse than Kokoro, with a paired interval of [+0.32, +5.20].
 - The gap comes from the six long-form prompts: 31 word errors against Kokoro's 1, while the other nine categories were level (86 errors against 87). In those prompts Magpie dropped a clause ("Close the window,"), and inserted filler at sentence joins ("A. A.", "Though.").
 - These numbers come from one seed and the default speaker.
 
@@ -92,12 +92,12 @@ The Kokoro control process had a 10 GB physical footprint when measured.
 
 ## Answer model
 
-| Model | Pass | p50 / p95 ms | Memory | Failing cases (each 3/3) |
+| Model | Pass | p50 / p95 ms | Memory | Failing cases (three failures per case unless noted) |
 |---|---|---|---|---|
 | Qwen3-4B-Instruct-2507 4-bit (control) | 132/144 | 223 / 453 | 2.8 GB | 1 arithmetic error; 3 correct answers in the wrong format |
 | Gemma 4 12B it 4-bit | **135/144** | 439 / 1081 | 6.9 GB | 2 arithmetic errors; 1 timestamp format |
 | Nemotron-3.5-Bolt-E4B, local 4-bit | 126/144 | **127** / 407 | 4.5 GB | 3 arithmetic errors; 1 incomplete answer; 1 timestamp format; 1 spelled number |
-| Granite 4.2 3B q4 | 115/144 | 142 / 359 | 2.1 GB | 6 arithmetic errors; 1 digit order; 1 template leak; 2 rewordings |
+| Granite 4.2 3B q4 | 115/144 | 142 / 359 | 2.1 GB | 6 arithmetic errors; 1 digit order; 1 template leak (2/3 failures); 2 rewordings |
 
 Latency is the full response. Answers are short: median 3–5 completion tokens.
 
@@ -105,7 +105,6 @@ Latency is the full response. Answers are short: median 3–5 completion tokens.
 
 - **Integration stops.** The reviewed launcher refused the Fluid Speech Pro MLX build and Kokoro-82M MLX because neither config declares its real `model_type`. Fluid Speech Pro was tested from its GGUF instead.
 - **Nemotron 3.5 Transcribe 30B-A4B:** about 19 GB at 4-bit, too large to share this laptop with the other stages.
-- **Other TTS releases:** Cohere has released no text-to-speech model, and Kokoro has no release newer than v1.0.
 - **MagpieTTS streaming and Q8_0:** NeMo-Speech.cpp's OpenAI-compatible route only returns whole clips; no streaming path was tested. The smaller Q8_0 GGUF was not tested either.
 - **Moondream Parakeet Ultra:** needs parakeet.cpp 0.6 or later. Its fine-tune, Fluid Speech Pro, was tested instead.
 - **KittenTTS 2 mini:** MLX and streaming support are unverified.
