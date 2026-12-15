@@ -61,6 +61,18 @@ grants. Check any client-side deadline as well. The noninteractive form is
 `sudo anvil-serving memory access extend --grant GRANT_ID --until TIMESTAMP`.
 Review the resulting receipt and confirm with only `--confirm --receipt`.
 
+## Identify the bot that saved a memory
+
+In Hindsight, inspect the tags on the source record. For example, when an
+enrolled bot with the home bank `researcher` saves a note in another bank,
+the governed router adds `writer:bot:researcher`. The same tag follows that
+bot on home and fleet writes through REST and MCP. Callers can filter recall
+by this tag. The router reserves the `writer:bot:` prefix on retain.
+
+The tag identifies the authenticated bot that submitted the note. A bot can
+quote someone else, and a derived observation can combine several sources.
+Earlier records and writes outside this router have no such guarantee.
+
 ## Client boundary and compatibility
 
 Keep owner administration out of assistant tools. Users review personal
