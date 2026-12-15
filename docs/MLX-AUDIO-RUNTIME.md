@@ -5,10 +5,10 @@ with the installed MLX Audio engine. The operator CLI remains stdlib-only. The
 external audio environment owns MLX, MLX Audio, FastAPI, uvicorn, and their
 dependencies; importing `anvil_serving.voice.audio_runtime` does not import them.
 
-The supported upstream pin is MLX Audio **0.5.8**, Git commit
+The default upstream pin is MLX Audio **0.5.8**, Git commit
 `70f4add32911bab6f869b824864ad9f1e24dcb97`, from
 [Blaizzy/mlx-audio](https://github.com/Blaizzy/mlx-audio/tree/70f4add32911bab6f869b824864ad9f1e24dcb97).
-Startup requires both that distribution version and matching Git provenance in
+Startup requires the selected distribution version and matching Git provenance in
 its installed `direct_url.json`. A version-only wheel or another source commit
 fails closed. `--mlx-audio-version` and `--mlx-audio-commit` expose this reviewed
 pair explicitly; other pins require a reviewed adapter update.
@@ -102,8 +102,9 @@ when comparing runs. An unset allocation option preserves MLX's defaults.
 
 For an explicit free-buffer cache policy, add `--mlx-cache-limit-mib 256` to the
 supervisor arguments. `--mlx-cache-limit-mib 0` disables retained free buffers;
-the accepted range is 0 through 1,048,576 MiB. This option requires reviewed MLX
-**0.32.3** and is applied once on the inference worker before model preload.
+the accepted range is 0 through 1,048,576 MiB. The cache limit and memory trace
+require MLX **0.32.3** for MLX Audio 0.5.8 or MLX **0.32.5** for MLX Audio
+0.6.10. The inference worker applies the limit once before model preload.
 The startup JSON policy record includes the selected limit, previous limit in
 bytes, tracing state, and application boundary. MLX reclaims excess cached free
 buffers on subsequent allocation. The policy does not limit live model weights,
