@@ -8,7 +8,7 @@ from anvil_serving.router.memory_mcp import _tools
 
 ROOT = Path(__file__).resolve().parents[2]
 LEAVES = {"memory bank show": "read", "memory bank check": "read", "memory bank create": "mutate", "memory access show": "read",
-          "memory access grant": "mutate", "memory access revoke": "mutate", "memory notes publish": "mutate", "memory notes transfer": "mutate"}
+          "memory access grant": "mutate", "memory access extend": "mutate", "memory access revoke": "mutate", "memory notes publish": "mutate", "memory notes transfer": "mutate"}
 
 
 def test_memory_family_catalog_and_manifest_agree():

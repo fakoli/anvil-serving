@@ -16,6 +16,7 @@ does not confer those permissions. Routine inspection returns no memory text.
 | A person or bot needs a home | `memory bank create` | Review the verified subject, target, readers and protections | Owner confirmation and installed identity profile | Verify the binding and test the intended client |
 | Access is unclear | `memory access show` | Inspect effective operations, overlaps and withdrawals | Owner inspection | Compare active grants with discovery and an authorized call |
 | A collaborator needs temporary access | `memory access grant` | Review the entire bank, operations, UTC deadline and residual rights | Owner confirmation | Verify scoped access and refusal at expiry |
+| A temporary grant needs more time | `memory access extend` | Select one active grant and review its preserved ID, operations and new deadline | Owner confirmation | Refresh the borrower catalog when required and verify the new cutoff |
 | A reviewed note should stay current | `memory notes publish` | Inspect or disable the exact recipe | Owner confirmation plus human approval | Confirm scope, job receipt and independent reader access |
 | Sharing should end | `memory access revoke` | Review one grant and what will remain | Owner confirmation | Retry a previously valid call and verify other grants still work |
 | A selected set needs a same-trust copy | `memory notes transfer` | Preview the installed plan and its collision and recovery holds | Owner confirmation | Verify the destination and preserve the source |
@@ -43,7 +44,7 @@ bank. This example allows the bot to recall facts and save new research.
 sudo anvil-serving memory access grant --principal BOT_ID --bank fleet-imported --for 24h --operation recall --operation retain
 ```
 
-The maximum is 24 hours from preview. Omit both operation flags for recall
+The initial maximum is 24 hours from preview. Omit both operation flags for recall
 only. Check the identity, operations and deadline before confirming with
 `sudo anvil-serving memory access grant --confirm --receipt RECEIPT`.
 The bot uses its existing key and verified node with the returned
@@ -51,6 +52,14 @@ The bot uses its existing key and verified node with the returned
 Use `memory access revoke --grant GRANT_ID` to preview early revocation.
 The fixed fleet grants and the bot's home route stay in place.
 Expiry ends access. Research already saved stays in the shared bank.
+
+For an active temporary grant, run `memory access extend` in an owner terminal
+to choose a later absolute deadline. Select **Extend** to confirm, or use
+the default **Cancel** to leave access unchanged. The deadline can be up to
+seven days from preview for fleet loans and 365 days for other temporary
+grants. Check any client-side deadline as well. The noninteractive form is
+`sudo anvil-serving memory access extend --grant GRANT_ID --until TIMESTAMP`.
+Review the resulting receipt and confirm with only `--confirm --receipt`.
 
 ## Client boundary and compatibility
 

@@ -26,6 +26,22 @@ def openclaw():
                 "compaction": {"mode": "safeguard", "reserveTokens": 65536, "keepRecentTokens": 20000}}}}
 
 
+@pytest.mark.parametrize(("selection", "text_only_result"), [
+    ({"primary": "anvil/llm.primary", "fallbacks": []}, None),
+    ({"primary": "anvil/llm.primary", "fallbacks": ["other/image"]},
+     {"fallbacks": ["other/image"]}),
+    ("anvil/llm.primary", None),
+])
+def test_openclaw_keeps_image_model_only_while_it_accepts_images(selection, text_only_result):
+    for inputs, expected in ((["text", "image"], selection), (["text"], text_only_result)):
+        source, document = catalog(), openclaw()
+        source["models"]["llm.primary"]["input"] = inputs
+        document["agents"]["defaults"]["imageModel"] = selection
+        rendered = sync._render_openclaw_document(
+            source, document, exclude_aliases="llm.secondary")
+        assert rendered["agents"]["defaults"].get("imageModel") == expected
+
+
 def test_cli_and_mcp_forward_explicit_policy(monkeypatch):
     from anvil_serving import harness
     from anvil_serving.control_plane.mcp.tools import openclaw as tool
