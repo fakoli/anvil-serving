@@ -8,11 +8,25 @@ from anvil_serving import benchmark_evidence as evidence
 from scripts import benchmark_cards
 
 
-def _run(path, expected_model):
+# Exact public labels used by the selected historical reports. Verify count
+# as well as family. New spellings need review against the dated finding.
+GPU_GROUPS = {
+    "2 × RTX PRO 6000": {
+        "2x RTX PRO 6000 Blackwell Max-Q", "2x-rtx-pro-6000",
+        "dual-rtx-pro-6000-maxq", "dual-rtx-pro-6000-blackwell-max-q",
+    },
+    "1 × RTX PRO 6000": {"rtx-pro-6000-maxq-tp1", "RTX PRO 6000 Blackwell Max-Q"},
+    "1 × RTX 5090": {"1x RTX 5090", "rtx5090-primary"},
+}
+
+
+def _run(path, expected_model, gpu):
     raw = evidence._load_json(path)
     model, _, metrics = benchmark_cards.sample(raw, {}, path)
     if model != expected_model or raw.get("model") != expected_model:
         raise ValueError(f"comparison model mismatch in {path}")
+    if raw.get("gpu") not in GPU_GROUPS.get(gpu, ()):
+        raise ValueError(f"comparison GPU mismatch in {path}")
     for key in ("context_tokens", "concurrency", "max_tokens"):
         if type(raw.get(key)) is not int or raw[key] <= 0:
             raise ValueError(f"invalid {key} in {path}")
@@ -58,7 +72,7 @@ def load_profiles(docs: Path):
                     or path.resolve() != path or path in seen):
                 raise ValueError(f"invalid or duplicate comparison source {filename}")
             seen.add(path)
-            run = _run(path, profile["model"])
+            run = _run(path, profile["model"], profile["gpu"])
             run["source"] = f"{folder}/{filename}"
             run["id"] = f"{key}.{run['context']}.{run['concurrency']}.{run['cache']}"
             runs.append(run)

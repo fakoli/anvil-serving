@@ -256,6 +256,9 @@ def test_compare_models_rejects_mislabeled_or_incomplete_runs():
     compare = _hook("benchmark_compare")
     path = REPO / "docs/findings/2026-12-15-deepseek-v41-flash-1214-evidence/raw"
     with pytest.raises(ValueError, match="model mismatch"):
-        compare._run(path / "c16/32768-1.json", "some-other-model")
+        compare._run(path / "c16/32768-1.json", "some-other-model", "2 × RTX PRO 6000")
+    for wrong_group in ("1 × RTX 5090", "1 × RTX PRO 6000", "unknown"):
+        with pytest.raises(ValueError, match="GPU mismatch"):
+            compare._run(path / "c16/32768-1.json", "DeepSeek-V4.1-Flash", wrong_group)
     with pytest.raises(ValueError, match="performance-eligible"):
-        compare._run(path / "qual/c16-4k.json", "DeepSeek-V4.1-Flash")
+        compare._run(path / "qual/c16-4k.json", "DeepSeek-V4.1-Flash", "2 × RTX PRO 6000")
