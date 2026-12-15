@@ -6,8 +6,27 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-14
+
+### Added
+
+- The serving owner can grant enrolled bots up to 24 hours of access to
+  the imported fleet bank. `memory access extend` previews and confirms a
+  later deadline for an active temporary grant without changing its ID or
+  operations. Fleet extensions are limited to seven days from preview.
+  Earlier client deadlines still apply.
+- The voice launcher accepts the reviewed MLX Audio 0.6.10 source pin
+  alongside the existing 0.5.8 default. The optional
+  `voice.tts.streaming_interval` setting controls chunk duration on
+  compatible speech endpoints in live and benchmark requests.
+- The [Apple M4 Max voice comparison](https://github.com/fakoli/anvil-serving/blob/v3.6.0/docs/findings/2026-12-09-m4-max-voice-model-bakeoff.md)
+  covers recognition, synthesis and answer quality. No model was promoted.
+
 ### Fixed
 
+- The Workbench browser fixture now starts with the supported smoke profile.
+  The site and bundled product guide list all eleven families, including
+  Anvil Memory.
 - `anvil-serving harness sync clients` no longer refuses a Pi settings file
   without `enabledModels`. Pi treats the missing setting as all available
   models, so the sync updates the Anvil models and leaves the setting absent.
@@ -3389,7 +3408,8 @@ The `harness-router` PRD (all 18 tasks, milestones M0–M3) landed in this relea
 - **The T017 traffic fixture is synthetic.** Traffic-metrics behavior is exercised against a
   synthetic fixture, not yet against real routed production traffic.
 
-[Unreleased]: https://github.com/fakoli/anvil-serving/compare/v3.5.0...HEAD
+[Unreleased]: https://github.com/fakoli/anvil-serving/compare/v3.6.0...HEAD
+[3.6.0]: https://github.com/fakoli/anvil-serving/compare/v3.5.0...v3.6.0
 [3.5.0]: https://github.com/fakoli/anvil-serving/compare/v3.4.0...v3.5.0
 [3.4.0]: https://github.com/fakoli/anvil-serving/compare/v3.3.0...v3.4.0
 [3.3.0]: https://github.com/fakoli/anvil-serving/compare/v3.2.1...v3.3.0

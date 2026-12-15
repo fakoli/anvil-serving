@@ -1,7 +1,7 @@
 # Apple M4 Max benchmark view
 
 **Hardware:** Apple M4 Max laptop, 48 GB unified memory. **Reviewed:**
-2026-09-12, using retained September 8 evidence. Deployment and harness
+2026-12-14, using retained evidence through December 9. Deployment and harness
 statements are historical, with no current live-state or code-release claim.
 This page reports only the measured same-host Apple Silicon lane;
 it does not describe the RTX fleet or the reference Mini-to-Dark topology.
