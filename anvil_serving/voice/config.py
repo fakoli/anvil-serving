@@ -775,6 +775,16 @@ def _validate_endpoint(
                 raise ConfigError(
                     "voice.tts.max_tokens must be from 1 through %d" % MAX_TTS_GENERATION_TOKENS
                 )
+        if "streaming_interval" in table:
+            from .stages.tts import MAX_TTS_STREAMING_INTERVAL_SECONDS
+
+            value = _float(table, "streaming_interval")
+            # Written as one chained comparison so NaN is rejected too.
+            if not 0 < value <= MAX_TTS_STREAMING_INTERVAL_SECONDS:
+                raise ConfigError(
+                    "voice.tts.streaming_interval must be above 0 and at most %g seconds"
+                    % MAX_TTS_STREAMING_INTERVAL_SECONDS
+                )
         if "protocol" in table:
             protocol = _string(table, "protocol")
             if protocol not in _TTS_PROTOCOLS:

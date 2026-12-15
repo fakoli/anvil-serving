@@ -4,7 +4,9 @@
 
 ## Current status and review date
 
-Latest additional review, 2026-10-06: existing Apple Metal control retained; complete corpus evidence, critical entity gate failed, no new qualification. The older CUDA snapshot below remains historical.
+Reviewed 2026-12-14 using the December 9 [M4 Max comparison](../../findings/2026-12-09-m4-max-voice-model-bakeoff.md). The control was retained. No replacement qualified.
+
+Earlier review, 2026-10-06: existing Apple Metal control retained; complete corpus evidence, critical entity gate failed, no new qualification. The older CUDA snapshot below remains historical.
 
 !!! info "Decision snapshot"
 
@@ -79,6 +81,12 @@ records the reconstructable service configuration.
 
 ## Evidence by measurement class
 
+### 2026-12-09 — Speech recognition on Apple M4 Max
+
+Cohere Transcribe 2.0 led on 120 human holdout utterances (2.361% WER against Parakeet’s 3.433%) at about twice the latency. Nano and Nemotron both scored 2.629%. Only the full Cohere 2.0 model had a holdout interval excluding zero. Fluid Speech Pro had no holdout run.
+
+The direct component tests measured quality and function. They did not cover an end-to-end voice turn. [Speech recognition](../../findings/2026-12-09-m4-max-voice-model-bakeoff.md#speech-recognition) · [Per-case evidence](../../findings/2026-12-09-m4-max-voice-model-bakeoff-evidence/results.json).
+
 ### Quality
 
 - Primary-human micro-WER: 3.343%.
@@ -124,6 +132,8 @@ The exact checkpoint commit is **not retained**. Reproduction must therefore
 distinguish the pinned runtime image from the unpinned model snapshot.
 
 ## Dated run history
+
+- 2026-12-09 — [Speech recognition](../../findings/2026-12-09-m4-max-voice-model-bakeoff.md#speech-recognition) on Apple M4 Max.
 
 - 2026-10-06 — [English voice qualification](../../findings/2026-10-06-m4-max-voice-quality-qualification.md#stt-results).
 

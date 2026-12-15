@@ -118,6 +118,23 @@ def test_runtime_pin_requires_exact_version_and_direct_git_commit():
         runtime().verify_runtime_pin("0.5.8", "a" * 40, _distribution=lambda name: Distribution())
 
 
+def test_second_reviewed_pin_is_accepted_only_as_its_exact_pair(monkeypatch):
+    new_commit = "602f00a469c025b8f48d6d95565f593aa49e12b6"
+    dist = types.SimpleNamespace(version="0.6.10", read_text=lambda name: json.dumps({
+        "url": "https://github.com/Blaizzy/mlx-audio.git",
+        "vcs_info": {"vcs": "git", "commit_id": new_commit}}))
+    assert runtime().verify_runtime_pin("0.6.10", new_commit, _distribution=lambda name: dist)["version"] == "0.6.10"
+    # Versions and commits never cross between reviewed pairs.
+    for version, commit in [("0.6.10", COMMIT), ("0.5.8", new_commit)]:
+        with pytest.raises(runtime().AudioRuntimeError, match="reviewed"):
+            runtime().verify_runtime_pin(version, commit, _distribution=lambda name: dist)
+    # Memory controls check the MLX release reviewed for the selected pin.
+    monkeypatch.setattr(runtime().importlib.metadata, "version", lambda name: "0.32.5")
+    runtime()._verify_memory_runtime(runtime().REVIEWED_PINS[("0.6.10", new_commit)])
+    with pytest.raises(runtime().AudioRuntimeError, match="0.32.3"):
+        runtime()._verify_memory_runtime()
+
+
 def test_runtime_shutdown_requested_during_preload_cancels_and_cleans_worker(tmp_path):
     module = upstream()
     def pending(**kwargs):

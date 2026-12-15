@@ -77,6 +77,7 @@ OPENAI_TTS_PROTOCOL = "openai"
 CARTESIA_TTS_PROTOCOL = "cartesia"
 GEPARD_TTS_PROTOCOL = "gepard"
 MAX_TTS_GENERATION_TOKENS = 8192
+MAX_TTS_STREAMING_INTERVAL_SECONDS = 60.0
 _TTS_PROTOCOLS = {OPENAI_TTS_PROTOCOL, CARTESIA_TTS_PROTOCOL, GEPARD_TTS_PROTOCOL}
 _PRE_AUDIO_STREAM_RETRY_ATTEMPTS = 1
 _TTS_FALLBACK_SEPARATOR_RE = re.compile(r"[-/\\]+")
@@ -99,6 +100,7 @@ class TTSStageConfig:
     language: Optional[str] = None      # declared optional language conditioning
     stream: bool = True                # explicit OpenAI request mode; False permits buffered adapters
     max_tokens: Optional[int] = None    # optional explicit OpenAI generation cap; omit for server default
+    streaming_interval: Optional[float] = None  # optional seconds of audio per streamed chunk; omit for server default
 
     def __post_init__(self) -> None:
         if self.max_tokens is not None and (
@@ -107,6 +109,13 @@ class TTSStageConfig:
             or not 1 <= self.max_tokens <= MAX_TTS_GENERATION_TOKENS
         ):
             raise ValueError("TTS max_tokens must be an integer from 1 through %d" % MAX_TTS_GENERATION_TOKENS)
+        if self.streaming_interval is not None and (
+            isinstance(self.streaming_interval, bool)
+            or not isinstance(self.streaming_interval, (int, float))
+            or not 0 < self.streaming_interval <= MAX_TTS_STREAMING_INTERVAL_SECONDS
+        ):
+            raise ValueError("TTS streaming_interval must be a number of seconds above 0 and at most %g"
+                             % MAX_TTS_STREAMING_INTERVAL_SECONDS)
 
 
 class TTSClientError(Exception):
@@ -127,6 +136,8 @@ def build_speech_request_body(text: str, config: TTSStageConfig) -> Dict[str, An
         body["language"] = config.language
     if config.max_tokens is not None:
         body["max_tokens"] = config.max_tokens
+    if config.streaming_interval is not None:
+        body["streaming_interval"] = config.streaming_interval
     return body
 
 
