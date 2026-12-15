@@ -287,9 +287,6 @@ def on_page_markdown(markdown, page, config, files):
         return markdown.replace("<!-- comparison-style -->", style).replace(
             "<!-- comparison-data -->", benchmark_compare.render(profiles) + "\n" + script
         )
-    if uri == "benchmarks/comparison.md" and markdown.startswith("# "):
-        heading, _, rest = markdown.partition("\n")
-        return heading + "\n\n[Compare up to five models side by side](compare.md){ .md-button .md-button--primary }\n" + rest
     if uri == RESULTS_PAGE:
         counts = _index["counts"]
         summary = (

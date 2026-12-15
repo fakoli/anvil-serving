@@ -68,7 +68,7 @@
 
   function render() {
     const url = new URL(location.href);
-    url.search = "";
+    url.searchParams.delete("run");
     for (const {run} of selected) url.searchParams.append("run", run.id);
     history.replaceState(null, "", url);
     const choices = available().filter(p => !selected.some(s => s.profile === p));
@@ -159,7 +159,9 @@
   document.getElementById("compare-share").onclick = async () => {
     const feedback = document.getElementById("compare-feedback");
     try {
-      await navigator.clipboard.writeText(location.href);
+      const link = new URL(location.pathname, location.origin);
+      for (const {run} of selected) link.searchParams.append("run", run.id);
+      await navigator.clipboard.writeText(link.href);
       feedback.textContent = "Comparison link copied.";
     } catch {
       feedback.textContent = "Copy the link from your address bar to share this comparison.";
