@@ -1,0 +1,384 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set/v1",
+  "campaign": {
+    "id": "2026-12-15-deepseek-v41-flash-1214",
+    "date": "2026-12-15",
+    "evidence_labels": [
+      "functional",
+      "capacity"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "anvil-serving.benchmark/v1",
+    "anvil-serving.benchmark-decision-summary/v1",
+    "anvil-serving.benchmark-graph-manifest/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "62c573417d928e3f54b97c8a34e5247b5d022eb3b47e45bbf261ff3349342935",
+          "bytes": 2742
+        }
+      ],
+      "reason": "Public evidence map and sanitization notes."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        {
+          "path": "source-registry.json",
+          "sha256": "8d59d98c81e1249d9b78b98dd824a956a3e32e22eb2327a14877a38181f28721",
+          "bytes": 1475
+        }
+      ],
+      "reason": "Pinned package, engine and benchmark sources."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        {
+          "path": "workloads.json",
+          "sha256": "abb8b8d173ad2172c0fb02ce71c15aec9f46f12edf0475459061ebe8d04df6b6",
+          "bytes": 1357
+        },
+        {
+          "path": "graph-manifest.json",
+          "sha256": "773f2dd774ff29e63e594c014496d69abbff0d4aa38a5fbfc1f7cc502d95fba8",
+          "bytes": 5086
+        }
+      ],
+      "reason": "Reconstructed workload definitions and chart inputs."
+    },
+    {
+      "role": "run-plan",
+      "status": "missing",
+      "files": [],
+      "reason": "Separate runs without a frozen serving comparison plan."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        {
+          "path": "configuration.json",
+          "sha256": "c06e8ca79e829bfebba466cf5d1490438139aabb5cd36527597e09e32cb6e665",
+          "bytes": 1814
+        }
+      ],
+      "reason": "Model, engine, hardware and profiles."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        {
+          "path": "graphs/decode.svg",
+          "sha256": "50c50865c03328b9aeb2262408e423e8126ce27de15ae3f91cf476e063820dac",
+          "bytes": 2026
+        },
+        {
+          "path": "graphs/slots.json",
+          "sha256": "47cd9c8dbdd94657f14cde43c7575ca3de8669307c79b58fa9f4bd015a5dc4d7",
+          "bytes": 9653
+        },
+        {
+          "path": "graphs/slots.svg",
+          "sha256": "b55c8b512ac93191a47f57aaafafe8ed26e3d459a9feb62ea604ca7195a4cda7",
+          "bytes": 12559
+        },
+        {
+          "path": "raw/c16/131072-1.json",
+          "sha256": "654725f986b16975971961844ccd4b700547233b0b29410fb48e870984dcc8e2",
+          "bytes": 14202
+        },
+        {
+          "path": "raw/c16/131072-1.json.journal.jsonl",
+          "sha256": "288d9942963a29625a2877eb576a3f933583db68f660c047c52e7fbadd1fad38",
+          "bytes": 3738
+        },
+        {
+          "path": "raw/c16/32768-1.json",
+          "sha256": "b284801be18850b92ee847487e9890a65cb65fc444e139b9bd0133377cc7be2a",
+          "bytes": 15217
+        },
+        {
+          "path": "raw/c16/32768-1.json.journal.jsonl",
+          "sha256": "14e77ceec0f189b0e1d1fa2eb86f6aed6294c6377c81bc2968b3307d38021496",
+          "bytes": 4709
+        },
+        {
+          "path": "raw/c16/32768-2.json",
+          "sha256": "3e0e842c8c5ba9143e86c1706606fbc8aa467e140e7f8a9cef44e1821ae77514",
+          "bytes": 14204
+        },
+        {
+          "path": "raw/c16/32768-2.json.journal.jsonl",
+          "sha256": "95a1dcf78b6493880c7c098dbc89d560a2b4aefaf4f07ae90de3d984642562d6",
+          "bytes": 3738
+        },
+        {
+          "path": "raw/c16/32768-4.json",
+          "sha256": "580adfbafbabae9f119b799cef66ba347eb57fed153fec44f311c915b85baecf",
+          "bytes": 16203
+        },
+        {
+          "path": "raw/c16/32768-4.json.journal.jsonl",
+          "sha256": "bec7c559fb80dfd2f914f3ab8f1e1bbe82724be5bbe160cdc2008f9b4daaf0d8",
+          "bytes": 5678
+        },
+        {
+          "path": "raw/c16/32768-8.json",
+          "sha256": "5c4153fbd4aa6355a83b55804086984588f9efa89c0802e13063eb214316904b",
+          "bytes": 20119
+        },
+        {
+          "path": "raw/c16/32768-8.json.journal.jsonl",
+          "sha256": "ff6ed46deed4f929d735458cf3f7afc0fe91f5d0c45281a483d409fa4cbf4f54",
+          "bytes": 9541
+        },
+        {
+          "path": "raw/c8/131072-1.json",
+          "sha256": "fbda245369c92bbf15556eca724c46d871e30beacc17edcdef7423c026372b8e",
+          "bytes": 14210
+        },
+        {
+          "path": "raw/c8/131072-1.json.journal.jsonl",
+          "sha256": "bafb5e29577b4d74e5d25859cff0eeaf0a53d308d05c7cc6a5b6a4236bc80750",
+          "bytes": 3740
+        },
+        {
+          "path": "raw/c8/32768-1.json",
+          "sha256": "b0706cb01fc17f328103b107facb56427e94cb60a43a9a41d95162b2ebe12a7e",
+          "bytes": 15242
+        },
+        {
+          "path": "raw/c8/32768-1.json.journal.jsonl",
+          "sha256": "06b3e9d7253af6542e52501450f10f424419ac7b546540334808834f4b4601d6",
+          "bytes": 4715
+        },
+        {
+          "path": "raw/c8/32768-2.json",
+          "sha256": "6d40e53f743c8e13ea46751a87948a2865657e9fa2f3d3698ce596f97a1bb6e4",
+          "bytes": 14210
+        },
+        {
+          "path": "raw/c8/32768-2.json.journal.jsonl",
+          "sha256": "3c67e37625b3a8e2cfab2bb91a7ac6366f4464547a9a856f41946f0fbf5d98f6",
+          "bytes": 3739
+        },
+        {
+          "path": "raw/c8/32768-4.json",
+          "sha256": "5402126e1aae8dcb035c522c096229d101bea04fd1061d37b7371d5cf395a282",
+          "bytes": 16214
+        },
+        {
+          "path": "raw/c8/32768-4.json.journal.jsonl",
+          "sha256": "fca75ee5c76d28c5a52acfbfbaa902d1eb85a4528da07cc2da27f970d9ca3ad9",
+          "bytes": 5678
+        },
+        {
+          "path": "raw/c8/32768-8.json",
+          "sha256": "8b3557651b356acf1826716281961fa9c875494b88d9c255e64bd013d02befc6",
+          "bytes": 20130
+        },
+        {
+          "path": "raw/c8/32768-8.json.journal.jsonl",
+          "sha256": "2156b5007d4f96b196465a5637fbd6b0ecff8c0ed1b08bf3205d5cc123e967b9",
+          "bytes": 9545
+        },
+        {
+          "path": "raw/compare-1017.txt",
+          "sha256": "88a72f210b82ad4c338bebf37fea44fa042e423ed9602f838fe6adb36f364f14",
+          "bytes": 520
+        },
+        {
+          "path": "raw/direct.json",
+          "sha256": "0e8fc8e4565e70eb08269129258ee5aa2aa738ec72e48a4e07c9b4912debfe90",
+          "bytes": 9816
+        },
+        {
+          "path": "raw/disk16-prefill.json",
+          "sha256": "8b70b16d345649015eec4cef8ee3187a480001ba54780ff2587026eb592847c7",
+          "bytes": 7556
+        },
+        {
+          "path": "raw/disk16.json",
+          "sha256": "7ce509b3a5a27a29b44074dd41ba7f00e40bb03ecead8045ee31c5b300ef4cfe",
+          "bytes": 16779
+        },
+        {
+          "path": "raw/effort-levels.txt",
+          "sha256": "865d8f76eb8fe15a3a7ef2bb7bfd8a3282e35c50fc0ae8d4313fd2ed12bc880a",
+          "bytes": 261
+        },
+        {
+          "path": "raw/lil-standard.json",
+          "sha256": "2cc4ba66129a8f7d95e9f41b2125d228a259aaabae48d068ef73625c022181f8",
+          "bytes": 104204
+        },
+        {
+          "path": "raw/llm.auxiliary.json",
+          "sha256": "bd99cd9e8a592c50042243c7725497b2cdf9a29f8c9fcc3691eaf6c856ce8370",
+          "bytes": 1777
+        },
+        {
+          "path": "raw/llm.primary.json",
+          "sha256": "47771627959fed8fa62421952bb983eab16246d7b552e62c1e069f449bc32703",
+          "bytes": 7311
+        },
+        {
+          "path": "raw/memory.json",
+          "sha256": "562ee9d6356c41b100fe4dbbfe2aeae165937c8ff8c8e6694a247c88435794e3",
+          "bytes": 245
+        },
+        {
+          "path": "raw/pcie-windows.json",
+          "sha256": "f41b38d4859e39864e5b562e9e211c47300be8c4ed3ab61a9664439fa1474ba1",
+          "bytes": 2342
+        },
+        {
+          "path": "raw/prefill-pairs.json",
+          "sha256": "588f2549dffcd120dde3700dfbf6383c227bb39afcc5b0333fc57cd502bbb0e4",
+          "bytes": 1214
+        },
+        {
+          "path": "raw/preflight-core.json",
+          "sha256": "60e6f297fa8274854c6694a15ce652641e37c4bdf7572e56b7b3ad0271a7fe1a",
+          "bytes": 19887
+        },
+        {
+          "path": "raw/preflight-needle-1m.json",
+          "sha256": "ea99109505a09d00ebfa1c76d06286966a3c5cbd42aff41469f2e6acdfdc8889",
+          "bytes": 1786
+        },
+        {
+          "path": "raw/preflight-vision.json",
+          "sha256": "43caefcadd1e1285ab971a2610c2da89179a87e1dc1ac02921a3d8a704117fae",
+          "bytes": 3408
+        },
+        {
+          "path": "raw/qual/c1-4k.json",
+          "sha256": "b81d85f712a04ad071579ca91438f09b1b114e365b00c4db6aa1073bb8205741",
+          "bytes": 19283
+        },
+        {
+          "path": "raw/qual/c1-4k.json.journal.jsonl",
+          "sha256": "48f9468e4e3cace455e7d88edc58684891c1405e707f1bb1540aa6d78930fd29",
+          "bytes": 8317
+        },
+        {
+          "path": "raw/qual/c16-4k.json",
+          "sha256": "2c0ae05b8fd1fb846db93d8742742dce3dd3ebe2069c671c2e7d1845361ad770",
+          "bytes": 50199
+        },
+        {
+          "path": "raw/qual/c16-4k.json.journal.jsonl",
+          "sha256": "001014c9184f68c9cca0a551e856f4474a15078204e345f7add101e66a13e5d3",
+          "bytes": 37114
+        },
+        {
+          "path": "raw/qual/c8-4k.json",
+          "sha256": "1774976785a5541d0f04ad47ede60335ded3509b87341242d597a26ad573228c",
+          "bytes": 30754
+        },
+        {
+          "path": "raw/qual/c8-4k.json.journal.jsonl",
+          "sha256": "afec1984ccf790fe27d0690e62fc098101c95044edf20fbaa1ba74c2cd8fe193",
+          "bytes": 18922
+        },
+        {
+          "path": "raw/ram16-repeat.json",
+          "sha256": "af9c9edf14e7a3d2583478c860b938eb7848d8cc6019b9b658d2d6f5caba399f",
+          "bytes": 16765
+        },
+        {
+          "path": "raw/ram16.json",
+          "sha256": "059cf2e6f92df7136c156bafd0647542c48ed12bea234ba37ff7800873e050ee",
+          "bytes": 16761
+        },
+        {
+          "path": "raw/ram8-prefill.json",
+          "sha256": "dd7178d1845cc197778ef3d9242436a26e4e6054bb3131c1167c53dbbefd7be5",
+          "bytes": 7556
+        },
+        {
+          "path": "raw/routed-primary.json",
+          "sha256": "89bbc906d07c24bd4a22dedbc2951360321bcad5f0ec5d48672dcc4f81b26300",
+          "bytes": 19050
+        },
+        {
+          "path": "raw/slot-medians.json",
+          "sha256": "dca5aa4c8c4bab456fd1ab730cfe9366c84c323694519e0429e02c4091397a3d",
+          "bytes": 4399
+        },
+        {
+          "path": "raw/vision.general.json",
+          "sha256": "a3b48e2a01e3898d0048457ac50d0274450c2588b055430179e5c9437034b94f",
+          "bytes": 2154
+        },
+        {
+          "path": "raw/vision.ocr.json",
+          "sha256": "3ad28ce1d2092df7f808b36bd48f2c8031d2ddac2ae9cbdb6302f117635b3a36",
+          "bytes": 2130
+        }
+      ],
+      "reason": "Sanitized reports, journals, diagnostic excerpts and charts."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        {
+          "path": "friction-log.md",
+          "sha256": "a3564e19a7633948b54ad39fec83af75c32506dd1b23e382a22be145597f0fd0",
+          "bytes": 1958
+        }
+      ],
+      "reason": "Startup, eligibility and measurement limits."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        {
+          "path": "restoration.json",
+          "sha256": "bf2a1ccb607d2fa5f1bdfcf20fa84465e6ac0fdc26223936025b73c168448488",
+          "bytes": 1073
+        }
+      ],
+      "reason": "Return to disk with direct and routed checks."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        {
+          "path": "summary.json",
+          "sha256": "257681fa05539c5943b09c88787b5c6ea0d7e08d8b81dd8a84191c02af7fb5b3",
+          "bytes": 2883
+        }
+      ],
+      "reason": "Dated decision and headline measurements."
+    },
+    {
+      "role": "publication-summary",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "Website finding only. No separate social post."
+    }
+  ],
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 10 MiB",
+  "generated_from": "artifact-manifest-source.json"
+}

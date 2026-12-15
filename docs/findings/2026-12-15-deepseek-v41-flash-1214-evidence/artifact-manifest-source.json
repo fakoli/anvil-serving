@@ -1,0 +1,153 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set-source/v1",
+  "output": "artifact-manifest.json",
+  "closed_inventory": true,
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 10 MiB",
+  "campaign": {
+    "id": "2026-12-15-deepseek-v41-flash-1214",
+    "date": "2026-12-15",
+    "evidence_labels": [
+      "functional",
+      "capacity"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "anvil-serving.benchmark/v1",
+    "anvil-serving.benchmark-decision-summary/v1",
+    "anvil-serving.benchmark-graph-manifest/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "files": [
+        "README.md"
+      ],
+      "reason": "Public evidence map and sanitization notes.",
+      "status": "retained"
+    },
+    {
+      "role": "source-registry",
+      "files": [
+        "source-registry.json"
+      ],
+      "reason": "Pinned package, engine and benchmark sources.",
+      "status": "retained"
+    },
+    {
+      "role": "workload-manifest",
+      "files": [
+        "workloads.json",
+        "graph-manifest.json"
+      ],
+      "reason": "Reconstructed workload definitions and chart inputs.",
+      "status": "retained"
+    },
+    {
+      "role": "run-plan",
+      "files": [],
+      "reason": "Separate runs without a frozen serving comparison plan.",
+      "status": "missing"
+    },
+    {
+      "role": "configuration-and-identity",
+      "files": [
+        "configuration.json"
+      ],
+      "reason": "Model, engine, hardware and profiles.",
+      "status": "retained"
+    },
+    {
+      "role": "raw-run-evidence",
+      "files": [
+        "graphs/decode.svg",
+        "graphs/slots.json",
+        "graphs/slots.svg",
+        "raw/c16/131072-1.json",
+        "raw/c16/131072-1.json.journal.jsonl",
+        "raw/c16/32768-1.json",
+        "raw/c16/32768-1.json.journal.jsonl",
+        "raw/c16/32768-2.json",
+        "raw/c16/32768-2.json.journal.jsonl",
+        "raw/c16/32768-4.json",
+        "raw/c16/32768-4.json.journal.jsonl",
+        "raw/c16/32768-8.json",
+        "raw/c16/32768-8.json.journal.jsonl",
+        "raw/c8/131072-1.json",
+        "raw/c8/131072-1.json.journal.jsonl",
+        "raw/c8/32768-1.json",
+        "raw/c8/32768-1.json.journal.jsonl",
+        "raw/c8/32768-2.json",
+        "raw/c8/32768-2.json.journal.jsonl",
+        "raw/c8/32768-4.json",
+        "raw/c8/32768-4.json.journal.jsonl",
+        "raw/c8/32768-8.json",
+        "raw/c8/32768-8.json.journal.jsonl",
+        "raw/compare-1017.txt",
+        "raw/direct.json",
+        "raw/disk16-prefill.json",
+        "raw/disk16.json",
+        "raw/effort-levels.txt",
+        "raw/lil-standard.json",
+        "raw/llm.auxiliary.json",
+        "raw/llm.primary.json",
+        "raw/memory.json",
+        "raw/pcie-windows.json",
+        "raw/prefill-pairs.json",
+        "raw/preflight-core.json",
+        "raw/preflight-needle-1m.json",
+        "raw/preflight-vision.json",
+        "raw/qual/c1-4k.json",
+        "raw/qual/c1-4k.json.journal.jsonl",
+        "raw/qual/c16-4k.json",
+        "raw/qual/c16-4k.json.journal.jsonl",
+        "raw/qual/c8-4k.json",
+        "raw/qual/c8-4k.json.journal.jsonl",
+        "raw/ram16-repeat.json",
+        "raw/ram16.json",
+        "raw/ram8-prefill.json",
+        "raw/routed-primary.json",
+        "raw/slot-medians.json",
+        "raw/vision.general.json",
+        "raw/vision.ocr.json"
+      ],
+      "reason": "Sanitized reports, journals, diagnostic excerpts and charts.",
+      "status": "retained"
+    },
+    {
+      "role": "failures-and-friction",
+      "files": [
+        "friction-log.md"
+      ],
+      "reason": "Startup, eligibility and measurement limits.",
+      "status": "retained"
+    },
+    {
+      "role": "restoration",
+      "files": [
+        "restoration.json"
+      ],
+      "reason": "Return to disk with direct and routed checks.",
+      "status": "retained"
+    },
+    {
+      "role": "decision-summary",
+      "files": [
+        "summary.json"
+      ],
+      "reason": "Dated decision and headline measurements.",
+      "status": "retained"
+    },
+    {
+      "role": "publication-summary",
+      "files": [],
+      "reason": "Website finding only. No separate social post.",
+      "status": "not-applicable"
+    }
+  ]
+}

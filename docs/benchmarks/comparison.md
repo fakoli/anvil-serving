@@ -4,6 +4,26 @@ Every retained model configuration measured on this hardware, in one place:
 what it ran on, how fast it was, whether reasoning was on or off, and where the
 working recipe lives.
 
+## Decode, prefill and cache capacity
+
+Read each set of cards within its workload. The first run holds streams open for
+30 seconds. The second measures natural answers to the same prompts across two
+models. Only the matched cells within that second test support a model comparison.
+
+### DeepSeek V4.1 Flash 1214 · Flare TP2
+
+[Local Inference Lab benchmark](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance) · [Disk and RAM trials](../findings/2026-12-15-deepseek-v41-flash-1214.md)
+
+<!-- benchmark-records:metrics:2026-12-15-deepseek-v41-flash-1214 -->
+
+### Sage S2.1 Flash and GLM · TensorFold TP2
+
+[Matched C2 and C4 workloads](../findings/2026-11-21-sage-s21-flash-qualification.md) · [Sage dossier](models/sage-s21-flash.md)
+
+<!-- benchmark-records:metrics:2026-11-21-sage-s21-flash-qualification -->
+
+## Earlier comparisons
+
 **2026-11-21 GLM derivative comparison addendum:** Mia and AZ327-Focus tied at
 49/60 on a matched text/reasoning set; AZ327-Focus used 55.8% less summed
 sequential C1 request time. Do not transpose that result to concurrent serving: the

@@ -1,0 +1,6 @@
+c1-4k   1017  per-stream decode  301.1 tok/s   aggregate  287.4 tok/s   no-answer 0/6
+c1-4k   1214  per-stream decode  304.5 tok/s   aggregate  191.2 tok/s   no-answer 1/6
+c8-4k   1017  per-stream decode  110.5 tok/s   aggregate  638.3 tok/s   no-answer 1/16
+c8-4k   1214  per-stream decode  107.7 tok/s   aggregate  573.6 tok/s   no-answer 3/16
+c16-4k  1017  per-stream decode   74.9 tok/s   aggregate  798.6 tok/s   no-answer 3/32
+c16-4k  1214  per-stream decode   73.0 tok/s   aggregate  882.0 tok/s   no-answer 3/32

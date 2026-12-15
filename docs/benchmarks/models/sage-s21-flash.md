@@ -14,6 +14,10 @@
     - **Important limitation:** eight requests per natural-output cell. Long retrieval used one request at a time up to 259,774 actual input tokens. Central monitoring registration was unavailable before and after the trial.
     - **Review date:** 2026-11-21.
 
+[Sage and GLM on matched prompts](../../findings/2026-11-21-sage-s21-flash-qualification.md)
+
+<!-- benchmark-records:metrics:2026-11-21-sage-s21-flash-qualification -->
+
 ## Immutable identity
 
 - Candidate checkpoint: `Mia-AiLab/Sage-S2.1-Flash-EXL3-4bpw@e272f9573523b7dee7f1a5579c7b2997644d1c87`.

@@ -1,0 +1,57 @@
+{
+  "model": "local-inference-lab/DeepSeek-V4.1-Flash-1214-TrellisMX-2.35bpw-FLARE",
+  "revision": "434250a58613881b610df760cc76e141bfb7fb9e",
+  "package": "gb202 / pre-QAD",
+  "file": {
+    "name": "model.safetensors",
+    "sha256": "f379a06512128c570d74b35cb6c491312937ce76e4ae774d513a890b44243b5a",
+    "size": 13658137,
+    "readable": true
+  },
+  "served_name": "DeepSeek-V4.1-Flash",
+  "image": "ghcr.io/local-inference-lab/flare@sha256:4a43375c7258f30a1c641ca9c19c5e15cc1811b78efdae05a0657ef5b4d7d3fe",
+  "flare_version": "0.7.4",
+  "revision_flare": "1204b6d1e03941487feb877e937a622cb47aea5b",
+  "hardware": "2x RTX PRO 6000 Blackwell Max-Q 96 GB, PCIe 5.0 x16, 300 W per GPU, 256 GB host RAM",
+  "context_tokens": 1048576,
+  "kv_format": "FP8 (recipe)",
+  "tensor_parallel_size": 2,
+  "CUDA_DEVICE_MAX_CONNECTIONS": 32,
+  "options": {
+    "bypass-performance-check": true,
+    "max-concurrency": "16",
+    "mtp-draft-tokens": "7",
+    "mtp-adaptive-verification": true,
+    "mtp-max-verification-token-budget": "64",
+    "mtp-adaptive-verification-alpha": "1.0",
+    "scheduler-policy": "balanced",
+    "embedding-table-storage": "disk",
+    "embedding-table-cache-size": "64G",
+    "embedding-table-resident-scales": true,
+    "embedding-table-workers": "4",
+    "prefix-cache-memory": "64G",
+    "kv-cache-limit": "memory",
+    "served-model-name": "DeepSeek-V4.1-Flash"
+  },
+  "profiles": {
+    "disk16": {
+      "slots": 16,
+      "kv_tokens": 6924928,
+      "engram": "disk",
+      "row_cache_gib": 64,
+      "host_prefix_budget_gib": 64
+    },
+    "ram16": {
+      "slots": 16,
+      "kv_tokens": 6990464,
+      "engram": "ram",
+      "host_prefix_budget_gib": 4
+    },
+    "ram8": {
+      "slots": 8,
+      "kv_tokens": 7063296,
+      "engram": "ram",
+      "host_prefix_budget_gib": 4
+    }
+  }
+}

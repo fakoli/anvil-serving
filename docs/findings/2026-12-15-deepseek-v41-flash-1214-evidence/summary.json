@@ -1,0 +1,105 @@
+{
+  "schema": "anvil-serving.benchmark-decision-summary/v1",
+  "campaign_id": "2026-12-15-deepseek-v41-flash-1214",
+  "complete": false,
+  "identity": {
+    "model": "DeepSeek V4.1 Flash 1214 (pre-QAD)",
+    "engine": "Flare 0.7.4 · 1204b6d1",
+    "quantization": "TrellisMX 2.35 bpw · FP8 KV",
+    "hardware": "2x RTX PRO 6000 Blackwell Max-Q"
+  },
+  "workload": {
+    "context_tokens": [
+      0,
+      32768,
+      65536,
+      131072
+    ],
+    "concurrency": [
+      1,
+      8,
+      16
+    ],
+    "scope": "Headline metrics use lil-bench standard/1 only. Anvil capacity diagnostics cover different requests."
+  },
+  "measurement": {
+    "path": "Direct online endpoint",
+    "warm_cold_state": "Cold standalone prefill, warmed nonempty decode prefixes",
+    "sample_count": 15,
+    "statistics": [
+      "15 cold prefill samples, nine 30-second decode cells",
+      "Aggregate and per-stream output tokens/s, client prefill tokens/s, engine KV allocation"
+    ]
+  },
+  "headline_results": [
+    {
+      "metric": "Single stream",
+      "value": 186.7,
+      "unit": "tok/s",
+      "condition": "One stream · empty context"
+    },
+    {
+      "metric": "Peak decode",
+      "value": 791.8,
+      "unit": "tok/s",
+      "condition": "16 streams · empty context"
+    },
+    {
+      "metric": "KV cache",
+      "value": 6924928,
+      "unit": "tokens",
+      "condition": "GPU pool across all slots"
+    },
+    {
+      "metric": "Cold prefill · 32K",
+      "value": 22321,
+      "unit": "tok/s",
+      "condition": "11 prompts · 1.468 s to first token"
+    },
+    {
+      "metric": "Cold prefill · 128K",
+      "value": 22450,
+      "unit": "tok/s",
+      "condition": "4 prompts · 5.838 s to first token"
+    },
+    {
+      "metric": "Per stream",
+      "value": 49.5,
+      "unit": "tok/s",
+      "condition": "16 streams · empty context"
+    }
+  ],
+  "gates": [
+    "Core 4/4, vision 2/2, needle 1/1",
+    "After disk restoration, direct 7/7 and routed 8/8",
+    "All nine standard decode cells reached requested occupancy"
+  ],
+  "failures": [
+    "Older engine digest refused the package",
+    "Seven of 54 short-budget requests produced no visible answer",
+    "Optional peer bandwidth test skipped for lack of free VRAM"
+  ],
+  "limitations": [
+    "Short, warm decode windows measure sustained output. Interactive coding latency depends on reasoning and cache reuse.",
+    "No complete matched serving comparison or broad quality evaluation."
+  ],
+  "decision": {
+    "evidence_labels": [
+      "functional",
+      "capacity"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true,
+    "next_gate": "Requalify any new package revision separately."
+  },
+  "evidence": [
+    "raw/lil-standard.json",
+    "raw/prefill-pairs.json",
+    "raw/slot-medians.json",
+    "configuration.json",
+    "restoration.json"
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "ram8": {
+    "flare_engram_disk_bytes_total": 0,
+    "flare_prefill_tokens_total": 395465,
+    "flare_requests_admitted_total": 15,
+    "flare_requests_completed_total": 15,
+    "flare_requests_cancelled_total": 0,
+    "flare_requests_failed_total": 0,
+    "flare_cache_reused_tokens_total": 15
+  },
+  "disk16": {
+    "flare_engram_disk_bytes_total": 122429440,
+    "flare_prefill_tokens_total": 427748,
+    "flare_requests_admitted_total": 16,
+    "flare_requests_completed_total": 16,
+    "flare_requests_cancelled_total": 0,
+    "flare_requests_failed_total": 0,
+    "flare_cache_reused_tokens_total": 2
+  },
+  "rows": [
+    [
+      "8192",
+      8190,
+      8,
+      19445.0,
+      0.421,
+      8191,
+      8,
+      19796.0,
+      0.414,
+      1.81
+    ],
+    [
+      "32768",
+      32255,
+      2,
+      20999.0,
+      1.536,
+      32256,
+      3,
+      21555.0,
+      1.496,
+      2.65
+    ],
+    [
+      "65536",
+      64354,
+      2,
+      21116.0,
+      3.048,
+      64355,
+      2,
+      21555.0,
+      2.986,
+      2.08
+    ],
+    [
+      "131072",
+      128521,
+      1,
+      22269.0,
+      5.771,
+      128522,
+      1,
+      22153.0,
+      5.802,
+      -0.52
+    ]
+  ],
+  "routed_overlap": 0
+}

@@ -1,0 +1,268 @@
+{
+  "base_url": "http://127.0.0.1:8000/v1",
+  "budget": {
+    "max_completion_tokens": 4352,
+    "reasoning_headroom_tokens": 4096,
+    "visible_answer_tokens": 256
+  },
+  "checks": [
+    "smoke",
+    "json",
+    "tools",
+    "streaming-tools",
+    "tool-result"
+  ],
+  "evidence_policy": {
+    "allowed_finish_reasons": [
+      "stop",
+      "tool_calls"
+    ],
+    "errors": [],
+    "reasoning": "any"
+  },
+  "image_expect": [],
+  "model": "llm.primary",
+  "multimodal_input": null,
+  "observations": [
+    {
+      "content": "[withheld]",
+      "content_chars": 267,
+      "content_excerpt": "[withheld]",
+      "finish_reason": "stop",
+      "passed": true,
+      "reasoning_chars": 290,
+      "reasoning_excerpt": "[withheld]",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": 73,
+      "seconds": 0.728,
+      "test": "smoke",
+      "usage": {
+        "completion_tokens": 148,
+        "completion_tokens_details": {
+          "reasoning_tokens": 73
+        },
+        "prompt_tokens": 46,
+        "prompt_tokens_details": {
+          "cached_tokens": 46
+        },
+        "total_tokens": 194
+      },
+      "validation_detail": "contains sum("
+    },
+    {
+      "content": "[withheld]",
+      "content_chars": 31,
+      "content_excerpt": "[withheld]",
+      "finish_reason": "stop",
+      "passed": true,
+      "reasoning_chars": 118,
+      "reasoning_excerpt": "[withheld]",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": 29,
+      "seconds": 0.289,
+      "test": "json",
+      "usage": {
+        "completion_tokens": 40,
+        "completion_tokens_details": {
+          "reasoning_tokens": 29
+        },
+        "prompt_tokens": 48,
+        "prompt_tokens_details": {
+          "cached_tokens": 48
+        },
+        "total_tokens": 88
+      },
+      "validation_detail": "parsed keys=['language', 'ok']"
+    },
+    {
+      "content": "[withheld]",
+      "content_chars": 0,
+      "content_excerpt": "[withheld]",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 63,
+      "reasoning_excerpt": "[withheld]",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": 15,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 0,
+      "seconds": 0.649,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 56,
+        "completion_tokens_details": {
+          "reasoning_tokens": 15
+        },
+        "prompt_tokens": 5100,
+        "prompt_tokens_details": {
+          "cached_tokens": 5100
+        },
+        "total_tokens": 5156
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "[withheld]",
+      "content_chars": 0,
+      "content_excerpt": "[withheld]",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 63,
+      "reasoning_excerpt": "[withheld]",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": 15,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 1,
+      "seconds": 0.687,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 56,
+        "completion_tokens_details": {
+          "reasoning_tokens": 15
+        },
+        "prompt_tokens": 5100,
+        "prompt_tokens_details": {
+          "cached_tokens": 5100
+        },
+        "total_tokens": 5156
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content_chars": 0,
+      "content_excerpt": "[withheld]",
+      "content_truncated": false,
+      "event_count": 20,
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 70,
+      "reasoning_excerpt": "[withheld]",
+      "reasoning_field": "stream_delta",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "seconds": 0.352,
+      "sse_done": true,
+      "test": "streaming-tools",
+      "usage": {
+        "completion_tokens": 56,
+        "completion_tokens_details": {
+          "reasoning_tokens": 15
+        },
+        "prompt_tokens": 300,
+        "prompt_tokens_details": {
+          "cached_tokens": 300
+        },
+        "total_tokens": 356
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "[withheld]",
+      "content_chars": 0,
+      "content_excerpt": "[withheld]",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 52,
+      "reasoning_excerpt": "[withheld]",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": 12,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "seconds": 0.326,
+      "test": "tool-result-initial",
+      "usage": {
+        "completion_tokens": 53,
+        "completion_tokens_details": {
+          "reasoning_tokens": 12
+        },
+        "prompt_tokens": 300,
+        "prompt_tokens_details": {
+          "cached_tokens": 300
+        },
+        "total_tokens": 353
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "[withheld]",
+      "content_chars": 11,
+      "content_excerpt": "[withheld]",
+      "finish_reason": "stop",
+      "passed": true,
+      "reasoning_chars": 71,
+      "reasoning_excerpt": "[withheld]",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": 20,
+      "request_controls": {
+        "tool_choice": null
+      },
+      "seconds": 0.283,
+      "test": "tool-result-continuation",
+      "usage": {
+        "completion_tokens": 28,
+        "completion_tokens_details": {
+          "reasoning_tokens": 20
+        },
+        "prompt_tokens": 121,
+        "prompt_tokens_details": {
+          "cached_tokens": 121
+        },
+        "total_tokens": 149
+      },
+      "validation_detail": "tool result retained"
+    }
+  ],
+  "ocr_expect": [],
+  "passed": true,
+  "results": [
+    {
+      "detail": "0.7s response withheld, finish='stop' visible=267 reasoning_chars=290 reasoning_tokens=73",
+      "name": "smoke (short coding)",
+      "passed": true
+    },
+    {
+      "detail": "parsed keys=['language', 'ok'] finish='stop' visible=31 reasoning_chars=118 reasoning_tokens=29",
+      "name": "structured JSON",
+      "passed": true
+    },
+    {
+      "detail": "2/2 clean (sample: 0.6s valid tool_call get_weather(city='Oakland') finish='tool_calls' visible=0 reasoning_chars=63 reasoning_tokens=15)",
+      "name": "shared-prefix tool batch x2",
+      "passed": true
+    },
+    {
+      "detail": "0.4s done=True events=20 valid tool_call get_weather(city='Oakland') finish='tool_calls'",
+      "name": "streaming tool call",
+      "passed": true
+    },
+    {
+      "detail": "0.6s tool result retained finish='stop' visible=11 reasoning_chars=71 reasoning_tokens=20",
+      "name": "tool-result continuation",
+      "passed": true
+    }
+  ],
+  "sampling": {
+    "temperature": 0.0
+  },
+  "schema_version": "preflight/v2",
+  "thinking": {
+    "chat_template_kwargs": null,
+    "mode": "default",
+    "reasoning_effort": "low"
+  },
+  "tool_choice": {
+    "mode": "auto",
+    "oracle_revision": "tool-call/v2-exact-weather",
+    "raw_sse_capture": "unsupported",
+    "transport_capture": "disabled"
+  },
+  "video_expect": [],
+  "video_input": null
+}

@@ -1,0 +1,75 @@
+{
+  "base_url": "http://127.0.0.1:8000/v1",
+  "budget": {
+    "max_completion_tokens": 4352,
+    "reasoning_headroom_tokens": 4096,
+    "visible_answer_tokens": 256
+  },
+  "checks": [
+    "json"
+  ],
+  "evidence_policy": {
+    "allowed_finish_reasons": [
+      "stop",
+      "tool_calls"
+    ],
+    "errors": [],
+    "reasoning": "any"
+  },
+  "image_expect": [],
+  "model": "llm.auxiliary",
+  "multimodal_input": null,
+  "observations": [
+    {
+      "content": "[withheld]",
+      "content_chars": 31,
+      "content_excerpt": "[withheld]",
+      "finish_reason": "stop",
+      "passed": true,
+      "reasoning_chars": 107,
+      "reasoning_excerpt": "[withheld]",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": 27,
+      "seconds": 0.273,
+      "test": "json",
+      "usage": {
+        "completion_tokens": 38,
+        "completion_tokens_details": {
+          "reasoning_tokens": 27
+        },
+        "prompt_tokens": 48,
+        "prompt_tokens_details": {
+          "cached_tokens": 48
+        },
+        "total_tokens": 86
+      },
+      "validation_detail": "parsed keys=['language', 'ok']"
+    }
+  ],
+  "ocr_expect": [],
+  "passed": true,
+  "results": [
+    {
+      "detail": "parsed keys=['language', 'ok'] finish='stop' visible=31 reasoning_chars=107 reasoning_tokens=27",
+      "name": "structured JSON",
+      "passed": true
+    }
+  ],
+  "sampling": {
+    "temperature": 0.0
+  },
+  "schema_version": "preflight/v2",
+  "thinking": {
+    "chat_template_kwargs": null,
+    "mode": "default",
+    "reasoning_effort": "low"
+  },
+  "tool_choice": {
+    "mode": "auto",
+    "oracle_revision": "tool-call/v2-exact-weather",
+    "raw_sse_capture": "unsupported",
+    "transport_capture": "disabled"
+  },
+  "video_expect": [],
+  "video_input": null
+}

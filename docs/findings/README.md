@@ -1,5 +1,7 @@
 # Findings index
 
+**2026-12-15 · [DeepSeek V4.1 Flash 1214 vs 1017](2026-12-15-deepseek-v41-flash-1214.md).** We tested RAM and disk Engram, eight and sixteen slots, and the effect of PCIe relaxed ordering on two RTX PRO 6000s. [Local Inference Lab results](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance) include cold prefill and sustained decode through 128K.
+
 **2026-12-10 · Speech adapter training (observational study, no promotion).** A four-answer listening test traces how changing the training targets affected a model’s ability to keep track of each person’s balance. [Experiment and results](../training/speech-projector.md) · [Training archive](../training/index.md).
 
 **2026-12-09 Apple M4 Max voice model bakeoff:** new STT, TTS and voice-answer models against the live controls on the frozen October corpora. Cohere Transcribe 2.0 cut holdout human WER from 3.433% to 2.361% (paired 95% CI excludes zero) at about 2x latency; Nemotron Unified ASR 0.6B reached 2.629% at Parakeet's latency. Phonon-31m returned complete clips in 211 ms p50 versus Kokoro's 1140 ms with similar observed ASR-proxy WER (8.210% vs 8.118%), pending human listening. NVIDIA MagpieTTS 357M was slower to first audio and less faithful than Kokoro (10.793% vs 8.118%). Gemma 4 12B scored 135/144 versus Qwen3-4B's 132/144 at twice the latency. `no-promotion`. [Finding](2026-12-09-m4-max-voice-model-bakeoff.md) · [Evidence](2026-12-09-m4-max-voice-model-bakeoff-evidence/README.md).
