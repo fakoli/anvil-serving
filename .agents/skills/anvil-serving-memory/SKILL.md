@@ -39,6 +39,10 @@ result as unverified; do not substitute a privileged content read.
 - For revocation, preview
   `sudo anvil-serving memory access revoke --grant GRANT_ID`. Check which
   rights remain through other grants. Preserve the bank and its contents.
+- To extend an active temporary grant, run
+  `sudo anvil-serving memory access extend`. Review its unchanged recipient,
+  bank, and operations before choosing a later absolute deadline. The scripted
+  form requires both `--grant GRANT_ID` and `--until TIMESTAMP`.
 - For a same-trust copy, preview
   `sudo anvil-serving memory notes transfer --plan ID`. Review the installed
   plan, selected documents, collisions and recovery status. The installed

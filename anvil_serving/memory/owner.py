@@ -5,7 +5,7 @@ root-local provisioning verifies that the caller is the serving owner.
 """
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 import re
 import secrets
@@ -110,12 +110,12 @@ def _grant_from(value):
         raise StoreError("invalid saved policy plan") from exc
 
 
-def _check_fleet_grant(snapshot, grant):
+def _check_fleet_grant(snapshot, grant, *, existing=False):
     """Keep fixed fleet access separate from short-lived borrowed bot access."""
     if grant.bank_id != "fleet-imported":
         return
     if (grant.subject_kind != "bot" or grant.permanent or grant.expires_at is None
-            or not timedelta(0) < grant.expires_at - grant.starts_at <= timedelta(hours=24)
+            or (not existing and not timedelta(0) < grant.expires_at - grant.starts_at <= timedelta(hours=24))
             or not grant.operations or not grant.operations <= {"recall", "retain"}
             or not any(bank.bank_id == grant.bank_id and bank.owner_kind == "service" for bank in snapshot.banks)
             or not any(binding.subject == grant.subject and binding.home_bank != grant.bank_id
@@ -127,27 +127,62 @@ def _revocable_grant(snapshot, grant_id):
     matches = [grant for grant in snapshot.grants if grant.grant_id == grant_id]
     if len(matches) != 1 or matches[0].revoked:
         raise StoreError("grant unavailable")
-    _check_fleet_grant(snapshot, matches[0])
+    _check_fleet_grant(snapshot, matches[0], existing=True)
     return matches[0]
 
 
-def _confirmation(store, actor, command, receipt, now, snapshot):
+def _deadline(value):
+    # Require a calendar date and explicit offset, even on a host with local TZ.
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-5][0-9]"
+                        r"(?::[0-5][0-9](?:[.][0-9]{1,6})?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])",
+                        _name(value)):
+        raise StoreError("deadline requires an explicit UTC offset")
+    try:
+        return datetime.fromisoformat(value).astimezone(timezone.utc)
+    except (ValueError, OverflowError) as exc:
+        raise StoreError("invalid extension deadline") from exc
+
+
+def extension_horizon(bank_id):
+    return timedelta(days=7 if bank_id == "fleet-imported" else 365)
+
+
+def _extension(document, snapshot, now, reference, deadline):
+    current = _revocable_grant(snapshot, reference)
+    actor = _subject(document, snapshot, current.subject)
+    horizon = extension_horizon(current.bank_id)
+    if (current.permanent or not current.starts_at <= now < current.expires_at < deadline <= now + horizon
+            or not all(decide(snapshot, actor, current.bank_id, op, now=now, grant_id=reference)["allowed"]
+                       for op in current.operations)):
+        raise StoreError("only active grants can be extended to a later bounded deadline")
+    return current, replace(current, expires_at=deadline)
+
+
+def _confirmation(store, actor, command, receipt, now, snapshot, document):
     plan = plans.load(store.receipts, receipt)
     if set(plan) != {"command", "action", "payload", "scope"} or plan["command"] != command:
         raise StoreError("policy plan does not match command")
     action = plan["action"]
-    if (command, action) not in {("access grant", "grant"), ("access revoke", "revoke")}:
+    if (command, action) not in {("access grant", "grant"), ("access extend", "extend"), ("access revoke", "revoke")}:
         raise StoreError("invalid saved policy plan")
     try:
         scope = Scope(**plan["scope"])
-        payload = _grant_from(plan["payload"]) if action == "grant" else _name(plan["payload"])
+        payload = _name(plan["payload"]) if action == "revoke" else _grant_from(plan["payload"])
+        precommit = None
         if action == "grant":
             _check_fleet_grant(snapshot, payload)
             if not payload.permanent and now >= payload.expires_at:
                 raise StoreError("grant expired before confirmation")
+        elif action == "extend":
+            previous, expected = _extension(document, snapshot, now, payload.grant_id, payload.expires_at)
+            if expected != payload:
+                raise StoreError("extension scope changed")
+            # Applying can wait behind a concurrent writer. Do not resurrect a loan.
+            def precommit():
+                return previous.starts_at <= _now() < previous.expires_at
         else:
             _revocable_grant(snapshot, payload)
-        result = store.apply(actor, action, payload, receipt=receipt, scope=scope, now=now)
+        result = store.apply(actor, action, payload, receipt=receipt, scope=scope, now=now, precommit=precommit)
     except (ValueError, TypeError, KeyError) as exc:
         if isinstance(exc, StoreError):
             raise
@@ -156,6 +191,12 @@ def _confirmation(store, actor, command, receipt, now, snapshot):
     snapshot = store.snapshot()
     if str(document["revision"]) != result["revision"] or snapshot.revision != result["revision"]:
         raise StoreError("policy changed during confirmation readback")
+    if action == "extend":
+        if payload not in snapshot.grants:
+            raise StoreError("extension readback unavailable")
+        return {"applied": True, "receipt": receipt, "revision": result["revision"],
+                "grant_id": payload.grant_id, "expires_at": payload.expires_at.isoformat(),
+                "previous_expires_at": previous.expires_at.isoformat(), "warning": _WARNING}
     residual = []
     if action == "revoke":
         revoked = next((grant for grant in snapshot.grants if grant.grant_id == payload), None)
@@ -171,7 +212,7 @@ def _confirmation(store, actor, command, receipt, now, snapshot):
 
 def run(command, **options):
     """Run a scoped owner journey; mutations require a persisted preview receipt."""
-    if command not in {"bank create", "bank check", "bank show", "access show", "access grant", "access revoke", "notes transfer", "notes publish"}:
+    if command not in {"bank create", "bank check", "bank show", "access show", "access grant", "access extend", "access revoke", "notes transfer", "notes publish"}:
         raise StoreError("unsupported owner command")
     store, actor, backend, document = _environment()
     snapshot = store.snapshot()
@@ -271,7 +312,7 @@ def run(command, **options):
     if options.get("confirm") is True:
         if set(options) != {"confirm", "receipt"}:
             raise StoreError("confirmation accepts only its receipt")
-        return _confirmation(store, actor, command, options["receipt"], now, snapshot)
+        return _confirmation(store, actor, command, options["receipt"], now, snapshot, document)
     if "confirm" in options or "receipt" in options:
         raise StoreError("invalid mutation preview")
     if command == "access grant":
@@ -300,6 +341,14 @@ def run(command, **options):
                   "operations": sorted(operations), "expires_at": None if deadline is None else deadline.isoformat(),
                   "existing": existing[:_LIMIT], "after_expiry": remaining[:_LIMIT], "warning": _WARNING}
         action = "grant"
+    elif command == "access extend":
+        if set(options) != {"grant", "until"}:
+            raise StoreError("extension requires one grant and a deadline")
+        grant, payload = _extension(document, snapshot, now, _name(options["grant"]), _deadline(options["until"]))
+        result = {"grant_id": grant.grant_id, "bank": grant.bank_id, "principal": grant.subject,
+                  "operations": sorted(grant.operations), "previous_expires_at": grant.expires_at.isoformat(),
+                  "expires_at": payload.expires_at.isoformat(), "warning": _WARNING}
+        action = "extend"
     else:
         if set(options) != {"grant"}:
             raise StoreError("invalid revoke preview")
@@ -314,5 +363,5 @@ def run(command, **options):
     receipt, scope = store.preview(actor, action, payload, expected_revision=snapshot.revision,
                                    expires_at=int(now.timestamp()) + 300)
     plans.save(store.receipts, receipt, {"command": command, "action": action,
-               "payload": _canonical(asdict(payload)) if action == "grant" else payload, "scope": _scope_dict(scope)})
+               "payload": _canonical(payload), "scope": _scope_dict(scope)})
     return {"applied": False, "receipt": receipt, "revision": snapshot.revision, **result}
