@@ -15,7 +15,10 @@ assert(!(values.live && values.port !== undefined), "Choose --live or a local --
 const port = values.port ?? "8765";
 assert(/^[1-9][0-9]{0,4}$/.test(port) && Number(port) <= 65535, "Invalid preview port");
 const origin = values.live ? "https://anvilserving.com" : new URL("http://127.0.0.1:" + port).origin;
-const compare = origin + "/benchmarks/compare/";
+// Use stable, aligned controls even when a smaller GPU group leads the catalog.
+const controls = ["qwen4.4096.1.unique", "inkling.4096.1.unique", "glm-az.4096.1.unique"];
+const compare = new URL("/benchmarks/compare/", origin);
+for (const id of controls) compare.searchParams.append("run", id);
 const catalog = JSON.parse(fs.readFileSync(path.join(root, "docs/benchmarks/comparison-sources.json")));
 const numberKeys = ["decode_tok_s_p50", "throughput_tok_s", "effective_prefill_tok_s_p50",
   "ttft_p50_ms", "e2e_p50_ms", "prompt_tokens_p50", "completion_tokens_p50"];
@@ -107,8 +110,9 @@ async function checkControls(page, directory, width) {
   const bars = page.locator(".compare-bar");
   assert.equal(await remove.count(), 3);
   assert.equal(await bars.count(), 15);
-  const first = page.locator("#compare-scroll select").first();
-  await first.selectOption({index: 1});
+  const selected = page.locator("#compare-scroll select");
+  assert.deepEqual(await selected.evaluateAll(list => list.map(n => n.value)), controls);
+  await selected.first().selectOption("qwen4.4096.2.unique");
   assert.equal(await bars.count(), 0);
   assert.match(await page.locator("#compare-state").innerText(), /differ/);
   for (const count of [4, 5]) {
@@ -131,7 +135,7 @@ async function checkControls(page, directory, width) {
   await page.focus("#compare-reset");
   await page.keyboard.press("Enter");
   assert.equal(await remove.count(), 3);
-  assert.equal(await bars.count(), 15);
+  assert(!await page.isDisabled("#compare-add"));
 }
 
 async function main() {
@@ -157,7 +161,7 @@ async function main() {
       if (["warning", "error"].includes(message.type())) console.warn(message.text().slice(0, 180));
     });
     for (const width of [390, 1440, 320, 430, 768, 1024, 1280]) {
-      await openPreview(page, compare, width, 940, [320, 768, 1440].includes(width));
+      await openPreview(page, compare.href, width, 940, [320, 768, 1440].includes(width));
       await checkControls(page, directory, width);
       await inspect(page, directory, width + "-compare", "#compare-scroll");
       if (width !== 390 && width !== 1440) continue;
