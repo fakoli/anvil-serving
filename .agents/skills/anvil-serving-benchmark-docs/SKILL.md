@@ -1,6 +1,6 @@
 ---
 name: anvil-serving-benchmark-docs
-description: Publish hardware-first model benchmark findings, run catalog entries, dossiers, and hardware views without changing serving state.
+description: Publish hardware-first model benchmark findings, visual metric cards for new and archived runs, run catalog entries, dossiers, and hardware views without changing serving state.
 ---
 
 # Anvil Serving Benchmark Docs

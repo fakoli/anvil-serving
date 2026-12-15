@@ -1,6 +1,6 @@
 ---
 name: anvil-serving-benchmark-docs
-description: Publish and maintain hardware-first, publication-ready benchmark documentation in anvil-serving. Use whenever a model is newly configured, served, benchmarked, qualified, promoted, rolled back, or fails meaningfully, including LLM, vision, Omni, STT, and TTS results. Separates measured hardware from protected/co-resident topology and local evidence from research priors; never authorizes a serve or route change.
+description: Publish and maintain hardware-first, publication-ready benchmark documentation in anvil-serving, including visual metric cards and historical evidence backfills. Use whenever a model is newly configured, served, benchmarked, qualified, promoted, rolled back, or fails meaningfully, including LLM, vision, Omni, STT, and TTS results. Separates measured hardware from protected/co-resident topology and local evidence from research priors; never authorizes a serve or route change.
 ---
 
 # Anvil Serving Benchmark Docs
@@ -272,6 +272,48 @@ published page for the deployed commit (bypassing stale browser/CDN cache when
 possible) and retain the result or an explicit publication gap. A successful
 source build is not a user-visible-page receipt.
 
+### Visual cards for new and historical findings
+
+For new campaigns, supply numeric `headline_results` with the metric, value,
+unit and condition in the decision summary. Keep workload, sample count and
+limitations visible. The finding renders them automatically. Reuse the same
+set on a dossier or comparison page with
+`<!-- benchmark-records:metrics:FINDING_ID -->`, using the dated filename
+without `.md`. Link the finding beside it.
+
+For an archive backfill, inspect the dated narrative **and** the source.
+A successful request can belong to a withdrawn comparison or a control.
+Choose one illustrative run by its workload and model, never by its peak
+score. Preserve the original decision, failed runs and redactions. Leave
+unsupported fields out. A context limit cannot stand in for a KV allocation.
+
+Add the public artifact path relative to `docs/findings/` as a key in
+`docs/benchmarks/card-sources.json`. The build reads the measurements and
+links their source. Keep the native report and its manifest unchanged.
+
+- Use `{}` for complete, eligible native capacity results. Set `condition`
+  for a control, short-output probe, or specific repetition. A pre-flag
+  report needs a reviewed, complete measurement corroborated by the dated
+  finding and explicit `"legacy": true`. Never override a failed check.
+- Use `suite` for a named quality suite. Check items, attempts, threshold
+  and failure status separately, especially on older scoring protocols.
+  Show the suite verdict. Treat counts from a report with protocol errors
+  or unexecuted sibling suites as diagnostic only. Never use custom metric
+  paths to bypass native benchmark validation.
+- For other JSON formats, set `model`, `condition` and `metrics`. Each metric
+  is `[label, unit, [key, index, ...]]` pointing to a finite number. Use
+  `fraction-to-percent` only for ratios from zero to one. Distinguish cold
+  prefill from client-observed effective prefill and configuration from usage.
+- An optional `dossier` slug reuses the measurement on the matching model
+  page. Check the artifact's actual model before selecting that destination.
+  If the run is public elsewhere, link its verified run page and public data
+  in the finding. Avoid implying that a local trial was submitted.
+
+Run the documentation hook tests and strict build. In the rendered results
+index, filter for `Metric cards`. Check the card values, denominators,
+model links and source links against the retained files in both the local
+build and any authorized publication.
+
 ### Promotion publication closure
 
 A human-approved promotion is not complete when only the model route and
@@ -454,7 +496,7 @@ Run the installed `skill-creator` skill's `quick_validate.py` against
 `templates/artifact-set/`, then run:
 
 ```text
-python -m pytest tests/test_benchmark_docs_skill.py -q
+python -m pytest tests/test_benchmark_docs_skill.py tests/test_docs_site_hooks.py -q
 python scripts/check_markdown_links.py --root .
 python -m mkdocs build --strict
 python scripts/audit_cli_references.py --update --scope full
