@@ -8,6 +8,8 @@ retained evidence does not record. <!-- benchmark-records:summary -->
 Records are derived views. The dated finding and its retained artifacts remain
 the evidence; a record never promotes a model or changes a route.
 
+[Compare up to five models side by side](compare.md){ .md-button .md-button--primary }
+
 ## Throughput and interactivity
 
 Each point is one retained capacity measurement. Lines connect one

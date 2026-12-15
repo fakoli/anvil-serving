@@ -1216,7 +1216,54 @@ body:has(.av-home) .md-path {
   font-size: 0.72rem;
 }
 
+/* Keep chart export controls separate from Material disclosure styling. */
+#benchmark-explorer .vega-embed details {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+#benchmark-explorer .vega-embed summary {
+  top: 0;
+  right: 0;
+  margin: 0;
+  padding: 0.3rem;
+  background: var(--av-surface);
+  color: var(--av-text);
+  border: 1px solid var(--av-border-strong);
+  opacity: 1;
+}
+
+#benchmark-explorer .vega-embed summary::before,
+#benchmark-explorer .vega-embed summary::after {
+  display: none;
+}
+
 /* Benchmark explorer controls */
+#benchmark-explorer > p:first-child {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+#benchmark-explorer label:last-child {
+  grid-column: 1 / -1;
+}
+
+#benchmark-explorer select {
+  display: block;
+  width: 100%;
+  text-overflow: ellipsis;
+  appearance: auto;
+}
+
+@media (max-width: 48em) {
+  #benchmark-explorer > p:first-child {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 #benchmark-explorer :is(select, input[type="text"]) {
   padding: 0.35rem 0.5rem;
   border: 1px solid var(--av-border-strong);

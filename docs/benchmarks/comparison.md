@@ -4,6 +4,8 @@ Every retained model configuration measured on this hardware, in one place:
 what it ran on, how fast it was, whether reasoning was on or off, and where the
 working recipe lives.
 
+[Compare up to five models side by side](compare.md){ .md-button .md-button--primary }
+
 ## Decode, prefill and cache capacity
 
 Read each set of cards within its workload. The first run holds streams open for

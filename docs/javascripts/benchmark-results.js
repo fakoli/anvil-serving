@@ -44,8 +44,11 @@ document.addEventListener("DOMContentLoaded", function () {
     const muted = style.getPropertyValue("--md-default-fg-color--lighter").trim() || "#999";
     return {
       background: null,
-      axis: { labelColor: fg, titleColor: fg, gridColor: muted, domainColor: muted, tickColor: muted },
-      legend: { labelColor: fg, titleColor: fg, labelLimit: 280 },
+      axis: { labelColor: fg, titleColor: fg, labelFontSize: 12, titleFontSize: 13, gridColor: muted, domainColor: muted, tickColor: muted },
+      legend: {
+        orient: "bottom", columns: 1, labelLimit: 206, labelColor: fg, titleColor: fg,
+        labelFontSize: 12, titleFontSize: 13,
+      },
       view: { stroke: null },
     };
   }
@@ -90,8 +93,8 @@ document.addEventListener("DOMContentLoaded", function () {
       width: "container", height: 360, config: config,
       data: { values: charted },
       encoding: {
-        x: { field: "per_user_decode_tok_s_p50", type: "quantitative", title: "Per-user decode p50 (tok/s) →  more interactive" },
-        y: { field: "aggregate_output_tok_s", type: "quantitative", title: "Aggregate output (tok/s) →  more throughput" },
+        x: { field: "per_user_decode_tok_s_p50", type: "quantitative", title: "Per-user decode p50 (tok/s)" },
+        y: { field: "aggregate_output_tok_s", type: "quantitative", title: "Aggregate output (tok/s)" },
         color: color,
       },
       layer: [

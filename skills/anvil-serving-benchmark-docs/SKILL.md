@@ -314,6 +314,21 @@ index, filter for `Metric cards`. Check the card values, denominators,
 model links and source links against the retained files in both the local
 build and any authorized publication.
 
+### Side-by-side comparison
+
+For the [model picker](../../docs/benchmarks/compare.md), add a stable profile
+key in `docs/benchmarks/comparison-sources.json` with the exact measured GPU
+count and type, public model ID, display name, setup, evidence folder and
+complete native capacity files. Check each arm against the finding. One
+campaign can span different GPU counts and hosts. Keep controls, revisions
+and slot settings distinct. Add a note for failed gates or unusual conditions.
+Only select performance-eligible, fixed-context runs. The key, context,
+concurrency and cache mode identify a shared URL. Preserve existing links.
+
+Exercise the hardware picker, fifth slot, removal and shared link. Check
+that different workload targets hide bars and that phone widths keep the
+row labels readable. Compare displayed metrics with the selected source JSON.
+
 ### Promotion publication closure
 
 A human-approved promotion is not complete when only the model route and
