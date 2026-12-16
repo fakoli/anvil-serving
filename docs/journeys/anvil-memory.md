@@ -5,6 +5,12 @@ decide who needs access. The serving owner runs the installed CLI through
 direct sudo. Root access on another host or a Connect administrator role
 does not confer those permissions. Routine inspection returns no memory text.
 
+## Set up your first bot
+
+[Start with Hindsight](../memory/hindsight.md), then [enroll a device](../memory/tailscale.md)
+or [connect ChatGPT through a relay](../memory/chatgpt.md). For an existing
+client, [share a bank](../memory/access.md) or [troubleshoot access](../memory/troubleshooting.md).
+
 <!-- product-journey:anvil-memory -->
 
 ## Owner journeys

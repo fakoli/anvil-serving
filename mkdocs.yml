@@ -127,6 +127,11 @@ nav:
               - Decision record: adr/0049-anvil-agent-glasses-bridge.md
       - Anvil Memory:
           - Overview: journeys/anvil-memory.md
+          - Set up Hindsight: memory/hindsight.md
+          - Enroll a bot through Tailscale: memory/tailscale.md
+          - Connect ChatGPT: memory/chatgpt.md
+          - Share and revoke access: memory/access.md
+          - Troubleshoot a connection: memory/troubleshooting.md
       - Anvil Connect:
           - Overview: journeys/anvil-connect.md
           - Why Anvil Connect: CONNECT-OVERVIEW.md
