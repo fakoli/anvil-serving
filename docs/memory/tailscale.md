@@ -127,10 +127,24 @@ Check the applied config, socket and existing client health before proceeding.
 
 ## 4. Forward only the verified identity
 
-On the router host, use a patched [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
-release with app capabilities (v1.92 or later) and Unix socket proxy support.
-Check [Serve options](https://tailscale.com/docs/reference/tailscale-cli/serve)
-on the installed version. Use only the command for the selected listener.
+On the Linux router, use a current stable [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
+release from the vendor. Check the client and daemon versions and the
+[Serve options](https://tailscale.com/docs/reference/tailscale-cli/serve).
+
+```sh
+tailscale version --daemon
+tailscale serve --help
+```
+
+The [Tailscale changelog](https://tailscale.com/changelog) records the
+per-request capability and Unix socket security fixes in v1.104.4.
+App capability support alone (introduced in v1.92) is insufficient.
+Use a supported release containing those fixes and subsequent security
+updates. For example, v1.106.6 on Linux supports both
+`--accept-app-caps` and `unix:` targets. If either is missing, stop and
+update through your normal package process. No custom build is needed.
+
+Use only the command for the selected listener.
 
 **Device bot**
 
