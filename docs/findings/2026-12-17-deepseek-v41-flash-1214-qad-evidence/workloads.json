@@ -84,5 +84,21 @@
       "raw/old-quality.json",
       "raw/qad-quality.json"
     ]
+  },
+  "qad_output_budgets": {
+    "scope": "Focused quality diagnostic on QAD only. Other client traffic excludes timing comparisons.",
+    "builtin_suite": "intelligence",
+    "numeric_suite": "raw/budget-suite.json",
+    "attempts": "raw/budget-attempts.json",
+    "distinct_prompts": 5,
+    "repetitions": 3,
+    "max_tokens": [
+      8192,
+      32768,
+      65536
+    ],
+    "reasoning_effort_requested": "low",
+    "temperature": 0,
+    "concurrency": 1
   }
 }

@@ -5,7 +5,8 @@
     "date": "2026-12-17",
     "evidence_labels": [
       "functional",
-      "capacity"
+      "capacity",
+      "quality"
     ],
     "decision_labels": [
       "current",
@@ -26,8 +27,8 @@
       "files": [
         {
           "path": "README.md",
-          "sha256": "5fa4c57e98ad6c7bef6a1af24d8ad6c8389ae9409fb00c48aaa4f06321fddf58",
-          "bytes": 3094
+          "sha256": "c0240c4758bb3e432102147165b1d4efee010734e250b950809204edf2704ba0",
+          "bytes": 3642
         }
       ],
       "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
@@ -50,13 +51,18 @@
       "files": [
         {
           "path": "workloads.json",
-          "sha256": "f3d604b5c35d9592fa769a79e7257f4e50a1880700b43db951e5c3798253a08c",
-          "bytes": 1797
+          "sha256": "d7dd4ab17065d62a6581483bacef0586e09707583111bbde64db2351a490d4b2",
+          "bytes": 2258
         },
         {
           "path": "graph-manifest.json",
           "sha256": "f76acb94a82fe33ea0ee55598767f174fbf12553f53d4552d0f7409a9ce486b2",
           "bytes": 6022
+        },
+        {
+          "path": "raw/budget-suite.json",
+          "sha256": "4668ec689ac7dcf7a9be27fffc2a7bdf14b9996615de129c40b3b3912ab12848",
+          "bytes": 1671
         }
       ],
       "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
@@ -82,8 +88,8 @@
         },
         {
           "path": "coverage-and-gaps.md",
-          "sha256": "7570b690bb843ddb5f0dc54d4a2758460875d4a4e49f001433ee881ce6723820",
-          "bytes": 5472
+          "sha256": "885e508e7fbc07779650250ff15d22ca4c3c6b4a9ee389d48dc87e8a938a6036",
+          "bytes": 5704
         }
       ],
       "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
@@ -833,6 +839,11 @@
           "path": "graphs/schedulers.json",
           "sha256": "a5dceb0b823ae81cf36b2017a49863ce7c04c397b860719f4d83fca1fb05b53d",
           "bytes": 11123
+        },
+        {
+          "path": "raw/budget-attempts.json",
+          "sha256": "2fc606e4a0bb8ad328fc34098d6f568be51745d69d5cc667658f2a57b6bd1c63",
+          "bytes": 22710
         }
       ],
       "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
@@ -867,8 +878,8 @@
       "files": [
         {
           "path": "summary.json",
-          "sha256": "eff0c42eddc31d8825ee8cc396b0a458fc46cb83a6b914dc60734f8faffaccc0",
-          "bytes": 3823
+          "sha256": "b3ad9e1cebd66c4aef8db4a4e3eb596cdcd883ca2fb135ae1e205ff8e498fdea",
+          "bytes": 4309
         },
         {
           "path": "measurements.json",
