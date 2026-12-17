@@ -9,6 +9,16 @@ GPUs are unchanged. Every entry below dated before 2026-12-13 was measured with
 margins, including the 2026-12-05 `keep 128 GB` result, describe that earlier
 configuration and are not current limits. The following campaign used the larger memory.
 
+## 2026-12-17 — Flash 1214 QAD comparison
+
+Measured on the same two 96 GB Max-Q GPUs at 300 W each with 256 GB host RAM.
+The [QAD finding](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md) separates sustained decode,
+completion diagnostics and scheduler screening. Host available RAM fell slightly
+even though container accounting fell sharply. No extra cache allocation followed.
+[Model dossier](../models/deepseek-v41-flash.md).
+
+<!-- benchmark-records:metrics:2026-12-17-deepseek-v41-flash-1214-qad -->
+
 ## 2026-12-15 — Flash 1214 with 256 GB of host RAM
 
 Two 96 GB Max-Q GPUs shared the model over PCIe 5.0 x16 at 300 W per GPU.

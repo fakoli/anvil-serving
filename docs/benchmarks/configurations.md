@@ -19,6 +19,14 @@ For a decision-first view, open **[Find a measured recipe](recipe-results.md)**.
 It reads metrics from the native artifact, keeps strengths beside limitations,
 and links back to the exact TOML, dated finding, dossier, and raw evidence.
 
+The December 17 [Flash 1214 QAD comparison](../findings/2026-12-17-deepseek-v41-flash-1214-qad.md)
+retains a [configuration snapshot](../findings/2026-12-17-deepseek-v41-flash-1214-qad-evidence/configuration.json)
+and [trial plan](../findings/2026-12-17-deepseek-v41-flash-1214-qad-evidence/run-plan.json).
+These identify the model, runtime digests and engine controls. They are not a
+complete portable container recipe. Operator-specific mounts, environment and
+launch contracts are not included, so independent deployment reconstruction
+remains a gap.
+
 ## Configuration index
 
 | Configuration family | Recorded hardware and runtime | Served envelope | Exact source |

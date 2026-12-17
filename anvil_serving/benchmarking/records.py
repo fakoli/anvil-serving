@@ -277,6 +277,11 @@ def build_record(stem: str, finding: Path | None, directory: Path | None, root: 
     scan = _scan_evidence(directory) if directory else _scan_evidence_empty()
     manifest = scan["manifest"][1] if scan["manifest"] else {}
     summary = scan["summary"][1] if scan["summary"] else {}
+    plot_exclusion_reason = summary.get("capacity_plot_exclusion_reason")
+    if "capacity_plot_exclusion_reason" in summary:
+        if not isinstance(plot_exclusion_reason, str) or not plot_exclusion_reason.strip():
+            raise evidence.EvidenceError(f"{stem}: capacity_plot_exclusion_reason must be nonempty text")
+        plot_exclusion_reason = plot_exclusion_reason.strip()
     campaign = manifest.get("campaign") if isinstance(manifest.get("campaign"), Mapping) else {}
     identity = evidence._mapping(summary.get("identity"))
     decision = summary.get("decision")
@@ -341,6 +346,7 @@ def build_record(stem: str, finding: Path | None, directory: Path | None, root: 
         "headline": _headlines(summary),
         "failures": {"listed": len(failures), "failed_requests": scan["failed_requests"]},
         "limitations": limitations[:MAX_HEADLINES],
+        "capacity_plot_exclusion_reason": plot_exclusion_reason,
         "artifacts": {
             "capacity": len(scan["points"]),
             "quality_suites": len(scan["suites"]),
@@ -359,6 +365,8 @@ def build_record(stem: str, finding: Path | None, directory: Path | None, root: 
     if not directory:
         record["gaps"].append("evidence bundle")
     points = [{**point, "record": stem, "artifact": _relative(point["artifact"], root)} for point in scan["points"]]
+    if plot_exclusion_reason is not None:
+        points = []
     suites = [{**suite, "record": stem, "artifact": _relative(suite["artifact"], root)} for suite in scan["suites"]]
     return {"record": record, "points": points, "suites": suites}
 

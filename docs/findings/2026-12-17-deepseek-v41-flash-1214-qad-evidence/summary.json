@@ -1,0 +1,118 @@
+{
+  "schema": "anvil-serving.benchmark-decision-summary/v1",
+  "campaign_id": "2026-12-17-deepseek-v41-flash-1214-qad",
+  "complete": false,
+  "identity": {
+    "model": "DeepSeek V4.1 Flash 1214 QAD",
+    "engine": "Flare 0.7.5-lil-dcp \u00b7 8fee68f4 \u00b7 non-DCP TP2",
+    "quantization": "TrellisMX 2.35 bpw \u00b7 FP8 KV",
+    "hardware": "2x RTX PRO 6000 Blackwell Max-Q"
+  },
+  "workload": {
+    "scope": "Anvil request-shaped diagnostics only. LIL standard/1 is separately described in timed_stream_workload and the finding.",
+    "context_tokens": [
+      4096,
+      32768
+    ],
+    "concurrency": [
+      1,
+      8,
+      16
+    ]
+  },
+  "measurement": {
+    "path": "Direct online endpoint, routed acceptance afterward",
+    "warm_cold_state": "Cold standard prefill; warmed nonempty standard decode; mixed cache in scouts",
+    "sample_count": 29,
+    "statistics": [
+      "29 cold prefill samples across two builds; 18 timed decode cells",
+      "50 completion attempts separately; 486 tuning requests separately",
+      "Native percentiles are nearest rank; derived medians are ordinary medians"
+    ]
+  },
+  "headline_results": [
+    {
+      "metric": "Single stream",
+      "value": 191.9,
+      "unit": "tok/s",
+      "condition": "QAD \u00b7 empty context \u00b7 one timed run"
+    },
+    {
+      "metric": "C16 decode",
+      "value": 795.2,
+      "unit": "tok/s",
+      "condition": "QAD aggregate \u00b7 empty context"
+    },
+    {
+      "metric": "KV cache",
+      "value": 11141120,
+      "unit": "tokens",
+      "condition": "GPU pool shared across slots"
+    },
+    {
+      "metric": "Cold prefill \u00b7 128K",
+      "value": 22446.0,
+      "unit": "tok/s",
+      "condition": "QAD \u00b7 four prompts"
+    }
+  ],
+  "gates": [
+    "Both standard runs completed all eleven cells",
+    "Bounded code, JSON, retrieval, tools, image and OCR passed",
+    "486 tuning requests ended normally with visible text",
+    "Original QAD recipe restored and routed checks passed"
+  ],
+  "failures": [
+    "Two pre-QAD completion streams ended without visible text",
+    "Six QAD diagnostic responses reached the output cap",
+    "No-draft arm failed before allocation",
+    "Optional peer bandwidth check skipped"
+  ],
+  "limitations": [
+    "Weights and runtime changed together",
+    "One standard run per build; no repeatability estimate",
+    "Only two quality repetitions; general intelligence not established",
+    "Natural output and mixed cache make tuning diagnostic",
+    "No frozen full serving-comparison contract or no-speculation performance control",
+    "Public configuration snapshot omits operator launch contracts; it is not a complete portable recipe."
+  ],
+  "decision": {
+    "evidence_labels": [
+      "functional",
+      "capacity"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true,
+    "next_gate": "Owner-selected QAD upgrade only. Tuning unpromoted. Profile verifier cost and run controlled finalists before changing settings."
+  },
+  "evidence": [
+    "configuration.json",
+    "measurements.json",
+    "raw/old-standard.json",
+    "raw/qad-standard.json",
+    "restoration.json",
+    "coverage-and-gaps.md"
+  ],
+  "timed_stream_workload": {
+    "protocol": "LIL standard/1",
+    "decode_context_tokens": [
+      0,
+      65536,
+      131072
+    ],
+    "prefill_context_tokens": [
+      32768,
+      131072
+    ],
+    "concurrency": [
+      1,
+      8,
+      16
+    ],
+    "generated_record_scope": "Not indexed by the Anvil native-artifact context/occupancy scanner; full table and native results are retained."
+  },
+  "capacity_plot_exclusion_reason": "Mixed diagnostic profiles, natural output and cross-cell cache reuse. Use the per-profile tables and graph in the finding instead of a combined concurrency sweep."
+}
