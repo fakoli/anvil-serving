@@ -419,8 +419,17 @@ class QualityPlan:
         largest = max(self.item_max_tokens.values(), default=0)
         if any(suite != "voice" for suite in self.suites):
             largest = max(largest, default_completion)
-        cap = ctx_cap(max_model_len, largest, margin) if largest else None
-        if "chat" in self.suites or "context" in self.suites:
+        if not largest:
+            return None
+        try:
+            cap = ctx_cap(max_model_len, largest, margin)
+        except ValueError as exc:
+            raise ValueError(
+                f"Quality output budget ({largest}) plus context margin ({margin}) "
+                f"leaves no prompt space in {max_model_len} tokens. Reduce the item "
+                "budget or set --visible-answer-tokens and --reasoning-headroom-tokens."
+            ) from exc
+        if largest != default_completion and ("chat" in self.suites or "context" in self.suites):
             return ctx_cap(max_model_len, default_completion, margin)
         return cap
 
