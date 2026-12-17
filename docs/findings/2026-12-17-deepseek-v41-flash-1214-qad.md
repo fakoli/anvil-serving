@@ -1,0 +1,189 @@
+# DeepSeek V4.1 Flash 1214 QAD vs pre-QAD on two RTX PRO 6000s
+
+<!-- benchmark-result-card/v1 -->
+
+We selected the QAD checkpoint after bounded functional checks and kept the
+existing balanced scheduler. The clearest capacity change was a **60.9%
+larger GPU KV pool**. Sustained decode changed between −1.6% and +9.1% across
+nine workloads. A separate 486-request tuning screen found no reliable
+single-user gain with concurrency preserved.
+
+[Evidence index](2026-12-17-deepseek-v41-flash-1214-qad-evidence/README.md)
+· [Artifact manifest](2026-12-17-deepseek-v41-flash-1214-qad-evidence/artifact-manifest.json)
+· [Exact configuration](2026-12-17-deepseek-v41-flash-1214-qad-evidence/configuration.json)
+· [Derived measurements](2026-12-17-deepseek-v41-flash-1214-qad-evidence/measurements.json)
+
+These December 17, 2026 measurements used two 96 GB RTX PRO 6000 Blackwell
+Max-Q GPUs at 300 W each and 256 GB host RAM. Both profiles used non-DCP
+tensor parallelism, TrellisMX 2.35 bpw, FP8 KV, 16 slots, disk-backed Engram,
+a 64 GiB row cache and a separate 64 GiB host prefix budget. Tests addressed
+the direct online endpoint. Routed checks followed acceptance and restoration.
+This is a dated deployment decision and a bounded comparison.
+
+## What changed
+
+The [December 15 finding](2026-12-15-deepseek-v41-flash-1214.md) covers the
+earlier 1214 selection, RAM versus disk Engram, slot limits, power and PCIe
+experiments. This follow-up compares two builds of 1214 measured on the same
+day with the same benchmark client.
+
+| Component | Pre-QAD | QAD |
+| --- | --- | --- |
+| Checkpoint revision | `434250a58613881b610df760cc76e141bfb7fb9e` | `41a528b85c6770efbc7ac4ad46d53ba7a280fc6c` |
+| Flare runtime | 0.7.4 · `1204b6d1` | 0.7.5-lil-dcp · `8fee68f4` |
+| Deployment | `gb202-tp2` | `gb202-tp2` |
+| Allocated GPU KV pool | 6,924,928 tokens | 11,141,120 tokens |
+| Configured context per request | 1,048,576 tokens | 1,048,576 tokens |
+
+The publisher's [pinned model card](https://huggingface.co/local-inference-lab/DeepSeek-V4.1-Flash-1214-TrellisMX-2.35bpw-FLARE/blob/41a528b85c6770efbc7ac4ad46d53ba7a280fc6c/README.md)
+describes quantization-aware distillation and runtime changes. Our upgrade
+changed weights, package and runtime together, so these measurements cannot
+isolate the effect of distillation. The KV figure is a shared allocation
+across slots. It does not establish sixteen simultaneous million-token requests.
+DCP2 was benchmarked by the publisher and was not run locally in this campaign.
+
+## Sustained decode and cold prefill
+
+Local Inference Lab `standard/1`, client revision `13ffdf58`, ran once per
+deployment without upload. Each decode cell lasted 30 seconds, with a
+2,048-token generation budget and end-of-sequence stopping disabled.
+Nonempty decode prefixes were warmed. Separate cold prefill used ten pre-QAD
+and eleven QAD 32K samples, plus four 128K samples per deployment.
+
+| Workload | Pre-QAD tok/s | QAD tok/s | Change |
+| --- | ---: | ---: | ---: |
+| Cold prefill, 32K | 22,086 | 22,337 | +1.1% |
+| Cold prefill, 128K | 22,264 | 22,446 | +0.8% |
+| Decode, 1 stream, empty context | 193.8 | 191.9 | −1.0% |
+| Decode, 1 stream, 64K | 191.1 | 191.9 | +0.4% |
+| Decode, 1 stream, 128K | 178.3 | 194.5 | +9.1% |
+| Decode, 8 streams, empty context | 536.2 | 563.0 | +5.0% |
+| Decode, 16 streams, empty context | 765.5 | 795.2 | +3.9% |
+| Decode, 8 streams, 64K | 571.7 | 562.8 | −1.6% |
+| Decode, 16 streams, 64K | 767.7 | 773.3 | +0.7% |
+| Decode, 8 streams, 128K | 563.4 | 558.0 | −1.0% |
+| Decode, 16 streams, 128K | 771.9 | 783.7 | +1.5% |
+
+Decode numbers are aggregate output tokens per second. Prefill numbers are
+client-observed input tokens per second. Both runs completed all eleven cells.
+The optional peer bandwidth test was skipped for insufficient free VRAM.
+The host also performed storage verification during the upgrade, and these
+single runs do not estimate repeatability. See the sanitized native
+[pre-QAD](2026-12-17-deepseek-v41-flash-1214-qad-evidence/raw/old-standard.json) and
+[QAD](2026-12-17-deepseek-v41-flash-1214-qad-evidence/raw/qad-standard.json) records.
+
+## More answers finished, but latency did not uniformly improve
+
+Both profiles passed code smoke, JSON, retrieval at a 128K target, twenty
+tool calls, image understanding and OCR. Two repetitions of small diff,
+timeout-triage and tool-validation tasks passed. That is below the quality
+harness's three-repetition comparison minimum and does not establish broad
+coding quality or an intelligence gain. The
+[coverage record](2026-12-17-deepseek-v41-flash-1214-qad-evidence/coverage-and-gaps.md) links every lane.
+
+A separate 25-request diagnostic per build requested 256 repeated words
+with low reasoning and an 8,192-token cap. Word-count adherence was observed,
+with no exact-output requirement.
+
+| Outcome | Pre-QAD | QAD |
+| --- | ---: | ---: |
+| Responses with visible text | 23/25 | 25/25 |
+| Normal stops | 13/25 | 19/25 |
+| Responses reaching the output cap | 12/25 | 6/25 |
+| Median completion time, six 4K single-stream requests | 8.05 s | 10.98 s |
+
+QAD generated more completion tokens in that single-stream group, averaging
+4,565 versus 2,166. Two QAD requests there reached the cap, versus zero in
+the predecessor. More completed answers did not imply lower latency.
+The six QAD truncations remain limitations. These workloads are excluded
+from controlled-decode rankings.
+
+## The apparent 48 GiB RAM saving was an accounting change
+
+| Observation during the switch | Pre-QAD | QAD |
+| --- | ---: | ---: |
+| Container-reported RAM | 125.83 GiB | 77.47 GiB |
+| Host available RAM | 93.07 GiB | 89.04 GiB |
+| Estimated host footprint relative to unloaded interval | 131.21 GiB | 135.24 GiB |
+
+Both configurations reserved 56 GiB of pinned host prefix storage within the
+64 GiB prefix budget. During unload and reload, non-slab reclaimable memory
+went from zero to 56.45 GiB and back to zero. The later parent-cgroup
+accounting contained 56.62 GiB of mapped pages outside its immediate child
+groups. This supports NVIDIA memory-pool reuse as the explanation for
+the container change. We did not trace individual physical pages.
+
+The [memory snapshots](2026-12-17-deepseek-v41-flash-1214-qad-evidence/raw/ram-attribution.json)
+show that the host had about 4 GiB less available after loading QAD.
+That estimate includes other host activity. Container totals, mapped memory
+and host counters overlap and should not be added together. We kept both
+cache budgets at 64 GiB.
+
+## Speculation and scheduler experiments
+
+The [pretrial forecast](2026-12-17-deepseek-v41-flash-1214-qad-evidence/forecast.md) modeled speed as
+emitted tokens divided by time per round. A candidate emitting `E1` tokens
+beats a baseline `E0 / T0` only when `T1 < T0 × E1 / E0`.
+Forecasts from mixed cumulative counters were hypotheses for the later
+short-summary workload.
+
+We kept seven drafts as the maximum and tested confidence exponents 0.75 and
+1.30 for batch one, preserving exponent 1.0 above batch one. Separate arms
+changed only the scheduler to interactive or throughput. Each successful
+profile ran three rotated blocks at concurrency 1, 8 and 16, totaling
+81 requests. Reloading the original recipe supplied a final control.
+
+| Profile | Single-user decode median, tok/s | C8 aggregate median, tok/s | C16 aggregate median, tok/s |
+| --- | ---: | ---: | ---: |
+| Balanced baseline | 226.3 | 323.7 | 442.0 |
+| Alpha 0.75 at batch one | 206.6 | 321.2 | 423.6 |
+| Alpha 1.30 at batch one | 217.0 | 312.2 | 417.4 |
+| Interactive | 220.3 | 338.8 | 493.0 |
+| Throughput | 231.1 | 360.0 | 427.4 |
+| Balanced baseline after reload | 217.3 | 321.8 | 493.0 |
+
+All 486 requests completed with visible text and normal stops. Every
+successful profile passed coding, JSON and a two-request tool preflight.
+The short summary prompts targeted 4K tokens, with roughly 3K actual
+input tokens. Output caps were 2,048 at C1 and 512 at C8/C16. Aggregate
+rates include prompt processing and request tails. These rates belong to
+a different workload from the sustained-decode table above.
+
+![Three blocks of short-summary decode and latency under the baseline, interactive and throughput schedulers, plus the reloaded baseline.](2026-12-17-deepseek-v41-flash-1214-qad-evidence/graphs/schedulers.svg)
+
+The native requests were marked unique within each cell, but repeated
+seeds reused prefixes across cells. Later C1 blocks were warm. The
+[raw reports and telemetry](2026-12-17-deepseek-v41-flash-1214-qad-evidence/README.md) retain that
+distinction. The chart uses native nearest-rank per-block p50 values,
+while the table uses ordinary medians across all requests or three block
+rates. Neither is a long-run tail-latency estimate.
+
+The more aggressive setting emitted 2.99 tokens per round versus 2.82,
+but cost 13.70 ms versus 12.40 ms. Its break-even time was 13.16 ms.
+Throughput mode's 2.1% single-user lead over the first baseline was smaller
+than the baseline's 4.0% shift on reload. It lost every matched C16 block
+to both baseline runs. No candidate met the declared single-user improvement
+target with concurrent performance preserved.
+
+The zero-draft control failed before allocation with
+`rank 0 lacks init graph within selected generation geometry`.
+The [failure log](2026-12-17-deepseek-v41-flash-1214-qad-evidence/raw/scout/no-draft-failure.txt)
+remains part of the result. A supported flag alone did not make the exported
+checkpoint capable of that control. We did not establish a speedup over
+no speculation. Investigation continues in
+[HyperFlare issue #3](https://github.com/fakoli/hyperflare-inference/issues/3).
+
+## Selected state and remaining work
+
+The owner selected QAD for the primary model. The former checkpoint was
+retired after replacement backup verification. The original QAD recipe was
+restored after tuning, with balanced scheduling, adaptive MTP-7, alpha 1.0,
+verification budget 64 and sixteen slots. Supervisor and router acceptance,
+plus routed coding, JSON and tools, passed after restoration. See the
+[receipt](2026-12-17-deepseek-v41-flash-1214-qad-evidence/restoration.json).
+
+This update preserves the earlier experiments and documents the selected
+checkpoint. A complete quality comparison, controlled-output tuning
+finalists, long-context scheduler tests and marginal GPU-cost profiling
+remain open. The staged feasibility-skill proposal was not installed or
+claimed as independently evaluated.

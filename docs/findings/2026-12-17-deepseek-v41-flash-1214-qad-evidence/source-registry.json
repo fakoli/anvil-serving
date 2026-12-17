@@ -1,0 +1,45 @@
+{
+  "schema": "anvil-serving.benchmark-source-registry/v1",
+  "sources": [
+    {
+      "id": "qad-card",
+      "url": "https://huggingface.co/local-inference-lab/DeepSeek-V4.1-Flash-1214-TrellisMX-2.35bpw-FLARE/blob/41a528b85c6770efbc7ac4ad46d53ba7a280fc6c/README.md",
+      "published_or_observed": "2026-12-17 observation",
+      "observed_at": "2026-12-17",
+      "age_class": "current-observation",
+      "evidence_type": "official model card",
+      "hardware_runtime_relevance": "Local claims require the paired two-GPU results; external sources are priors.",
+      "decision_impact": "Checkpoint/runtime package, DCP external prior only"
+    },
+    {
+      "id": "flare-cli",
+      "url": "https://raw.githubusercontent.com/NVIDIA/flare-local-inference/main/docs/cli-design.md",
+      "published_or_observed": "2026-12-17 observation",
+      "observed_at": "2026-12-17",
+      "age_class": "current-observation",
+      "evidence_type": "official documentation",
+      "hardware_runtime_relevance": "Local claims require the paired two-GPU results; external sources are priors.",
+      "decision_impact": "Adaptive-alpha and scheduler controls, advisory moving main"
+    },
+    {
+      "id": "speculation-paper",
+      "url": "https://arxiv.org/abs/2211.17192",
+      "published_or_observed": "2026-12-17 observation",
+      "observed_at": "2026-12-17",
+      "age_class": "historical-method",
+      "evidence_type": "research paper",
+      "hardware_runtime_relevance": "Local claims require the paired two-GPU results; external sources are priors.",
+      "decision_impact": "Expected emitted tokens divided by time is a model, not local speed evidence"
+    },
+    {
+      "id": "local-evidence",
+      "url": "https://github.com/fakoli/anvil-serving/tree/main/docs/findings/2026-12-17-deepseek-v41-flash-1214-qad-evidence",
+      "published_or_observed": "2026-12-17 observation",
+      "observed_at": "2026-12-17",
+      "age_class": "current-observation",
+      "evidence_type": "local measurement",
+      "hardware_runtime_relevance": "Local claims require the paired two-GPU results; external sources are priors.",
+      "decision_impact": "Source of every local numerical claim"
+    }
+  ]
+}

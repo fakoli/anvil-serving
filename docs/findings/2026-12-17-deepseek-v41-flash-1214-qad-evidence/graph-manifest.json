@@ -1,0 +1,313 @@
+{
+  "schema": "anvil-serving.benchmark-graph-manifest/v1",
+  "title": "Flash 1214 QAD \u00b7 scheduler screen",
+  "subtitle": "Natural summaries, mixed cache. Per block n=3 at C1, 8 at C8, 16 at C16. Diagnostic, not a ranking.",
+  "charts": [
+    {
+      "title": "C1 decode \u00b7 p50",
+      "metric": "metrics.decode_tok_s_p50",
+      "x_label": "Block",
+      "y_label": "Tokens per second",
+      "series": [
+        {
+          "label": "Balanced",
+          "points": [
+            {
+              "artifact": "raw/scout/base.0.1.json",
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/base.1.1.json",
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/base.2.1.json",
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Interactive",
+          "points": [
+            {
+              "artifact": "raw/scout/interactive.0.1.json",
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/interactive.1.1.json",
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/interactive.2.1.json",
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Throughput",
+          "points": [
+            {
+              "artifact": "raw/scout/throughput.0.1.json",
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/throughput.1.1.json",
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/throughput.2.1.json",
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Balanced reload",
+          "points": [
+            {
+              "artifact": "raw/scout/restore.0.1.json",
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/restore.1.1.json",
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/restore.2.1.json",
+              "x": "3"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "C1 first visible text \u00b7 p50",
+      "metric": "metrics.ttft_p50_ms",
+      "x_label": "Block",
+      "y_label": "Milliseconds",
+      "series": [
+        {
+          "label": "Balanced",
+          "points": [
+            {
+              "artifact": "raw/scout/base.0.1.json",
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/base.1.1.json",
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/base.2.1.json",
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Interactive",
+          "points": [
+            {
+              "artifact": "raw/scout/interactive.0.1.json",
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/interactive.1.1.json",
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/interactive.2.1.json",
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Throughput",
+          "points": [
+            {
+              "artifact": "raw/scout/throughput.0.1.json",
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/throughput.1.1.json",
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/throughput.2.1.json",
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Balanced reload",
+          "points": [
+            {
+              "artifact": "raw/scout/restore.0.1.json",
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/restore.1.1.json",
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/restore.2.1.json",
+              "x": "3"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "C8 aggregate output",
+      "metric": "metrics.throughput_tok_s",
+      "x_label": "Block",
+      "y_label": "Tokens per second",
+      "series": [
+        {
+          "label": "Balanced",
+          "points": [
+            {
+              "artifact": "raw/scout/base.0.8.json",
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/base.1.8.json",
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/base.2.8.json",
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Interactive",
+          "points": [
+            {
+              "artifact": "raw/scout/interactive.0.8.json",
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/interactive.1.8.json",
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/interactive.2.8.json",
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Throughput",
+          "points": [
+            {
+              "artifact": "raw/scout/throughput.0.8.json",
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/throughput.1.8.json",
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/throughput.2.8.json",
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Balanced reload",
+          "points": [
+            {
+              "artifact": "raw/scout/restore.0.8.json",
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/restore.1.8.json",
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/restore.2.8.json",
+              "x": "3"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "C16 aggregate output",
+      "metric": "metrics.throughput_tok_s",
+      "x_label": "Block",
+      "y_label": "Tokens per second",
+      "series": [
+        {
+          "label": "Balanced",
+          "points": [
+            {
+              "artifact": "raw/scout/base.0.16.json",
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/base.1.16.json",
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/base.2.16.json",
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Interactive",
+          "points": [
+            {
+              "artifact": "raw/scout/interactive.0.16.json",
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/interactive.1.16.json",
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/interactive.2.16.json",
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Throughput",
+          "points": [
+            {
+              "artifact": "raw/scout/throughput.0.16.json",
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/throughput.1.16.json",
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/throughput.2.16.json",
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Balanced reload",
+          "points": [
+            {
+              "artifact": "raw/scout/restore.0.16.json",
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/restore.1.16.json",
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/restore.2.16.json",
+              "x": "3"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "output": "graphs/schedulers.svg",
+  "data_output": "graphs/schedulers.json"
+}

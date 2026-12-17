@@ -12,6 +12,8 @@ For one comparable table of every finding, use
 
 ## December 2026
 
+**2026-12-17 · [Flash 1214 QAD](../findings/2026-12-17-deepseek-v41-flash-1214-qad.md).** The owner selected the QAD package after bounded functional checks. Balanced scheduling, adaptive MTP-7 and both 64 GiB host caches remain selected. No tuning arm established the requested single-user improvement with concurrency preserved. Weights and runtime changed together, and broad intelligence remains unmeasured.
+
 **2026-12-15 · [Flash 1214 upgrade](../findings/2026-12-15-deepseek-v41-flash-1214.md).** The owner selected disk Engram with 16 slots and kept 1017 for rollback. The RAM table squeezed the prefix budget to 4 GiB and showed little throughput advantage. Reducing slots gave mixed results for time to visible text. The [standard run](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance) measures capacity. Coding quality remains open.
 
 **2026-12-09 Qwen4-35B-A3B-FP8 one-GPU direct benchmark record:** `no-promotion`; an incomplete direct record, not a qualification or public promotion authorization. The exact FP8 revision passed direct functional, vision, and near-maximum-context checks on one RTX PRO 6000 Blackwell Max-Q. A 128-item control recorded equal FP8 and unattested-BF16 counts, but the BF16 identity and subset seed were not retained publicly, so it is not an auditable comparison. The public record does not claim a live route, client assignment, or replacement of the separately recorded DeepSeek primary. [Finding](../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu.md) · [evidence](../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu-evidence/README.md).

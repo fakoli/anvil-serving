@@ -1,5 +1,7 @@
 # Findings index
 
+**2026-12-17 · [Flash 1214 QAD vs pre-QAD](2026-12-17-deepseek-v41-flash-1214-qad.md).** Paired speed and completion checks, corrected RAM accounting and a 486-request tuning screen. The owner selected QAD and retained balanced scheduling.
+
 **2026-12-15 · [DeepSeek V4.1 Flash 1214 vs 1017](2026-12-15-deepseek-v41-flash-1214.md).** We tested RAM and disk Engram, eight and sixteen slots, and the effect of PCIe relaxed ordering on two RTX PRO 6000s. [Local Inference Lab results](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance) include cold prefill and sustained decode through 128K.
 
 **2026-12-10 · Speech adapter training (observational study, no promotion).** A four-answer listening test traces how changing the training targets affected a model’s ability to keep track of each person’s balance. [Experiment and results](../training/speech-projector.md) · [Training archive](../training/index.md).

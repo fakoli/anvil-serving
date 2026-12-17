@@ -1,5 +1,11 @@
 # Benchmark run catalog
 
+## 2026-12-17 DeepSeek V4.1 Flash QAD
+
+| Capability | Measured configuration | Evidence | Decision | Reports |
+| --- | --- | --- | --- | --- |
+| Text, tools and vision | Flash 1214 QAD vs pre-QAD · non-DCP TP2 · 2× RTX PRO 6000 Max-Q · 256 GB host | `functional`, `capacity` · paired standard and diagnostic tuning | QAD `current`, `promoted` · tuning `no-promotion` | [Dossier](models/deepseek-v41-flash.md) · [Finding](../findings/2026-12-17-deepseek-v41-flash-1214-qad.md) |
+
 ## 2026-12-15 DeepSeek V4.1 Flash upgrade
 
 | Capability | Measured configuration | Evidence | Decision | Reports |

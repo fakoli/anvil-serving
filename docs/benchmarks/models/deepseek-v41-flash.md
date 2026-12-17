@@ -4,18 +4,18 @@
 
 ## Current status and review date
 
-!!! info "Decision snapshot · 2026-12-15"
+!!! info "Decision snapshot · 2026-12-17"
 
-    - **Product role** — Flash 1214 replaced 1017 for text, tool use and vision in this campaign.
-    - **Selected configuration** — Flare TP2, disk Engram and 16 slots on two RTX PRO 6000 Max-Q GPUs with 256 GB host RAM.
-    - **Evidence and bounded result** — The [public standard run](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance) sustained all nine decode cells. Short prefill tests differed by less than 3% across the RAM and disk profiles.
-    - **Decision** — `current`, `promoted` with owner approval. 1017 became the `rollback` option.
-    - **Important limitation** — Seven short-budget answers failed. Coding quality remains unmeasured.
-    - **Evidence cutoff and review date** — 2026-12-15.
+    - **Product role** — Flash 1214 QAD replaced pre-QAD for the primary deployment.
+    - **Selected configuration** — Flare 0.7.5-lil-dcp, non-DCP TP2, disk Engram, balanced scheduler and 16 slots on two RTX PRO 6000 Max-Q GPUs with 256 GB host RAM.
+    - **Evidence and bounded result** — Paired standard/1 speed checks, completion diagnostics and a 486-request scheduler screen. The shared GPU KV pool increased. No reliable tuning gain was established.
+    - **Decision** — QAD `current`, `promoted` with owner approval. Scheduler experiments `no-promotion`.
+    - **Important limitation** — Weights and runtime changed together. Two quality repetitions do not establish an intelligence gain. The apparent container RAM saving did not reduce host footprint.
+    - **Evidence cutoff and review date** — 2026-12-17.
 
-[Upgrade campaign](../../findings/2026-12-15-deepseek-v41-flash-1214.md) · [Local Inference Lab measurements](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance)
+[QAD comparison](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md) · [Earlier 1214 campaign](../../findings/2026-12-15-deepseek-v41-flash-1214.md)
 
-<!-- benchmark-records:metrics:2026-12-15-deepseek-v41-flash-1214 -->
+<!-- benchmark-records:metrics:2026-12-17-deepseek-v41-flash-1214-qad -->
 
 ### Review narrative
 
@@ -26,6 +26,8 @@ This dossier is distinct from the historical [DeepSeek V4 Flash 0731](deepseek-v
 3. **2026-10-15 EXL3 2.7 bpw diagnostics (historical, rejected/unqualified):** Earlier EXL3 diagnostics (`sudoingx/DeepSeek-V4.1-Flash-EXL3-2.7bpw@f7451e96`) retained compatibility-only Stage 2, bounded Stage 3 dummy-path (`r12`), Stage 4 checksum/basic diagnostics (`r7/r8`), full-role `r2/r3` resource-policy failures, and `r4` first-round Oracle8 failure. See [the 2026-10-15 replacement evaluation](../../findings/2026-10-15-replacement-evaluation.md).
 
 ## Immutable identity
+
+**2026-12-17** · Flash 1214 QAD revision `41a528b85c6770efbc7ac4ad46d53ba7a280fc6c`, Flare `8fee68f4`. [Both immutable image digests and flags](../../findings/2026-12-17-deepseek-v41-flash-1214-qad-evidence/configuration.json).
 
 **2026-12-15** · `local-inference-lab/DeepSeek-V4.1-Flash-1214-TrellisMX-2.35bpw-FLARE` at `434250a58613881b610df760cc76e141bfb7fb9e` (pre-QAD `gb202`). [Full image and package identity](../../findings/2026-12-15-deepseek-v41-flash-1214-evidence/configuration.json).
 
@@ -50,7 +52,9 @@ Flash 1214 used two 96 GB Max-Q GPUs in TP2 with 256 GB of host RAM. See the [RT
 
 ## Engine, quantization, KV, context, and concurrency recipe
 
-**Flash 1214** · Flare 0.7.4 build `1204b6d1`, TrellisMX 2.35 bpw, adaptive MTP-7, 1,048,576 tokens per request, 16 slots and memory-limited FP8 KV. Disk Engram used four workers, resident scales and a 64 GiB row cache. The host prefix budget was another 64 GiB.
+**QAD, December 17** · Flare 0.7.5-lil-dcp `8fee68f4`, non-DCP TP2, adaptive MTP-7, alpha 1.0, verification budget 64, balanced scheduling, C16. Context stays 1,048,576. Disk Engram row cache and host prefix budget remain 64 GiB each. See the [configuration](../../findings/2026-12-17-deepseek-v41-flash-1214-qad-evidence/configuration.json).
+
+**Pre-QAD Flash 1214, December 15** · Flare 0.7.4 build `1204b6d1`, TrellisMX 2.35 bpw, adaptive MTP-7, 1,048,576 tokens per request, 16 slots and memory-limited FP8 KV. Disk Engram used four workers, resident scales and a 64 GiB row cache. The host prefix budget was another 64 GiB.
 
 ### Promoted FLARE TP2 recipe (`2026-12-05`)
 - **Router contract (`llm.primary`, `llm.auxiliary`, `vision.general`, `vision.ocr`):** `served_model_name = "DeepSeek-V4.1-Flash"`, `1,048,576` context, `65,536` max output tokens, `C16` concurrency, `kv_cache_capacity_tokens = 6,626,304`, `modalities = ["text", "image"]` (`images_per_request = 8`), `supportedReasoningEfforts = ["minimal", "low", "medium", "high", "xhigh", "max"]` (direct API also accepts `"none"`), `extra_body_defaults = { temperature = 0.6, top_p = 0.95 }`.
@@ -62,7 +66,13 @@ Flash 1214 used two 96 GB Max-Q GPUs in TP2 with 256 GB of host RAM. See the [RT
 
 ## Evidence by measurement class
 
+### 2026-12-17 QAD upgrade and tuning
+
+Bounded `functional` and `capacity` evidence is retained in the [finding](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md) and [artifact index](../../findings/2026-12-17-deepseek-v41-flash-1214-qad-evidence/README.md). Speed, completion, RAM and tuning use distinct populations. The [coverage record](../../findings/2026-12-17-deepseek-v41-flash-1214-qad-evidence/coverage-and-gaps.md) lists limitations and comparison-picker exclusions.
+
 ### 2026-12-15 Flash 1214
+
+<!-- benchmark-records:metrics:2026-12-15-deepseek-v41-flash-1214 -->
 
 - **Status** — `functional` and `capacity` checks, with a separate standard benchmark.
 - **Measured** — Core 4/4, vision 2/2 and retrieval at 900,065 actual prompt tokens. See the [public run](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance) for cold prefill and sustained decode.
@@ -100,7 +110,9 @@ Flash 1214 used two 96 GB Max-Q GPUs in TP2 with 256 GB of host RAM. See the [RT
 
     Benchmark reports, dossier entries, and artifacts never authorize live promotion or routing changes on their own.
 
-The owner approved 1214 on December 14. The final disk profile passed seven direct and eight routed checks. We retained 1017 as the rollback configuration.
+The owner selected QAD on December 17 and the original QAD recipe was restored after tuning. No scheduler change was promoted.
+
+Earlier, the owner approved 1214 on December 14. The final disk profile passed seven direct and eight routed checks. We retained 1017 as the rollback configuration.
 
 ## Failures and gotchas
 
@@ -114,6 +126,8 @@ Two Flare 0.7.4 images behaved differently on 1214. Pin the digest and verify En
 - **Historical EXL3 caveats (`2026-10-15`):** Dummy text has no quality meaning, and engine-reported KV token counts do not substitute for measured long-context or concurrency tests.
 
 ## Dated run history
+
+- **2026-12-17** · [QAD vs pre-QAD, RAM accounting and scheduler experiments](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md).
 
 - **2026-12-15** · [Flash 1214 vs 1017, disk vs RAM and slot limits](../../findings/2026-12-15-deepseek-v41-flash-1214.md).
 

@@ -1,0 +1,7 @@
+[ PENDING  ] Verify core.  0.0s
+[    OK    ] Verify core.  4 signatures  0.3s
+[ PENDING  ] Verify stored data.  0.0s
+[    OK    ] Verify stored data.  524.4 MiB  0.3s
+[ PENDING  ] Prepare model.  0.0s
+[  FAILED  ] Prepare model.  0.0s
+Error: rank 0 lacks init graph within selected generation geometry
