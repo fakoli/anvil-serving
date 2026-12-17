@@ -666,3 +666,19 @@ def test_quality_context_uses_selected_budgets(tmp_path, capsys):
     quality = json.loads(capsys.readouterr().out)["quality"]
     assert quality["reasoning_headroom_tokens"] == 0
     assert quality["item_max_tokens"] == {"diff_edit": 64}
+
+
+def test_quality_counts_context_probes_once_in_total_budget(tmp_path, capsys):
+    # 60 repeated checks plus one probe fit the 2M limit. Two probes do not.
+    suite = {"suite": "mixed", "evals": [
+        {"id": f"case{i}", "prompt": "p", "checks": _OK_CHECKS} for i in range(20)
+    ]}
+    argv = ["quality", "--base-url", "http://127.0.0.1:39015/v1", "--model", "fixture",
+            "--candidate-id", "fixture", "--config-id", "mixed", "--dry-run",
+            "--suite-file", _write_spec(tmp_path, suite), "--suite", "chat,context",
+            "--eval-repetitions", "3", "--context-targets"]
+    assert bm.main(argv + ["4096"]) == 0
+    with pytest.raises(SystemExit) as error:
+        bm.main(argv + ["4096,8192"])
+    assert error.value.code == 2
+    assert "requested completion tokens" in capsys.readouterr().err

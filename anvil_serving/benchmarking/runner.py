@@ -446,39 +446,35 @@ def validate_eval_work_plan(args, suite_spec):
         minimum = 1 if flag == "--max-tokens" else 0
         if not minimum <= value <= maximum:
             raise ValueError("%s must be from %d through %d" % (flag, minimum, maximum))
-    if ("chat" in selected or "context" in selected) and (
+    probes = len(context_targets) if "chat" in selected or "context" in selected else 0
+    if probes and (
             sum(context_targets) > _MAX_TOTAL_CONTEXT_TARGET_TOKENS):
         raise ValueError(
             "quality context plan exceeds %d aggregate prompt tokens"
             % _MAX_TOTAL_CONTEXT_TARGET_TOKENS
         )
-    budgets = []
-    if "intelligence" in selected:
-        budgets.extend(eval_budget({}, args) for _ in INTELLIGENCE_PROMPTS)
-    if "tool" in selected:
-        budgets.append(eval_budget({}, args))
-    if "session" in selected:
-        budgets.append(eval_budget({}, args))
-    item_max_tokens = {}
-    if suite_spec:
-        for item in suite_spec["evals"]:
-            budget = eval_budget(item, args)
-            budgets.append(budget)
-            item_max_tokens[item["id"]] = budget["max_completion_tokens"]
-    attempt_count = len(budgets) * args.eval_repetitions
+    default_completion = eval_budget({}, args)["max_completion_tokens"]
+    builtin_count = len(INTELLIGENCE_PROMPTS) if "intelligence" in selected else 0
+    builtin_count += sum(name in selected for name in ("tool", "session"))
+    item_max_tokens = {
+        item["id"]: eval_budget(item, args)["max_completion_tokens"]
+        for item in (suite_spec["evals"] if suite_spec else [])
+    }
+    # Chat and context share one probe per target, independent of repetitions.
+    attempt_count = (builtin_count + len(item_max_tokens)) * args.eval_repetitions + probes
     if attempt_count > _MAX_TOTAL_EVAL_ATTEMPTS:
         raise ValueError(
             "quality plan exceeds %d total attempts" % _MAX_TOTAL_EVAL_ATTEMPTS
         )
-    requested_tokens = sum(item["max_completion_tokens"] for item in budgets)
-    requested_tokens *= args.eval_repetitions
+    per_repeat = builtin_count * default_completion + sum(item_max_tokens.values())
+    requested_tokens = per_repeat * args.eval_repetitions + probes * default_completion
     if requested_tokens > _MAX_TOTAL_QUALITY_TOKENS:
         raise ValueError(
             "quality plan exceeds %d requested completion tokens"
             % _MAX_TOTAL_QUALITY_TOKENS
         )
     plan = QualityPlan(tuple(selected), tuple(context_targets), item_max_tokens)
-    plan.prompt_cap(args.max_model_len, eval_budget({}, args)["max_completion_tokens"], args.margin)
+    plan.prompt_cap(args.max_model_len, default_completion, args.margin)
     return plan
 
 # measured subagent ctx percentiles (from role_split): rough inverse-CDF sampler
