@@ -27,7 +27,7 @@ from .artifacts import (
     validate_write_target as _validate_write_target,
 )
 from .evaluation import (
-    MAX_QUALITY_COMPLETION_TOKENS as _MAX_QUALITY_COMPLETION_TOKENS,
+    eval_budget,
     request_control_kwargs as _request_control_kwargs,
     request_sampling_kwargs as _request_sampling_kwargs,
     resolve_sampling_settings,
@@ -170,7 +170,7 @@ def main(
                     help=help_for("seed for reproducible sampled contexts (default %(default)s)",
                                   "capacity"))
     ap.add_argument("--max-tokens", type=int, default=64,
-                    help=help_for("capacity generation cap; quality context-probe cap", "capacity", "quality"))
+                    help=help_for("capacity generation cap only. Quality uses visible and reasoning allocations", "capacity", "quality"))
     ap.add_argument("--response-words", type=int, default=0,
                     help=help_for("request an exact repeated-word output for controlled decode; "
                          "0 keeps the short-summary workload", "capacity"))
@@ -249,7 +249,9 @@ def main(
     ap.add_argument("--visible-answer-tokens", type=int, default=None,
                     help=help_for("override suite visible-answer allocation (default 256)", "quality"))
     ap.add_argument("--reasoning-headroom-tokens", type=int, default=None,
-                    help=help_for("reasoning headroom added to visible output (default 0)", "quality"))
+                    help=help_for("extra reasoning tokens. Unbudgeted checks share 32768 tokens "
+                                  "(256 visible + 32512 headroom). Explicit visible allocation "
+                                  "alone adds zero headroom", "quality"))
     ap.add_argument("--eval-repetitions", type=int, default=3,
                     help=help_for("attempts per quality check (1..20; default %(default)s)", "quality"))
     ap.add_argument("--eval-min-pass-rate", type=float, default=1.0,
@@ -395,28 +397,10 @@ def main(
     except ValueError as exc:
         ap.error(str(exc))
 
-    visible_answer_tokens = (
-        a.visible_answer_tokens if a.visible_answer_tokens is not None else 256
-    )
-    reasoning_headroom_tokens = (
-        a.reasoning_headroom_tokens if a.reasoning_headroom_tokens is not None else 0
-    )
-    if not 0 < visible_answer_tokens <= _MAX_QUALITY_COMPLETION_TOKENS:
-        ap.error(
-            "--visible-answer-tokens must be from 1 through %d"
-            % _MAX_QUALITY_COMPLETION_TOKENS
-        )
-    if not 0 <= reasoning_headroom_tokens <= _MAX_QUALITY_COMPLETION_TOKENS:
-        ap.error(
-            "--reasoning-headroom-tokens must be from 0 through %d"
-            % _MAX_QUALITY_COMPLETION_TOKENS
-        )
-    if (visible_answer_tokens + reasoning_headroom_tokens
-            > _MAX_QUALITY_COMPLETION_TOKENS):
-        ap.error(
-            "visible-answer plus reasoning-headroom allocation cannot exceed %d"
-            % _MAX_QUALITY_COMPLETION_TOKENS
-        )
+    try:
+        quality_budget = eval_budget({}, a)
+    except ValueError as exc:
+        ap.error(str(exc))
     if not 0 < a.eval_repetitions <= _MAX_EVAL_REPETITIONS:
         ap.error("--eval-repetitions must be from 1 through %d" % _MAX_EVAL_REPETITIONS)
     if not math.isfinite(a.eval_min_pass_rate) or not 0 < a.eval_min_pass_rate <= 1:
@@ -479,7 +463,7 @@ def main(
     ):
         if value is not None and (not math.isfinite(value) or value < 0):
             ap.error("%s must be a finite, non-negative number" % flag)
-    if a.max_model_len and a.max_model_len <= a.max_tokens + a.margin:
+    if not a.bakeoff and a.max_model_len and a.max_model_len <= a.max_tokens + a.margin:
         ap.error("--max-model-len must exceed --max-tokens plus --margin")
 
     # Dry-run plans are an operator contract, not just a request-count preview.
@@ -552,8 +536,9 @@ def main(
                     "suite_file": a.suite_file,
                     "repetitions": a.eval_repetitions,
                     "minimum_pass_rate": a.eval_min_pass_rate,
-                    "visible_answer_tokens": visible_answer_tokens,
-                    "reasoning_headroom_tokens": reasoning_headroom_tokens,
+                    "visible_answer_tokens": quality_budget["visible_answer_tokens"],
+                    "reasoning_headroom_tokens": quality_budget["reasoning_headroom_tokens"],
+                    "item_max_tokens": quality_plan.item_max_tokens,
                 },
                 "thinking": planned_thinking,
                 "sampling": planned_sampling,

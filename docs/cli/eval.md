@@ -239,6 +239,20 @@ output-validation proof. See [Repeatable campaigns](../benchmarks/repeatable-cam
 Quality runs require an explicit built-in suite or an externally authored suite
 file plus stable candidate and configuration identities:
 
+Unbudgeted quality checks default to **32,768 output tokens per attempt**.
+The endpoint shares that limit between reasoning and visible output
+(256 + 32,512). Omit both flags to preserve suite allocations. A check with
+only a visible allocation or legacy `max_tokens` keeps that cap. With only
+reasoning headroom, the visible allocation defaults to 256. CLI flags override
+the corresponding suite fields, including explicit zero headroom.
+
+Use `--dry-run` to inspect the default split and `quality.item_max_tokens`
+for external checks. On a smaller endpoint, choose a cap that leaves space
+for input and the context margin. For example, use
+`--visible-answer-tokens 256 --reasoning-headroom-tokens 7936` for 8K.
+Quality context probes share the same allocations. Capacity tests use
+`--max-tokens` independently.
+
 ```powershell
 anvil-serving eval benchmark quality `
   --base-url http://127.0.0.1:30002/v1 `

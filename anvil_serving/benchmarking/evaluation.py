@@ -167,11 +167,17 @@ def eval_budget(item, args, *, default_visible=256):
     legacy_budget = visible is None and item.get("max_tokens") is not None
     if legacy_budget:
         visible = item["max_tokens"]
-    if visible is None:
-        visible = default_visible
     headroom = cli_headroom
     if headroom is None:
-        headroom = item.get("reasoning_headroom_tokens", 0)
+        headroom = item.get("reasoning_headroom_tokens")
+    # Only unbudgeted checks inherit 32K. Even explicit zero headroom
+    # selects the historical component defaults for an incomplete pair.
+    if visible is None and headroom is None:
+        headroom = 32768 - default_visible
+    if visible is None:
+        visible = default_visible
+    if headroom is None:
+        headroom = 0
     resolved = {
         "visible_answer_tokens": int(visible),
         "reasoning_headroom_tokens": int(headroom),

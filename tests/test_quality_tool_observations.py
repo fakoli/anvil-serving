@@ -21,6 +21,7 @@ def test_failed_tool_retains_wire_arguments_without_passing(monkeypatch, tmp_pat
     output = tmp_path / "evidence.json"
     args = ["--bakeoff", "--base-url", "http://127.0.0.1:39012/v1",
             "--model", "fixture", "--max-model-len", "8192",
+            "--visible-answer-tokens", "256",
             "--candidate-id", "fixture", "--config-id", "diagnostic",
             "--eval-repetitions", "3", "--evidence-out", str(output)]
     if external:
