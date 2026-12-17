@@ -19,11 +19,18 @@ For a decision-first view, open **[Find a measured recipe](recipe-results.md)**.
 It reads metrics from the native artifact, keeps strengths beside limitations,
 and links back to the exact TOML, dated finding, dossier, and raw evidence.
 
+The December 17 [Flash 1214 QAD comparison](../findings/2026-12-17-deepseek-v41-flash-1214-qad.md)
+retains a [configuration snapshot](../findings/2026-12-17-deepseek-v41-flash-1214-qad-evidence/configuration.json)
+and [trial plan](../findings/2026-12-17-deepseek-v41-flash-1214-qad-evidence/run-plan.json).
+These identify the model, runtime digests and engine controls. They are not a
+complete portable container recipe. Operator-specific mounts, environment and
+launch contracts are not included, so independent deployment reconstruction
+remains a gap.
+
 ## Configuration index
 
 | Configuration family | Recorded hardware and runtime | Served envelope | Exact source |
 |---|---|---|---|
-| DeepSeek V4.1 Flash 1214 QAD and pre-QAD | 2× RTX PRO 6000 Max-Q, 256 GB host, pinned Flare images | non-DCP TP2, 1,048,576 configured context, C16, adaptive MTP-7, two 64 GiB host caches | [Identity and flags](../findings/2026-12-17-deepseek-v41-flash-1214-qad-evidence/configuration.json) · [Trial plan](../findings/2026-12-17-deepseek-v41-flash-1214-qad-evidence/run-plan.json) |
 | 2026-10-16 unqualified SGLang GLM, Qwen FP4, and Nemotron NVFP4 scouts | 2x RTX PRO 6000 Blackwell Max-Q; pinned public-safe configuration records | configured 262,144-token scout envelopes; stopped before eligible capacity comparison | [Campaign configuration records](../findings/2026-10-16-sglang-qwen-comparison-evidence/) |
 | Qwen3.8 27B September 2026 PRO 6000 optimization family: Inferact finalist/TP2 control, RadixArk TTFT tradeoff, and kelnei vLLM MTP2/control | 1–2× RTX PRO 6000 Blackwell Max-Q, WSL2; digest-pinned SGLang and vLLM 0.27.1 | 262,144 tokens; C8 per service; matched 4K/C8 sustained-output evidence | [Open family](#qwen38-pro6000-current) |
 | GLM-5.3-Flash EXL3 K3 + DFlash2 K5 and matched no-spec control | 2× RTX PRO 6000 Blackwell Max-Q, WSL2, vLLM-derived local image, TP=2/DCP=2 | 524,288 tokens, max 16 sequences, up to 16 images, no video | [Open pair](#glm53-524k) |

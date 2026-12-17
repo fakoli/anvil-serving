@@ -9,13 +9,10 @@
     "hardware": "2x RTX PRO 6000 Blackwell Max-Q"
   },
   "workload": {
-    "scope": "Paired standard/1, separate completion diagnostics and scheduler scout",
+    "scope": "Anvil request-shaped diagnostics only. LIL standard/1 is separately described in timed_stream_workload and the finding.",
     "context_tokens": [
-      0,
       4096,
-      32768,
-      65536,
-      131072
+      32768
     ],
     "concurrency": [
       1,
@@ -76,7 +73,8 @@
     "One standard run per build; no repeatability estimate",
     "Only two quality repetitions; general intelligence not established",
     "Natural output and mixed cache make tuning diagnostic",
-    "No frozen full serving-comparison contract or no-speculation performance control"
+    "No frozen full serving-comparison contract or no-speculation performance control",
+    "Public configuration snapshot omits operator launch contracts; it is not a complete portable recipe."
   ],
   "decision": {
     "evidence_labels": [
@@ -97,5 +95,23 @@
     "raw/qad-standard.json",
     "restoration.json",
     "coverage-and-gaps.md"
-  ]
+  ],
+  "timed_stream_workload": {
+    "protocol": "LIL standard/1",
+    "decode_context_tokens": [
+      0,
+      65536,
+      131072
+    ],
+    "prefill_context_tokens": [
+      32768,
+      131072
+    ],
+    "concurrency": [
+      1,
+      8,
+      16
+    ],
+    "generated_record_scope": "Not indexed by the Anvil native-artifact context/occupancy scanner; full table and native results are retained."
+  }
 }

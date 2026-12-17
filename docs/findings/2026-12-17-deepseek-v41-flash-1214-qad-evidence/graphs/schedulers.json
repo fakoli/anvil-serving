@@ -27,29 +27,6 @@
           ]
         },
         {
-          "label": "Interactive",
-          "points": [
-            {
-              "artifact": "raw/scout/interactive.0.1.json",
-              "artifact_sha256": "4267a18b4e48747e2ff61b794cbe21d8815ccf6a98978d0093b0313df0d24516",
-              "value": 220.26346779020375,
-              "x": "1"
-            },
-            {
-              "artifact": "raw/scout/interactive.1.1.json",
-              "artifact_sha256": "871d68d28644f6ccbabdeb46de952e0278ef65071cb4d4c2f06b49abbe42b1d7",
-              "value": 222.6848246579116,
-              "x": "2"
-            },
-            {
-              "artifact": "raw/scout/interactive.2.1.json",
-              "artifact_sha256": "94190e5296c2418b645e4044df269757a13df2e71bfde9b321df5c54cc9a515e",
-              "value": 191.04234247334563,
-              "x": "3"
-            }
-          ]
-        },
-        {
           "label": "Throughput",
           "points": [
             {
@@ -122,29 +99,6 @@
               "artifact": "raw/scout/base.2.1.json",
               "artifact_sha256": "2f09a5ad7885287440a2974f79504880da03a6f800cc7d608c32bb21f47d94a3",
               "value": 1032.7317210030742,
-              "x": "3"
-            }
-          ]
-        },
-        {
-          "label": "Interactive",
-          "points": [
-            {
-              "artifact": "raw/scout/interactive.0.1.json",
-              "artifact_sha256": "4267a18b4e48747e2ff61b794cbe21d8815ccf6a98978d0093b0313df0d24516",
-              "value": 1124.1384700115304,
-              "x": "1"
-            },
-            {
-              "artifact": "raw/scout/interactive.1.1.json",
-              "artifact_sha256": "871d68d28644f6ccbabdeb46de952e0278ef65071cb4d4c2f06b49abbe42b1d7",
-              "value": 554.5246980036609,
-              "x": "2"
-            },
-            {
-              "artifact": "raw/scout/interactive.2.1.json",
-              "artifact_sha256": "94190e5296c2418b645e4044df269757a13df2e71bfde9b321df5c54cc9a515e",
-              "value": 572.8154210082721,
               "x": "3"
             }
           ]
@@ -227,29 +181,6 @@
           ]
         },
         {
-          "label": "Interactive",
-          "points": [
-            {
-              "artifact": "raw/scout/interactive.0.8.json",
-              "artifact_sha256": "dac71c825d22b97be226e1525ef2c93ade577e3deae062e3c84eee2963a9bcfc",
-              "value": 338.8210624292163,
-              "x": "1"
-            },
-            {
-              "artifact": "raw/scout/interactive.1.8.json",
-              "artifact_sha256": "6b7a8cb12a048c461206c08dacfa475e2c8f9742daa3710d3476262cfb6dadd4",
-              "value": 467.04222927587733,
-              "x": "2"
-            },
-            {
-              "artifact": "raw/scout/interactive.2.8.json",
-              "artifact_sha256": "75cae3fefa7d2563e7b5ebbaea02bf67ceec8886791e51c8d29689b9e34d6656",
-              "value": 301.6868465233512,
-              "x": "3"
-            }
-          ]
-        },
-        {
           "label": "Throughput",
           "points": [
             {
@@ -322,29 +253,6 @@
               "artifact": "raw/scout/base.2.16.json",
               "artifact_sha256": "e6350a004f606a8c5bad1a2346a926e4241bd22949301c7aad9686580c7c60ca",
               "value": 505.9069103108601,
-              "x": "3"
-            }
-          ]
-        },
-        {
-          "label": "Interactive",
-          "points": [
-            {
-              "artifact": "raw/scout/interactive.0.16.json",
-              "artifact_sha256": "a35de0ad6c77639deb6fc2243789c53a543d7004d4d5da8d307307541d95b8d8",
-              "value": 493.01415417932174,
-              "x": "1"
-            },
-            {
-              "artifact": "raw/scout/interactive.1.16.json",
-              "artifact_sha256": "89e0d3ccece405579a638e0745a76ac50172e16344a632b9b4a4e4ff78548014",
-              "value": 386.42845704119014,
-              "x": "2"
-            },
-            {
-              "artifact": "raw/scout/interactive.2.16.json",
-              "artifact_sha256": "3008cf5bb4eeb98cc44e30f67bc57ec1c531252d375060f2d7de337eaf63428a",
-              "value": 501.0470157402081,
               "x": "3"
             }
           ]

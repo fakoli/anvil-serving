@@ -18,7 +18,10 @@ Max-Q GPUs at 300 W each and 256 GB host RAM. Both profiles used non-DCP
 tensor parallelism, TrellisMX 2.35 bpw, FP8 KV, 16 slots, disk-backed Engram,
 a 64 GiB row cache and a separate 64 GiB host prefix budget. Tests addressed
 the direct online endpoint. Routed checks followed acceptance and restoration.
-This is a dated deployment decision and a bounded comparison.
+This is a dated deployment decision and a bounded comparison. The generated
+card labels its request-shaped context counts as Anvil measurements. The
+separate LIL timed-stream matrix below includes empty, 64K and 128K decode
+contexts and is not indexed by the Anvil capacity picker.
 
 ## What changed
 
@@ -149,7 +152,7 @@ input tokens. Output caps were 2,048 at C1 and 512 at C8/C16. Aggregate
 rates include prompt processing and request tails. These rates belong to
 a different workload from the sustained-decode table above.
 
-![Three blocks of short-summary decode and latency under the baseline, interactive and throughput schedulers, plus the reloaded baseline.](2026-12-17-deepseek-v41-flash-1214-qad-evidence/graphs/schedulers.svg)
+![Three blocks of short-summary decode and latency under the balanced and throughput schedulers, plus the reloaded balanced baseline.](2026-12-17-deepseek-v41-flash-1214-qad-evidence/graphs/schedulers.svg)
 
 The native requests were marked unique within each cell, but repeated
 seeds reused prefixes across cells. Later C1 blocks were warm. The

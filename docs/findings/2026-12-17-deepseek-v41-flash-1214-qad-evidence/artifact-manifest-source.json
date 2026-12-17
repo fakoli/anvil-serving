@@ -249,11 +249,9 @@
     },
     {
       "role": "publication-summary",
-      "status": "retained",
-      "files": [
-        "publication-summary.md"
-      ],
-      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No social or compact publication copy was requested. The dated finding is the public report."
     }
   ]
 }

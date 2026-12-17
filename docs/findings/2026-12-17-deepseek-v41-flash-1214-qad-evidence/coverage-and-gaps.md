@@ -49,3 +49,9 @@ explicit failures. They do not establish exact controlled output.
 The public comparison catalog therefore gains no new ranked rows. Independent
 cold and warm controlled-output finalists, sufficient quality repetitions and
 marginal verifier profiling remain deferred.
+
+The generated card and record list contexts from the Anvil request-shaped
+artifacts only. LIL timed-stream contexts are separately declared under
+`summary.json` → `timed_stream_workload` and fully enumerated in the finding.
+The public configuration snapshot does not include a complete portable launch
+contract. Independent deployment reconstruction remains a documented gap.

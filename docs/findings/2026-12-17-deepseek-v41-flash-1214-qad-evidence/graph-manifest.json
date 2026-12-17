@@ -27,23 +27,6 @@
           ]
         },
         {
-          "label": "Interactive",
-          "points": [
-            {
-              "artifact": "raw/scout/interactive.0.1.json",
-              "x": "1"
-            },
-            {
-              "artifact": "raw/scout/interactive.1.1.json",
-              "x": "2"
-            },
-            {
-              "artifact": "raw/scout/interactive.2.1.json",
-              "x": "3"
-            }
-          ]
-        },
-        {
           "label": "Throughput",
           "points": [
             {
@@ -98,23 +81,6 @@
             },
             {
               "artifact": "raw/scout/base.2.1.json",
-              "x": "3"
-            }
-          ]
-        },
-        {
-          "label": "Interactive",
-          "points": [
-            {
-              "artifact": "raw/scout/interactive.0.1.json",
-              "x": "1"
-            },
-            {
-              "artifact": "raw/scout/interactive.1.1.json",
-              "x": "2"
-            },
-            {
-              "artifact": "raw/scout/interactive.2.1.json",
               "x": "3"
             }
           ]
@@ -179,23 +145,6 @@
           ]
         },
         {
-          "label": "Interactive",
-          "points": [
-            {
-              "artifact": "raw/scout/interactive.0.8.json",
-              "x": "1"
-            },
-            {
-              "artifact": "raw/scout/interactive.1.8.json",
-              "x": "2"
-            },
-            {
-              "artifact": "raw/scout/interactive.2.8.json",
-              "x": "3"
-            }
-          ]
-        },
-        {
           "label": "Throughput",
           "points": [
             {
@@ -250,23 +199,6 @@
             },
             {
               "artifact": "raw/scout/base.2.16.json",
-              "x": "3"
-            }
-          ]
-        },
-        {
-          "label": "Interactive",
-          "points": [
-            {
-              "artifact": "raw/scout/interactive.0.16.json",
-              "x": "1"
-            },
-            {
-              "artifact": "raw/scout/interactive.1.16.json",
-              "x": "2"
-            },
-            {
-              "artifact": "raw/scout/interactive.2.16.json",
               "x": "3"
             }
           ]

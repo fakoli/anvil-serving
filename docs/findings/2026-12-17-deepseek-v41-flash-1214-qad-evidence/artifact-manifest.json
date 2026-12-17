@@ -55,8 +55,8 @@
         },
         {
           "path": "graph-manifest.json",
-          "sha256": "da74c38cf4bfa649924e9339f1f2ced579ad37154248a8be4d7e490d02e3c201",
-          "bytes": 7721
+          "sha256": "f76acb94a82fe33ea0ee55598767f174fbf12553f53d4552d0f7409a9ce486b2",
+          "bytes": 6022
         }
       ],
       "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
@@ -82,8 +82,8 @@
         },
         {
           "path": "coverage-and-gaps.md",
-          "sha256": "56aaa2927c0ae896150ba1ce55441ac1467d7a141f57a5558e98082a9a09ef26",
-          "bytes": 4786
+          "sha256": "dbaa62dc6e0a0045ef97174dd267197d634f5a6717c018fe745a13e3b29d7dea",
+          "bytes": 5165
         }
       ],
       "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
@@ -826,13 +826,13 @@
         },
         {
           "path": "graphs/schedulers.svg",
-          "sha256": "1192d77f58913482d44294e409e91e6f00c22140b1643be7ec68171dc3612be0",
-          "bytes": 16105
+          "sha256": "a5725fc4435bd2a7547a9f6bd300ca80e30ad056e4a924d1ab90c66a057c3c35",
+          "bytes": 13483
         },
         {
           "path": "graphs/schedulers.json",
-          "sha256": "55a2eb9f7e804393acb426598a4136767a83cab9633b87ac5f2ebf5bb4ee5dd8",
-          "bytes": 14544
+          "sha256": "a5dceb0b823ae81cf36b2017a49863ce7c04c397b860719f4d83fca1fb05b53d",
+          "bytes": 11123
         }
       ],
       "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
@@ -867,8 +867,8 @@
       "files": [
         {
           "path": "summary.json",
-          "sha256": "8411cd32c455de255c9df9c4c1c8c110174791a62a345453f7c2dc385d31d765",
-          "bytes": 3095
+          "sha256": "7ad7c8fe853ce708db593fb71faac80ea159fa3fcbbee64a705bdd201bbe66f6",
+          "bytes": 3621
         },
         {
           "path": "measurements.json",
@@ -877,23 +877,17 @@
         },
         {
           "path": "derive.py",
-          "sha256": "3cc0cbe37d3d89f14651800218909638a50f70cf6fbcbc8daec8b68957f2f4f9",
-          "bytes": 5771
+          "sha256": "a9ff2fb2c784487d5f4d39f439d41ae8d46ba0b7f54e00d614b993a82060559e",
+          "bytes": 6085
         }
       ],
       "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
     },
     {
       "role": "publication-summary",
-      "status": "retained",
-      "files": [
-        {
-          "path": "publication-summary.md",
-          "sha256": "a25d748dbf8f30ae79790ce288e635a99c0efd09160e211aa3f7ec0273643082",
-          "bytes": 702
-        }
-      ],
-      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No social or compact publication copy was requested. The dated finding is the public report."
     }
   ],
   "bundle_size_policy_verified": true,

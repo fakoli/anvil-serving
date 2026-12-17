@@ -4,6 +4,11 @@ import json
 from statistics import median
 
 
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
 def derive(root):
     def read(name):
         return json.loads((root / name).read_text())
@@ -11,7 +16,7 @@ def derive(root):
     output = {"speed": {}, "completion": {}, "scout": {}, "memory": {}}
     for arm in ["old", "qad"]:
         report = read(f"raw/{arm}-standard.json")
-        assert report["status"] == "complete"
+        require(report["status"] == "complete", f"{arm}: incomplete standard run")
         output["speed"][arm] = {
             "decode": {
                 f"c{cell['concurrency']}_k{cell['context']}": cell["tok_s"]
@@ -47,9 +52,9 @@ def derive(root):
                 name = f"raw/scout/{arm}.{repeat}.{concurrency}"
                 report = read(name + ".json")
                 telemetry = read(name + ".telemetry.json")
-                assert report["failed"] == 0
-                assert report["client_concurrency_observed_max"] == concurrency
-                assert max(p["metrics"]["flare_active_requests"] for p in telemetry) == concurrency
+                require(report["failed"] == 0, f"{name}: failed requests")
+                require(report["client_concurrency_observed_max"] == concurrency, f"{name}: client concurrency mismatch")
+                require(max(p["metrics"]["flare_active_requests"] for p in telemetry) == concurrency, f"{name}: engine concurrency mismatch")
                 before, after = telemetry[0]["metrics"], telemetry[-1]["metrics"]
                 rows = report["request_timings"]
                 generated = sum(row["output_tokens"] for row in rows)
@@ -60,8 +65,8 @@ def derive(root):
                     ("requests_cancelled_total", 0),
                     ("generated_tokens_total", generated),
                 ]:
-                    assert after["flare_" + key] - before["flare_" + key] == expected
-                assert all(row["finish_reasons"] == ["stop"] and row["content_chunks"] for row in rows)
+                    require(after["flare_" + key] - before["flare_" + key] == expected, f"{name}: {key} mismatch")
+                require(all(row["finish_reasons"] == ["stop"] and row["content_chunks"] for row in rows), f"{name}: incomplete or empty response")
                 for key in before.keys() | after.keys():
                     counters[key] = counters.get(key, 0) + after.get(key, 0) - before.get(key, 0)
                 requests.extend(rows)
