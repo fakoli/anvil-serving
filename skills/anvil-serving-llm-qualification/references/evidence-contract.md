@@ -13,18 +13,17 @@
 
 Default to **32,768 total output tokens per attempt** for new
 `anvil-serving eval benchmark quality` checks without a specified budget.
-The CLI's own defaults differ. The runner combines visible and reasoning
-allowances into one cap, so visible answers can exceed the visible allocation.
+The CLI supplies 256 visible tokens plus 32,512 reasoning tokens as a
+single shared cap. Omit both allocation flags for the default. Check
+`--dry-run` for the resolved allocations and `item_max_tokens` for suite
+overrides. On older clients that report zero default headroom, use
+`--visible-answer-tokens 256 --reasoning-headroom-tokens 32512` only when
+every check uses the default.
 
-- When every check uses the default, pass
-  `--visible-answer-tokens 256 --reasoning-headroom-tokens 32512`.
-  These flags also affect quality context probes. Run probes with a different
-  budget separately.
-- Preserve user, suite and per-item budgets, including legacy `max_tokens`.
-  For a mixed suite file, omit both global flags because they override item
-  settings. Before freezing the plan, set `visible_answer_tokens` to 256 and
-  `reasoning_headroom_tokens` to 32512 only on items without a budget.
-- Leave fixed protocols, speed tests, preflight and serving limits unchanged.
+Preserve user and per-item budgets, including legacy `max_tokens`. Global
+flags override item settings and apply to quality context probes. Run probes
+with a different budget separately. Leave fixed protocols, speed tests,
+preflight and serving limits unchanged.
 
 Check endpoint output limits, available context after input and margin, and
 the aggregate evaluation budget before requests. Record any smaller supported
