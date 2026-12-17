@@ -71,7 +71,7 @@
   "limitations": [
     "Weights and runtime changed together",
     "One standard run per build; no repeatability estimate",
-    "Only two quality repetitions; general intelligence not established",
+    "Paired quality checks used two repetitions. The separate QAD-only output test repeated five prompts three times per budget. General intelligence remains unmeasured.",
     "Natural output and mixed cache make tuning diagnostic",
     "No frozen full serving-comparison contract or no-speculation performance control",
     "Public configuration snapshot omits operator launch contracts; it is not a complete portable recipe."
@@ -79,7 +79,8 @@
   "decision": {
     "evidence_labels": [
       "functional",
-      "capacity"
+      "capacity",
+      "quality"
     ],
     "decision_labels": [
       "current",
@@ -94,7 +95,9 @@
     "raw/old-standard.json",
     "raw/qad-standard.json",
     "restoration.json",
-    "coverage-and-gaps.md"
+    "coverage-and-gaps.md",
+    "raw/budget-suite.json",
+    "raw/budget-attempts.json"
   ],
   "timed_stream_workload": {
     "protocol": "LIL standard/1",
@@ -114,5 +117,29 @@
     ],
     "generated_record_scope": "Not indexed by the Anvil native-artifact context/occupancy scanner; full table and native results are retained."
   },
-  "capacity_plot_exclusion_reason": "Mixed diagnostic profiles, natural output and cross-cell cache reuse. Use the per-profile tables and graph in the finding instead of a combined concurrency sweep."
+  "capacity_plot_exclusion_reason": "Mixed diagnostic profiles, natural output and cross-cell cache reuse. Use the per-profile tables and graph in the finding instead of a combined concurrency sweep.",
+  "qad_output_budgets": {
+    "scope": "QAD only",
+    "decision": "no-promotion",
+    "max_tokens": [
+      8192,
+      32768,
+      65536
+    ],
+    "attempted": [
+      15,
+      15,
+      15
+    ],
+    "passed": [
+      10,
+      15,
+      15
+    ],
+    "truncated": [
+      5,
+      0,
+      0
+    ]
+  }
 }
