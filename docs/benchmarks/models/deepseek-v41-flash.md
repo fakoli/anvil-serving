@@ -15,6 +15,8 @@
 
 [QAD comparison](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md) · [Earlier 1214 campaign](../../findings/2026-12-15-deepseek-v41-flash-1214.md)
 
+The [QAD output budget test](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md#qad-output-budgets) recorded five truncations at 8K and none at 32K or 64K across five prompts repeated three times per budget.
+
 <!-- benchmark-records:metrics:2026-12-17-deepseek-v41-flash-1214-qad -->
 
 ### Review narrative

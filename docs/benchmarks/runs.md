@@ -5,6 +5,7 @@
 | Capability | Measured configuration | Evidence | Decision | Reports |
 | --- | --- | --- | --- | --- |
 | Text, tools and vision | Flash 1214 QAD vs pre-QAD · non-DCP TP2 · 2× RTX PRO 6000 Max-Q · 256 GB host | `functional`, `capacity` · paired standard and diagnostic tuning | QAD `current`, `promoted` · tuning `no-promotion` | [Dossier](models/deepseek-v41-flash.md) · [Finding](../findings/2026-12-17-deepseek-v41-flash-1214-qad.md) |
+| Text quality | Flash 1214 QAD only · 2× RTX PRO 6000 Max-Q | 45 attempts across three output budgets | Diagnostic · no serving change | [Results](../findings/2026-12-17-deepseek-v41-flash-1214-qad.md#qad-output-budgets) |
 
 ## 2026-12-15 DeepSeek V4.1 Flash upgrade
 

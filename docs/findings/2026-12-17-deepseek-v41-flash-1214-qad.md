@@ -101,6 +101,44 @@ the predecessor. More completed answers did not imply lower latency.
 The six QAD truncations remain limitations. These workloads are excluded
 from controlled-decode rankings.
 
+## QAD output budgets
+
+**Raising the output limit from 8K to 32K recovered all five missed answers.
+64K produced the same score as 32K.** This December 17 follow-up tested only
+the QAD deployment. It cannot tell us how pre-QAD would score with more room.
+
+| Task | 8,192 tokens | 32,768 tokens | 65,536 tokens |
+| --- | ---: | ---: | ---: |
+| Edit a timeout in a diff | 3/3 | 3/3 | 3/3 |
+| Diagnose parallel timeouts | 3/3 | 3/3 | 3/3 |
+| Count matching subsequences | 3/3 | 3/3 | 3/3 |
+| Maximize reward across two workers | 1/3 | 3/3 | 3/3 |
+| Count thread interleavings | 0/3 | 3/3 | 3/3 |
+| **Attempts passed** | **10/15** | **15/15** | **15/15** |
+| Attempts cut off | 5 | 0 | 0 |
+
+All five misses used the full 8,192 tokens for reasoning and returned no
+visible answer. The longest successful attempt used **21,786 tokens** to
+compute a two-digit answer. Even a short final answer can need substantial
+reasoning space.
+
+We ran each of five prompts three times per budget on the same two GPUs,
+one request at a time, with temperature zero and low reasoning requested.
+Reasoning and visible text shared one output limit. The first two tasks
+used the built-in intelligence suite’s text checks. The other three required
+an exact integer, verified independently by enumeration and dynamic programming.
+This 8K baseline used the same five prompts as the larger budgets. The
+repeated-word diagnostic above and the Local Inference Lab speed tests used
+different workloads.
+
+For these tasks, 32K was sufficient. Five prompts with repeated attempts
+give limited evidence about harder tasks or the value of 64K in general.
+Other clients were active, so we draw no speed conclusions. The serving
+configuration stayed unchanged.
+
+[Per-attempt results](2026-12-17-deepseek-v41-flash-1214-qad-evidence/raw/budget-attempts.json)
+· [Numeric prompts and answer checks](2026-12-17-deepseek-v41-flash-1214-qad-evidence/raw/budget-suite.json)
+
 ## The apparent 48 GiB RAM saving was an accounting change
 
 | Observation during the switch | Pre-QAD | QAD |

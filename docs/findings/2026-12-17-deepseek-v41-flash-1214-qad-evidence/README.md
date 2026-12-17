@@ -12,6 +12,16 @@ The [finding](../2026-12-17-deepseek-v41-flash-1214-qad.md) is the authoritative
 - [Sources](source-registry.json), [provenance](provenance.json), [hashed inventory](artifact-manifest.json).
 - [Graph inputs](graph-manifest.json), [graph data](graphs/schedulers.json), [chart](graphs/schedulers.svg).
 
+## QAD output budgets
+
+[Attempt records](raw/budget-attempts.json) list all six runs in execution order.
+These extracts retain grades, finish reasons, token counts, source hashes and
+the three numeric tasks’ visible answers. They omit private environment data,
+reasoning excerpts and free-form answers. The [numeric suite](raw/budget-suite.json)
+adds one final newline to the original file. The other two prompts use the
+Anvil Serving built-in intelligence suite. This follow-up is separate from
+the paired upgrade results in measurements.json.
+
 ## Raw artifact naming
 
 `raw/{old,qad}-{core,vision,quality,single,multi,long}.json` retains native

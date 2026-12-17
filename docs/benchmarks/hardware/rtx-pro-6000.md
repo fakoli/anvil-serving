@@ -17,6 +17,8 @@ completion diagnostics and scheduler screening. Host available RAM fell slightly
 even though container accounting fell sharply. No extra cache allocation followed.
 [Model dossier](../models/deepseek-v41-flash.md).
 
+The [QAD output budget test](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md#qad-output-budgets) recorded five truncations at 8K and none at 32K or 64K across five prompts repeated three times per budget.
+
 <!-- benchmark-records:metrics:2026-12-17-deepseek-v41-flash-1214-qad -->
 
 ## 2026-12-15 — Flash 1214 with 256 GB of host RAM

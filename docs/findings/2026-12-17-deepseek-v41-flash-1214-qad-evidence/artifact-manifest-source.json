@@ -217,7 +217,9 @@
         "raw/vision.general.json",
         "raw/vision.ocr.json",
         "graphs/schedulers.svg",
-        "graphs/schedulers.json"
+        "graphs/schedulers.json",
+        "raw/budget-attempts.json",
+        "raw/budget-suite.json"
       ],
       "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
     },

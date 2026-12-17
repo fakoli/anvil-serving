@@ -1,0 +1,35 @@
+{
+  "suite": "qad-budget-reasoning",
+  "evals": [
+    {
+      "id": "subsequence",
+      "prompt": "A log contains ABACABADABACABA. How many distinct increasing tuples of six character positions spell BACADA as a subsequence? Give just the final decimal integer without separators or explanation.",
+      "checks": [
+        {
+          "name": "exact_answer",
+          "matches_regex": "^\\s*8\\s*$"
+        }
+      ]
+    },
+    {
+      "id": "scheduler",
+      "prompt": "A two-worker scheduler can accept any subset of jobs (start,end,reward), with fixed half-open intervals and one worker per job. Maximize total reward without exceeding two overlapping jobs at any time. Jobs are [(0, 4, 7), (1, 3, 5), (3, 7, 9), (4, 6, 6), (5, 9, 11), (6, 8, 4), (7, 10, 8), (8, 12, 9), (9, 11, 7), (10, 14, 10), (11, 13, 5), (12, 15, 6)]. What is the optimal reward? Give just the final decimal integer without separators or explanation.",
+      "checks": [
+        {
+          "name": "exact_answer",
+          "matches_regex": "^\\s*64\\s*$"
+        }
+      ]
+    },
+    {
+      "id": "interleavings",
+      "prompt": "Two threads each perform three increments of the same counter initially zero. An increment reads the shared counter into a thread-local variable then writes that variable plus one. Each read and write is atomic. All six operations per thread are in program order. How many of the 924 distinct thread interleavings leave the final counter equal to 4? Give just the final decimal integer without separators or explanation.",
+      "checks": [
+        {
+          "name": "exact_answer",
+          "matches_regex": "^\\s*416\\s*$"
+        }
+      ]
+    }
+  ]
+}
