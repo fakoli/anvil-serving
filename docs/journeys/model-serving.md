@@ -4,6 +4,21 @@ Model Serving is how you get a model running on your own GPUs and keep it
 reproducible. You pick a pinned recipe, preview exactly what will start, start
 it, and watch it — without the serve changing what any caller is routed to.
 
+## Try a second model without moving your editor
+
+Your editor uses a reliable model for everyday work. A new model promises
+better results on large codebases, but you need to know whether it fits
+on your hardware. A recipe records the model files, runtime and launch
+settings so you can repeat the trial or investigate a difference later.
+
+Check [which resources are busy](control-plane-fleet.md) before starting
+the candidate. If you have capacity, run it separately and
+[compare the same coding task](evaluation-evidence.md) on both endpoints.
+Your editor keeps using its existing [gateway alias](capability-gateway.md)
+until you deliberately change the route.
+
+[Explore all journeys](index.md)
+
 <!-- product-journey:model-serving -->
 
 ## When to use it

@@ -1,5 +1,31 @@
 # Anvil Memory
 
+Anvil Memory gives people and assistants a shared place to save and recall
+selected facts across tools. Hindsight stores those facts in separate banks.
+Each bank has its own readers and writers.
+
+## Pick up a project in another assistant
+
+You and a coding assistant work out why a build keeps failing. Save the
+verified fix in a project bank. Tomorrow you open a different editor.
+An authorized assistant can recall the fix without searching yesterday's
+chat or importing the entire conversation. If the instructions go stale,
+a writer can save a correction and other readers can find it.
+
+For a research task, give a second bot two hours to recall facts from
+that bank. Grant permission to write only if you want it to contribute
+findings. The writer tag lets you distinguish its contributions from
+the first bot's. Expiration stops future access through the grant.
+It cannot take back text a cloud assistant already received.
+
+The [gateway](capability-gateway.md) checks each client's identity.
+[Anvil Connect](anvil-connect.md) controls browser access to published
+apps. A browser login alone does not authorize the bot to read a bank.
+
+[Explore all journeys](index.md)
+
+## Who manages access?
+
 Use the management host to enroll a person or bot, inspect a bank and
 decide who needs access. The serving owner runs the installed CLI through
 direct sudo. Root access on another host or a Connect administrator role

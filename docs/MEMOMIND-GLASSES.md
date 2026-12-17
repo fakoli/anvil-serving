@@ -21,6 +21,18 @@ only the documented MemoMind PhoneSDK.
     - **On your own glasses:** through the MemoMind app's developer workspace,
       which needs a MemoMind developer account.
 
+## Choose a starting point
+
+If you’re walking out of a meeting and want to capture your next three
+tasks, start with Scribe. The transcript stays available when you sit
+down to edit it. If you’re giving a talk and want to see the next talking
+point or answer a question from your assistant, start with Agent.
+
+Both can use [Anvil Voice](journeys/anvil-voice.md) for speech input.
+The phone plugin connects the display to the service running on your
+host. You can [explore all journeys](journeys/index.md) to see where
+the models and access controls fit.
+
 ## What it looks like
 
 These screenshots come from the MemoMind Plugin Studio simulator, connected to

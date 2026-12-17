@@ -83,6 +83,7 @@ nav:
       - Support matrix: SUPPORT-MATRIX.md
       - Troubleshooting: TROUBLESHOOTING.md
   - Journeys:
+      - All journeys: journeys/index.md
       - Model Serving:
           - Overview: journeys/model-serving.md
           - Catalog, artifacts, and recipes: MODEL-LIFECYCLE.md
