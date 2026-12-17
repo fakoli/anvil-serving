@@ -113,5 +113,6 @@
       16
     ],
     "generated_record_scope": "Not indexed by the Anvil native-artifact context/occupancy scanner; full table and native results are retained."
-  }
+  },
+  "capacity_plot_exclusion_reason": "Mixed diagnostic profiles, natural output and cross-cell cache reuse. Use the per-profile tables and graph in the finding instead of a combined concurrency sweep."
 }

@@ -6,6 +6,7 @@ import runpy
 import subprocess
 import sys
 
+from anvil_serving.benchmarking import records
 
 BUNDLE = Path(__file__).resolve().parents[1] / "docs/findings/2026-12-17-deepseek-v41-flash-1214-qad-evidence"
 
@@ -23,6 +24,11 @@ def test_qad_measurements_include_failed_streams_and_reconcile_counters():
         round(qad["decode"]["c1_k0"], 1), round(qad["decode"]["c16_k0"], 1),
         qad["kv_tokens"], qad["prefill"]["131072"],
     ]
+    slug = BUNDLE.name.removesuffix("-evidence")
+    published = records.build_record(slug, BUNDLE.parent / f"{slug}.md", BUNDLE, BUNDLE.parent)
+    assert published["points"] == []
+    assert published["record"]["artifacts"]["capacity"] == 60
+    assert published["record"]["failures"]["failed_requests"] == 2
 
 
 def test_optimized_python_refuses_incomplete_evidence_before_overwriting(tmp_path):

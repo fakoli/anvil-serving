@@ -55,3 +55,8 @@ artifacts only. LIL timed-stream contexts are separately declared under
 `summary.json` → `timed_stream_workload` and fully enumerated in the finding.
 The public configuration snapshot does not include a complete portable launch
 contract. Independent deployment reconstruction remains a documented gap.
+
+The generated capacity explorer also excludes all 60 Anvil diagnostic reports
+through `capacity_plot_exclusion_reason` in the decision summary. Their native
+eligibility flags, failure counts and retained-artifact counts are unchanged.
+The finding uses explicitly separated profile tables and chart series.

@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from anvil_serving.benchmark_evidence import discover_artifacts
 from anvil_serving.benchmarking import records
 
@@ -83,6 +85,34 @@ def test_missing_values_are_explicit_gaps(tmp_path):
     assert record["gaps"] == ["model", "engine", "quantization", "hardware",
                               "context_tokens", "concurrency", "evidence bundle"]
     assert [item["id"] for item in index["records"]] == ["2026-11-01-example", "2026-10-01-prose-only"]
+
+
+def test_plot_exclusion_preserves_raw_artifacts_counts_and_failures(tmp_path):
+    root = _findings(tmp_path)
+    summary_path = root / "2026-11-01-example-evidence/summary.json"
+    summary = json.loads(summary_path.read_text())
+    summary["capacity_plot_exclusion_reason"] = "Mixed diagnostic profiles."
+    _write(summary_path, summary)
+    index = records.build_index(root)
+    record = index["records"][0]
+    assert index["capacity_points"] == []
+    assert record["artifacts"]["capacity"] == 2
+    assert record["failures"]["failed_requests"] == 2
+    assert record["capacity_plot_exclusion_reason"] == "Mixed diagnostic profiles."
+    assert record["workload"] == {"context_tokens": [8192], "concurrency": [1, 4]}
+    assert record["headline"][0]["value"] == 95.5
+    assert json.loads((summary_path.parent / "raw/c1.json").read_text())["performance_eligible"] is True
+
+
+@pytest.mark.parametrize("reason", [None, "", "  ", False, [], {}])
+def test_plot_exclusion_requires_an_explicit_reason(tmp_path, reason):
+    root = _findings(tmp_path)
+    summary_path = root / "2026-11-01-example-evidence/summary.json"
+    summary = json.loads(summary_path.read_text())
+    summary["capacity_plot_exclusion_reason"] = reason
+    _write(summary_path, summary)
+    with pytest.raises(records.evidence.EvidenceError, match="must be nonempty text"):
+        records.build_index(root)
 
 
 def test_renderers_show_card_and_table(tmp_path):

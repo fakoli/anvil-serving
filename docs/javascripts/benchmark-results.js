@@ -143,7 +143,8 @@ document.addEventListener("DOMContentLoaded", function () {
           href: record.links && record.links.finding ? "../../findings/" + record.links.finding.replace(/\.md$/, "/") : null,
         });
       });
-      const withPoints = index.records.filter(function (record) { return record.artifacts.capacity > 0; });
+      const chartedRecords = new Set(points.map(function (point) { return point.record; }));
+      const withPoints = index.records.filter(function (record) { return chartedRecords.has(record.id); });
       addOptions(controls.record, withPoints.map(function (r) { return r.id; }), function (id) {
         return records[id].date + " — " + records[id].title;
       });
