@@ -50,26 +50,34 @@ class Authority:
         self._lock = threading.RLock()
         self._permit = None
         self._index = None
-        self._generation = 0
+        self._building = None
 
     def replace(self, grant: Grant | None):
         with self._lock:
             self._permit = self._index = None
-            self._generation += 1
-            generation = self._generation
-        if grant is None:
-            return
+            if self._building is not None:
+                self._building.set()
+                if grant is not None:
+                    raise ContextError("index_busy")
+            if grant is None:
+                return
+            cancelled = self._building = threading.Event()
 
-        # Stage outside the authority lock so revocation never waits on tokenization.
-        with self._owner.read() as snapshot:
-            self._check(grant, snapshot)
-            index = LexicalIndex({label: snapshot.files[label] for label in grant.labels})
-            with self._lock, self._owner.read() as current:
-                if generation != self._generation or current is not snapshot:
-                    raise ContextError("denied")
-                self._check(grant, current)
-                self._index = index
-                self._permit = Permit(self, grant)
+        # Stage at most one index. Revocation never waits on tokenization.
+        try:
+            with self._owner.read() as snapshot:
+                self._check(grant, snapshot)
+                files = {label: snapshot.files[label] for label in grant.labels}
+                index = LexicalIndex(files, cancelled.is_set)
+                with self._lock, self._owner.read() as current:
+                    if cancelled.is_set() or current is not snapshot:
+                        raise ContextError("denied")
+                    self._check(grant, current)
+                    self._index = index
+                    self._permit = Permit(self, grant)
+        finally:
+            with self._lock:
+                self._building = None
 
     def _check(self, grant, snapshot):
         now = self._clock()

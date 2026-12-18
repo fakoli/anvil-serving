@@ -22,7 +22,7 @@ _DEFINES = 1 << 12
 
 
 class LexicalIndex:
-    def __init__(self, files):
+    def __init__(self, files, cancelled):
         self.postings = {}
         self.paths = []
         self.file_ids = array("H")
@@ -30,6 +30,9 @@ class LexicalIndex:
         self.lengths = array("H")
         total = 0
         for file_id, (label, data) in enumerate(sorted(files.items())):
+            # Each approved file is bounded to 256 KiB.
+            if cancelled():
+                raise ContextError("denied")
             path = frozenset(WORD.findall(label.encode()))
             first = None
             start = 0
@@ -63,7 +66,7 @@ class LexicalIndex:
             self.paths.append((label, path, first, -int("test" in label.lower())))
 
     def rank(self, terms, check):
-        """Accumulate per query using at most six scratch bytes per indexed line."""
+        """Accumulate per query using six bytes of packed scratch data per matched line at most."""
         check()
         scores = array("H", [0]) * len(self.starts)
         matched = array("I")

@@ -40,10 +40,10 @@ def test_revoke_during_build_cannot_republish(tmp_path, monkeypatch):
     original = index_type.__init__
     building, release = Event(), Event()
 
-    def delayed(self, files):
+    def delayed(self, files, cancelled):
         building.set()
         assert release.wait(3)
-        original(self, files)
+        original(self, files, cancelled)
 
     monkeypatch.setattr(index_type, "__init__", delayed)
     with ThreadPoolExecutor(1) as pool:
@@ -115,3 +115,35 @@ def test_index_overflow_fails_closed(tmp_path, monkeypatch, limit):
     with pytest.raises(ContextError, match="denied"):
         search(permit, "clock")
     assert auth._index is None and not auth._owner._readers
+
+
+def test_concurrent_grant_replacement_is_bounded(tmp_path, monkeypatch):
+    auth, permit, _, _ = authorized(tmp_path)
+    index_type = type(auth._index)
+    original = index_type.__init__
+    building, release = Event(), Event()
+    builders = []
+
+    def delayed(self, files, cancelled):
+        builders.append(self)
+        building.set()
+        assert release.wait(3)
+        original(self, files, cancelled)
+
+    monkeypatch.setattr(index_type, "__init__", delayed)
+    with ThreadPoolExecutor(4) as pool:
+        pending = pool.submit(auth.replace, permit.grant)
+        assert building.wait(3)
+        try:
+            others = [pool.submit(auth.replace, permit.grant) for _ in range(8)]
+            for other in others:
+                with pytest.raises(ContextError, match="index_busy"):
+                    other.result(timeout=2)
+        finally:
+            release.set()
+        with pytest.raises(ContextError, match="denied"):
+            pending.result(timeout=3)
+    assert len(builders) == 1 and not builders[0].postings
+    assert auth._index is None and not auth._owner._readers
+    auth.replace(permit.grant)
+    assert auth._index is not None
