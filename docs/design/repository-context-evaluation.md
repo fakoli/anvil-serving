@@ -23,3 +23,55 @@ Does retrieving project evidence from an approved snapshot improve independently
 - **Safety gate.** Zero cross-scope disclosure, stale dispatch, altered alias, unvalidated side effects, extra inference, leaked handles or source-bearing telemetry. Any violation stops the experiment. A missing counter or unsupported route holds that integration. Passing gates permits an operator decision only.
 
 These sample sizes and thresholds are design choices, not fitted performance claims. In the worst case the two quality sets alone permit 1,440 initial trajectories and up to 47,185,920 generated tokens including shared-budget branches if each original arm plus its branch consumes the ceiling. At an illustrative 200 generated tokens/s that is 65.5 hours of serial generation before prefill and testing. Schedule separate authorized windows. Use six separate calibration tasks first, then stop after the first decision set if it fails. Profile the small calibration set before committing to the full load matrix.
+
+## Phase 1 offline workflow
+
+```console
+anvil-serving eval benchmark context-study --manifest study.json
+```
+
+The command previews calibration. Select `--stage decision` or
+`--stage replication` to inspect another stage without sending requests. Keep
+the manifest and per-attempt evidence private. The manifest contains two
+members, `cases` and `binding`. Each case uses the fields of
+`benchmarking.context_study.StudyCase`, with UTF-8 strings for source file
+values and half-open byte offsets for evidence. The binding follows
+`benchmarking.context_study_runner.LocalBinding` with a nested
+`context.authority.Destination`. Pin the independent harness, tool policy,
+sampling, runner, cache protocol and counter in the controls digest. The
+preview binds the stage, order, destination and packing policy to the
+registration. Input is capped at 64 MiB. The command has no network transport.
+
+The in-process runner requires a trusted adapter for a separately commissioned
+isolated local endpoint. Its preflight must attest the approved digest,
+current stage prerequisites, identity, no redirects, and a passing model
+preflight. The adapter must enforce tool isolation, aggregate usage, timeout
+and cache protocol. Provide a separate executable scorer. No general URL,
+shell runner, automatic repair or gateway endpoint is supplied. The tests
+use deterministic stand-ins. A fake counter cannot qualify a chat template.
+
+### Current decision and calibration limits
+
+**Hold.** The offline fixtures establish the evaluation contract only. No
+measured utility, service parity, or second-client need follows from these
+tests. Require independent review and explicit owner approval separately for
+a live window, gateway development and rollout. Do not proceed from a
+passing report automatically.
+
+1. Review the actual collection, grants, frozen fixtures, counters, grader and
+   endpoint. Confirm a protected evidence location and an idle window.
+2. Start with six calibration tasks. Four arms and three attempts allow 72
+   requests per cache state, at most 1,179,648 input and 2,359,296 output
+   tokens. Stop on missing usage, identity or count drift, contention,
+   budget violations or a safety incident. Investigate before resuming.
+3. Review calibration before the first decision set. Stop on a failed first
+   set. Require replication, the ordinary traffic comparison, isolation checks
+   and a documented second client before reconsidering the shared gateway.
+
+`benchmarking.context_decision.decide` consumes the private attempt rows,
+frozen registrations, both cache bindings, independent gate results and
+reviewed service bounds. Its interval describes the win fraction among
+discordant tasks. Service bounds come from a separate paired-block analysis.
+A partial packet can show completed cells while holding the decision.
+Unknown incident counts remain unknown. Even the strongest result only
+qualifies for owner review.
