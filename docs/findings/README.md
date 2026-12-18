@@ -2,7 +2,7 @@
 
 **2026-12-17 · [Flash 1214 QAD vs pre-QAD](2026-12-17-deepseek-v41-flash-1214-qad.md).** Paired speed and completion checks, corrected RAM accounting and a 486-request tuning screen. The owner selected QAD and retained balanced scheduling.
 
-[Public LIL comparison](2026-12-17-deepseek-v41-flash-1214-qad.md#public-local-inference-lab-comparison) · [Pre-QAD](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p) · [QAD](https://docker.local-inference-lab.ai/bench/runs/JId1vcRkXNq8). The QAD deployment was faster for one stream at all three context lengths. LIL flagged brief queues at eight streams.
+[Public LIL comparison](2026-12-17-deepseek-v41-flash-1214-qad.md#public-local-inference-lab-comparison) · [Pre-QAD](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p) · [QAD](https://docker.local-inference-lab.ai/bench/runs/cz9P09xyc8h5). Single-stream decode gained 7.0% at empty context and 2.5% at 128K, with little change at 64K.
 
 The [QAD output budget test](2026-12-17-deepseek-v41-flash-1214-qad.md#qad-output-budgets) recorded five truncations at 8K and none at 32K or 64K across five prompts repeated three times per budget.
 
