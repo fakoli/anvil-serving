@@ -17,7 +17,7 @@ completion diagnostics and scheduler screening. Host available RAM fell slightly
 even though container accounting fell sharply. No extra cache allocation followed.
 [Model dossier](../models/deepseek-v41-flash.md).
 
-[Public LIL comparison](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md#public-local-inference-lab-comparison) · [Pre-QAD](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p) · [QAD](https://docker.local-inference-lab.ai/bench/runs/cz9P09xyc8h5). Single-stream decode gained 7.0% at empty context and 2.5% at 128K, with little change at 64K.
+[Public LIL comparison](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md#public-local-inference-lab-comparison) · [Pre-QAD](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p) · [QAD](https://docker.local-inference-lab.ai/bench/runs/qPg-Mlm-bgnK). Single-stream decode gained 4.6–6.1% across the three contexts. At 16 streams, throughput stayed within 0.8% of pre-QAD.
 
 The [QAD output budget test](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md#qad-output-budgets) recorded five truncations at 8K and none at 32K or 64K across five prompts repeated three times per budget.
 
