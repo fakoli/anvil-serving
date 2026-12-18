@@ -17,6 +17,8 @@ completion diagnostics and scheduler screening. Host available RAM fell slightly
 even though container accounting fell sharply. No extra cache allocation followed.
 [Model dossier](../models/deepseek-v41-flash.md).
 
+[Public LIL comparison](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md#public-local-inference-lab-comparison) · [Pre-QAD](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p) · [QAD](https://docker.local-inference-lab.ai/bench/runs/JId1vcRkXNq8). The QAD deployment was faster for one stream at all three context lengths. LIL flagged brief queues at eight streams.
+
 The [QAD output budget test](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md#qad-output-budgets) recorded five truncations at 8K and none at 32K or 64K across five prompts repeated three times per budget.
 
 <!-- benchmark-records:metrics:2026-12-17-deepseek-v41-flash-1214-qad -->
