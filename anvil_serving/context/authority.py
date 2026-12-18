@@ -1,0 +1,117 @@
+"""In-process evaluation only. The owner and credential resolver supply these objects."""
+
+from __future__ import annotations
+
+import math
+import threading
+import time
+from dataclasses import dataclass
+from types import MappingProxyType
+
+from .export import Collection, ContextError
+
+
+@dataclass(frozen=True)
+class Caller:
+    principal: str
+    client: str
+    scoped_context_read: bool
+
+
+@dataclass(frozen=True)
+class Destination:
+    alias: str
+    route_revision: str
+    endpoint: str
+    model_revision: str
+    template: str
+    tokenizer: str
+
+
+@dataclass(frozen=True, repr=False)
+class Grant:
+    caller: Caller
+    destination: Destination
+    collection: str
+    revision: str
+    manifest: str
+    epoch: int
+    labels: frozenset[str]
+    expires: float
+
+
+class Authority:
+    """One active read grant per study client. Revocation invalidates every open handle."""
+
+    def __init__(self, owner: Collection, *, clock=time.time):
+        self._owner = owner
+        self._clock = clock
+        self._lock = threading.RLock()
+        self._permit = None
+
+    def replace(self, grant: Grant | None):
+        with self._lock:
+            self._permit = None
+            if grant is not None:
+                candidate = Permit(self, grant)
+                with self._owner.read() as snapshot:
+                    self._check(grant, snapshot)
+                self._permit = candidate
+
+    def _check(self, grant, snapshot):
+        now = self._clock()
+        if not (
+            grant.caller.scoped_context_read is True
+            and grant.caller.principal
+            and grant.caller.client
+            and all(isinstance(v, str) and v for v in vars(grant.destination).values())
+            and math.isfinite(now)
+            and math.isfinite(grant.expires)
+            and 0 < now < grant.expires
+            and snapshot.destination == grant.destination.endpoint
+            and snapshot.collection == grant.collection
+            and snapshot.revision == grant.revision
+            and snapshot.epoch == grant.epoch
+            and snapshot.sha256 == grant.manifest
+            and isinstance(grant.labels, frozenset)
+            and grant.labels
+            and grant.labels <= snapshot.files.keys()
+        ):
+            raise ContextError("denied")
+
+    def bind(self, caller: Caller, destination: Destination, collection: str) -> Permit:
+        with self._lock:
+            permit = self._permit
+            if (
+                permit is None
+                or caller != permit.grant.caller
+                or caller.scoped_context_read is not True
+                or destination != permit.grant.destination
+                or collection != permit.grant.collection
+            ):
+                raise ContextError("denied")
+            permit.check()
+            return permit
+
+
+@dataclass(frozen=True, eq=False, repr=False)
+class Permit:
+    _authority: Authority
+    grant: Grant
+
+    def check(self):
+        authority = self._authority
+        with authority._lock, authority._owner.read() as snapshot:
+            if authority._permit is not self:
+                raise ContextError("denied")
+            authority._check(self.grant, snapshot)
+
+    def evaluate(self, operation):
+        """Run trusted owner code against the allowed subset. Discard stale results."""
+        with self._authority._owner.read() as snapshot:
+            self.check()
+            if snapshot.sha256 != self.grant.manifest:
+                raise ContextError("denied")
+            result = operation(MappingProxyType({k: snapshot.files[k] for k in self.grant.labels}))
+            self.check()
+            return result
