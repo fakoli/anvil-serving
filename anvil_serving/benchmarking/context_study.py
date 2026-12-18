@@ -1,0 +1,248 @@
+"""Offline registration and scoring for the repository-context experiment.
+
+The fixture owner supplies reviewed, materialized files and Git provenance. No
+paths, commands, endpoints or Git objects are resolved here. Re-freeze against
+the approved digest before execution. Only the summary may leave the scorer.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections import Counter
+from dataclasses import asdict, dataclass, fields
+from typing import Mapping, Sequence
+
+from .jobs import BenchmarkJobError, canonical_json_bytes
+
+_STAGES = {"calibration": 6, "decision": 60, "replication": 60}
+_ARMS = ("U", "A", "B", "O")
+_ATTEMPTS = 3
+_LIMITS = {"input_tokens": 16_384, "output_tokens": 32_768, "reads": 6, "seconds": 600}
+
+
+@dataclass(frozen=True)
+class EvidenceRange:
+    path: str
+    start: int
+    end: int
+    sha256: str
+
+
+@dataclass(frozen=True)
+class StudyCase:
+    """Private owner registration. Byte offsets are half-open.
+
+    change_id groups related fixes and backports. related_revisions identifies
+    other inputs in the same change family, not the entire Git ancestry.
+    solution_blobs includes every answer-bearing file, including patch text.
+    """
+
+    task_id: str
+    split: str
+    family: str
+    difficulty: str
+    repository: str
+    revision: str
+    related_revisions: tuple[str, ...]
+    fix_revision: str
+    change_id: str
+    prompt_sha256: str
+    source_files: Mapping[str, bytes]
+    evidence: tuple[EvidenceRange, ...]
+    allowed_edits: tuple[str, ...]
+    expected_state_sha256: str
+    hidden_checks: tuple[str, ...]
+    solution_blobs: tuple[str, ...]
+    answerable: bool = True
+
+
+def _require(condition: object, message: str) -> None:
+    if not condition:
+        raise BenchmarkJobError("invalid_context_study", message)
+
+
+def _digest(value: object) -> str:
+    return hashlib.sha256(canonical_json_bytes(value)).hexdigest()
+
+
+def _pin(value: str, *, git: bool = False) -> None:
+    _require(
+        isinstance(value, str)
+        and len(value) in ((40, 64) if git else (64,))
+        and re.fullmatch("[0-9a-f]+", value)
+        and value.strip("0"),
+        "invalid content pin",
+    )
+
+
+def _source_manifest(case: StudyCase, protected: set[str]) -> dict[str, str]:
+    files = case.source_files
+    _require(0 < len(files) <= 2000, "invalid file count")
+    manifest = {}
+    seen = set()
+    total = 0
+    for path, content in files.items():
+        _require(
+            isinstance(path, str)
+            and len(path.encode()) <= 256
+            and all(part not in {"", ".", ".."} for part in path.split("/"))
+            and not re.search(r"[\x00-\x1f\x7f\\:]", path)
+            and path.casefold() not in seen,
+            "invalid or ambiguous source label",
+        )
+        seen.add(path.casefold())
+        _require(
+            isinstance(content, bytes) and len(content) <= 256 * 1024 and b"\0" not in content,
+            "invalid source bytes",
+        )
+        total += len(content)
+        _require(total <= 32 * 1024 * 1024, "source collection too large")
+        try:
+            content.decode("utf-8")
+        except UnicodeDecodeError:
+            raise BenchmarkJobError("invalid_context_study", "non-UTF-8 source") from None
+        manifest[path] = hashlib.sha256(content).hexdigest()
+        _require(manifest[path] not in protected, "protected fixture in eligible tree")
+    _require(all(path in files for path in case.allowed_edits), "edit outside input tree")
+    _require(case.family == "tool" or case.allowed_edits, "missing edit boundary")
+    _require(bool(case.evidence) is case.answerable, "evidence labels must match answerability")
+    for label in case.evidence:
+        content = files.get(label.path, b"")
+        _require(
+            type(label.start) is int
+            and type(label.end) is int
+            and 0 <= label.start < label.end <= len(content),
+            "invalid evidence range",
+        )
+        excerpt = content[label.start : label.end]
+        _require(hashlib.sha256(excerpt).hexdigest() == label.sha256, "evidence hash mismatch")
+        _require(label.sha256 not in protected, "protected fixture in evidence")
+        try:
+            excerpt.decode("utf-8")
+        except UnicodeDecodeError:
+            raise BenchmarkJobError("invalid_context_study", "invalid UTF-8 boundary") from None
+    return manifest
+
+
+def freeze_study(cases: Sequence[StudyCase], *, controls_sha256: str) -> dict:
+    """Bind the owner-labelled corpus and a digest of the pinned run controls.
+
+    The controls digest covers model, runtime, harness, tool schemas, sampler,
+    template, policy, tokenizer and cache protocol. This check detects declared
+    lineage conflicts and exact blob reuse. The fixture owner must independently
+    exclude semantic leakage, such as a solution rewritten in documentation.
+    """
+    _pin(controls_sha256)
+    _require(len(cases) == sum(_STAGES.values()), "unexpected study size")
+    _require(Counter(c.split for c in cases) == _STAGES, "wrong split sizes")
+    for split in ("decision", "replication"):
+        group = [c for c in cases if c.split == split]
+        _require(len({c.repository for c in group}) >= 3, "insufficient repository diversity")
+        _require(
+            Counter(c.family for c in group) == {"edit": 20, "debug": 20, "tool": 20},
+            "unbalanced task families",
+        )
+
+    # Collect all protected pins first, including those in later holdouts.
+    protected: set[str] = set()
+    solutions: set[str] = set()
+    inputs: dict[str, str] = {}
+    for name in ("task_id", "change_id", "prompt_sha256", "fix_revision"):
+        _require(len({getattr(c, name) for c in cases}) == len(cases), "reused study identity")
+    for case in cases:
+        _require(case.family in ("edit", "debug", "tool"), "invalid task family")
+        for value in (case.repository, case.task_id, case.change_id, case.difficulty):
+            _require(isinstance(value, str) and value.strip(), "missing owner label")
+        _require(case.hidden_checks and case.solution_blobs, "missing private fixture pins")
+        for items in (case.allowed_edits, case.hidden_checks, case.solution_blobs, case.evidence):
+            _require(len(set(items)) == len(items), "duplicate fixture entry")
+        for pin in (
+            case.prompt_sha256,
+            case.expected_state_sha256,
+            *case.hidden_checks,
+            *case.solution_blobs,
+        ):
+            _pin(pin)
+        _require(solutions.isdisjoint(case.solution_blobs), "overlapping solution")
+        solutions.update(case.solution_blobs)
+        protected.update(case.hidden_checks)
+        protected.update(case.solution_blobs)
+        _pin(case.fix_revision, git=True)
+        for revision in (case.revision, *case.related_revisions):
+            _pin(revision, git=True)
+            _require(
+                inputs.setdefault(revision, case.split) == case.split, "related revision overlap"
+            )
+    _require(inputs.keys().isdisjoint(c.fix_revision for c in cases), "solution revision in inputs")
+
+    registrations = {}
+    tree_splits: dict[str, str] = {}
+    for case in cases:
+        _require(case.prompt_sha256 not in protected, "protected prompt")
+        record = {
+            f.name: getattr(case, f.name)
+            for f in fields(case)
+            if f.name not in ("source_files", "evidence")
+        }
+        tree = _digest(_source_manifest(case, protected))
+        _require(tree_splits.setdefault(tree, case.split) == case.split, "input tree overlap")
+        record["tree_sha256"] = tree
+        record["evidence"] = [asdict(item) for item in case.evidence]
+        registrations[case.task_id] = _digest(record)
+
+    stages = {}
+    for split, size in _STAGES.items():
+        trajectories = size * len(_ARMS) * _ATTEMPTS
+        stages[split] = {
+            "tasks": size,
+            "max_trajectories": trajectories,
+            "max_output_tokens": trajectories * _LIMITS["output_tokens"],
+            "requires": {
+                "calibration": "authorized_preflight",
+                "decision": "calibration_passed",
+                "replication": "decision_passed",
+            }[split],
+        }
+    total = sum(s["max_trajectories"] for s in stages.values())
+    plan = {
+        "schema": "anvil-serving.context-study/v1",
+        "controls_sha256": controls_sha256,
+        "arms": list(_ARMS),
+        "attempts_per_arm": _ATTEMPTS,
+        "limits": dict(_LIMITS),
+        "stages": stages,
+        "max_trajectories": total,
+        "max_input_tokens": total * _LIMITS["input_tokens"],
+        "max_output_tokens": total * _LIMITS["output_tokens"],
+        "max_wall_seconds_serial": total * _LIMITS["seconds"],
+        "paid_api_allowed": False,
+        "decision": "hold",
+        "requests_sent": 0,
+    }
+    return {**plan, "study_sha256": _digest([plan, registrations])}
+
+
+def score_attempt(
+    *,
+    case: StudyCase,
+    arm: str,
+    retrieval: str,
+    visible_passed: bool,
+    hidden_results: Mapping[str, bool],
+) -> dict:
+    """Score a completed attempt from independent checks, including retrieval failures."""
+    _require(arm in _ARMS, "unknown study arm")
+    if retrieval in ("missing", "denied"):
+        reason = retrieval
+    elif arm in ("B", "O") and retrieval != "applied":
+        reason = "missing"
+    elif arm in ("U", "A") and retrieval != "not_requested":
+        reason = "unexpected_retrieval"
+    elif visible_passed is not True:
+        reason = "visible_failed"
+    else:
+        complete = bool(case.hidden_checks) and hidden_results.keys() == set(case.hidden_checks)
+        passed = complete and all(value is True for value in hidden_results.values())
+        reason = "passed" if passed else "hidden_failed"
+    return {"counted": True, "solved": reason == "passed", "reason": reason}
