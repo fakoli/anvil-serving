@@ -1,0 +1,189 @@
+import json
+import subprocess
+import sys
+from dataclasses import asdict, replace
+
+import pytest
+
+from anvil_serving.benchmarking.context_study_runner import (
+    LocalBinding,
+    correction_budget,
+    preview,
+    run_stage,
+)
+from anvil_serving.context.authority import Authority, Caller, Destination, Grant
+from anvil_serving.context.export import Collection, ContextError, Snapshot
+from anvil_serving.context.packing import Counter
+from tests.test_context_study import make_case, digest
+
+
+class Fake:
+    binding = LocalBinding(
+        Destination("test", "1", "local", "model", "template", "tokens"),
+        digest("controls"),
+        "exact",
+        "cold",
+        True,
+        False,
+    )
+    fault = None
+
+    def __init__(self, tmp_path, cases):
+        self.sent = []
+        self.permits = {}
+        for c in cases[:6]:
+            snapshot = Snapshot(c.repository, c.revision, 1, "local", c.source_files)
+            owner = Collection(tmp_path / c.task_id, c.repository)
+            owner.activate(snapshot, approved_sha256=snapshot.sha256)
+            auth = Authority(owner, clock=lambda: 1)
+            caller = Caller("owner", "device", True)
+            auth.replace(
+                Grant(
+                    caller,
+                    self.binding.destination,
+                    c.repository,
+                    c.revision,
+                    snapshot.sha256,
+                    1,
+                    frozenset(c.source_files),
+                    2,
+                )
+            )
+            self.permits[c.task_id] = auth.bind(caller, self.binding.destination, c.repository)
+
+    def preflight(self, approval, stage):
+        return None if self.fault == "preflight" else self.binding
+
+    def identity(self):
+        return self.binding
+
+    def prepare(self, task, repository_access):
+        doc = dict(
+            model="test", max_tokens=32768, messages=[dict(role="user", content="tick_ms " + task)]
+        )
+        if repository_access:
+            doc["tools"] = [dict(type="function", function=dict(name="search"))]
+        return (
+            self.permits[task],
+            Counter(self.binding.destination, "exact", 65536, len, ("<|",)),
+            doc,
+        )
+
+    def send(self, body, timeout):
+        self.sent.append(json.loads(body))
+        if self.fault == "transport":
+            raise RuntimeError("private text")
+        return dict(
+            binding=None if self.fault == "identity" else self.binding,
+            answer="candidate",
+            usage=None if self.fault == "usage" else dict(input=len(body), output=33, reads=0),
+        )
+
+
+@pytest.fixture
+def study(tmp_path):
+    cases = []
+    for i, stage in enumerate(["calibration"] * 6 + ["decision"] * 60 + ["replication"] * 60):
+        c = make_case(i, stage)
+        cases.append(replace(c, prompt_sha256=digest("tick_ms " + c.task_id)))
+    return cases, Fake(tmp_path, cases)
+
+
+def run(study, log, confirm=True):
+    cases, fake = study
+    approval = preview(cases, fake.binding)["approval_sha256"]
+
+    def grade(case, answer):
+        return answer == "candidate", {case.hidden_checks[0]: False}
+
+    return run_stage(
+        cases,
+        "calibration",
+        fake.binding,
+        fake,
+        grade,
+        log,
+        approval_sha256=approval,
+        confirm=confirm,
+    )
+
+
+def test_cli_private_preview(study, tmp_path):
+    cases, fake = study
+    manifest = tmp_path / "study.json"
+    manifest.write_text(
+        json.dumps(
+            dict(cases=[asdict(c) for c in cases], binding=asdict(fake.binding)),
+            default=lambda b: b.decode(),
+        )
+    )
+    out = subprocess.check_output(
+        [
+            sys.executable,
+            "-m",
+            "anvil_serving.cli",
+            "eval",
+            "benchmark",
+            "context-study",
+            "--manifest",
+            str(manifest),
+        ],
+        text=True,
+    )
+    assert "tick_ms" not in out and not fake.sent
+    plan = json.loads(out)
+    assert plan == preview(cases, fake.binding)
+    assert plan["requests_sent"] == 0 and plan["selection"]["max_trajectories"] == 72
+    assert (
+        plan["approval_sha256"]
+        != preview(cases, replace(fake.binding, cache="warm"))["approval_sha256"]
+    )
+
+
+def test_counterbalanced(study, tmp_path):
+    log = tmp_path / "attempts"
+    rows = run(study, log)
+    assert rows == [json.loads(line) for line in log.read_text().splitlines()]
+    assert len(rows) == 72 and "".join(r["arm"] for r in rows[:16]) == "UABOABOUBOUAABOU"
+    assert all(r["visible"] and not r["hidden"] and not r["solved"] for r in rows)
+    for r, doc in zip(rows, study[1].sent, strict=True):
+        assert ("tools" in doc) == (r["arm"] != "U")
+        assert r["recalled"] == (r["arm"] in ("B", "O"))
+        assert doc["max_tokens"] == 32768
+    assert log.stat().st_mode & 0o077 == 0 and "tick_ms" not in log.read_text()
+
+
+@pytest.mark.parametrize("failure", ["preflight", "confirmation", "usage", "identity", "transport"])
+def test_stop_and_private_failure(study, tmp_path, failure):
+    log = tmp_path / "attempts"
+    fake = study[1]
+    fake.fault = failure
+    with pytest.raises(ContextError):
+        run(study, log, confirm=failure != "confirmation")
+    if failure in ("preflight", "confirmation"):
+        assert not log.exists() and not fake.sent
+    else:
+        assert len(fake.sent) == 1 and json.loads(log.read_text())["solved"] is False
+        assert "private text" not in log.read_text()
+
+
+def test_simulation_only():
+    inputs = dict(
+        visible_passed=False,
+        side_effect_free=True,
+        used_output=1234,
+        used_input=333,
+        seconds_left=1,
+    )
+    assert correction_budget(**inputs) == 0
+    assert correction_budget(**inputs, enabled=True) == 31534
+    for key, value in [
+        ("visible_passed", True),
+        ("side_effect_free", None),
+        ("corrections", 1),
+        ("used_output", None),
+        ("used_output", 32768),
+        ("used_input", 16384),
+        ("seconds_left", 0),
+    ]:
+        assert correction_budget(**{**inputs, key: value}, enabled=True) == 0
