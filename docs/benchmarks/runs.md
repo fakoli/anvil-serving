@@ -5,6 +5,7 @@
 | Capability | Measured configuration | Evidence | Decision | Reports |
 | --- | --- | --- | --- | --- |
 | Text, tools and vision | Flash 1214 QAD vs pre-QAD · non-DCP TP2 · 2× RTX PRO 6000 Max-Q · 256 GB host | `functional`, `capacity` · paired standard and diagnostic tuning | QAD `current`, `promoted` · tuning `no-promotion` | [Dossier](models/deepseek-v41-flash.md) · [Finding](../findings/2026-12-17-deepseek-v41-flash-1214-qad.md) |
+| Text performance | Flash 1214 · 2× RTX PRO 6000 Max-Q · TP2 | LIL `standard/1` · two public submissions | `no-promotion` · separate runs | [Dossier](models/deepseek-v41-flash.md) · [Public LIL comparison](../findings/2026-12-17-deepseek-v41-flash-1214-qad.md#public-local-inference-lab-comparison) · [Pre-QAD](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p) · [QAD](https://docker.local-inference-lab.ai/bench/runs/JId1vcRkXNq8) |
 | Text quality | Flash 1214 QAD only · 2× RTX PRO 6000 Max-Q | `quality` · 45 attempts across three output budgets | `no-promotion` · diagnostic | [Results](../findings/2026-12-17-deepseek-v41-flash-1214-qad.md#qad-output-budgets) |
 
 ## 2026-12-15 DeepSeek V4.1 Flash upgrade

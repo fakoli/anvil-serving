@@ -4,7 +4,7 @@
 
 We selected the QAD checkpoint after bounded functional checks and kept the
 existing balanced scheduler. The clearest capacity change was a **60.9%
-larger GPU KV pool**. Sustained decode changed between −1.6% and +9.1% across
+larger GPU KV pool**. In the same-day local tests, sustained decode changed between −1.6% and +9.1% across
 nine workloads. A separate 486-request tuning screen found no reliable
 single-user gain with concurrency preserved.
 
@@ -45,9 +45,61 @@ isolate the effect of distillation. The KV figure is a shared allocation
 across slots. It does not establish sixteen simultaneous million-token requests.
 DCP2 was benchmarked by the publisher and was not run locally in this campaign.
 
+## Public Local Inference Lab comparison
+
+[Pre-QAD](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p) · [QAD](https://docker.local-inference-lab.ai/bench/runs/JId1vcRkXNq8) · [Compare both on LIL](https://docker.local-inference-lab.ai/bench/compare?ids=3cNUXRz8Lh_p,JId1vcRkXNq8)
+
+In these two submissions, QAD was **1.6–6.9% faster for one stream**.
+At 16 streams, aggregate throughput was within 0.6% of pre-QAD.
+Cold prefill fell about 2%. These are single runs with different Flare builds.
+Small changes may reflect run-to-run variation.
+
+The table uses the [pre-QAD JSON](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p.json) from December 15 UTC and
+[QAD JSON](https://docker.local-inference-lab.ai/bench/runs/JId1vcRkXNq8.json) measured December 17 UTC. LIL lists the QAD upload
+on December 18 UTC. Both used the hardware and checkpoint revisions above.
+The package file hashes begin with `f379a06512128c57` and `9313f9315a7bcb6f`,
+respectively. The Flare image digests were
+`sha256:4a43375c7258f30a1c641ca9c19c5e15cc1811b78efdae05a0657ef5b4d7d3fe` and
+`sha256:ee4857382a787d81b6e8e21f258553b0a5de4b5c2bd52552bfaf0aac5bda21eb`. LIL did not list the QAD digest as a published
+release. The client reported an unmodified binary in that image.
+
+Both used LIL `standard/1` with client `13ffdf58`, balanced scheduling,
+adaptive MTP-7, alpha 1.0 and a verification budget of 64. Decode used
+30 seconds per cell, 2,048 output tokens, ignored EOS and warmed nonempty
+prefixes. Rates are aggregate decode or client-side cold prefill tokens
+per second. Changes use unrounded values relative to pre-QAD.
+
+| Workload | Pre-QAD tok/s | QAD tok/s | Change |
+| --- | ---: | ---: | ---: |
+| Cold prefill, 32K | 22,321.0 | 21,881.0 | -1.97% |
+| Cold prefill, 128K | 22,450.0 | 21,912.0 | -2.40% |
+| Decode, 1 stream, empty | 186.7 | 199.5 | +6.88% |
+| Decode, 1 stream, 64K | 191.3 | 194.4 | +1.61% |
+| Decode, 1 stream, 128K | 188.3 | 192.7 | +2.38% |
+| Decode, 8 streams, empty | 566.8 | 557.6 | -1.63% |
+| Decode, 16 streams, empty | 791.8 | 787.1 | -0.59% |
+| Decode, 8 streams, 64K | 566.2 | 566.0 | -0.03% |
+| Decode, 16 streams, 64K | 789.3 | 785.5 | -0.49% |
+| Decode, 8 streams, 128K | 563.7 | 556.3 | -1.33% |
+| Decode, 16 streams, 128K | 789.3 | 787.6 | -0.22% |
+
+- **Queueing.** All nine QAD decode cells completed without request errors.
+  LIL flagged all three eight-stream cells as capacity limited. Brief queues
+  reduced average active requests to 7.8, 7.9 and 7.8 in context order.
+- **Prefill.** The 32K and 128K tests collected 11 and 4 samples before QAD,
+  then 10 and 3 with QAD. Both GPUs reached their power limit in every phase.
+  LIL reported clock drops of 15.8% and 21.3% during QAD 128K prefill.
+  Neither run had enough free VRAM for the optional GPU peer bandwidth test.
+- **Isolation.** Six unrelated chats overlapped an earlier QAD single-stream
+  128K test. We excluded that attempt, paused primary admissions for the
+  entire rerun and restored them afterwards. Router accounting was incomplete
+  during maintenance. Sampled active plus queued requests never exceeded
+  the requested concurrency. Routed smoke and JSON checks passed after reopening.
+
 ## Sustained decode and cold prefill
 
-Local Inference Lab `standard/1`, client revision `13ffdf58`, ran once per
+The following same-day local measurements are separate from the two public
+submissions above. Local Inference Lab `standard/1`, client revision `13ffdf58`, ran once per
 deployment without upload. Each decode cell lasted 30 seconds, with a
 2,048-token generation budget and end-of-sequence stopping disabled.
 Nonempty decode prefixes were warmed. Separate cold prefill used ten pre-QAD
