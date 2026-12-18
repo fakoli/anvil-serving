@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from .export import Collection, ContextError
+from .index import LexicalIndex
 
 
 @dataclass(frozen=True)
@@ -48,15 +49,27 @@ class Authority:
         self._clock = clock
         self._lock = threading.RLock()
         self._permit = None
+        self._index = None
+        self._generation = 0
 
     def replace(self, grant: Grant | None):
         with self._lock:
-            self._permit = None
-            if grant is not None:
-                candidate = Permit(self, grant)
-                with self._owner.read() as snapshot:
-                    self._check(grant, snapshot)
-                self._permit = candidate
+            self._permit = self._index = None
+            self._generation += 1
+            generation = self._generation
+        if grant is None:
+            return
+
+        # Stage outside the authority lock so revocation never waits on tokenization.
+        with self._owner.read() as snapshot:
+            self._check(grant, snapshot)
+            index = LexicalIndex({label: snapshot.files[label] for label in grant.labels})
+            with self._lock, self._owner.read() as current:
+                if generation != self._generation or current is not snapshot:
+                    raise ContextError("denied")
+                self._check(grant, current)
+                self._index = index
+                self._permit = Permit(self, grant)
 
     def _check(self, grant, snapshot):
         now = self._clock()
@@ -115,3 +128,15 @@ class Permit:
             result = operation(MappingProxyType({k: snapshot.files[k] for k in self.grant.labels}))
             self.check()
             return result
+
+    def evaluate_indexed(self, operation):
+        """Keep postings scoped to the same checked read as the excerpt bytes."""
+
+        def select(files):
+            with self._authority._lock:
+                if self._authority._permit is not self:
+                    raise ContextError("denied")
+                index = self._authority._index
+            return operation(files, index)
+
+        return self.evaluate(select)

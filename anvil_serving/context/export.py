@@ -11,6 +11,7 @@ import threading
 import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping
@@ -104,7 +105,7 @@ class Snapshot:
             )
         )
 
-    @property
+    @cached_property
     def sha256(self):
         return digest(self.manifest)
 

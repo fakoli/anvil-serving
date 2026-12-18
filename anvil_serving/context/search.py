@@ -9,9 +9,8 @@ from dataclasses import asdict, dataclass
 
 from .authority import Permit
 from .export import ContextError, canonical, digest
+from .index import WORD
 
-_WORD = re.compile(rb"[A-Za-z_][A-Za-z_0-9]*")
-_DEFINITION = re.compile(rb"\b(?:def|class|function|struct|fn|const|interface|type)\s+(\w+)")
 _STOP = set(b"a the of in to for is and how does what this on with from".split())
 
 
@@ -74,31 +73,6 @@ def excerpt(permit, label, data, start, end):
     return Excerpt(label, start, end, chunk.decode(), digest(chunk), permit.grant.manifest)
 
 
-def _rank(files, terms, check):
-    for label, data in files.items():
-        path_hits = terms.intersection(_WORD.findall(label.encode()))
-        test = "test" in label.lower()
-        start = 0
-        while start < len(data):
-            check()
-            end = data.find(b"\n", start) + 1 or len(data)
-            if end - start <= 4096:
-                line = data[start:end]
-                hits = terms.intersection(_WORD.findall(line))
-                if hits or (path_hits and not start):
-                    definition = bool(hits.intersection(_DEFINITION.findall(line)))
-                    yield (
-                        -int(definition),
-                        -len(hits | path_hits),
-                        -len(hits),
-                        -int(test),
-                        label,
-                        start,
-                        end,
-                    )
-            start = end
-
-
 def _windows(ranked, files):
     windows = []
     for *_, label, start, end in ranked:
@@ -133,7 +107,7 @@ def _query_terms(question, hints):
     """Reserve hints, then prefer code identifiers anywhere in the bounded question."""
     terms = {hint.encode() for hint in hints}
     words = {}
-    for match in _WORD.finditer(question.encode()):
+    for match in WORD.finditer(question.encode()):
         word = match.group()
         if len(word) <= 64 and word.lower() not in _STOP:
             words[word] = None
@@ -176,12 +150,12 @@ def search(permit: Permit, question: str, *, hints=(), timeout=0.25, cancelled=l
         raise ContextError("invalid_query")
     terms = _query_terms(question, hints)
 
-    def select(files):
+    def select(files, index):
         total = 0
 
         def metadata():
             nonlocal total
-            for candidate in _rank(files, terms, check):
+            for candidate in index.rank(terms, check):
                 total += 1
                 yield candidate
 
@@ -200,7 +174,7 @@ def search(permit: Permit, question: str, *, hints=(), timeout=0.25, cancelled=l
             raise ContextError("overflow")
         return result
 
-    result = permit.evaluate(select)
+    result = permit.evaluate_indexed(select)
     result.verify(permit)
     check()
     return result
