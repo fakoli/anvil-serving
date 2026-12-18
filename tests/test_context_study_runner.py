@@ -148,6 +148,10 @@ def test_counterbalanced(study, tmp_path):
     assert all(r["visible"] and not r["hidden"] and not r["solved"] for r in rows)
     for r, doc in zip(rows, study[1].sent, strict=True):
         assert ("tools" in doc) == (r["arm"] != "U")
+        if r["arm"] != "U":
+            assert (
+                "Repository reads remaining: 6 of 6" in doc["tools"][0]["function"]["description"]
+            )
         assert r["recalled"] == (r["arm"] in ("B", "O"))
         assert doc["max_tokens"] == 32768
     assert log.stat().st_mode & 0o077 == 0 and "tick_ms" not in log.read_text()
@@ -187,3 +191,31 @@ def test_simulation_only():
         ("seconds_left", 0),
     ]:
         assert correction_budget(**{**inputs, key: value}, enabled=True) == 0
+
+
+def test_read_budget_is_rendered_from_original_tools():
+    from anvil_serving.benchmarking.context_study_runner import with_read_budget
+
+    tools = [
+        dict(type="function", function=dict(name=name, description="Original"))
+        for name in ("read_file", "search_repo", "apply_changes")
+    ]
+    doc = {
+        "tools": tools,
+        "messages": [{"role": "user", "content": "Original question"}],
+        "max_tokens": 32768,
+    }
+    for used in (0, 3, 5, 6):
+        updated = with_read_budget(doc, used)
+        assert updated["messages"] == doc["messages"] and updated["max_tokens"] == 32768
+        assert updated["tools"][-1] == tools[-1]
+        for tool in updated["tools"][:2]:
+            text = tool["function"]["description"]
+            assert f"Repository reads remaining: {6 - used} of 6" in text
+            assert "Original" in text
+            if used == 6:
+                assert "Do not call" in text
+    assert all(t["function"]["description"] == "Original" for t in tools)
+    for invalid in (True, -1, 7, 1.5):
+        with pytest.raises(ContextError):
+            with_read_budget(doc, invalid)

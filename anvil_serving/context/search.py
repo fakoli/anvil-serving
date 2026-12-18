@@ -129,6 +129,34 @@ def _windows(ranked, files):
     return windows
 
 
+def _query_terms(question, hints):
+    """Reserve hints, then prefer code identifiers anywhere in the bounded question."""
+    terms = {hint.encode() for hint in hints}
+    words = {}
+    for match in _WORD.finditer(question.encode()):
+        word = match.group()
+        if len(word) <= 64 and word.lower() not in _STOP:
+            words[word] = None
+
+    # Keep both the subject and trailing task details when instructions are long.
+    ordered = list(words)
+    # Stable sort keeps the alternating order within each priority class.
+    outside_in = []
+    for index in range((len(ordered) + 1) // 2):
+        outside_in.append(ordered[index])
+        if index != len(ordered) - index - 1:
+            outside_in.append(ordered[-1 - index])
+
+    def is_symbol(word):
+        return word.isupper() or bool(re.search(rb"_|[a-z][A-Z]|[0-9]", word))
+
+    for word in sorted(outside_in, key=is_symbol, reverse=True):
+        terms.add(word)
+        if len(terms) == 32:
+            break
+    return terms
+
+
 def search(permit: Permit, question: str, *, hints=(), timeout=0.25, cancelled=lambda: False):
     deadline = time.monotonic() + min(0.25, timeout)
 
@@ -146,12 +174,7 @@ def search(permit: Permit, question: str, *, hints=(), timeout=0.25, cancelled=l
         or any(not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,63}", hint) for hint in hints)
     ):
         raise ContextError("invalid_query")
-    terms = {hint.encode() for hint in hints}
-    for word in _WORD.findall(question.encode()):
-        if len(word) <= 64 and word.lower() not in _STOP:
-            terms.add(word)
-        if len(terms) == 32:
-            break
+    terms = _query_terms(question, hints)
 
     def select(files):
         total = 0

@@ -25,6 +25,8 @@ def preview(cases, endpoint, stage="calibration"):
         endpoint=asdict(endpoint),
         study=plan["study_sha256"],
         policy=PACK_POLICY,
+        retrieval="symbol-priority-v2",
+        read_budget={"limit": READ_LIMIT, "display": "tool-description-v1"},
         stage=stage,
         order=[c.task_id for c in cases if c.split == stage],
     )
@@ -107,10 +109,41 @@ def _oracle(permit, case):
     return permit.evaluate(labelled)
 
 
+READ_LIMIT = 6
+
+
+def with_read_budget(chat, used_reads):
+    """Render a fresh turn from the original tool definitions and actual completed reads."""
+    if type(used_reads) is not int or not 0 <= used_reads <= READ_LIMIT:
+        raise ContextError("invalid_usage")
+    if "tools" not in chat:
+        return chat
+    remaining = READ_LIMIT - used_reads
+    notice = f"Repository reads remaining: {remaining} of {READ_LIMIT} shared across searches and file reads. "
+    notice += (
+        "Each call costs one, including parallel calls. Stay within the remaining total. "
+        "Answer as soon as you have enough evidence."
+        if remaining
+        else "Do not call repository tools again. Complete the task now."
+    )
+    tools = []
+    for tool in chat["tools"]:
+        function = tool["function"]
+        if function["name"] in ("search", "search_repo", "read_file"):
+            description = (function.get("description", "") + " " + notice).strip()
+            tool = {**tool, "function": {**function, "description": description}}
+        tools.append(tool)
+    return {**chat, "tools": tools}
+
+
 def _validate_usage(usage, pack, counter, elapsed, arm):
     if not isinstance(usage, dict) or any(
         type(usage.get(k)) is not int or not 0 <= usage[k] <= v
-        for k, v in [("input", 16384), ("output", 32768), ("reads", 0 if arm == "U" else 6)]
+        for k, v in [
+            ("input", 16384),
+            ("output", 32768),
+            ("reads", 0 if arm == "U" else READ_LIMIT),
+        ]
     ):
         raise ContextError("invalid_usage")
     if usage["input"] != pack.final:
@@ -143,6 +176,8 @@ def _attempt(case, arm, harness, binding, grade, row):
         def lookup(question):
             return _oracle(permit, case)
 
+    if arm != "U":
+        chat = with_read_budget(chat, 0)
     pack = prepare(chat, permit, counter, lookup)
     if pack.final > 16384:
         raise ContextError("input_limit")

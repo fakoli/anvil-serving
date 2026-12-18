@@ -67,3 +67,25 @@ def test_escape_budget_and_merging(tmp_path):
     result = search(p, "clock")
     assert [r.label for r in result.records] == ["x0", "z"]
     assert len(result.wire()) <= 32768
+
+
+def test_long_question_keeps_project_symbols_and_hints(tmp_path):
+    files = {
+        "a.py": b"class InvoiceRules:\n    pass\n",
+        "b.py": b"def update_rate():\n    pass\n",
+        "c.py": b"def highlighted():\n    pass\n",
+        "d.py": b"def finalword():\n    pass\n",
+    }
+    _, permit, _, _ = authorized(tmp_path, files)
+    prose = " ".join("ordinary" + chr(97 + i // 26) + chr(97 + i % 26) for i in range(80))
+    query = f"{prose} InvoiceRules update_rate {prose} finalword"
+    result = search(permit, query, hints=("highlighted",))
+    assert {r.label for r in result.records} == set(files)
+
+
+def test_query_limit_is_shared_with_hints(tmp_path):
+    symbols = [f"symbol_{n}" for n in range(45)]
+    files = {"code.py": "".join(f"def {s}():\n" for s in symbols).encode()}
+    _, permit, _, _ = authorized(tmp_path, files)
+    result = search(permit, " ".join(symbols), hints=tuple(symbols[-8:]))
+    assert result.candidates == 32
