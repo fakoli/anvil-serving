@@ -47,16 +47,17 @@ DCP2 was benchmarked by the publisher and was not run locally in this campaign.
 
 ## Public Local Inference Lab comparison
 
-[Pre-QAD](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p) · [QAD](https://docker.local-inference-lab.ai/bench/runs/JId1vcRkXNq8) · [Compare both on LIL](https://docker.local-inference-lab.ai/bench/compare?ids=3cNUXRz8Lh_p,JId1vcRkXNq8)
+[Pre-QAD](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p) · [QAD](https://docker.local-inference-lab.ai/bench/runs/cz9P09xyc8h5) · [Compare both on LIL](https://docker.local-inference-lab.ai/bench/compare?ids=3cNUXRz8Lh_p,cz9P09xyc8h5)
 
-In these two submissions, QAD was **1.6–6.9% faster for one stream**.
-At 16 streams, aggregate throughput was within 0.6% of pre-QAD.
-Cold prefill fell about 2%. These are single runs with different Flare builds.
-Small changes may reflect run-to-run variation.
+In the public rerun, **single-stream decode rose 7.0% at empty context**
+and 2.5% at 128K. At 64K the difference was under 0.1%. Aggregate throughput
+fell by up to 2.7% at eight streams and stayed within 0.8% at 16 streams.
+These are single runs with different Flare builds. Small differences may
+reflect run-to-run variation.
 
 The table uses the [pre-QAD JSON](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p.json) from December 15 UTC and
-[QAD JSON](https://docker.local-inference-lab.ai/bench/runs/JId1vcRkXNq8.json) measured December 17 UTC. LIL lists the QAD upload
-on December 18 UTC. Both used the hardware and checkpoint revisions above.
+[QAD JSON](https://docker.local-inference-lab.ai/bench/runs/cz9P09xyc8h5.json) from December 18 UTC (December 17 Pacific).
+The QAD rerun includes the configuration note missing from the first submission. Both used the hardware and checkpoint revisions above.
 The package file hashes begin with `f379a06512128c57` and `9313f9315a7bcb6f`,
 respectively. The Flare image digests were
 `sha256:4a43375c7258f30a1c641ca9c19c5e15cc1811b78efdae05a0657ef5b4d7d3fe` and
@@ -71,30 +72,31 @@ per second. Changes use unrounded values relative to pre-QAD.
 
 | Workload | Pre-QAD tok/s | QAD tok/s | Change |
 | --- | ---: | ---: | ---: |
-| Cold prefill, 32K | 22,321.0 | 21,881.0 | -1.97% |
-| Cold prefill, 128K | 22,450.0 | 21,912.0 | -2.40% |
-| Decode, 1 stream, empty | 186.7 | 199.5 | +6.88% |
-| Decode, 1 stream, 64K | 191.3 | 194.4 | +1.61% |
-| Decode, 1 stream, 128K | 188.3 | 192.7 | +2.38% |
-| Decode, 8 streams, empty | 566.8 | 557.6 | -1.63% |
-| Decode, 16 streams, empty | 791.8 | 787.1 | -0.59% |
-| Decode, 8 streams, 64K | 566.2 | 566.0 | -0.03% |
-| Decode, 16 streams, 64K | 789.3 | 785.5 | -0.49% |
-| Decode, 8 streams, 128K | 563.7 | 556.3 | -1.33% |
-| Decode, 16 streams, 128K | 789.3 | 787.6 | -0.22% |
+| Cold prefill, 32K | 22,321.0 | 21,895.0 | -1.91% |
+| Cold prefill, 128K | 22,450.0 | 22,242.0 | -0.93% |
+| Decode, 1 stream, empty | 186.7 | 199.8 | +7.04% |
+| Decode, 1 stream, 64K | 191.3 | 191.1 | -0.09% |
+| Decode, 1 stream, 128K | 188.3 | 192.9 | +2.47% |
+| Decode, 8 streams, empty | 566.8 | 556.0 | -1.90% |
+| Decode, 16 streams, empty | 791.8 | 790.7 | -0.13% |
+| Decode, 8 streams, 64K | 566.2 | 565.8 | -0.07% |
+| Decode, 16 streams, 64K | 789.3 | 790.2 | +0.11% |
+| Decode, 8 streams, 128K | 563.7 | 548.6 | -2.68% |
+| Decode, 16 streams, 128K | 789.3 | 783.7 | -0.71% |
 
-- **Queueing.** All nine QAD decode cells completed without request errors.
-  LIL flagged all three eight-stream cells as capacity limited. Brief queues
-  reduced average active requests to 7.8, 7.9 and 7.8 in context order.
-- **Prefill.** The 32K and 128K tests collected 11 and 4 samples before QAD,
-  then 10 and 3 with QAD. Both GPUs reached their power limit in every phase.
-  LIL reported clock drops of 15.8% and 21.3% during QAD 128K prefill.
-  Neither run had enough free VRAM for the optional GPU peer bandwidth test.
+- **Concurrency.** All nine QAD decode cells completed without request errors
+  or preemptions. All 270 one-second samples showed the requested number of
+  active requests and zero queued. The earlier submission had brief queues
+  at eight streams. We replaced it to include the configuration note.
+- **Prefill and hardware.** The 32K and 128K tests collected 11 and 4 samples
+  before QAD, then 10 and 4 with QAD. Both GPUs reached their power limit in
+  every phase. Neither run had enough free VRAM for the optional GPU peer
+  bandwidth test. The benchmark process lacked permission to read PCIe
+  Access Control Services (ACS), so peer traffic redirection remains unknown.
 - **Isolation.** Six unrelated chats overlapped an earlier QAD single-stream
   128K test. We excluded that attempt, paused primary admissions for the
   entire rerun and restored them afterwards. Router accounting was incomplete
-  during maintenance. Sampled active plus queued requests never exceeded
-  the requested concurrency. Routed smoke and JSON checks passed after reopening.
+  during maintenance. Routed smoke and JSON checks passed after reopening.
 
 ## Sustained decode and cold prefill
 

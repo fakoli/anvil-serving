@@ -4,7 +4,7 @@
 
 The [paired comparison](findings/2026-12-17-deepseek-v41-flash-1214-qad.md) records the owner-selected QAD checkpoint and larger allocated KV pool. Speed changes varied by workload. RAM attribution explains the apparent container-memory reduction. A separate scheduler and adaptive-alpha screen retained the original balanced profile. Broad quality and controlled tuning finalists remain open.
 
-[Public LIL comparison](findings/2026-12-17-deepseek-v41-flash-1214-qad.md#public-local-inference-lab-comparison) · [Pre-QAD](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p) · [QAD](https://docker.local-inference-lab.ai/bench/runs/JId1vcRkXNq8). The QAD deployment was faster for one stream at all three context lengths. LIL flagged brief queues at eight streams.
+[Public LIL comparison](findings/2026-12-17-deepseek-v41-flash-1214-qad.md#public-local-inference-lab-comparison) · [Pre-QAD](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p) · [QAD](https://docker.local-inference-lab.ai/bench/runs/cz9P09xyc8h5). Single-stream decode gained 7.0% at empty context and 2.5% at 128K, with little change at 64K.
 
 The [QAD output budget test](findings/2026-12-17-deepseek-v41-flash-1214-qad.md#qad-output-budgets) recorded five truncations at 8K and none at 32K or 64K across five prompts repeated three times per budget.
 
