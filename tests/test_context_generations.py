@@ -90,3 +90,262 @@ def test_revoke_keeps_draining_readers_bounded():
         owner.publish(next_snapshot, next_grant, approved_sha256=next_snapshot.sha256)
     lease.close()
     owner.publish(next_snapshot, next_grant, approved_sha256=next_snapshot.sha256)
+
+
+def test_durable_restart_rejects_replay_and_corrupt_receipt(tmp_path):
+    ref = "a" * 40
+    directory = tmp_path / "state"
+    owner = Generations(lambda: ref, clock=lambda: 1, directory=directory)
+    owner.tick()
+    snapshot, grant = view(ref, 1, b"source\n")
+    owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    with pytest.raises(ContextError, match="storage_unavailable"):
+        Generations(lambda: ref, directory=directory)
+    owner.close()
+    (directory / "staging-interrupted").mkdir()
+    (directory / "staging-interrupted" / "partial").write_bytes(b"partial")
+    recovered = Generations(lambda: ref, clock=lambda: 1, directory=directory)
+    recovered.tick()
+    assert recovered.status()["active"] is None
+    assert not list(directory.glob("staging-*"))
+    with pytest.raises(ContextError, match="stale_epoch"):
+        recovered.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    recovered.close()
+    (directory / "receipt.json").write_bytes(b"broken")
+    with pytest.raises(ContextError, match="storage_unavailable"):
+        Generations(lambda: ref, directory=directory)
+
+
+@pytest.mark.parametrize("fault", ["ref", "policy", "cancel", "disk", "corrupt"])
+def test_interrupted_build_preserves_authorized_previous(tmp_path, monkeypatch, fault):
+    import anvil_serving.context.generations as module
+
+    ref, policy = ["a" * 40], [1]
+    owner = Generations(
+        lambda: ref[0],
+        clock=lambda: 1,
+        directory=tmp_path / "state",
+        observe_policy=lambda: policy[0],
+    )
+    owner.tick()
+    first, grant = view(ref[0], 1, b"old\n")
+    owner.publish(first, grant, approved_sha256=first.sha256)
+    lease = owner.bind(CALLER, DESTINATION, "project", ref[0])
+    second, next_grant = view(ref[0], 2, b"new\n")
+    original_index = module.LexicalIndex
+    original_write = owner._write
+
+    def interrupted(files, cancelled):
+        if fault == "ref":
+            ref[0] = "b" * 40
+        elif fault == "policy":
+            policy[0] = 2
+        elif fault == "cancel":
+            owner.cancel()
+        return original_index(files, cancelled)
+
+    def failing_write(path, data):
+        if fault == "disk":
+            raise OSError(28, "full disk")
+        original_write(path, b"corrupt" if fault == "corrupt" and path.name.isdigit() else data)
+
+    monkeypatch.setattr(module, "LexicalIndex", interrupted)
+    monkeypatch.setattr(owner, "_write", failing_write)
+    with pytest.raises(ContextError):
+        owner.publish(second, next_grant, approved_sha256=second.sha256)
+    assert not list((tmp_path / "state").glob("staging-*"))
+    if fault == "policy":
+        with pytest.raises(ContextError, match="denied"):
+            lease.check()
+    else:
+        assert lease.evaluate(dict) == {"code.py": b"old\n"}
+    lease.close()
+    owner.close()
+
+
+def test_quota_and_draining_generation_disk_bound(tmp_path):
+    ref = "a" * 40
+    owner = Generations(lambda: ref, clock=lambda: 1, directory=tmp_path / "state")
+    owner.tick()
+    first, grant = view(ref, 1, b"old\n")
+    owner.publish(first, grant, approved_sha256=first.sha256)
+    lease = owner.bind(CALLER, DESTINATION, "project", ref)
+    second, grant = view(ref, 2, b"new\n")
+    owner.publish(second, grant, approved_sha256=second.sha256)
+    assert len(list((tmp_path / "state").glob("generation-*"))) == 2
+    third, grant = view(ref, 3, b"third\n")
+    with pytest.raises(ContextError, match="retirement_pending"):
+        owner.publish(third, grant, approved_sha256=third.sha256)
+    lease.close()
+    owner._quota_bytes = 1
+    with pytest.raises(ContextError, match="quota_exceeded"):
+        owner.publish(third, grant, approved_sha256=third.sha256)
+    assert len(list((tmp_path / "state").glob("generation-*"))) == 1
+    owner.close()
+
+
+def test_revocation_during_blocked_read_and_build(tmp_path, monkeypatch):
+    import threading
+    import anvil_serving.context.generations as module
+
+    owner = Generations(lambda: "a" * 40, clock=lambda: 1, directory=tmp_path / "state")
+    owner.tick()
+    snapshot, grant = view("a" * 40, 1, b"old\n")
+    owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    lease = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+    entered, resume = threading.Event(), threading.Event()
+    errors = []
+
+    def blocked(files):
+        entered.set()
+        assert resume.wait(2)
+        return files
+
+    def read():
+        try:
+            lease.evaluate(blocked)
+        except ContextError as error:
+            errors.append(str(error))
+
+    worker = threading.Thread(target=read)
+    worker.start()
+    assert entered.wait(2)
+    owner.revoke()
+    resume.set()
+    worker.join(2)
+    assert errors == ["denied"]
+    lease.close()
+    entered.clear()
+    resume.clear()
+    original = module.LexicalIndex
+
+    def blocked_index(files, cancelled):
+        entered.set()
+        assert resume.wait(2)
+        return original(files, cancelled)
+
+    monkeypatch.setattr(module, "LexicalIndex", blocked_index)
+    snapshot, grant = view("a" * 40, 2, b"new\n")
+
+    def build():
+        try:
+            owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+        except ContextError as error:
+            errors.append(str(error))
+
+    worker = threading.Thread(target=build)
+    worker.start()
+    assert entered.wait(2)
+    owner.revoke()
+    resume.set()
+    worker.join(2)
+    assert errors == ["denied", "denied"]
+    assert owner.status()["active"] is None
+    owner.close()
+
+
+def test_100_seeded_git_transitions_against_clean_rebuild(tmp_path):
+    import random
+    import subprocess
+    from anvil_serving.context.authority import Authority
+    from anvil_serving.context.export import Collection, candidate_snapshot
+    from anvil_serving.context.generations import git_ref_observer
+
+    repository = tmp_path / "repository"
+    repository.mkdir()
+
+    def git(*args):
+        return (
+            subprocess.check_output(
+                ["git", "-c", "user.name=Example", "-c", "user.email=example@example.test", *args],
+                cwd=repository,
+            )
+            .decode()
+            .strip()
+        )
+
+    git("init", "-q")
+    (repository / "anchor.py").write_text("def anchor():\n    return 1\n")
+    git("add", ".")
+    git("commit", "-qm", "initial")
+    initial = git("rev-parse", "HEAD")
+    now = [0]
+    observer = git_ref_observer(repository)
+    owner = Generations(
+        observer,
+        clock=lambda: 1,
+        monotonic=lambda: now[0],
+        directory=tmp_path / "state",
+        field_index=True,
+    )
+    randomizer = random.Random(90210)
+    operations = ["add", "edit", "delete", "rename", "reset"] * 20
+    randomizer.shuffle(operations)
+    for step, operation in enumerate(operations, 1):
+        paths = sorted(repository.glob("file*.py"))
+        if operation == "reset":
+            git("reset", "--hard", initial)
+        elif operation == "delete" and paths:
+            paths[0].unlink()
+        elif operation == "rename" and paths:
+            paths[0].rename(repository / f"file_renamed_{step}.py")
+        else:
+            target = paths[0] if operation == "edit" and paths else repository / f"file_{step}.py"
+            target.write_text(f"def symbol_{step}():\n    return {randomizer.randrange(1000)}\n")
+        git("add", "-A")
+        git("commit", "--allow-empty", "-qm", f"transition {step}")
+        # One third of events are missed; periodic reconciliation is authoritative.
+        if step % 3:
+            owner.hint()
+            owner.hint()
+        now[0] += 60
+        revision = owner.tick()
+        names = git("ls-tree", "-r", "--name-only", "HEAD").splitlines()
+        snapshot = candidate_snapshot(
+            repository,
+            collection="project",
+            revision=revision,
+            epoch=step,
+            destination="context-local",
+            paths=names,
+        )
+        grant = Grant(
+            CALLER, DESTINATION, "project", revision, snapshot.sha256, step, frozenset(names), 1000
+        )
+        owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+        # Independent legacy authority builds directly from freshly read Git blobs.
+        rebuilt = candidate_snapshot(
+            repository,
+            collection="project",
+            revision=revision,
+            epoch=step,
+            destination="context-local",
+            paths=names,
+        )
+        authority = Authority(
+            Collection(tmp_path / f"oracle-{step}", "project"), clock=lambda: 1, field_index=True
+        )
+        authority.activate(rebuilt, grant, approved_sha256=rebuilt.sha256)
+        oracle = authority.bind(CALLER, DESTINATION, "project")
+        with owner.bind(CALLER, DESTINATION, "project", revision) as current:
+            assert current.evaluate(dict) == oracle.evaluate(dict)
+            for query in ("anchor", f"symbol_{step}", "missing"):
+                for version in ("v1", "v4"):
+                    assert (
+                        search(current, query, strategy=version).records
+                        == search(oracle, query, strategy=version).records
+                    )
+        assert len(list((tmp_path / "state").glob("generation-*"))) == 1
+        if step % 10 == 0:
+            owner.close()
+            owner = Generations(
+                observer,
+                clock=lambda: 1,
+                monotonic=lambda: now[0],
+                directory=tmp_path / "state",
+                field_index=True,
+            )
+            owner.tick()
+            with pytest.raises(ContextError, match="stale_epoch"):
+                owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    owner.close()
