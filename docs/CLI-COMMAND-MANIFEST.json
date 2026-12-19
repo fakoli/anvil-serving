@@ -13212,7 +13212,7 @@
       "recovery_capable": false,
       "remote_operation": null,
       "resource_role": null,
-      "summary": "Manage one experimental local context owner.",
+      "summary": "Manage one experimental local context owner (Linux only).",
       "transports": [],
       "visible": true
     },
@@ -14450,7 +14450,7 @@
       "recovery_capable": false,
       "remote_operation": null,
       "resource_role": null,
-      "summary": "Prepare or test owner-local scoped context retrieval.",
+      "summary": "Prepare or test owner-local scoped context retrieval (POSIX only).",
       "transports": [],
       "visible": true
     },
@@ -14625,7 +14625,7 @@
       "recovery_capable": false,
       "remote_operation": null,
       "resource_role": null,
-      "summary": "Compare local context strategies against the selected router.",
+      "summary": "Compare local context strategies against the selected router (POSIX only).",
       "transports": [],
       "visible": true
     },
@@ -14773,7 +14773,7 @@
       "recovery_capable": false,
       "remote_operation": null,
       "resource_role": null,
-      "summary": "Preview or run the local experimental context gateway.",
+      "summary": "Preview or run the local experimental context gateway (POSIX only).",
       "transports": [],
       "visible": true
     },

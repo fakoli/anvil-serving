@@ -14,7 +14,14 @@ from ..context.export import ContextError, canonical, digest
 from ..context.packing import PACK_POLICY, prepare
 from ..context.search import Result, excerpt, search
 from ..operator_output import CommandResult, OperatorError
-from .context_study import EvidenceRange, StudyCase, freeze_study, oracle_ranges, score_attempt
+from .context_study import (
+    ORACLE_ENVELOPE_BYTES,
+    EvidenceRange,
+    StudyCase,
+    freeze_study,
+    oracle_ranges,
+    score_attempt,
+)
 from .jobs import BenchmarkJobError
 
 
@@ -27,6 +34,7 @@ def preview(cases, endpoint, stage="calibration"):
         policy=PACK_POLICY,
         retrieval="symbol-priority-v2",
         input_accounting="per-turn-v1",
+        oracle_envelope_bytes=ORACLE_ENVELOPE_BYTES,
         read_budget={"limit": READ_LIMIT, "display": "tool-description-v1"},
         stage=stage,
         order=[c.task_id for c in cases if c.split == stage],
@@ -167,7 +175,8 @@ def _attempt(case, arm, harness, binding, grade, row):
     start = time.monotonic()
     permit, counter, chat = harness.prepare(case.task_id, repository_access=arm != "U")
     if (
-        permit.grant.revision != case.revision
+        len(Result(permit, (), 0, False).wire()) - len(b"[]") > ORACLE_ENVELOPE_BYTES
+        or permit.grant.revision != case.revision
         or permit.grant.collection != case.repository
         or permit.grant.destination != binding.destination
         or counter.version != binding.counter_version

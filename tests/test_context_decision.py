@@ -168,3 +168,24 @@ def test_incomplete_first_cell_preserves_later_valid_results():
     assert report["holds"].count("missing_or_invalid_attempts") == 1
     assert "cold-calibration" not in report["results"]
     assert len(report["results"]) == 5
+
+
+@pytest.mark.parametrize(("field", "invalid"), [("input", 1), ("output", -1), ("reads", True)])
+def test_pre_dispatch_rows_cannot_inject_usage(field, invalid):
+    inputs = evidence()
+    row = inputs["rows"][0]
+    row.update(
+        reason="no_fit",
+        solved=False,
+        recalled=False,
+        snippets=0,
+        relevant=0,
+        input=0,
+        output=0,
+        reads=0,
+    )
+    assert "cold-calibration" in decide(**inputs)["results"]
+    row[field] = invalid
+    report = decide(**inputs)
+    assert "missing_or_invalid_attempts" in report["holds"]
+    assert "cold-calibration" not in report["results"]
