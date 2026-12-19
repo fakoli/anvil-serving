@@ -5,6 +5,8 @@ and requires fresh approval above the persisted epoch; disk data never grants ac
 Durable storage requires POSIX locking, no-follow opens and directory fsync.
 Unsupported platforms receive a typed denial before any filesystem access.
 The caller schedules tick() at least once a minute and supplies current source policy.
+Use a monotonic policy version to detect changes that occur between observations;
+a pull observer cannot detect an unseen change and restoration of the same value.
 """
 
 from __future__ import annotations
@@ -101,9 +103,12 @@ class Generations:
             except ImportError:
                 raise ContextError("storage_unavailable") from None
 
-            self._directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-            if self._directory.is_symlink() or self._directory.stat().st_mode & 0o077:
-                raise ContextError("unsafe_storage")
+            try:
+                self._directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+                if self._directory.is_symlink() or self._directory.stat().st_mode & 0o077:
+                    raise ContextError("unsafe_storage")
+            except OSError:
+                raise ContextError("storage_unavailable") from None
             try:
                 descriptor = os.open(
                     self._directory / "owner.lock",
@@ -112,11 +117,14 @@ class Generations:
                 )
             except OSError:
                 raise ContextError("unsafe_storage") from None
-            metadata = os.fstat(descriptor)
-            if not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o077:
+            try:
+                metadata = os.fstat(descriptor)
+                if not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o077:
+                    raise ContextError("unsafe_storage")
+                self._directory_lock = os.fdopen(descriptor, "a+b")
+            except (OSError, ContextError):
                 os.close(descriptor)
-                raise ContextError("unsafe_storage")
-            self._directory_lock = os.fdopen(descriptor, "a+b")
+                raise ContextError("unsafe_storage") from None
             try:
                 fcntl.flock(self._directory_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 # Initialization decisions and writes are serialized with every owner.
@@ -161,7 +169,7 @@ class Generations:
                 raise ContextError("storage_unavailable") from None
         self._clock = clock
         self._monotonic = monotonic
-        self._validator = Authority(None, clock=clock)
+        self._validator = Authority(None, clock=lambda: self._clock_value(self._clock))
         self._lock = threading.RLock()
         self._dirty = True
         self._next_reconcile = 0
@@ -179,34 +187,15 @@ class Generations:
         """Reconcile once per minute or after any number of coalesced hints."""
         with self._lock:
             self._reclaim_retired()
-            now = self._monotonic()
+            now = self._clock_value(self._monotonic, allow_zero=True)
             if not self._dirty and now < self._next_reconcile:
                 return self._observed
-            try:
-                try:
-                    policy = self._current_policy()
-                except ContextError:
-                    self.revoke()
-                    raise
-                if policy != self._policy:
-                    self.revoke()
-                    self._policy = policy
-                revision = self._read_ref()
-            except ContextError:
-                self._observed = None
-                self._observation_failed = True
-                self._failure = "observation_failed"
-                self._sequence += 1
-                self._dirty = True
-                raise
-            self._observation_failed = False
+            self._current_policy()
+            revision = self._read_ref()
             if self._failure == "observation_failed":
                 self._failure = None
             self._dirty = False
             self._next_reconcile = now + 60
-            if revision != self._observed:
-                self._sequence += 1
-                self._observed = revision
             return revision
 
     def status(self):
@@ -284,7 +273,6 @@ class Generations:
             if (
                 self._closed
                 or expected_policy != current_policy
-                or expected_policy != self._policy
                 or approved_sha256 != grant.manifest
                 or type(grant.epoch) is not int
                 or not 0 < grant.epoch <= 2**63 - 1
@@ -295,14 +283,54 @@ class Generations:
 
     def _check_approval(self, approval, grant):
         current_policy = self._current_policy()
+        if isinstance(approval, Approval) and approval.policy != current_policy:
+            raise ContextError("policy_conflict")
         if (
             not isinstance(approval, Approval)
             or approval.grant != grant
             or approval.fence is not self._fence
-            or approval.policy != self._policy
-            or approval.policy != current_policy
         ):
             raise ContextError("approval_stale")
+
+    def _validate_publication(self, approval, grant, snapshot, sequence=None):
+        """One authority/ref contract before receipt, materialization and visibility."""
+        try:
+            self._check_approval(approval, grant)
+            if self._read_ref() != grant.revision or (
+                sequence is not None and sequence != self._sequence
+            ):
+                self._dirty = True
+                raise ContextError("revision_conflict")
+            self._validator._check(grant, snapshot)
+            # Ref resolution may block; close policy changes observed during that I/O.
+            self._check_approval(approval, grant)
+        except ContextError as error:
+            self._failure = str(error)
+            raise
+
+    def _storage_bytes(self):
+        """Count regular files using directory-relative no-follow traversal."""
+        total = 0
+
+        def fail(error):
+            raise error
+
+        try:
+            root_descriptor = os.open(self._directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                for _, directories, files, descriptor in os.fwalk(
+                    ".", dir_fd=root_descriptor, follow_symlinks=False, onerror=fail
+                ):
+                    for name in directories + files:
+                        metadata = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
+                        if stat.S_ISREG(metadata.st_mode):
+                            total += metadata.st_size
+            finally:
+                os.close(root_descriptor)
+            return total
+        except OSError:
+            self._failure = "storage_unavailable"
+            raise ContextError("storage_unavailable") from None
 
     def publish(self, snapshot, grant, *, approved_sha256, approval=None):
         if (
@@ -331,9 +359,6 @@ class Generations:
                 raise ContextError("retirement_pending")
             if grant.revision != self._observed:
                 raise ContextError("revision_conflict")
-            if self._current_policy() != self._policy:
-                self.revoke()
-                raise ContextError("policy_conflict")
             if (
                 len(snapshot.files) > 2000
                 or any(len(data) > 262144 for data in snapshot.files.values())
@@ -341,17 +366,19 @@ class Generations:
             ):
                 raise ContextError("quota_exceeded")
             if self._directory is not None:
-                used = sum(p.stat().st_size for p in self._directory.rglob("*") if p.is_file())
+                used = self._storage_bytes()
                 required = sum(map(len, snapshot.files.values())) + len(snapshot.manifest)
                 if used + required + 4096 > self._quota_bytes:
                     raise ContextError("quota_exceeded")
             # Consume an approval before work starts, so cancellation/revocation
             # cannot replay an in-flight grant, including after a process crash.
+            self._validate_publication(approval, grant, snapshot)
             try:
                 self._record_epoch(grant)
             except (OSError, ContextError):
                 self._failure = "storage_unavailable"
                 raise ContextError("storage_unavailable") from None
+            self._validate_publication(approval, grant, snapshot)
             self._approved = grant.revision
             self._failure = None
             self._building = True
@@ -379,28 +406,14 @@ class Generations:
 
                 index.fields = FieldIndex(files, index, cancelled)
             with self._lock:
-                current_ref = self._read_ref()
-                if sequence != self._sequence or current_ref != grant.revision:
-                    self._dirty = True
-                    raise ContextError("revision_conflict")
-                if self._current_policy() != self._policy:
-                    self.revoke()
-                    raise ContextError("policy_conflict")
-                self._validator._check(grant, snapshot)
+                self._validate_publication(approval, grant, snapshot, sequence)
                 if staged is not None:
                     target = self._directory / ("generation-" + str(grant.epoch))
                     os.replace(staged, target)
                     staged = target
                     self._sync_directory(self._directory)
                 # Filesystem sync may block: recheck immediately before visibility.
-                if self._read_ref() != grant.revision or sequence != self._sequence:
-                    self._dirty = True
-                    raise ContextError("revision_conflict")
-                if self._current_policy() != self._policy:
-                    self.revoke()
-                    raise ContextError("policy_conflict")
-                self._check_approval(approval, grant)
-                self._validator._check(grant, snapshot)
+                self._validate_publication(approval, grant, snapshot, sequence)
                 old = self._active
                 self._active = _Generation(snapshot, grant, index, self._policy, staged)
                 staged = None
@@ -411,7 +424,10 @@ class Generations:
                 # never an exception implying that the new generation was not visible.
                 self._reclaim_retired()
         except Exception as error:
-            self._failure = str(error) if isinstance(error, ContextError) else "storage_unavailable"
+            with self._lock:
+                self._failure = (
+                    str(error) if isinstance(error, ContextError) else "storage_unavailable"
+                )
             if isinstance(error, OSError):
                 raise ContextError("storage_unavailable") from None
             raise
@@ -421,7 +437,9 @@ class Generations:
                     shutil.rmtree(staged)
             except OSError:
                 # Unreclaimed staging forbids further builds until restart cleanup.
-                self._closed = True
+                with self._lock:
+                    self._closed = True
+                    self._failure = "storage_unavailable"
                 raise ContextError("storage_unavailable") from None
             finally:
                 with self._lock:
@@ -492,13 +510,25 @@ class Generations:
         generation.snapshot = None
         generation.index = None
 
+    @staticmethod
+    def _clock_value(callback, *, allow_zero=False):
+        try:
+            value = callback()
+            if (
+                type(value) not in (int, float)
+                or not (0 <= value <= 253402300799 if allow_zero else 0 < value <= 253402300799)
+                or not math.isfinite(value)
+            ):
+                raise ValueError()
+            return value
+        except Exception:
+            raise ContextError("invalid_clock") from None
+
     def _reclaim_retired(self):
         """Retry unpinned cleanup without changing committed authority or outcomes."""
         try:
-            now = self._clock()
-            if not isinstance(now, (int, float)):
-                raise ValueError()
-        except Exception:
+            now = self._clock_value(self._clock)
+        except ContextError:
             now = float("nan")
         generations = tuple(self._retired) + ((self._active,) if self._active is not None else ())
         for generation in generations:
@@ -599,6 +629,7 @@ class GenerationPermit:
         return self.evaluate_indexed(lambda files, index: operation(files))
 
     def evaluate_indexed(self, operation):
+        """Run trusted retrieval code; the shared index must not be mutated."""
         with self._owner._lock:
             self.check()
             files = MappingProxyType(

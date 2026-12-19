@@ -645,6 +645,7 @@ def test_failed_stage_cleanup_does_not_replace_active_generation(tmp_path, monke
         publish(owner, second, grant, approved_sha256=second.sha256)
     assert old.evaluate(dict) == {"code.py": b"old"}
     assert not owner.status()["building"]
+    assert owner.status()["failure"] == "storage_unavailable"
     assert list((tmp_path / "state").glob("staging-*"))
     old.close()
     owner.close()
@@ -743,7 +744,9 @@ def test_unused_approval_cannot_cross_authorization_fence(tmp_path, transition):
             lambda: "a" * 40, clock=lambda: 1, directory=directory, observe_policy=lambda: policy[0]
         )
         owner.tick()
-    with pytest.raises(ContextError, match="approval_stale"):
+    with pytest.raises(
+        ContextError, match="policy_conflict" if transition == "policy" else "approval_stale"
+    ):
         owner.publish(snapshot, grant, approved_sha256=snapshot.sha256, approval=approval)
     # A genuinely new owner approval is allowed, including after restart.
     fresh = owner.approve(
@@ -1056,4 +1059,173 @@ def test_ref_error_at_activation_blocks_new_leases(monkeypatch):
         owner.bind(CALLER, DESTINATION, "project", "a" * 40)
     assert old.evaluate(dict) == {"code.py": b"old"}
     old.close()
+    owner.close()
+
+
+@POSIX_STORAGE
+@pytest.mark.parametrize("boundary", ["before_receipt", "before_rename", "before_activation"])
+def test_policy_conflict_at_each_publication_boundary(tmp_path, monkeypatch, boundary):
+    import anvil_serving.context.generations as module
+
+    policy = ["P1"]
+    owner = Generations(
+        lambda: "a" * 40,
+        clock=lambda: 1,
+        directory=tmp_path / "state",
+        observe_policy=lambda: policy[0],
+    )
+    owner.tick()
+    snapshot, grant = view("a" * 40, 1, b"source")
+    approval = owner.approve(snapshot, grant, approved_sha256=snapshot.sha256, expected_policy="P1")
+    original_quota, original_index, original_sync = (
+        owner._storage_bytes,
+        module.LexicalIndex,
+        owner._sync_directory,
+    )
+
+    def quota():
+        result = original_quota()
+        if boundary == "before_receipt":
+            policy[0] = "P2"
+        return result
+
+    def index(files, cancelled):
+        result = original_index(files, cancelled)
+        if boundary == "before_rename":
+            policy[0] = "P2"
+        return result
+
+    def sync(path):
+        original_sync(path)
+        if boundary == "before_activation" and (path / "generation-1").exists():
+            policy[0] = "P2"
+
+    monkeypatch.setattr(owner, "_storage_bytes", quota)
+    monkeypatch.setattr(module, "LexicalIndex", index)
+    monkeypatch.setattr(owner, "_sync_directory", sync)
+    with pytest.raises(ContextError, match="policy_conflict"):
+        owner.publish(snapshot, grant, approved_sha256=snapshot.sha256, approval=approval)
+    assert owner.status()["epoch"] == (0 if boundary == "before_receipt" else 1)
+    assert owner.status()["failure"] == "policy_conflict"
+    assert owner.status()["active"] is None
+    assert not list((tmp_path / "state").glob("generation-*"))
+    assert not list((tmp_path / "state").glob("staging-*"))
+    owner.close()
+
+
+@POSIX_STORAGE
+@pytest.mark.parametrize("kind", ["file", "dangling", "permission"])
+def test_bad_storage_directory_is_typed(tmp_path, monkeypatch, kind):
+    from pathlib import Path
+
+    directory = tmp_path / "state"
+    if kind == "file":
+        directory.write_bytes(b"keep")
+    elif kind == "dangling":
+        directory.symlink_to(tmp_path / "missing", target_is_directory=True)
+    else:
+
+        def deny(*args, **kwargs):
+            raise PermissionError("private-path-must-not-leak")
+
+        monkeypatch.setattr(Path, "mkdir", deny)
+    with pytest.raises(ContextError, match="^storage_unavailable$"):
+        Generations(lambda: "a" * 40, directory=directory)
+
+
+@POSIX_STORAGE
+def test_quota_never_follows_links_and_reports_stat_faults(tmp_path, monkeypatch):
+    import anvil_serving.context.generations as module
+
+    directory = tmp_path / "state"
+    owner = Generations(lambda: "a" * 40, clock=lambda: 1, directory=directory, quota_bytes=8192)
+    owner.tick()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "huge").write_bytes(b"x" * 16384)
+    (directory / "outside-file").symlink_to(outside / "huge")
+    (directory / "outside-directory").symlink_to(outside, target_is_directory=True)
+    snapshot, grant = view("a" * 40, 1, b"source")
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
+    original = module.os.stat
+
+    def failed_stat(path, *args, **kwargs):
+        if kwargs.get("dir_fd") is not None and path == "owner.json":
+            assert kwargs["follow_symlinks"] is False
+            raise PermissionError("private-path-must-not-leak")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(module.os, "stat", failed_stat)
+    second, grant = view("a" * 40, 2, b"new")
+    with pytest.raises(ContextError, match="^storage_unavailable$"):
+        publish(owner, second, grant, approved_sha256=second.sha256)
+    assert owner.status()["failure"] == "storage_unavailable"
+    assert owner.status()["epoch"] == 1
+    monkeypatch.setattr(module.os, "stat", original)
+    owner.close()
+
+
+@pytest.mark.parametrize(
+    "invalid", [False, True, 0, -1, 10**400, float("nan"), float("inf"), "bad"]
+)
+def test_invalid_clock_cannot_escape_or_preserve_authority(invalid):
+    now = [1]
+    owner = Generations(lambda: "a" * 40, clock=lambda: now[0])
+    owner.tick()
+    snapshot, grant = view("a" * 40, 1, b"source")
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
+    lease = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+
+    def operation(files):
+        now[0] = invalid
+        return files
+
+    with pytest.raises(ContextError, match="invalid_clock"):
+        lease.evaluate(operation)
+    assert owner.status()["active"] is None
+    assert owner.status()["retired"] == 0
+    lease.close()
+    owner.revoke()
+    owner.close()
+
+
+@POSIX_STORAGE
+def test_ref_change_before_receipt_does_not_consume_epoch(tmp_path, monkeypatch):
+    ref = ["a" * 40]
+    owner = Generations(lambda: ref[0], clock=lambda: 1, directory=tmp_path / "state")
+    owner.tick()
+    snapshot, grant = view(ref[0], 1, b"source")
+    approval = owner.approve(snapshot, grant, approved_sha256=snapshot.sha256, expected_policy=None)
+    original = owner._storage_bytes
+
+    def changed_ref():
+        used = original()
+        ref[0] = "b" * 40
+        return used
+
+    monkeypatch.setattr(owner, "_storage_bytes", changed_ref)
+    with pytest.raises(ContextError, match="revision_conflict"):
+        owner.publish(snapshot, grant, approved_sha256=snapshot.sha256, approval=approval)
+    assert owner.status()["epoch"] == 0
+    assert owner.status()["observed"] == ref[0]
+    assert owner.status()["failure"] == "revision_conflict"
+    owner.close()
+
+
+def test_policy_change_during_ref_resolution_prevents_receipt(monkeypatch):
+    policy = ["P1"]
+    owner = Generations(lambda: "a" * 40, clock=lambda: 1, observe_policy=lambda: policy[0])
+    owner.tick()
+    snapshot, grant = view("a" * 40, 1, b"source")
+    approval = owner.approve(snapshot, grant, approved_sha256=snapshot.sha256, expected_policy="P1")
+
+    def observe():
+        policy[0] = "P2"
+        return "a" * 40
+
+    monkeypatch.setattr(owner, "_observe_ref", observe)
+    with pytest.raises(ContextError, match="policy_conflict"):
+        owner.publish(snapshot, grant, approved_sha256=snapshot.sha256, approval=approval)
+    assert owner.status()["epoch"] == 0
+    assert owner.status()["active"] is None
     owner.close()
