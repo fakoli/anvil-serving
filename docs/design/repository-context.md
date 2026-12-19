@@ -97,3 +97,34 @@ Bound parsing failures before allocations. Use fixed public messages. Never incl
 Phase one ships disabled and needs no data migration. Preserve existing keys and routes. Run offline safety fixtures first, then separately approved calibration and held-out evaluations. Require at least two actual clients with a shared policy need before proposing the gateway. Require explicit approval and an independently reviewed gateway implementation before canary. Scope the canary to one eligible collection and one identity. Deny new work first on rollback, advance grant epoch, cancel or drain, remove socket access, reclaim generations and verify ordinary traffic. Restoring a previous export needs a new grant. No automatic fallback, model change or server restart is part of this design.
 
 The [evaluation and rollout gates](repository-context-evaluation.md) define experiments and stop criteria. Repair is a later isolated evaluation branch, never a gateway action.
+
+## Integration lab baseline, 19 December 2026
+
+This is an offline experimental baseline, not a deployment or promotion. The
+clean integration worktree starts at `23cb3ecaa531152d8bbfb343c9691c3dc960e04b`;
+its then-current main ancestor is `311d07547be2b679950169a729d3c2bba9bdc415`.
+The measured v4 revision is `2ee67c0c65f2bae77401c7070c12165db5343f3a`.
+The approved predecessor is PRD-context-augmentation revision 4; its managed
+rendered record at inspection had SHA-256
+`653f950925fb9cb0448cc2f230d478eac2b715bf7d86b12f1df534e70071923f`.
+The integration revision contains 22 experimental commits beyond main. Relative
+to the measured revision, seven files changed: export and gateway hardening,
+the owner-local harness, CLI and its documentation and tests. The worktree was
+clean at inspection. These changes do not establish equivalence of live behavior.
+The synthetic replay reported 48 matching prefixes; its private evidence remains
+separate from this small public-safe fixture. The fixture checks both rankers,
+exact source range, serialized body digest and counts, invalid revision,
+destination binding and altered result and receipt. Its byte counter is a
+fixture, not a tokenizer qualification or evidence of real model identity.
+
+Anvil owns the export, authority, search, packing, local tool and scorer. The
+operator owns private configuration, grants, reviewed source and protected run
+evidence; none is supplied by this record. The proposed external candidates are
+Codebase Memory MCP at `4980b78917b53e13b3f0354950fa764d4fd9f89f` and LLM
+Preprocessor at `ecace9410f3a8d0cbf85f5272183dd46146010a7`; both top-level
+licenses are MIT. Their transitive component, parser, grammar and redistribution
+terms remain unverified for distribution. Neither is included or qualified.
+The experimental source and synthetic foreground listener are not deployed
+prerequisites. Shared routing remains on hold; use requires its own evidence and
+authorization. The fixture does not validate the listener, external providers,
+live traffic, independent grading, or any production integration.

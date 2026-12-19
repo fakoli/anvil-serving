@@ -24,3 +24,9 @@ The proposed endpoint is separate from existing chat. A context-specific grant b
 ## Consequences
 
 No client or deployment needs to migrate. No implicit repository access follows from inference access. Callers must integrate explicitly and preserve their own ordinary chat path. An unsupported route or deployment can remain client-only. Grant issuance, revocation and exact input accounting must be demonstrated before a gateway pilot. Accepting this record would authorize a design direction only. Deployment and model promotion remain independent decisions.
+
+## Integration lab baseline
+
+The 19 December 2026 [baseline](../design/repository-context.md#integration-lab-baseline-19-december-2026)
+pins the experimental and measured revisions and records the offline fixture's
+limits. It does not change this proposed decision or authorize a shared route.
