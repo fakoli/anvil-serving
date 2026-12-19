@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import Counter
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from typing import Mapping, Sequence
 
 from .jobs import BenchmarkJobError, canonical_json_bytes
@@ -263,7 +263,77 @@ class InventoryEntry:
     wrong_effect_sha256: str | None = None
 
 
+def _snapshot_inventory(entries, verify):
+    """Capture all nested caller-owned input before any validation or digesting."""
+    from pathlib import Path
+    from types import MappingProxyType
+    from .context_inventory import OfflineCaseMaterial, OfflineInventoryVerifier
+
+    _require(type(verify) is OfflineInventoryVerifier, "unsupported inventory verifier")
+    try:
+        frozen_entries = tuple(
+            replace(
+                entry,
+                case=replace(
+                    entry.case,
+                    source_files=MappingProxyType(dict(entry.case.source_files)),
+                    related_revisions=tuple(entry.case.related_revisions),
+                    evidence=tuple(entry.case.evidence),
+                    allowed_edits=tuple(entry.case.allowed_edits),
+                    hidden_checks=tuple(entry.case.hidden_checks),
+                    solution_blobs=tuple(entry.case.solution_blobs),
+                ),
+                tool_pins=tuple(entry.tool_pins),
+                test_pins=tuple(entry.test_pins),
+            )
+            for entry in entries
+        )
+        materials = {
+            key: OfflineCaseMaterial(
+                repository=Path(material.repository).resolve(strict=True),
+                artifacts=MappingProxyType(dict(material.artifacts)),
+                visible_checks=tuple(material.visible_checks),
+                prompt=material.prompt,
+                synthetic_tool_sha256=material.synthetic_tool_sha256,
+            )
+            for key, material in dict(verify.materials).items()
+        }
+        _require(
+            all(
+                isinstance(data, bytes)
+                for entry in frozen_entries
+                for data in entry.case.source_files.values()
+            ),
+            "invalid source bytes",
+        )
+        _require(
+            all(
+                isinstance(data, bytes)
+                for material in materials.values()
+                for data in material.artifacts.values()
+            ),
+            "invalid artifact bytes",
+        )
+        _require(
+            all(isinstance(material.prompt, bytes) for material in materials.values()),
+            "invalid prompt bytes",
+        )
+        snapshot_verifier = OfflineInventoryVerifier(
+            MappingProxyType(materials),
+            approved_permissions=verify.approved_permissions,
+            reviewed_histories=verify.reviewed_histories,
+        )
+        return frozen_entries, snapshot_verifier
+    except (TypeError, AttributeError, ValueError, RuntimeError, OSError):
+        raise BenchmarkJobError("invalid_context_study", "invalid inventory snapshot") from None
+
+
 def validate_inventory(entries: Sequence[InventoryEntry], *, verify) -> dict:
+    entries, verify = _snapshot_inventory(entries, verify)
+    return _validate_inventory_snapshot(entries, verify=verify)
+
+
+def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -> dict:
     """Validate private registrations using an independently supplied offline verifier.
 
     The bounded offline verifier checks pinned declarative artifacts, source
@@ -365,6 +435,15 @@ def validate_inventory(entries: Sequence[InventoryEntry], *, verify) -> dict:
     tree_splits: dict[str, str] = {}
     for entry in entries:
         reject_answer_bytes(entry.case.source_files, private_artifacts)
+        _require(entry.case.prompt_sha256 not in protected, "protected prompt")
+        prompt = verify.materials[entry.case.task_id].prompt
+        _require(
+            isinstance(prompt, bytes)
+            and 0 < len(prompt) <= 65536
+            and hashlib.sha256(prompt).hexdigest() == entry.case.prompt_sha256,
+            "invalid prompt bytes",
+        )
+        reject_answer_bytes({"prompt": prompt}, private_artifacts)
         tree = _digest(
             {
                 path: hashlib.sha256(data).hexdigest()
@@ -411,11 +490,18 @@ def validate_inventory(entries: Sequence[InventoryEntry], *, verify) -> dict:
             for field in fields(entry)
             if field.name != "case"
         }
-        records.append({"case": case_record, "entry": entry_record})
+        records.append(
+            {
+                "case": case_record,
+                "entry": entry_record,
+                "control_outcome": verify.outcomes[case.task_id],
+            }
+        )
     return {
         "schema": "context-study-inventory/v1",
         "entries": len(entries),
         "inventory_sha256": _digest(records),
+        "control_outcomes": dict(verify.outcomes),
         "status": "validated_offline",
         "pilot_ready": False,
     }
@@ -423,7 +509,8 @@ def validate_inventory(entries: Sequence[InventoryEntry], *, verify) -> dict:
 
 def freeze_inventory(entries: Sequence[InventoryEntry], *, verify, controls_sha256: str) -> dict:
     """Apply the complete decision-study size and balance gate after admission."""
-    inventory = validate_inventory(entries, verify=verify)
+    entries, verify = _snapshot_inventory(entries, verify)
+    inventory = _validate_inventory_snapshot(entries, verify=verify)
     cases = [entry.case for entry in entries if entry.case.split in _STAGES]
     study = freeze_study(cases, controls_sha256=controls_sha256)
     return {

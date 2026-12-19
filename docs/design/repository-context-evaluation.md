@@ -90,14 +90,24 @@ byte with the complete committed tree and requires the input to precede the
 fix. The caller must independently review that the permission applies to that
 source and that the historical input has no equivalent future fix.
 
-The bounded grader accepts only flat JSON states and pinned field-equality
-checks. It executes all visible and hidden checks against known-good and
-visible-only faulty states and rejects a wrong simulated effect for tool
-transactions. Other grader formats fail closed. Exact protected artifact bytes
-are rejected across all eligible source trees; semantic answer leakage still
-requires independent review. Tool pins identify supplied artifacts but do not
-certify that they are installed or executable. The current integration is an
-offline synthetic-fixture contract, not a general repository test executor.
+Admission captures immutable copies of source, prompt and artifact bytes before
+verification, and uses those same copies for the freeze digest. Prompt bytes
+must match their pin. Exact protected artifact bytes are rejected in every
+eligible source tree and prompt; semantic answer leakage still requires
+independent review.
+
+For edit and debug fixtures, the bounded adapter accepts only a marked
+synthetic snapshot with a single editable JSON file and pinned field-equality
+checks. It copies the approved snapshot to a disposable workspace, verifies a
+file read using the pinned Python executable, applies each pinned whole-file
+control, and runs a fixed checker in separate time-limited subprocesses. It
+records the visible and hidden outcomes for the good and faulty edits. It does
+not execute source files, fixture-supplied programs or arbitrary test commands.
+The fixture marker is not proof of source ownership or independent review.
+Tool transactions retain a declarative simulated-state checker, including a
+wrong-effect control. Other grader formats fail closed. These checks establish
+only the offline synthetic-fixture contract; they do not qualify a general
+repository test runner or establish that all ordinary coding tools are present.
 `validate_inventory` returns a content digest for the admitted registrations.
 `freeze_inventory` additionally applies the complete calibration and held-out
 study size and balance rules; the five-case synthetic fixture cannot pass that

@@ -63,10 +63,13 @@ def test_history_checks_synthetic_git_only(tmp_path):
         check_synthetic_ancestry(tmp_path, before, before)
 
 
-def test_admission_uses_snapshot_and_executable_controls(tmp_path):
+def test_admission_uses_snapshot_and_executable_controls(tmp_path, monkeypatch):
     import json
     import subprocess
+    import sys
+    from pathlib import Path
 
+    from anvil_serving.benchmarking.jobs import canonical_json_bytes
     from anvil_serving.benchmarking.context_inventory import (
         OfflineCaseMaterial,
         OfflineInventoryVerifier,
@@ -87,6 +90,10 @@ def test_admission_uses_snapshot_and_executable_controls(tmp_path):
     faulty = artifact({"visible": True, "effect": "faulty"})
     wrong = artifact({"visible": False, "effect": "wrong"})
     tool = artifact({"tool": "pinned"})
+    python_sha = hashlib.sha256(Path(sys.executable).resolve().read_bytes()).hexdigest()
+    python_tool_bytes = canonical_json_bytes({"kind": "python", "sha256": python_sha})
+    python_tool = hashlib.sha256(python_tool_bytes).hexdigest()
+    artifacts[python_tool] = python_tool_bytes
     entries = []
     materials = {}
     for split in ("development", "calibration", "decision", "replication", "negative"):
@@ -104,18 +111,27 @@ def test_admission_uses_snapshot_and_executable_controls(tmp_path):
         git("init", "-q")
         git("config", "user.name", "Fixture")
         git("config", "user.email", "fixture@example.test")
-        source = f"source for {split}\n".encode()
-        (repo / "source.txt").write_bytes(source)
-        git("add", "source.txt")
+        family = {"development": "edit", "calibration": "debug"}.get(split, "tool")
+        name = "source.json" if family != "tool" else "source.txt"
+        source = (
+            f'{{"visible": false, "effect": "old-{split}"}}'.encode()
+            if family != "tool"
+            else f"source for {split}\n".encode()
+        )
+        (repo / name).write_bytes(source)
+        if family != "tool":
+            (repo / "SYNTHETIC_FIXTURE.txt").write_bytes(b"anvil-context-synthetic-fixture/v1\n")
+            git("add", "SYNTHETIC_FIXTURE.txt")
+        git("add", name)
         git("commit", "-qm", "input")
         revision = git("rev-parse", "HEAD")
-        (repo / "source.txt").write_bytes(b"later fix\n")
+        (repo / name).write_bytes(b"later fix\n")
         git("commit", "-qam", "fix")
         fix = git("rev-parse", "HEAD")
         case = StudyCase(
             task_id=split,
             split=split,
-            family="tool",
+            family=family,
             difficulty="medium",
             repository=split,
             revision=revision,
@@ -123,11 +139,16 @@ def test_admission_uses_snapshot_and_executable_controls(tmp_path):
             fix_revision=fix,
             change_id=split,
             prompt_sha256=pin(split),
-            source_files={"source.txt": source},
-            evidence=(
-                EvidenceRange("source.txt", 0, len(source), hashlib.sha256(source).hexdigest()),
-            ),
-            allowed_edits=(),
+            source_files={
+                name: source,
+                **(
+                    {"SYNTHETIC_FIXTURE.txt": b"anvil-context-synthetic-fixture/v1\n"}
+                    if family != "tool"
+                    else {}
+                ),
+            },
+            evidence=(EvidenceRange(name, 0, len(source), hashlib.sha256(source).hexdigest()),),
+            allowed_edits=(name,) if family != "tool" else (),
             expected_state_sha256=correct,
             hidden_checks=(hidden,),
             solution_blobs=(artifact({"solution": split}),),
@@ -138,14 +159,20 @@ def test_admission_uses_snapshot_and_executable_controls(tmp_path):
                 split,
                 pin("permission"),
                 pin("history"),
-                (tool,),
+                (python_tool,) if family != "tool" else (tool,),
                 (visible,),
                 correct,
                 faulty,
                 wrong,
             )
         )
-        materials[split] = OfflineCaseMaterial(repo, artifacts, (visible,))
+        materials[split] = OfflineCaseMaterial(
+            repo,
+            artifacts,
+            (visible,),
+            prompt=split.encode(),
+            synthetic_tool_sha256=python_sha if family != "tool" else "",
+        )
     entries = [
         replace(
             entry,
@@ -165,10 +192,121 @@ def test_admission_uses_snapshot_and_executable_controls(tmp_path):
     )
     result = validate_inventory(entries, verify=verify)
     assert result["entries"] == 5
+    for split in ("development", "calibration"):
+        assert result["control_outcomes"][split] == {
+            "kind": "synthetic-executable",
+            "ordinary_read": True,
+            "good_visible": True,
+            "good_hidden": True,
+            "faulty_visible": True,
+            "faulty_hidden": False,
+            "tool_sha256": python_sha,
+        }
     assert (
         result["inventory_sha256"]
         == validate_inventory(list(reversed(entries)), verify=verify)["inventory_sha256"]
     )
+    import threading
+    from anvil_serving.benchmarking import context_study
+
+    # Mutate caller-owned source and artifact maps after admission has started.
+    # Both validation and the full-freeze path must consume the captured snapshot.
+    for operation in ("validate", "freeze"):
+        entered, resume = threading.Event(), threading.Event()
+        outcome = {}
+        original_verify = OfflineInventoryVerifier.verify_entry
+        original_source = entries[1].case.source_files.copy()
+        original_hidden = artifacts[hidden]
+
+        def blocked_verify(self, entry):
+            if not entered.is_set():
+                entered.set()
+                assert resume.wait(5)
+            return original_verify(self, entry)
+
+        def run_admission():
+            try:
+                outcome["result"] = (
+                    validate_inventory(entries, verify=verify)
+                    if operation == "validate"
+                    else context_study.freeze_inventory(
+                        entries, verify=verify, controls_sha256=pin("controls")
+                    )
+                )
+            except BaseException as exc:
+                outcome["error"] = exc
+
+        with monkeypatch.context() as patch:
+            patch.setattr(OfflineInventoryVerifier, "verify_entry", blocked_verify)
+            if operation == "freeze":
+
+                def fake_study(cases, *, controls_sha256):
+                    assert (
+                        next(case for case in cases if case.task_id == "calibration").source_files
+                        == original_source
+                    )
+                    return {"study_sha256": pin("synthetic-study")}
+
+                patch.setattr(context_study, "freeze_study", fake_study)
+            worker = threading.Thread(target=run_admission)
+            worker.start()
+            assert entered.wait(5)
+            entries[1].case.source_files.clear()
+            entries[1].case.source_files["mutated"] = b"later"
+            artifacts[hidden] = b"altered after snapshot"
+            resume.set()
+            worker.join(10)
+            assert not worker.is_alive()
+            entries[1].case.source_files.clear()
+            entries[1].case.source_files.update(original_source)
+            artifacts[hidden] = original_hidden
+            assert "error" not in outcome, outcome.get("error")
+            assert outcome["result"]["inventory_sha256"] == result["inventory_sha256"]
+
+    from anvil_serving.benchmarking.context_inventory import check_synthetic_edit
+
+    with pytest.raises(BenchmarkJobError, match="synthetic executable control failed"):
+        check_synthetic_edit(
+            entries[0].case,
+            entries[0],
+            replace(materials[entries[0].case.task_id], synthetic_tool_sha256="0" * 64),
+        )
+    from anvil_serving.benchmarking import context_inventory
+
+    with monkeypatch.context() as patch:
+        patch.setattr(context_inventory, "_SYNTHETIC_CHECKER", "import sys; sys.exit(0)")
+        with pytest.raises(BenchmarkJobError, match="synthetic executable control failed"):
+            check_synthetic_edit(entries[0].case, entries[0], materials[entries[0].case.task_id])
+    unsupported = replace(entries[0].case, allowed_edits=("../escape.json",))
+    with pytest.raises(BenchmarkJobError, match="synthetic executable control failed"):
+        check_synthetic_edit(unsupported, entries[0], materials[entries[0].case.task_id])
+    leaked_prompt = b"prefix " + artifacts[entries[1].case.solution_blobs[0]] + b" suffix"
+    leaked_entry = replace(
+        entries[0],
+        case=replace(entries[0].case, prompt_sha256=hashlib.sha256(leaked_prompt).hexdigest()),
+    )
+    leaked_materials = {
+        **materials,
+        entries[0].case.task_id: replace(materials[entries[0].case.task_id], prompt=leaked_prompt),
+    }
+    leaked_verifier = OfflineInventoryVerifier(
+        leaked_materials,
+        approved_permissions=verify.approved_permissions,
+        reviewed_histories=verify.reviewed_histories,
+    )
+    with pytest.raises(BenchmarkJobError, match="protected bytes in source"):
+        validate_inventory([leaked_entry, *entries[1:]], verify=leaked_verifier)
+    missing_materials = {
+        **materials,
+        entries[0].case.task_id: replace(materials[entries[0].case.task_id], prompt=b""),
+    }
+    missing_verifier = OfflineInventoryVerifier(
+        missing_materials,
+        approved_permissions=verify.approved_permissions,
+        reviewed_histories=verify.reviewed_histories,
+    )
+    with pytest.raises(BenchmarkJobError, match="invalid prompt bytes"):
+        validate_inventory(entries, verify=missing_verifier)
     from anvil_serving.benchmarking.context_study import freeze_inventory
 
     with pytest.raises(BenchmarkJobError, match="unexpected study size"):

@@ -258,6 +258,8 @@ class OfflineCaseMaterial:
     repository: object
     artifacts: Mapping[str, bytes]
     visible_checks: tuple[str, ...]
+    prompt: bytes = b""
+    synthetic_tool_sha256: str = ""
 
 
 def inventory_approval_digest(entry, material: OfflineCaseMaterial, kind: str) -> str:
@@ -276,6 +278,13 @@ def inventory_approval_digest(entry, material: OfflineCaseMaterial, kind: str) -
         "difficulty": case.difficulty,
         "change_id": case.change_id,
         "prompt_sha256": case.prompt_sha256,
+        "synthetic_tool_sha256": material.synthetic_tool_sha256,
+        "synthetic_checker_sha256": _hash(_SYNTHETIC_CHECKER.encode())
+        if case.family in ("edit", "debug")
+        else None,
+        "synthetic_reader_sha256": _hash(_SYNTHETIC_READER.encode())
+        if case.family in ("edit", "debug")
+        else None,
         "answerable": case.answerable,
         "evidence": [
             {"path": e.path, "start": e.start, "end": e.end, "sha256": e.sha256}
@@ -311,6 +320,7 @@ class OfflineInventoryVerifier:
         self.materials = materials
         self.approved_permissions = frozenset(approved_permissions)
         self.reviewed_histories = frozenset(reviewed_histories)
+        self.outcomes = {}
 
     def __call__(self, entry, check):
         try:
@@ -351,14 +361,25 @@ class OfflineInventoryVerifier:
             if check in {"tests_reachable", "correct", "visible_fault", "wrong_effect"}:
                 if set(entry.test_pins) != set(material.visible_checks):
                     return False
-                check_declarative_grader(
-                    artifacts=artifacts,
-                    visible_checks=material.visible_checks,
-                    hidden_checks=case.hidden_checks,
-                    correct=entry.correct_sha256,
-                    visible_fault=entry.visible_fault_sha256,
-                    wrong_effect=entry.wrong_effect_sha256,
-                )
+                if case.family in ("edit", "debug"):
+                    self.outcomes[case.task_id] = check_synthetic_edit(case, entry, material)
+                elif case.family == "tool":
+                    check_declarative_grader(
+                        artifacts=artifacts,
+                        visible_checks=material.visible_checks,
+                        hidden_checks=case.hidden_checks,
+                        correct=entry.correct_sha256,
+                        visible_fault=entry.visible_fault_sha256,
+                        wrong_effect=entry.wrong_effect_sha256,
+                    )
+                    self.outcomes[case.task_id] = {
+                        "kind": "declarative",
+                        "good": True,
+                        "fault_rejected": True,
+                        "wrong_effect_rejected": True,
+                    }
+                else:
+                    return False
                 return True
             return False
         except (BenchmarkJobError, KeyError, TypeError, AttributeError, OSError, ValueError):
@@ -369,3 +390,167 @@ class OfflineInventoryVerifier:
             if self(entry, check) is not True:
                 return False
         return True
+
+
+_SYNTHETIC_READER = "import hashlib,sys; sys.exit(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest() != sys.argv[2])"
+
+_SYNTHETIC_CHECKER = r"""
+import json, sys
+with open(sys.argv[1], "rb") as stream:
+    state = json.load(stream)
+tests = json.load(sys.stdin)
+if not isinstance(state, dict):
+    sys.exit(2)
+for test in tests:
+    key, expected = test["field"], test["equals"]
+    if key not in state or type(state[key]) is not type(expected) or state[key] != expected:
+        sys.exit(1)
+sys.exit(0)
+"""
+
+
+def check_synthetic_edit(case, entry, material):
+    """Apply pinned synthetic JSON edits and execute only the fixed checker.
+
+    This is deliberately limited to one pre-existing JSON source file and a
+    pinned local Python executable. Neither source nor test artifacts are code.
+    """
+    import json
+    import os
+    import subprocess
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    artifacts = material.artifacts
+    try:
+        if len(case.allowed_edits) != 1 or not case.allowed_edits[0].endswith(".json"):
+            raise ValueError("unsupported edit")
+        relative = case.allowed_edits[0]
+        if (
+            case.source_files.get("SYNTHETIC_FIXTURE.txt")
+            != b"anvil-context-synthetic-fixture/v1\n"
+        ):
+            raise ValueError("missing synthetic fixture marker")
+        if (
+            not isinstance(relative, str)
+            or any(part in ("", ".", "..") for part in relative.split("/"))
+            or "\\" in relative
+            or ":" in relative
+        ):
+            raise ValueError("invalid editable path")
+        if (
+            len(case.source_files) > 2000
+            or sum(len(data) for data in case.source_files.values()) > 32 * 1024 * 1024
+        ):
+            raise ValueError("source too large")
+        for name, data in case.source_files.items():
+            if (
+                not isinstance(name, str)
+                or any(part in ("", ".", "..") for part in name.split("/"))
+                or "\\" in name
+                or ":" in name
+                or not isinstance(data, bytes)
+                or len(data) > 256 * 1024
+            ):
+                raise ValueError("unsupported source")
+        if not 1 <= len(material.visible_checks) <= 64 or not 1 <= len(case.hidden_checks) <= 64:
+            raise ValueError("unsupported check count")
+        if relative not in case.source_files:
+            raise ValueError("missing editable file")
+        executable = Path(sys.executable).resolve(strict=True)
+        if not executable.is_file() or executable.stat().st_size > 256 * 1024 * 1024:
+            raise ValueError("unsupported executable")
+        digest = hashlib.sha256()
+        with executable.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        tool_digest = digest.hexdigest()
+        if tool_digest != material.synthetic_tool_sha256:
+            raise ValueError("tool mismatch")
+        tool_artifact = canonical_json_bytes({"kind": "python", "sha256": tool_digest})
+        if (
+            _hash(tool_artifact) not in entry.tool_pins
+            or artifacts.get(_hash(tool_artifact)) != tool_artifact
+        ):
+            raise ValueError("unapproved executable")
+        check_declarative_grader(
+            artifacts=artifacts,
+            visible_checks=material.visible_checks,
+            hidden_checks=case.hidden_checks,
+            correct=entry.correct_sha256,
+            visible_fault=entry.visible_fault_sha256,
+            wrong_effect=None,
+        )
+        visible = [json.loads(artifacts[pin]) for pin in material.visible_checks]
+        hidden = [json.loads(artifacts[pin]) for pin in case.hidden_checks]
+        if len(canonical_json_bytes(visible)) > 65536 or len(canonical_json_bytes(hidden)) > 65536:
+            raise ValueError("checks too large")
+        environment = {"SystemRoot": os.environ["SystemRoot"]} if "SystemRoot" in os.environ else {}
+        with tempfile.TemporaryDirectory(prefix="anvil-context-fixture-") as root:
+            workspace = Path(root)
+            for name, data in case.source_files.items():
+                destination = workspace.joinpath(*name.split("/"))
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(data)
+            target = workspace.joinpath(*relative.split("/"))
+
+            def run(checks):
+                result = subprocess.run(
+                    [str(executable), "-I", "-S", "-c", _SYNTHETIC_CHECKER, str(target)],
+                    cwd=workspace,
+                    env=environment,
+                    input=canonical_json_bytes(checks),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    check=False,
+                )
+                if result.returncode not in (0, 1):
+                    raise ValueError("checker failed")
+                return result.returncode == 0
+
+            reader = subprocess.run(
+                [
+                    str(executable),
+                    "-I",
+                    "-S",
+                    "-c",
+                    _SYNTHETIC_READER,
+                    str(target),
+                    _hash(case.source_files[relative]),
+                ],
+                cwd=workspace,
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+            if reader.returncode != 0:
+                raise ValueError("ordinary read tool failed")
+            target.write_bytes(artifacts[entry.correct_sha256])
+            good_visible, good_hidden = run(visible), run(hidden)
+            target.write_bytes(artifacts[entry.visible_fault_sha256])
+            faulty_visible, faulty_hidden = run(visible), run(hidden)
+            if (good_visible, good_hidden, faulty_visible, faulty_hidden) != (
+                True,
+                True,
+                True,
+                False,
+            ):
+                raise ValueError("control failed")
+        return {
+            "kind": "synthetic-executable",
+            "ordinary_read": True,
+            "good_visible": good_visible,
+            "good_hidden": good_hidden,
+            "faulty_visible": faulty_visible,
+            "faulty_hidden": faulty_hidden,
+            "tool_sha256": tool_digest,
+        }
+    except (OSError, KeyError, ValueError, TypeError, UnicodeError, subprocess.SubprocessError):
+        raise BenchmarkJobError(
+            "invalid_context_study", "synthetic executable control failed"
+        ) from None
