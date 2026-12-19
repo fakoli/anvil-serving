@@ -174,3 +174,35 @@ def test_all_intersected_sections_must_be_complete(tmp_path, start_marker, end_m
     authority.replace(permit.grant)
     with pytest.raises(ContextError, match="denied"):
         session.describe(evidence)
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "valid"),
+    [(7, 18, False), (0, 18, False), (7, 26, False), (0, 26, True), (26, 35, True)],
+)
+def test_describe_requires_complete_lines(tmp_path, start, end, valid):
+    data = b"prefix late_key=42 suffix\nlast line"
+    _, permit, _, _ = authorized(tmp_path, {"active.txt": data})
+
+    def offer(catalog, revision, generation, check):
+        source = catalog[0]
+        candidate = providers.Candidate(
+            source.file_id,
+            revision,
+            generation,
+            source.blob,
+            start,
+            end,
+            data[start:end].decode(),
+            "test/v1",
+        )
+        return providers.CandidateBatch("test", "v1", 1, False, [candidate])
+
+    evidence = providers.hydrate(permit, offer).evidence[0]
+    session = ReadSession(permit, reads=1, tokens=100, count=len)
+    if valid:
+        result = session.describe(evidence)
+        assert (result.start, result.end, result.text) == (start, end, data[start:end].decode())
+    else:
+        with pytest.raises(ContextError, match="invalid_evidence"):
+            session.describe(evidence)

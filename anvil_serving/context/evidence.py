@@ -90,6 +90,8 @@ class ReadSession:
                 if not (
                     0 <= start < end <= len(data)
                     and end - start <= 4096
+                    and (start == 0 or data[start - 1] == 10)
+                    and (end == len(data) or data[end - 1] == 10)
                     and data[start:end] == encoded
                     and expected == evidence.span_id
                 ):
