@@ -164,6 +164,7 @@ def _validate_rows(cases, rows, cache, stage, approval):
         if row["reason"] in ("missing", "input_limit", "no_fit"):
             _require(not row["solved"] and not row["recalled"] and row["snippets"] == 0)
             _require(row["reason"] != "missing" or arm in "BO")
+            _require(all(_int(row.get(key, 0), 0) for key in ("input", "output", "reads")))
             continue
         _require(
             type(row["visible"]) is bool
