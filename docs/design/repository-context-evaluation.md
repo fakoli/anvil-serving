@@ -75,3 +75,97 @@ discordant tasks. Service bounds come from a separate paired-block analysis.
 A partial packet can show completed cells while holding the decision.
 Unknown incident counts remain unknown. Even the strongest result only
 qualifies for owner review.
+
+### Offline inventory admission building block
+
+`InventoryEntry` adds private issue-family, permission, historical review,
+ordinary-tool, task-test and control artifact pins around `StudyCase`.
+`validate_inventory` requires all five split names, disjoint declared issue
+families, revision families and source trees, valid evidence ranges, and the
+built-in `OfflineInventoryVerifier`. Its inputs include material keyed by task,
+independently approved permission and history digests bound to task, source,
+resolved local root, revisions, tools and controls; a local Git fixture;
+content-addressed artifacts, and visible test pins. It compares every source
+byte with the complete committed tree, or an explicitly approved projection
+of regular Git blobs, and requires the input to precede the fix. The caller must independently review that the permission applies to that
+source and that the historical input has no equivalent future fix.
+
+Admission captures immutable copies of source, prompt and artifact bytes before
+verification, and uses those same copies for the freeze digest. Prompt bytes
+must match their pin. Exact protected artifact bytes are rejected in every
+eligible source tree and prompt; semantic answer leakage still requires
+independent review.
+
+The synthetic adapter retains its single-JSON-file fixed-checker path. A
+separate non-root Linux-only repository adapter applies pinned UTF-8 replacement maps
+across an approved set of files. It executes independently pinned Python tests
+inside Bubblewrap with isolated network, PID and user namespaces, read-only
+source and runtime, no host home or Git history, no inherited environment, and
+fresh source material for every test. The entire interpreter/runtime file map
+and sandbox binary are pinned. Runtime files are copied from explicitly supplied
+bytes; no host runtime directory is exposed. Temporary storage is capped at
+8 MiB, address space at 512 MiB, CPU at five seconds, wall time at ten seconds,
+and process creation is disabled. Missing isolation or an import/crash/timeout
+fails closed. Successful completion requires a dedicated runner exit status;
+an ordinary zero exit is not a passing test. An assertion failure differs from
+an unreachable test.
+
+The trusted offline verifier can also grade a separate bounded diagnosis JSON
+submission without inserting synthetic files into the eligible source. Correct
+controls must pass visible and hidden checks; plausible faulty controls must
+pass visible checks and fail a hidden check. Structured-answer checks do not
+by themselves prove a historical behavior reproduction. Test authors and
+independent reviewers must establish that distinction. This runner is for
+trusted offline fixture controls; it is not a general live scorer for adversarial
+agent programs, and its hidden tests must never become agent/provider inputs.
+
+Real transaction fixtures use pinned `named-actions/v2` definitions. Plans select
+reviewed domain action IDs; callers cannot choose write targets, values or
+preconditions. Bounded operations use typed preconditions and fixed set, copy or
+integer-add effects over existing state. The verifier enforces permitted action
+IDs and protected fields at every effect, so an unauthorized write followed by
+restoration still fails. Hidden grading compares the complete expected state,
+including unchanged fields, and records the action/field trace. Negative mode
+accepts only an independently registered abstention reason and unchanged state;
+effectful substitutes and unsupported guesses fail. Action names alone do not
+prove domain fidelity: curators and independent reviewers must validate the
+semantics against actual task evidence. Earlier compare-and-set and direct-state
+checkers remain available for old synthetic fixtures without implying that those
+fixtures qualify as domain transactions.
+
+`validate_inventory` returns a digest of admitted registrations and rejects
+exact protected bytes, including changed whole-file patch controls, across
+source trees and prompts. A deletion-derived replacement may already be a
+substring of its own unfixed target; only that source-path self-match is exempt.
+The same replacement in another file, another task, a prompt, or an exact
+file/evidence match still fails. Visible test pins must be disjoint from all
+protected hidden checks and control artifacts across the inventory. Missing
+runtime or transaction prerequisites fail closed without selecting an older
+adapter. Diagnosis submissions require an empty workspace edit boundary.
+Permission and history digests bind the projection,
+runtime, submission mode, simulator, tests and controls. Semantic leakage,
+related historical fixes and representativeness still require independent review.
+`freeze_inventory` additionally applies the complete calibration and held-out
+study size and balance rules. Keep materials and review records private. These
+building blocks alone do not qualify a real corpus or establish pilot readiness.
+
+
+Projected historical cases additionally require a canonical
+`context-ordinary-tools/v1` participant contract, separately pinned from the
+scorer runtime or action ABI. It binds the implementation of literal,
+case-sensitive UTF-8 source search (128 query bytes, 64 ordered non-overlapping
+matches) and exact authorized-path reads (4 KiB per call), plus the applicable
+bounded patch, diagnosis or named-action proposal interface. The tools operate
+only on the approved byte map and never expand access to a checkout. Admission
+checks exact contract bytes, refuses extra capabilities, and probes actual read
+content and search results for every case. Each case validates one immutable
+source map and probes every file. Protected artifact digests are authenticated
+once per inventory before scanning source files and prompts; deletion exemptions
+remain confined to their exact owning task and path. Patch proposals are limited
+to 256 KiB per UTF-8 replacement and 8 MiB of aggregate JSON bytes; diagnosis
+and named-action proposals are limited to 64 KiB. Admission checks the raw byte
+limit before parsing and refuses excessive JSON nesting. The outcome records
+the contract pin and probe counts. Projected tool tasks require named-actions/v2; the earlier
+synthetic adapters remain separate. Contract review is required in addition to
+scorer and source approval. These offline probes do not constitute a live
+harness integration or a model call.
