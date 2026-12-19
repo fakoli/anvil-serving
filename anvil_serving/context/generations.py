@@ -2,6 +2,8 @@
 
 A durable owner exclusively holds its directory. Restart discards source artifacts
 and requires fresh approval above the persisted epoch; disk data never grants access.
+Durable storage requires POSIX locking, no-follow opens and directory fsync.
+Unsupported platforms receive a typed denial before any filesystem access.
 The caller schedules tick() at least once a minute and supplies current source policy.
 """
 
@@ -65,6 +67,8 @@ class Generations:
         observe_policy=lambda: None,
         field_index=False,
     ):
+        if directory is not None and (os.name != "posix" or not hasattr(os, "O_NOFOLLOW")):
+            raise ContextError("storage_unavailable")
         self._observe_ref = observe_ref
         self._observe_policy = observe_policy
         self._policy = observe_policy()
@@ -79,13 +83,17 @@ class Generations:
         if type(quota_bytes) is not int or quota_bytes <= 0:
             raise ContextError("invalid_quota")
         if self._directory is not None:
-            import fcntl
+            try:
+                import fcntl
+            except ImportError:
+                raise ContextError("storage_unavailable") from None
 
             self._directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             if self._directory.is_symlink() or self._directory.stat().st_mode & 0o077:
                 raise ContextError("unsafe_storage")
             marker = self._directory / "owner.json"
-            if not marker.exists():
+            fresh_storage = not marker.exists()
+            if fresh_storage:
                 if any(self._directory.iterdir()):
                     raise ContextError("unowned_storage")
                 self._write(marker, b'{"owner":"context-generations/v1"}')
@@ -105,13 +113,22 @@ class Generations:
             try:
                 fcntl.flock(self._directory_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 receipt = self._directory / "receipt.json"
-                if receipt.exists():
-                    if receipt.is_symlink() or receipt.stat().st_size > 4096:
-                        raise ValueError()
-                    state = json.loads(self._read_private(receipt))
-                    if type(state["epoch"]) is not int or state["epoch"] < 1:
-                        raise ValueError()
-                    self._epoch = state["epoch"]
+                if receipt.is_symlink():
+                    raise ValueError()
+                if fresh_storage:
+                    self._write(receipt, canonical({"epoch": 0, "manifest": None}))
+                    self._sync_directory(self._directory)
+                # An initialized owner without its receipt has lost authority history.
+                # Never remove orphan artifacts or reset the epoch in that state.
+                state = json.loads(self._read_private(receipt))
+                if (
+                    type(state["epoch"]) is not int
+                    or state["epoch"] < 0
+                    or (state["epoch"] == 0 and state["manifest"] is not None)
+                    or (state["epoch"] > 0 and not re.fullmatch(r"[0-9a-f]{64}", state["manifest"]))
+                ):
+                    raise ValueError()
+                self._epoch = state["epoch"]
                 for path in self._directory.iterdir():
                     if re.fullmatch(r"generation-[1-9][0-9]*|staging-[a-z0-9_]{8}", path.name):
                         if path.is_symlink() or not path.is_dir():
@@ -143,6 +160,7 @@ class Generations:
     def tick(self):
         """Reconcile once per minute or after any number of coalesced hints."""
         with self._lock:
+            self._reclaim_retired()
             now = self._monotonic()
             if not self._dirty and now < self._next_reconcile:
                 return self._observed
@@ -189,6 +207,7 @@ class Generations:
                 raise ContextError("stale_epoch")
             if self._building:
                 raise ContextError("index_busy")
+            self._reclaim_retired()
             if self._retired:
                 raise ContextError("retirement_pending")
             if grant.revision != self._observed:
@@ -262,12 +281,11 @@ class Generations:
                 self._active = _Generation(snapshot, grant, index, self._policy, staged)
                 staged = None
                 self._epoch = grant.epoch
-                if old is not None and old.readers:
+                if old is not None:
                     self._retired.append(old)
-                elif old is not None:
-                    self._retired.append(old)
-                    self._discard(old)
-                    self._retired.remove(old)
+                # Publication has committed. Cleanup failure is a retryable status,
+                # never an exception implying that the new generation was not visible.
+                self._reclaim_retired()
         except Exception as error:
             self._failure = str(error) if isinstance(error, ContextError) else "storage_unavailable"
             if isinstance(error, OSError):
@@ -277,8 +295,6 @@ class Generations:
             try:
                 if staged is not None:
                     shutil.rmtree(staged)
-                if self._directory is not None:
-                    (self._directory / "receipt.tmp").unlink(missing_ok=True)
             except OSError:
                 # Unreclaimed staging forbids further builds until restart cleanup.
                 self._closed = True
@@ -338,10 +354,31 @@ class Generations:
     @staticmethod
     def _discard(generation):
         if generation.directory is not None:
-            shutil.rmtree(generation.directory)
+            try:
+                shutil.rmtree(generation.directory)
+            except FileNotFoundError:
+                # A missing child can interrupt rmtree while the root still exists.
+                if generation.directory.exists() or generation.directory.is_symlink():
+                    raise
             generation.directory = None
         generation.snapshot = None
         generation.index = None
+
+    def _reclaim_retired(self):
+        """Retry unpinned cleanup without changing committed authority or outcomes."""
+        for generation in tuple(self._retired):
+            if generation.readers:
+                continue
+            try:
+                self._discard(generation)
+            except OSError:
+                self._failure = "cleanup_pending"
+            else:
+                self._retired.remove(generation)
+        if self._failure == "cleanup_pending" and not any(
+            not generation.readers for generation in self._retired
+        ):
+            self._failure = None
 
     def cancel(self):
         with self._lock:
@@ -363,7 +400,7 @@ class Generations:
     def bind(self, caller, destination, collection, revision):
         with self._lock:
             generation = self._active
-            if generation is None:
+            if self._closed or generation is None or generation.revoked:
                 raise ContextError("denied")
             if self._observe_policy() != self._policy:
                 self.revoke()
@@ -384,14 +421,12 @@ class Generations:
         with self._lock:
             self._sequence += 1
             if self._active is not None:
-                self._active.revoked = True
-                if self._active.readers:
-                    self._retired.append(self._active)
-                else:
-                    self._discard(self._active)
+                self._retired.append(self._active)
                 self._active = None
+            # Deny every generation before touching fallible storage.
             for generation in self._retired:
                 generation.revoked = True
+            self._reclaim_retired()
 
 
 class GenerationPermit:
@@ -434,12 +469,14 @@ class GenerationPermit:
             if not self._closed:
                 self._closed = True
                 self._generation.readers -= 1
-                if self._generation in self._owner._retired and not self._generation.readers:
-                    self._owner._discard(self._generation)
-                    self._owner._retired.remove(self._generation)
+                self._owner._reclaim_retired()
 
     def __enter__(self):
-        self.check()
+        try:
+            self.check()
+        except Exception:
+            self.close()
+            raise
         return self
 
     def __exit__(self, *args):
