@@ -150,6 +150,8 @@ class Gateway:
             "native",
         )
         self.authorities = {}
+        self._owners = []
+        self._close_lock = threading.Lock()
         self.committed = False
         self.builds = []
         self.slots = threading.BoundedSemaphore(2)
@@ -178,6 +180,7 @@ class Gateway:
             with tempfile.TemporaryDirectory() as staging:
                 owner = Collection(Path(staging), name)
                 owner.activate(snapshot, approved_sha256=entry["manifest"])
+            self._owners.append(owner)
             grant = Grant(
                 _CALLER,
                 self.destination,
@@ -270,9 +273,15 @@ class Gateway:
             return False
 
     def close(self):
-        self.closed.set()
-        for authority in set(self.authorities.values()):
-            authority.replace(None)
+        with self._close_lock:
+            self.closed.set()
+            self.counter.quarantined = True
+            for authority in set(self.authorities.values()):
+                authority.replace(None)
+            for owner in self._owners:
+                owner.deactivate()
+            self.authorities.clear()
+            self._owners.clear()
 
     def verify(self):
         if not self.armed():
@@ -324,9 +333,13 @@ class Gateway:
 
     def send(self, body):
         self.verify()
-        return _request(self.config["router_port"], _CHAT, body, self.token)
+        return self.counter.dispatch(
+            body, lambda data: _request(self.config["router_port"], _CHAT, data, self.token)
+        )
 
     def dispatch(self, path, raw):
+        if self.closed.is_set():
+            return 403, b"", {}
         if not self.committed:
             return 503, b"", {}
         if not self.slots.acquire(blocking=False):
@@ -340,6 +353,7 @@ class Gateway:
         except ContextError as exc:
             status = {
                 "denied": 403,
+                "inactive": 403,
                 "missing": 422,
                 "busy": 429,
                 "deadline": 504,
@@ -347,6 +361,7 @@ class Gateway:
                 "no_fit": 413,
                 "upstream": 502,
                 "invalid_count": 502,
+                "negative_delta": 502,
                 "unsupported_counter": 502,
             }.get(str(exc), 400)
             return status, b"", {}
@@ -419,6 +434,8 @@ class Gateway:
         if type(reported) is not int or reported != tokens:
             self.counter.quarantined = True
             raise ContextError("invalid_count")
+        if not self.armed():
+            raise ContextError("denied")
         return 200, canonical(result), headers
 
 

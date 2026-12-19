@@ -473,3 +473,103 @@ def test_separate_upstream_and_client_parse_failures(lab_gateway, monkeypatch):
         b"",
     )
     assert gateway.dispatch(_CONTEXT, canonical(_context(gateway)))[:2] == (502, b"")
+
+
+def test_close_releases_snapshot_and_revokes_all_strategies(lab_gateway):
+    gateway, fake = lab_gateway
+    authority = gateway.authorities["clock", "v1"]
+    permit = authority.bind(context_gateway._CALLER, gateway.destination, "clock")
+    owner = authority._owner
+    doc = _context(gateway)
+    with owner.read() as active:
+        assert active.files["clock.py"] == _APPROVED
+        gateway.close()
+        gateway.close()
+        with pytest.raises(context_gateway.ContextError, match="inactive"), owner.read():
+            pytest.fail("a closed lab must release its snapshot")
+        with pytest.raises(context_gateway.ContextError):
+            permit.check()
+    assert not gateway.authorities and not gateway._owners
+    for strategy in ("v1", "v3", "v4"):
+        assert gateway.dispatch(_CONTEXT, canonical({**doc, "strategy": strategy}))[:2] == (
+            403,
+            b"",
+        )
+    assert gateway.dispatch(_CHAT, canonical(doc["chat"]))[:2] == (403, b"")
+    assert not fake.calls
+
+
+def test_close_suppresses_reply_in_flight(lab_gateway, monkeypatch):
+    gateway, fake = lab_gateway
+
+    def reply(port, endpoint, *args, **kwargs):
+        result = fake.request(port, endpoint, *args, **kwargs)
+        if endpoint == _CHAT:
+            gateway.close()
+        return result
+
+    monkeypatch.setattr(context_gateway, "_request", reply)
+    assert gateway.dispatch(_CONTEXT, canonical(_context(gateway))) == (403, b"", {})
+    assert len(fake.chat) == 1
+
+
+@pytest.mark.parametrize("path", [_CHAT, _CONTEXT])
+def test_quarantine_fences_both_dispatch_paths(lab_gateway, monkeypatch, path):
+    from concurrent.futures import ThreadPoolExecutor
+    from anvil_serving.context.authority import Permit
+    from anvil_serving.context.packing import Prepared
+
+    gateway, fake = lab_gateway
+    doc = _context(gateway)
+    paused = threading.Event()
+    release = threading.Event()
+    checking = threading.current_thread()
+    pending = False
+    dispatch = Prepared.dispatch
+    check = Permit.check
+    verify = gateway.verify
+    send = gateway.send
+
+    def wait_at_boundary():
+        if threading.current_thread() is not checking and pending:
+            paused.set()
+            assert release.wait(5)
+
+    def dispatch_context(self, destination, sender):
+        nonlocal pending
+        pending = True
+        return dispatch(self, destination, sender)
+
+    def check_permit(self):
+        check(self)
+        wait_at_boundary()
+
+    def dispatch_ordinary(body):
+        nonlocal pending
+        pending = True
+        return send(body)
+
+    def verify_before_send():
+        verify()
+        wait_at_boundary()
+
+    if path == _CONTEXT:
+        monkeypatch.setattr(Prepared, "dispatch", dispatch_context)
+        monkeypatch.setattr(Permit, "check", check_permit)
+    else:
+        monkeypatch.setattr(gateway, "send", dispatch_ordinary)
+        monkeypatch.setattr(gateway, "verify", verify_before_send)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(
+            gateway.dispatch, path, canonical(doc if path == _CONTEXT else doc["chat"])
+        )
+        try:
+            assert paused.wait(5)
+            fake.prompt_token_delta = 1
+            assert gateway.dispatch(_CHAT, canonical(doc["chat"]))[0] == 502
+            assert gateway.counter.quarantined
+        finally:
+            release.set()
+        assert future.result(timeout=5) == (502, b"", {})
+    assert gateway.counter.admitted == len(fake.chat) == 1
