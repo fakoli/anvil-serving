@@ -329,6 +329,11 @@ def test_configured_view_requires_exact_review(tmp_path):
             configured_view({**config, "ref": invalid_ref})
     with pytest.raises(ContextError, match="invalid_config"):
         configured_view({**config, "root": 42})
+    for uid in (0, 2**31, 2**32 - 2):
+        assert configured_view({**config, "peer_uid": uid})[0].sha256 == snapshot.sha256
+    for invalid_uid in (-1, False, True, 2**32 - 1, 2**32, 2**40):
+        with pytest.raises(ContextError, match="invalid_config"):
+            configured_view({**config, "peer_uid": invalid_uid})
     for invalid in (0, 2**40):
         with pytest.raises(ContextError, match="invalid_config"):
             configured_view({**config, "peer_pid": invalid})

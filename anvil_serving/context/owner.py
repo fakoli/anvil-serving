@@ -252,7 +252,7 @@ def configured_view(config):
         or set(config["destination"])
         != {"alias", "route_revision", "endpoint", "model_revision", "template", "tokenizer"}
         or type(config["peer_uid"]) is not int
-        or config["peer_uid"] < 0
+        or not 0 <= config["peer_uid"] < 2**32 - 1
         or any(not isinstance(value, str) or not value for value in config["caller"].values())
         or any(not isinstance(value, str) or not value for value in config["destination"].values())
         or type(config["peer_pid"]) is not int
