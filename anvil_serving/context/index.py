@@ -66,7 +66,7 @@ class LexicalIndex:
             self.paths.append((label, path, first, -int("test" in label.lower())))
 
     def rank(self, terms, check):
-        """Accumulate per query using six bytes of packed scratch data per matched line at most."""
+        """Use two packed bytes per indexed line plus four per matched line."""
         check()
         scores = array("H", [0]) * len(self.starts)
         matched = array("I")
