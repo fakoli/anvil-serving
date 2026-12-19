@@ -347,7 +347,17 @@ class Generations:
             self._failure = "storage_unavailable"
             raise ContextError("storage_unavailable") from None
 
-    def publish(self, snapshot, grant, *, approved_sha256, approval=None):
+    def publish(self, snapshot, grant, *, approved_sha256, approval=None, cancelled=lambda: False):
+        """Keep request cancellation separate from authoritative observations."""
+
+        def check_request():
+            if cancelled():
+                raise ContextError("cancelled")
+
+        def validate(sequence=None):
+            self._validate_publication(approval, grant, snapshot, sequence)
+            check_request()
+
         if (
             not isinstance(grant, Grant)
             or approved_sha256 != grant.manifest
@@ -365,6 +375,7 @@ class Generations:
             if self._closed:
                 raise ContextError("denied")
             self._check_approval(approval, grant)
+            check_request()
             if grant.epoch <= self._epoch:
                 raise ContextError("stale_epoch")
             if self._building:
@@ -387,13 +398,13 @@ class Generations:
                     raise ContextError("quota_exceeded")
             # Consume an approval before work starts, so cancellation/revocation
             # cannot replay an in-flight grant, including after a process crash.
-            self._validate_publication(approval, grant, snapshot)
+            validate()
             try:
                 self._record_epoch(grant)
             except (OSError, ContextError):
                 self._failure = "storage_unavailable"
                 raise ContextError("storage_unavailable") from None
-            self._validate_publication(approval, grant, snapshot)
+            validate()
             self._approved = grant.revision
             self._failure = None
             self._building = True
@@ -404,6 +415,7 @@ class Generations:
             if self._directory is not None:
                 staged = Path(tempfile.mkdtemp(prefix="staging-", dir=self._directory))
                 for number, data in enumerate(snapshot.files.values()):
+                    check_request()
                     self._write(staged / str(number), data)
                     if digest((staged / str(number)).read_bytes()) != digest(data):
                         raise ContextError("corrupt_staging")
@@ -412,23 +424,24 @@ class Generations:
                     raise ContextError("corrupt_staging")
                 self._sync_directory(staged)
 
-            def cancelled():
+            def build_cancelled():
+                check_request()
                 return sequence != self._sequence
 
-            index = LexicalIndex(files, cancelled)
+            index = LexicalIndex(files, build_cancelled)
             if self._field_index:
                 from .fields import FieldIndex
 
-                index.fields = FieldIndex(files, index, cancelled)
+                index.fields = FieldIndex(files, index, build_cancelled)
             with self._lock:
-                self._validate_publication(approval, grant, snapshot, sequence)
+                validate(sequence)
                 if staged is not None:
                     target = self._directory / ("generation-" + str(grant.epoch))
                     os.replace(staged, target)
                     staged = target
                     self._sync_directory(self._directory)
                 # Filesystem sync may block: recheck immediately before visibility.
-                self._validate_publication(approval, grant, snapshot, sequence)
+                validate(sequence)
                 old = self._active
                 self._active = _Generation(snapshot, grant, index, self._policy, staged)
                 staged = None

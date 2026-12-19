@@ -23,6 +23,16 @@ POSIX_STORAGE = pytest.mark.skipif(
 
 
 @pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"), reason="Linux peer credentials required")
+def test_peer_credentials_preserve_unsigned_identity():
+    class Peer:
+        def getsockopt(self, level, option, size):
+            return struct.pack("iII", 123, 2**31, 2**32 - 2)
+
+    assert peer_credentials(Peer()) == (123, 2**31, 2**32 - 2)
+    assert require_peer(Peer(), uid=2**31, pid=123) == 123
+
+
+@pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"), reason="Linux peer credentials required")
 def test_peer_identity_and_single_frame():
     left, right = socket.socketpair()
     with left, right:
@@ -309,6 +319,11 @@ def test_configured_view_requires_exact_review(tmp_path):
     )
     assert candidate["manifest"] == snapshot.sha256
     assert configured_view(config)[0].sha256 == candidate["manifest"]
+    unscoped = prepare_candidate(
+        tmp_path, collection="project", revision=revision, epoch=1, paths=["pkg/code.py"]
+    )
+    with pytest.raises(ContextError, match="invalid_config"):
+        configured_view({**config, "package": None, "manifest": unscoped["manifest"]})
     for invalid_ref in (123, "main", "refs/invalid space"):
         with pytest.raises(ContextError, match="invalid_config"):
             configured_view({**config, "ref": invalid_ref})
@@ -324,13 +339,33 @@ def test_configured_view_requires_exact_review(tmp_path):
         configured_view(config)
 
 
+@POSIX_STORAGE
+def test_launch_abort_escalates_only_after_grace_period(tmp_path, monkeypatch):
+    import subprocess
+    from unittest.mock import Mock
+
+    from anvil_serving.context.owner import launch_worker
+
+    config = tmp_path / "config.json"
+    config.write_text("{}")
+    config.chmod(0o600)
+    process = Mock()
+    process.poll.return_value = None
+    process.wait.side_effect = [subprocess.TimeoutExpired("worker", 5), 0]
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: process)
+    with pytest.raises(ContextError, match="startup_failed"):
+        launch_worker(config, tmp_path)
+    assert [call[0] for call in process.method_calls] == ["wait", "kill", "wait"]
+    assert all(call.kwargs.get("timeout", 0) > 0 for call in process.wait.call_args_list)
+
+
 @pytest.mark.skipif(
     not hasattr(socket, "SO_PEERCRED")
     or not hasattr(os, "pidfd_open")
     or not os.path.isdir("/proc/self/fd"),
     reason="Linux pidfd and proc required",
 )
-def test_real_worker_restart_denies_replay(tmp_path):
+def test_real_worker_restart_denies_replay(tmp_path, monkeypatch):
     import hashlib
     import json
     import subprocess
@@ -389,6 +424,20 @@ def test_real_worker_restart_denies_replay(tmp_path):
     config_path.chmod(0o600)
     state = private / "state"
     state.mkdir(mode=0o700)
+
+    # Exercise launcher cleanup after the worker has bound both sockets.
+    def failed_acknowledgement(connection, data):
+        assert data == b"A" and (state / "custody.json").exists()
+        raise BrokenPipeError()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(socket.socket, "sendall", failed_acknowledgement)
+        with pytest.raises(ContextError, match="startup_failed"):
+            launch_worker(config_path, state)
+    assert not (state / "control.sock").exists()
+    assert not (state / "data.sock").exists()
+    assert not (state / "custody.json").exists()
+
     pid = None
     try:
         import sys
@@ -924,7 +973,7 @@ def test_handoff_checks_authority_after_serialization(monkeypatch):
     not hasattr(os, "fork") or not hasattr(os, "pidfd_open") or not hasattr(socket, "SO_PEERCRED"),
     reason="Linux process and peer APIs required",
 )
-def test_revoke_during_paused_refresh_does_not_publish(tmp_path):
+def test_disconnect_and_revoke_during_paused_refresh(tmp_path, monkeypatch):
     import hashlib
     import json
     import select
@@ -1014,7 +1063,7 @@ def test_revoke_during_paused_refresh_does_not_publish(tmp_path):
 
             def paused(value):
                 count[0] += 1
-                if count[0] == 2:
+                if count[0] in (2, 3):
                     os.write(ready_write, b"R")
                     os.read(release_read, 1)
                 return original(value)
@@ -1034,6 +1083,29 @@ def test_revoke_during_paused_refresh_does_not_publish(tmp_path):
         assert parent_socket.recv(1) == b"R"
         parent_socket.sendall(b"A")
         assert owner.control(state, "refresh", path)["active"] == revision
+        # Disconnect a refresh of the unchanged declaration during validation.
+        from anvil_serving.context import transport
+
+        def disconnect(connection, *args):
+            assert select.select([ready_read], [], [], 5)[0]
+            assert os.read(ready_read, 1) == b"R"
+            connection.close()
+            os.write(release_write, b"X")
+            raise ContextError("disconnected")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(transport, "receive_frame", disconnect)
+            with pytest.raises(ContextError, match="disconnected"):
+                owner.control(state, "refresh", path)
+        for _ in range(100):
+            status = owner.control(state, "inspect", path)
+            if not status["building"]:
+                break
+            time.sleep(0.01)
+        assert not status["building"]
+        assert status["active"] == revision
+        assert status["failure"] is None
+
         # Both lookup slots and the bounded busy responder can stall independently.
         occupied = [socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) for _ in range(3)]
         try:
@@ -1095,13 +1167,16 @@ def test_revoke_during_paused_refresh_does_not_publish(tmp_path):
         os.waitpid(child, 0)
 
 
-@pytest.mark.parametrize("scenario", ["cancelled", "lost_generation", "late_cancellation"])
+@pytest.mark.parametrize(
+    "scenario", ["cancelled", "lost_generation", "late_cancellation", "cancelled_during_status"]
+)
 def test_post_publish_swap_fails_closed(scenario):
     import threading
     from types import SimpleNamespace
     from anvil_serving.context.owner import finish_publication
 
     grant = object()
+    stopped = False
 
     class Validator:
         def _check(self, grant, snapshot):
@@ -1125,6 +1200,8 @@ def test_post_publish_swap_fails_closed(scenario):
             self._active = None
 
         def status(self):
+            nonlocal stopped
+            stopped = scenario == "cancelled_during_status"
             return {"active": "unexpected"}
 
     generations = Generations()
@@ -1135,7 +1212,11 @@ def test_post_publish_swap_fails_closed(scenario):
 
     def valid():
         calls.append(1)
-        return scenario != "cancelled" and not (scenario == "late_cancellation" and len(calls) == 2)
+        return (
+            not stopped
+            and scenario != "cancelled"
+            and not (scenario == "late_cancellation" and len(calls) == 2)
+        )
 
     try:
         with pytest.raises(ContextError, match="cancelled"):

@@ -217,3 +217,45 @@ def test_rounded_deadline_never_exceeds_provider_timeout(tmp_path, monkeypatch):
     assert providers.native_search(permit, "clock").evidence
     lists = [("native", fusion.native_list(permit, "clock"))]
     assert fusion.fuse(permit, None, lists, enabled=True).ranking
+
+
+def test_expansion_does_not_retain_original_sources(tmp_path):
+    import gc
+    import weakref
+
+    _, permit, _, _ = authorized(tmp_path, {"a.py": b"same\n"})
+    result = fusion.fuse(permit, None, [("one", offer([0]))], enabled=True)
+    ref = weakref.ref(result)
+    fusion.expand_neighbors(permit, result, [])
+    del result
+    gc.collect()
+    assert ref() is None
+
+
+def test_expansion_preserves_only_original_rank_metadata(tmp_path):
+    _, permit, _, _ = authorized(tmp_path, {"a.py": b"same\n", "b.py": b"same\n"})
+    result = fusion.fuse(permit, None, [("one", offer([0, 1]))], enabled=True)
+    first, second = result.ranking
+    contribution = replace(first.contributions[0], provenance="other/v2")
+    for changed in (
+        replace(result, ranking=(replace(first, score=Fraction(2)), second)),
+        replace(result, ranking=(replace(first, contributions=(contribution,)), second)),
+        replace(result, ranking=None),
+        replace(result, ranking=(first, first)),
+        replace(result, ranking=(second, first)),
+        replace(result, list_order=()),
+        replace(result, list_saturated=(("one", True),)),
+    ):
+        with pytest.raises(ContextError, match="^invalid_edges$"):
+            fusion.expand_neighbors(permit, changed, [])
+    for _ in range(2):
+        assert fusion.expand_neighbors(permit, result, []) == result
+
+
+@pytest.mark.parametrize("query", [providers.native_search, providers.native_candidates])
+def test_native_queries_reject_malformed_hints(tmp_path, query):
+    _, permit, _, _ = authorized(tmp_path)
+    for hints in (None, iter(["clock"]), "clock", [1], (b"clock",)):
+        with pytest.raises(ContextError, match="^invalid_query$"):
+            query(permit, "clock", hints=hints)
+    assert query(permit, "clock", hints=["clock"]).evidence

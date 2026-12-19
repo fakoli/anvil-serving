@@ -166,8 +166,12 @@ def _validate_query(question, hints, strategy):
         raise ContextError("invalid_query") from None
     if (
         size > 8192
+        or not isinstance(hints, (list, tuple))
         or len(hints) > 8
-        or any(not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,63}", hint) for hint in hints)
+        or any(
+            not isinstance(hint, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,63}", hint)
+            for hint in hints
+        )
     ):
         raise ContextError("invalid_query")
     if strategy not in ("v1", "v2", "v3", "v4"):

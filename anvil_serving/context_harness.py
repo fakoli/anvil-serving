@@ -9,6 +9,7 @@ import re
 import sys
 import tempfile
 import time
+from collections.abc import Mapping
 from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
@@ -95,6 +96,7 @@ class LocalContextTool:
             or grant.manifest != approved_manifest
             or not isinstance(grant.labels, frozenset)
             or not grant.labels
+            or not isinstance(reviewed, Mapping)
             or not grant.labels <= reviewed.keys()
             or type(grant.expires) not in (int, float)
             or not time.time() < grant.expires <= 253402300799
@@ -254,6 +256,8 @@ def _run(args):
         ):
             raise ContextError("invalid_export")
         try:
+            if "package" in spec and spec["package"] is None:
+                raise ContextError("invalid_export")
             result = prepare_candidate(**spec)
         except ContextError as exc:
             if "package" not in spec:

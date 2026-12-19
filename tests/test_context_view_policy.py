@@ -106,6 +106,8 @@ def test_explicit_grant_binds_owner_and_scope_before_activation(tmp_path, monkey
         "anvil_serving.context_harness.preview",
         lambda *a, **k: pytest.fail("unauthorized source read"),
     )
+    with pytest.raises(export.ContextError, match="denied"):
+        LocalContextTool(**dict(arguments, reviewed=None), grant=grant)
     for bad in bad_grants:
         with pytest.raises(export.ContextError, match="denied"):
             LocalContextTool(**arguments, grant=bad)
@@ -155,6 +157,10 @@ def test_explicit_cli_approval_and_denial(tmp_path, capsys):
     specfile.chmod(0o600)
     assert main(["--spec", str(specfile)]) == 0
     candidate = json.loads(capsys.readouterr().out)["candidate"]
+    preview_spec = json.loads(specfile.read_text())
+    specfile.write_text(json.dumps(dict(preview_spec, package=None)))
+    assert main(["--spec", str(specfile)]) == 1
+    assert json.loads(capsys.readouterr().out)["candidate"] is None
     approval = dict(
         principal="owner-local",
         client="explicit-tool",
