@@ -1571,3 +1571,101 @@ def test_expiry_during_final_ref_observer_denies_activation(monkeypatch):
         owner.publish(snapshot, grant, approved_sha256=snapshot.sha256, approval=approval)
     assert owner.status()["active"] is None
     owner.close()
+
+
+def test_wall_clock_correction_cannot_revive_expired_grant_or_approval():
+    now = [1]
+    owner = Generations(lambda: "a" * 40, clock=lambda: now[0])
+    owner.tick()
+    snapshot, grant = view("a" * 40, 1, b"source")
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
+    permit = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+    candidate, candidate_grant = view("a" * 40, 2, b"candidate")
+    approval = owner.approve(
+        candidate, candidate_grant, approved_sha256=candidate.sha256, expected_policy=None
+    )
+    now[0] = 1001
+    with pytest.raises(ContextError, match="denied"):
+        permit.check()
+    now[0] = 999
+    # Deliberately do not tick/reclaim between the expired sample and retry.
+    with pytest.raises(ContextError, match="denied"):
+        permit.evaluate(dict)
+    with pytest.raises(ContextError, match="denied"):
+        owner.publish(
+            candidate, candidate_grant, approved_sha256=candidate.sha256, approval=approval
+        )
+    with pytest.raises(ContextError, match="denied"):
+        owner.approve(
+            candidate, candidate_grant, approved_sha256=candidate.sha256, expected_policy=None
+        )
+    assert owner._wall_clock_high_water == 1001
+    permit.close()
+    owner.close()
+    # The high-water mark is owner-lifetime state, not a persisted time oracle.
+    restarted = Generations(lambda: "a" * 40, clock=lambda: now[0])
+    restarted.tick()
+    with pytest.raises(ContextError, match="approval_stale"):
+        restarted.publish(
+            candidate, candidate_grant, approved_sha256=candidate.sha256, approval=approval
+        )
+    fresh = restarted.approve(
+        candidate, candidate_grant, approved_sha256=candidate.sha256, expected_policy=None
+    )
+    restarted.publish(candidate, candidate_grant, approved_sha256=candidate.sha256, approval=fresh)
+    restarted.close()
+
+
+def test_clock_correction_during_build_cannot_revive_staged_approval(monkeypatch):
+    import anvil_serving.context.generations as module
+
+    now = [1]
+    owner = Generations(lambda: "a" * 40, clock=lambda: now[0])
+    owner.tick()
+    first, grant = view("a" * 40, 1, b"old")
+    publish(owner, first, grant, approved_sha256=first.sha256)
+    permit = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+    next_view, next_grant = view("a" * 40, 2, b"staged")
+    approval = owner.approve(
+        next_view, next_grant, approved_sha256=next_view.sha256, expected_policy=None
+    )
+    original = module.LexicalIndex
+
+    def build(files, cancelled):
+        result = original(files, cancelled)
+        now[0] = 1001
+        with pytest.raises(ContextError, match="denied"):
+            permit.check()
+        now[0] = 999
+        return result
+
+    monkeypatch.setattr(module, "LexicalIndex", build)
+    with pytest.raises(ContextError, match="denied"):
+        owner.publish(next_view, next_grant, approved_sha256=next_view.sha256, approval=approval)
+    assert owner._active.grant.epoch == 1
+    assert not owner.status()["building"]
+    with pytest.raises(ContextError, match="denied"):
+        permit.evaluate(dict)
+    permit.close()
+    owner.close()
+
+
+def test_high_water_ignores_monotonic_and_invalid_samples():
+    now, monotonic = [1], [1000000]
+    owner = Generations(lambda: "a" * 40, clock=lambda: now[0], monotonic=lambda: monotonic[0])
+    owner.tick()
+    assert owner._wall_clock_high_water == 1
+    snapshot, grant = view("a" * 40, 1, b"source")
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
+    permit = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+    assert permit.evaluate(dict) == {"code.py": b"source"}
+    now[0] = float("inf")
+    with pytest.raises(ContextError, match="invalid_clock"):
+        permit.check()
+    assert owner._wall_clock_high_water == 1
+    now[0] = 2
+    permit.close()
+    fresh_view, fresh_grant = view("a" * 40, 2, b"fresh")
+    publish(owner, fresh_view, fresh_grant, approved_sha256=fresh_view.sha256)
+    assert owner._wall_clock_high_water == 2
+    owner.close()

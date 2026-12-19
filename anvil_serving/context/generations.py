@@ -168,6 +168,7 @@ class Generations:
                     raise
                 raise ContextError("storage_unavailable") from None
         self._clock = clock
+        self._wall_clock_high_water = 0
         self._monotonic = monotonic
         self._validator = Authority(None, clock=self._read_clock)
         self._lock = threading.RLock()
@@ -539,12 +540,21 @@ class Generations:
             raise ContextError("invalid_clock") from None
 
     def _read_clock(self, callback=None, *, allow_zero=False):
-        """Invalidate authority on the first bad sample, without reading time again."""
+        """Latch valid wall time for this owner lifetime; never latch scheduler time.
+
+        Clock correction cannot revive an expired grant or approval. A new owner
+        starts a new high-water mark and already requires fresh explicit approval.
+        Invalid samples revoke authority without advancing the high-water mark.
+        """
         with self._lock:
             try:
-                return self._clock_value(
+                value = self._clock_value(
                     self._clock if callback is None else callback, allow_zero=allow_zero
                 )
+                if callback is None:
+                    self._wall_clock_high_water = max(self._wall_clock_high_water, value)
+                    return self._wall_clock_high_water
+                return value
             except ContextError:
                 self._invalidate_authority()
                 self._failure = "invalid_clock"
