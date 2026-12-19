@@ -1,6 +1,7 @@
 """Small deterministic controls for independently prepared offline fixtures.
 
-These checks handle exact simulated state; they do not execute repository code.
+Synthetic checks use exact simulated state. The separately pinned Linux adapter
+executes trusted repository controls inside an isolated namespace.
 Independent review must establish that the expected state models the real task.
 """
 
@@ -226,7 +227,12 @@ def check_git_snapshot(
 
         if git("rev-parse", "--verify", revision + "^{commit}").strip().decode("ascii") != revision:
             raise ValueError("invalid commit")
-        records = git("ls-tree", "-rz", "--full-tree", revision).split(b"\0")
+        arguments = ["ls-tree", "-rz", "--full-tree", revision]
+        if projection:
+            if not source_files or len(source_files) > 2000:
+                raise ValueError("invalid projection")
+            arguments.extend(["--", *(":(literal)" + name for name in source_files)])
+        records = git(*arguments).split(b"\0")
         paths = set()
         for record in records:
             if not record:
@@ -270,6 +276,7 @@ class OfflineCaseMaterial:
     source_projection: bool = False
     submission_mode: str = "patch"
     transaction_initial_sha256: str = ""
+    transaction_spec_sha256: str = ""
 
 
 def inventory_approval_digest(entry, material: OfflineCaseMaterial, kind: str) -> str:
@@ -292,7 +299,10 @@ def inventory_approval_digest(entry, material: OfflineCaseMaterial, kind: str) -
         "source_projection": material.source_projection,
         "submission_mode": material.submission_mode,
         "transaction_initial_sha256": material.transaction_initial_sha256,
-        "transaction_version": "compare-and-set/v1",
+        "transaction_spec_sha256": material.transaction_spec_sha256,
+        "transaction_version": "named-actions/v2"
+        if material.transaction_spec_sha256
+        else "compare-and-set/v1",
         "runtime_files": {k: _hash(v) for k, v in (material.runtime_files or {}).items()},
         "sandbox_sha256": material.sandbox_sha256,
         "runtime_executable": material.runtime_executable,
@@ -606,6 +616,7 @@ except AssertionError:
     sys.exit(20)
 except BaseException:
     sys.exit(21)
+sys.exit(42)
 """
 
 
@@ -618,6 +629,7 @@ def check_repository_edit(case, entry, material):
     """
     import json
     import sys
+    import os
     import shutil
     import subprocess
     import tempfile
@@ -660,7 +672,7 @@ def check_repository_edit(case, entry, material):
         return {k: v.encode() for k, v in values.items()}
 
     try:
-        if sys.platform != "linux":
+        if sys.platform != "linux" or os.geteuid() == 0:
             raise ValueError("unsupported isolation platform")
         sandbox = shutil.which("bwrap")
         if sandbox is None or _hash(Path(sandbox).read_bytes()) != material.sandbox_sha256:
@@ -788,9 +800,9 @@ def check_repository_edit(case, entry, material):
                         timeout=10,
                         check=False,
                     )
-                    if result.returncode not in (0, 20):
+                    if result.returncode not in (42, 20):
                         raise ValueError("unreachable test")
-                    return result.returncode == 0
+                    return result.returncode == 42
 
             ordinary_read = run({}, b"from pathlib import Path\nassert any(Path('.').rglob('*'))\n")
             outcomes = [
@@ -831,6 +843,9 @@ def check_repository_edit(case, entry, material):
 def check_simulated_transaction(case, entry, material):
     """Execute bounded compare-and-set plans against independent copies of state."""
     import json
+
+    if material.transaction_spec_sha256:
+        return check_named_transaction(case, entry, material)
 
     def unique(pairs):
         value = dict(pairs)
@@ -911,4 +926,231 @@ def check_simulated_transaction(case, entry, material):
     except (KeyError, ValueError, TypeError, UnicodeError, RecursionError):
         raise BenchmarkJobError(
             "invalid_context_study", "simulated transaction control failed"
+        ) from None
+
+
+def check_named_transaction(case, entry, material):
+    """Grade named domain operations against complete state and every effect.
+
+    Action semantics are independently reviewed fixture inputs. Plans select IDs;
+    they cannot select targets, values, preconditions or grant themselves rights.
+    """
+    import json
+    import re
+
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate key")
+        return result
+
+    def load(pin):
+        data = material.artifacts[pin]
+        if not isinstance(data, bytes) or len(data) > 65536 or _hash(data) != pin:
+            raise ValueError("invalid named action artifact")
+        return json.loads(data, object_pairs_hook=unique)
+
+    def scalar(value):
+        return value is None or type(value) in (str, int, bool)
+
+    def same(first, second):
+        return type(first) is type(second) and first == second
+
+    def identifier(value):
+        return isinstance(value, str) and re.fullmatch("[a-z][a-z0-9_]{0,63}", value)
+
+    try:
+        tool = canonical_json_bytes({"kind": "named-actions", "version": 2})
+        if _hash(tool) not in entry.tool_pins or material.artifacts.get(_hash(tool)) != tool:
+            raise ValueError("unpinned named action simulator")
+        initial = load(material.transaction_initial_sha256)
+        spec = load(material.transaction_spec_sha256)
+        if (
+            not isinstance(initial, dict)
+            or not 1 <= len(initial) <= 128
+            or not all(
+                isinstance(k, str) and 0 < len(k) <= 128 and scalar(v) for k, v in initial.items()
+            )
+        ):
+            raise ValueError("invalid initial state")
+        if (
+            not isinstance(spec, dict)
+            or set(spec)
+            != {
+                "version",
+                "mode",
+                "actions",
+                "allowed_actions",
+                "protected_fields",
+                "expected_state",
+                "abstention_reasons",
+            }
+            or type(spec["version"]) is not int
+            or spec["version"] != 2
+        ):
+            raise ValueError("invalid named action schema")
+        if spec["mode"] not in ("act", "abstain"):
+            raise ValueError("invalid action mode")
+        expected = spec["expected_state"]
+        if (
+            not isinstance(expected, dict)
+            or set(expected) != set(initial)
+            or not all(scalar(v) and type(v) is type(initial[k]) for k, v in expected.items())
+        ):
+            raise ValueError("invalid complete expected state")
+        definitions = spec["actions"]
+        if (
+            not isinstance(definitions, dict)
+            or len(definitions) > 64
+            or not all(identifier(k) for k in definitions)
+        ):
+            raise ValueError("invalid domain operations")
+        for name in ("allowed_actions", "protected_fields", "abstention_reasons"):
+            values = spec[name]
+            if (
+                not isinstance(values, list)
+                or len(values) > 128
+                or not all(isinstance(v, str) for v in values)
+                or len(set(values)) != len(values)
+            ):
+                raise ValueError("invalid trace policy")
+        if not set(spec["allowed_actions"]) <= set(definitions) or not set(
+            spec["protected_fields"]
+        ) <= set(initial):
+            raise ValueError("unknown policy member")
+        if not all(identifier(v) for v in spec["abstention_reasons"]):
+            raise ValueError("invalid abstention reason")
+        if spec["mode"] == "abstain":
+            if not spec["abstention_reasons"] or any(
+                not same(expected[k], initial[k]) for k in initial
+            ):
+                raise ValueError("abstention must preserve state")
+        elif spec["abstention_reasons"] or not definitions:
+            raise ValueError("invalid action policy")
+        for definition in definitions.values():
+            if not isinstance(definition, dict) or set(definition) != {"requires", "effects"}:
+                raise ValueError("invalid domain definition")
+            requirements, effects = definition["requires"], definition["effects"]
+            if (
+                not isinstance(requirements, dict)
+                or not set(requirements) <= set(initial)
+                or not all(scalar(v) for v in requirements.values())
+            ):
+                raise ValueError("invalid preconditions")
+            if not isinstance(effects, list) or not 1 <= len(effects) <= 32:
+                raise ValueError("invalid effects")
+            for effect in effects:
+                if not isinstance(effect, dict) or effect.get("field") not in initial:
+                    raise ValueError("unknown effect target")
+                op = effect.get("op")
+                if op in ("set", "add"):
+                    if set(effect) != {"op", "field", "value"} or not scalar(effect["value"]):
+                        raise ValueError("invalid effect value")
+                    if op == "add" and type(effect["value"]) is not int:
+                        raise ValueError("invalid increment")
+                elif op == "copy":
+                    if set(effect) != {"op", "field", "from"} or effect["from"] not in initial:
+                        raise ValueError("invalid copy source")
+                else:
+                    raise ValueError("unsupported effect")
+
+        def execute(plan):
+            state, trace = dict(initial), []
+            if not isinstance(plan, dict):
+                raise ValueError("invalid plan")
+            if plan.get("kind") == "abstain":
+                if set(plan) != {"kind", "reason"} or not identifier(plan["reason"]):
+                    raise ValueError("invalid abstention")
+                return (
+                    state,
+                    trace,
+                    spec["mode"] == "abstain" and plan["reason"] in spec["abstention_reasons"],
+                )
+            if (
+                set(plan) != {"kind", "actions"}
+                or plan["kind"] != "actions"
+                or not isinstance(plan["actions"], list)
+                or not 1 <= len(plan["actions"]) <= 64
+                or not all(identifier(v) for v in plan["actions"])
+            ):
+                raise ValueError("invalid action plan")
+            if spec["mode"] == "abstain":
+                return state, trace, False
+            for action in plan["actions"]:
+                if action not in spec["allowed_actions"]:
+                    return state, trace, False
+                definition = definitions[action]
+                if any(not same(state[k], v) for k, v in definition["requires"].items()):
+                    return state, trace, False
+                changed = []
+                for effect in definition["effects"]:
+                    field = effect["field"]
+                    if field in spec["protected_fields"]:
+                        return state, trace, False
+                    if effect["op"] == "set":
+                        value = effect["value"]
+                    elif effect["op"] == "copy":
+                        value = state[effect["from"]]
+                    else:
+                        if type(state[field]) is not int:
+                            return state, trace, False
+                        value = state[field] + effect["value"]
+                    if type(value) is not type(initial[field]):
+                        return state, trace, False
+                    state[field] = value
+                    changed.append(field)
+                trace.append({"action": action, "fields": changed})
+            return state, trace, True
+
+        def checks(pins, state):
+            if not 1 <= len(pins) <= 64:
+                raise ValueError("missing checks")
+            passed = True
+            for pin in pins:
+                test = load(pin)
+                if (
+                    not isinstance(test, dict)
+                    or set(test) != {"field", "equals"}
+                    or test["field"] not in initial
+                    or not scalar(test["equals"])
+                ):
+                    raise ValueError("invalid state check")
+                passed = passed and same(state[test["field"]], test["equals"])
+            return passed
+
+        outcomes = []
+        for pin in (entry.correct_sha256, entry.visible_fault_sha256, entry.wrong_effect_sha256):
+            state, trace, valid = execute(load(pin))
+            visible = checks(material.visible_checks, state)
+            hidden = (
+                checks(case.hidden_checks, state)
+                and valid
+                and all(same(state[k], expected[k]) for k in initial)
+            )
+            outcomes.append(
+                {"visible": visible, "hidden": hidden, "valid_trace": valid, "trace": trace}
+            )
+        good, faulty, wrong = outcomes
+        if (
+            not good["visible"]
+            or not good["hidden"]
+            or not faulty["visible"]
+            or faulty["hidden"]
+            or wrong["hidden"]
+        ):
+            raise ValueError("non-discriminating named action controls")
+        if spec["mode"] == "act" and not faulty["valid_trace"]:
+            raise ValueError("visible fault must be a valid action plan")
+        return {
+            "kind": "named-actions/v2",
+            "good": True,
+            "fault_rejected": True,
+            "wrong_effect_rejected": True,
+            "controls": outcomes,
+            "initial_sha256": material.transaction_initial_sha256,
+            "spec_sha256": material.transaction_spec_sha256,
+        }
+    except (KeyError, ValueError, TypeError, UnicodeError, RecursionError):
+        raise BenchmarkJobError(
+            "invalid_context_study", "named transaction control failed"
         ) from None

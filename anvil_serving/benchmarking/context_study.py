@@ -305,6 +305,7 @@ def _snapshot_inventory(entries, verify):
                 source_projection=material.source_projection,
                 submission_mode=material.submission_mode,
                 transaction_initial_sha256=material.transaction_initial_sha256,
+                transaction_spec_sha256=material.transaction_spec_sha256,
             )
             for key, material in dict(verify.materials).items()
         }
@@ -348,7 +349,7 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
 
     The bounded offline verifier checks pinned declarative artifacts, source
     snapshots and controls. Independent review owns provenance and permissions.
-    No input commands are executed here.
+    Trusted pinned checks may execute inside the isolated repository adapter.
     This is not authorization to inspect or run a real repository.
     """
     from .context_inventory import OfflineInventoryVerifier
@@ -433,6 +434,13 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
                 )
                 private_artifacts[pin] = data
             material = verify.materials[entry.case.task_id]
+            if material.transaction_spec_sha256:
+                specification = artifacts[material.transaction_spec_sha256]
+                _require(
+                    hashlib.sha256(specification).hexdigest() == material.transaction_spec_sha256,
+                    "altered transaction specification",
+                )
+                private_artifacts[material.transaction_spec_sha256] = specification
             if material.runtime_files is not None and material.submission_mode == "patch":
                 import json
 

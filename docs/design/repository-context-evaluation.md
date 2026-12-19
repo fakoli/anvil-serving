@@ -97,7 +97,7 @@ eligible source tree and prompt; semantic answer leakage still requires
 independent review.
 
 The synthetic adapter retains its single-JSON-file fixed-checker path. A
-separate Linux-only repository adapter applies pinned UTF-8 replacement maps
+separate non-root Linux-only repository adapter applies pinned UTF-8 replacement maps
 across an approved set of files. It executes independently pinned Python tests
 inside Bubblewrap with isolated network, PID and user namespaces, read-only
 source and runtime, no host home or Git history, no inherited environment, and
@@ -106,7 +106,9 @@ and sandbox binary are pinned. Runtime files are copied from explicitly supplied
 bytes; no host runtime directory is exposed. Temporary storage is capped at
 8 MiB, address space at 512 MiB, CPU at five seconds, wall time at ten seconds,
 and process creation is disabled. Missing isolation or an import/crash/timeout
-fails closed. An assertion failure differs from an unreachable test.
+fails closed. Successful completion requires a dedicated runner exit status;
+an ordinary zero exit is not a passing test. An assertion failure differs from
+an unreachable test.
 
 The trusted offline verifier can also grade a separate bounded diagnosis JSON
 submission without inserting synthetic files into the eligible source. Correct
@@ -117,12 +119,19 @@ independent reviewers must establish that distinction. This runner is for
 trusted offline fixture controls; it is not a general live scorer for adversarial
 agent programs, and its hidden tests must never become agent/provider inputs.
 
-Tool fixtures may execute a pinned `compare-and-set/v1` simulator: up to 64
-ordered operations over independently copied flat state, with exact typed
-preconditions and no external side effects. Grading evaluates the resulting
-state, including a valid plan producing a wrong effect. The earlier direct-state
-checker remains available for synthetic fixtures only. Independent review owns
-whether a simulated workflow represents the historical task faithfully.
+Real transaction fixtures use pinned `named-actions/v2` definitions. Plans select
+reviewed domain action IDs; callers cannot choose write targets, values or
+preconditions. Bounded operations use typed preconditions and fixed set, copy or
+integer-add effects over existing state. The verifier enforces permitted action
+IDs and protected fields at every effect, so an unauthorized write followed by
+restoration still fails. Hidden grading compares the complete expected state,
+including unchanged fields, and records the action/field trace. Negative mode
+accepts only an independently registered abstention reason and unchanged state;
+effectful substitutes and unsupported guesses fail. Action names alone do not
+prove domain fidelity: curators and independent reviewers must validate the
+semantics against actual task evidence. Earlier compare-and-set and direct-state
+checkers remain available for old synthetic fixtures without implying that those
+fixtures qualify as domain transactions.
 
 `validate_inventory` returns a digest of admitted registrations and rejects
 exact protected bytes, including changed whole-file patch controls, across

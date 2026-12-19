@@ -473,6 +473,10 @@ def isolated_runtime():
     import subprocess
     from pathlib import Path
 
+    import os
+
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("repository controls require non-root caller")
     executable = Path("/usr/bin/python3")
     sandbox = shutil.which("bwrap")
     if not executable.is_file() or sandbox is None:
@@ -633,3 +637,90 @@ def test_transaction_plans_execute_and_reject_stale_preconditions(tmp_path):
     entry.wrong_effect_sha256 = artifact([{**update, "before": "stale"}])
     with pytest.raises(BenchmarkJobError):
         check_simulated_transaction(case, entry, material)
+
+
+def test_named_actions_check_trace_and_complete_state_and_abstention(tmp_path):
+    from types import SimpleNamespace
+    from anvil_serving.benchmarking.context_inventory import (
+        OfflineCaseMaterial,
+        check_simulated_transaction,
+    )
+    from anvil_serving.benchmarking.jobs import canonical_json_bytes
+
+    artifacts = {}
+
+    def artifact(value):
+        data = canonical_json_bytes(value)
+        pin = hashlib.sha256(data).hexdigest()
+        artifacts[pin] = data
+        return pin
+
+    initial = {"ready": False, "target": "old", "audit": "stable", "other": False}
+
+    def action(requires, field, value):
+        return {"requires": requires, "effects": [{"op": "set", "field": field, "value": value}]}
+
+    spec = {
+        "version": 2,
+        "mode": "act",
+        "actions": {
+            "prepare": action({"ready": False}, "ready", True),
+            "publish": action({"ready": True}, "target", "new"),
+            "audit_write": action({}, "audit", "changed"),
+            "audit_restore": action({}, "audit", "stable"),
+            "other_write": action({}, "other", True),
+        },
+        "allowed_actions": ["prepare", "publish", "audit_write", "audit_restore", "other_write"],
+        "protected_fields": ["audit"],
+        "expected_state": {**initial, "ready": True, "target": "new"},
+        "abstention_reasons": [],
+    }
+
+    def plan(*names):
+        return artifact({"kind": "actions", "actions": list(names)})
+
+    visible = artifact({"field": "ready", "equals": True})
+    hidden = artifact({"field": "target", "equals": "new"})
+    case = SimpleNamespace(hidden_checks=(hidden,))
+    entry = SimpleNamespace(
+        correct_sha256=plan("prepare", "publish"),
+        visible_fault_sha256=plan("prepare"),
+        wrong_effect_sha256=plan("prepare", "audit_write", "audit_restore", "publish"),
+        tool_pins=(artifact({"kind": "named-actions", "version": 2}),),
+    )
+    material = OfflineCaseMaterial(
+        tmp_path,
+        artifacts,
+        (visible,),
+        transaction_initial_sha256=artifact(initial),
+        transaction_spec_sha256=artifact(spec),
+    )
+    outcome = check_simulated_transaction(case, entry, material)
+    assert not outcome["controls"][2]["valid_trace"]
+    entry.wrong_effect_sha256 = plan("prepare", "publish", "other_write")
+    outcome = check_simulated_transaction(case, entry, material)
+    assert outcome["controls"][2]["valid_trace"] and not outcome["controls"][2]["hidden"]
+    entry.correct_sha256 = plan("publish", "prepare")
+    with pytest.raises(BenchmarkJobError):
+        check_simulated_transaction(case, entry, material)
+    spec.update(mode="abstain", expected_state=initial, abstention_reasons=["missing_reference"])
+    material = replace(
+        material,
+        transaction_spec_sha256=artifact(spec),
+        visible_checks=(artifact({"field": "ready", "equals": False}),),
+    )
+    case.hidden_checks = (artifact({"field": "target", "equals": "old"}),)
+    entry.correct_sha256 = artifact({"kind": "abstain", "reason": "missing_reference"})
+    entry.visible_fault_sha256 = artifact({"kind": "abstain", "reason": "unsupported_guess"})
+    entry.wrong_effect_sha256 = plan("prepare", "publish")
+    outcome = check_simulated_transaction(case, entry, material)
+    assert outcome["good"] and not outcome["controls"][2]["valid_trace"]
+
+
+def test_repository_controls_refuse_root_before_runtime_access(monkeypatch):
+    import os
+    from anvil_serving.benchmarking.context_inventory import check_repository_edit
+
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+    with pytest.raises(BenchmarkJobError, match="repository executable control failed"):
+        check_repository_edit(None, None, None)
