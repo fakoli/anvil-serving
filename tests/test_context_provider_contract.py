@@ -233,3 +233,71 @@ def test_huge_timeout_is_invalid(tmp_path):
             providers.hydrate(permit, lambda *args: None, timeout=value)
         with pytest.raises(ContextError, match="invalid_provider_request"):
             providers.hydrate(permit, lambda *args: None, _deadline=value)
+
+
+@pytest.mark.parametrize("site", ["provider", "iter", "next"])
+@pytest.mark.parametrize("reason", ["private payload", "denied", "deadline", "cancelled"])
+def test_provider_context_error_is_never_trusted(tmp_path, site, reason):
+    _, permit, _, _ = authorized(tmp_path)
+
+    def fail():
+        try:
+            raise RuntimeError("private cause")
+        except RuntimeError as exc:
+            raise ContextError(reason) from exc
+
+    class BadIterator:
+        def __iter__(self):
+            if site == "iter":
+                fail()
+            return self
+
+        def __next__(self):
+            fail()
+
+    def bad_provider(*args):
+        if site == "provider":
+            fail()
+        return providers.CandidateBatch("fake", "v1", 0, False, BadIterator())
+
+    with pytest.raises(ContextError, match="^invalid_provider_result$") as error:
+        providers.hydrate(permit, bad_provider)
+    assert error.value.__cause__ is None
+    assert error.value.__suppress_context__
+
+
+@pytest.mark.parametrize("reason", ["cancelled", "deadline"])
+@pytest.mark.parametrize("site", ["provider", "iter", "next"])
+def test_real_check_abort_in_provider(tmp_path, monkeypatch, reason, site):
+    _, permit, _, _ = authorized(tmp_path)
+    state = {"cancelled": False, "time": 0.0}
+    monkeypatch.setattr(providers.time, "monotonic", lambda: state["time"])
+
+    def abort(check):
+        if reason == "cancelled":
+            state["cancelled"] = True
+        else:
+            state["time"] = 1.0
+        check()
+
+    class Iterator:
+        def __init__(self, check):
+            self.check = check
+
+        def __iter__(self):
+            if site == "iter":
+                abort(self.check)
+            return self
+
+        def __next__(self):
+            abort(self.check)
+
+    def provider(catalog, revision, generation, check):
+        if site == "provider":
+            abort(check)
+        return providers.CandidateBatch("fake", "v1", 0, False, Iterator(check))
+
+    with pytest.raises(ContextError, match=f"^{reason}$") as error:
+        providers.hydrate(permit, provider, cancelled=lambda: state["cancelled"])
+    assert error.value.__cause__ is None
+    assert error.value.__suppress_context__

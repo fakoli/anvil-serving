@@ -99,11 +99,22 @@ def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: Fals
             raise ContextError("invalid_provider_request")
         deadline = min(deadline, _deadline)
 
+    check_abort = None
+
     def check():
-        if cancelled():
-            raise ContextError("cancelled")
-        if time.monotonic() >= deadline:
-            raise ContextError("deadline")
+        nonlocal check_abort
+        reason = (
+            "cancelled" if cancelled() else "deadline" if time.monotonic() >= deadline else None
+        )
+        if reason is not None:
+            error = ContextError(reason)
+            check_abort = (error, reason)
+            raise error from None
+
+    def provider_failure(error):
+        if check_abort is not None and error is check_abort[0]:
+            raise ContextError(check_abort[1]) from None
+        raise ContextError("invalid_provider_result") from None
 
     def evaluate(files):
         check()
@@ -122,10 +133,8 @@ def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: Fals
         check()
         try:
             batch = provider(catalog, grant.revision, generation, check)
-        except ContextError:
-            raise
-        except Exception:
-            raise ContextError("invalid_provider_result") from None
+        except Exception as error:
+            provider_failure(error)
         check()
         identifier = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,63}"
         if not (
@@ -143,10 +152,8 @@ def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: Fals
             raise ContextError("invalid_provider_result")
         try:
             offered = iter(batch.candidates)
-        except ContextError:
-            raise
-        except Exception:
-            raise ContextError("invalid_provider_result") from None
+        except Exception as error:
+            provider_failure(error)
 
         def checked():
             while True:
@@ -155,10 +162,8 @@ def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: Fals
                     item = next(offered)
                 except StopIteration:
                     return
-                except ContextError:
-                    raise
-                except Exception:
-                    raise ContextError("invalid_provider_result") from None
+                except Exception as error:
+                    provider_failure(error)
                 check()
                 yield item
 
