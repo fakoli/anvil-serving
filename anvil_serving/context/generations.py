@@ -38,7 +38,7 @@ class Generations:
         self._next_reconcile = 0
         self._observed = None
         self._active = None
-        self._retired = None
+        self._retired = []
         self._building = False
         self._sequence = 0
 
@@ -81,7 +81,7 @@ class Generations:
         with self._lock:
             if self._building:
                 raise ContextError("index_busy")
-            if self._retired is not None:
+            if self._retired:
                 raise ContextError("retirement_pending")
             if grant.revision != self._observed:
                 raise ContextError("revision_conflict")
@@ -99,7 +99,7 @@ class Generations:
                 old = self._active
                 self._active = _Generation(snapshot, grant, index)
                 if old is not None and old.readers:
-                    self._retired = old
+                    self._retired.append(old)
         finally:
             with self._lock:
                 self._building = False
@@ -124,12 +124,13 @@ class Generations:
     def revoke(self):
         with self._lock:
             self._sequence += 1
-            for generation in (self._active, self._retired):
-                if generation is not None:
-                    generation.revoked = True
-            self._active = None
-            if self._retired is not None and not self._retired.readers:
-                self._retired = None
+            if self._active is not None:
+                self._active.revoked = True
+                if self._active.readers:
+                    self._retired.append(self._active)
+                self._active = None
+            for generation in self._retired:
+                generation.revoked = True
 
 
 class GenerationPermit:
@@ -162,8 +163,8 @@ class GenerationPermit:
             if not self._closed:
                 self._closed = True
                 self._generation.readers -= 1
-                if self._owner._retired is self._generation and not self._generation.readers:
-                    self._owner._retired = None
+                if self._generation in self._owner._retired and not self._generation.readers:
+                    self._owner._retired.remove(self._generation)
 
     def __enter__(self):
         self.check()

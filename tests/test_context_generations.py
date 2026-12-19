@@ -75,3 +75,18 @@ def test_changed_ref_and_revocation_prevent_disclosure():
     with pytest.raises(ContextError, match="denied"):
         lease.evaluate(lambda files: owner.revoke())
     lease.close()
+
+
+def test_revoke_keeps_draining_readers_bounded():
+    ref = "a" * 40
+    owner = Generations(lambda: ref, clock=lambda: 1)
+    owner.tick()
+    snapshot, grant = view(ref, 1, b"source\n")
+    owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    lease = owner.bind(CALLER, DESTINATION, "project", ref)
+    owner.revoke()
+    next_snapshot, next_grant = view(ref, 2, b"new source\n")
+    with pytest.raises(ContextError, match="retirement_pending"):
+        owner.publish(next_snapshot, next_grant, approved_sha256=next_snapshot.sha256)
+    lease.close()
+    owner.publish(next_snapshot, next_grant, approved_sha256=next_snapshot.sha256)
