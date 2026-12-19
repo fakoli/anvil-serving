@@ -10,6 +10,7 @@ The caller schedules tick() at least once a minute and supplies current source p
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -42,6 +43,15 @@ def git_ref_observer(root, ref="HEAD"):
     return observe
 
 
+@dataclass(frozen=True)
+class Approval:
+    """Trusted owner-issued, process-local approval; never deserialize from a caller."""
+
+    grant: Grant
+    policy: object
+    fence: object
+
+
 @dataclass(eq=False)
 class _Generation:
     snapshot: object
@@ -50,6 +60,7 @@ class _Generation:
     policy: object = None
     directory: Path | None = None
     readers: int = 0
+    operations: int = 0
     revoked: bool = False
 
 
@@ -71,7 +82,9 @@ class Generations:
             raise ContextError("storage_unavailable")
         self._observe_ref = observe_ref
         self._observe_policy = observe_policy
-        self._policy = observe_policy()
+        self._policy = self._read_policy()
+        self._fence = object()
+        self._observation_failed = False
         self._field_index = field_index
         self._quota_bytes = quota_bytes
         self._directory = Path(directory) if directory is not None else None
@@ -91,27 +104,30 @@ class Generations:
             self._directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             if self._directory.is_symlink() or self._directory.stat().st_mode & 0o077:
                 raise ContextError("unsafe_storage")
-            marker = self._directory / "owner.json"
-            fresh_storage = not marker.exists()
-            if fresh_storage:
-                if any(self._directory.iterdir()):
-                    raise ContextError("unowned_storage")
-                self._write(marker, b'{"owner":"context-generations/v1"}')
-            if self._read_private(marker) != b'{"owner":"context-generations/v1"}':
-                raise ContextError("unowned_storage")
             try:
                 descriptor = os.open(
-                    self._directory / "owner.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600
+                    self._directory / "owner.lock",
+                    os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+                    0o600,
                 )
             except OSError:
                 raise ContextError("unsafe_storage") from None
-            self._directory_lock = os.fdopen(descriptor, "a+b")
             metadata = os.fstat(descriptor)
             if not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o077:
-                self._directory_lock.close()
+                os.close(descriptor)
                 raise ContextError("unsafe_storage")
+            self._directory_lock = os.fdopen(descriptor, "a+b")
             try:
                 fcntl.flock(self._directory_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                # Initialization decisions and writes are serialized with every owner.
+                marker = self._directory / "owner.json"
+                fresh_storage = not marker.exists() and not marker.is_symlink()
+                if fresh_storage:
+                    if any(path.name != "owner.lock" for path in self._directory.iterdir()):
+                        raise ContextError("unowned_storage")
+                    self._write(marker, b'{"owner":"context-generations/v1"}')
+                if self._read_private(marker) != b'{"owner":"context-generations/v1"}':
+                    raise ContextError("unowned_storage")
                 receipt = self._directory / "receipt.json"
                 if receipt.is_symlink():
                     raise ValueError()
@@ -123,7 +139,7 @@ class Generations:
                 state = json.loads(self._read_private(receipt))
                 if (
                     type(state["epoch"]) is not int
-                    or state["epoch"] < 0
+                    or not 0 <= state["epoch"] <= 2**63 - 1
                     or (state["epoch"] == 0 and state["manifest"] is not None)
                     or (state["epoch"] > 0 and not re.fullmatch(r"[0-9a-f]{64}", state["manifest"]))
                 ):
@@ -138,8 +154,10 @@ class Generations:
                 if temporary_receipt.is_symlink():
                     raise ValueError()
                 temporary_receipt.unlink(missing_ok=True)
-            except Exception:
+            except Exception as error:
                 self._directory_lock.close()
+                if isinstance(error, ContextError) and str(error) == "unowned_storage":
+                    raise
                 raise ContextError("storage_unavailable") from None
         self._clock = clock
         self._monotonic = monotonic
@@ -164,11 +182,26 @@ class Generations:
             now = self._monotonic()
             if not self._dirty and now < self._next_reconcile:
                 return self._observed
-            revision = self._observe_ref()
-            policy = self._observe_policy()
-            if policy != self._policy:
-                self.revoke()
-                self._policy = policy
+            try:
+                try:
+                    policy = self._current_policy()
+                except ContextError:
+                    self.revoke()
+                    raise
+                if policy != self._policy:
+                    self.revoke()
+                    self._policy = policy
+                revision = self._read_ref()
+            except ContextError:
+                self._observed = None
+                self._observation_failed = True
+                self._failure = "observation_failed"
+                self._sequence += 1
+                self._dirty = True
+                raise
+            self._observation_failed = False
+            if self._failure == "observation_failed":
+                self._failure = None
             self._dirty = False
             self._next_reconcile = now + 60
             if revision != self._observed:
@@ -191,8 +224,93 @@ class Generations:
                 "queued": int(self._dirty),
             }
 
-    def publish(self, snapshot, grant, *, approved_sha256):
-        if not isinstance(grant, Grant) or approved_sha256 != grant.manifest:
+    def _read_policy(self):
+        try:
+            policy = self._observe_policy()
+            if policy is not None and type(policy) not in (str, int):
+                raise ValueError()
+            return policy
+        except Exception:
+            raise ContextError("observation_failed") from None
+
+    def _current_policy(self):
+        """Reconcile observed authority at every boundary, including ABA changes."""
+        try:
+            policy = self._read_policy()
+        except ContextError:
+            self.revoke()
+            self._failure = "observation_failed"
+            self._observation_failed = True
+            raise
+        if policy != self._policy:
+            self.revoke()
+            self._policy = policy
+        return policy
+
+    def _read_ref(self):
+        try:
+            revision = self._observe_ref()
+            if not isinstance(revision, str) or not re.fullmatch(
+                r"[0-9a-f]{40}(?:[0-9a-f]{24})?", revision
+            ):
+                raise ValueError()
+            if revision != self._observed:
+                self._sequence += 1
+                self._observed = revision
+            self._observation_failed = False
+            return revision
+        except Exception:
+            self._observed = None
+            self._observation_failed = True
+            self._failure = "observation_failed"
+            self._dirty = True
+            self._sequence += 1
+            raise ContextError("observation_failed") from None
+
+    def approve(self, snapshot, grant, *, approved_sha256, expected_policy):
+        """Explicit trusted approval event, bound to current policy and owner lifetime.
+
+        Invoke only after owner review, never automatically to refresh a stale token.
+        Restart and revoke destroy every issued token, including unused higher epochs.
+        """
+        if not isinstance(grant, Grant):
+            raise ContextError("denied")
+        try:
+            self._validator._check(grant, snapshot)
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            raise ContextError("denied") from None
+        with self._lock:
+            current_policy = self._current_policy()
+            if (
+                self._closed
+                or expected_policy != current_policy
+                or expected_policy != self._policy
+                or approved_sha256 != grant.manifest
+                or type(grant.epoch) is not int
+                or not 0 < grant.epoch <= 2**63 - 1
+            ):
+                raise ContextError("denied")
+            self._validator._check(grant, snapshot)
+            return Approval(grant, expected_policy, self._fence)
+
+    def _check_approval(self, approval, grant):
+        current_policy = self._current_policy()
+        if (
+            not isinstance(approval, Approval)
+            or approval.grant != grant
+            or approval.fence is not self._fence
+            or approval.policy != self._policy
+            or approval.policy != current_policy
+        ):
+            raise ContextError("approval_stale")
+
+    def publish(self, snapshot, grant, *, approved_sha256, approval=None):
+        if (
+            not isinstance(grant, Grant)
+            or approved_sha256 != grant.manifest
+            or type(grant.epoch) is not int
+            or not 0 < grant.epoch <= 2**63 - 1
+        ):
             raise ContextError("denied")
         try:
             self._validator._check(grant, snapshot)
@@ -203,6 +321,7 @@ class Generations:
         with self._lock:
             if self._closed:
                 raise ContextError("denied")
+            self._check_approval(approval, grant)
             if grant.epoch <= self._epoch:
                 raise ContextError("stale_epoch")
             if self._building:
@@ -212,7 +331,7 @@ class Generations:
                 raise ContextError("retirement_pending")
             if grant.revision != self._observed:
                 raise ContextError("revision_conflict")
-            if self._observe_policy() != self._policy:
+            if self._current_policy() != self._policy:
                 self.revoke()
                 raise ContextError("policy_conflict")
             if (
@@ -228,7 +347,11 @@ class Generations:
                     raise ContextError("quota_exceeded")
             # Consume an approval before work starts, so cancellation/revocation
             # cannot replay an in-flight grant, including after a process crash.
-            self._record_epoch(grant)
+            try:
+                self._record_epoch(grant)
+            except (OSError, ContextError):
+                self._failure = "storage_unavailable"
+                raise ContextError("storage_unavailable") from None
             self._approved = grant.revision
             self._failure = None
             self._building = True
@@ -256,11 +379,11 @@ class Generations:
 
                 index.fields = FieldIndex(files, index, cancelled)
             with self._lock:
-                current_ref = self._observe_ref()
+                current_ref = self._read_ref()
                 if sequence != self._sequence or current_ref != grant.revision:
                     self._dirty = True
                     raise ContextError("revision_conflict")
-                if self._observe_policy() != self._policy:
+                if self._current_policy() != self._policy:
                     self.revoke()
                     raise ContextError("policy_conflict")
                 self._validator._check(grant, snapshot)
@@ -270,12 +393,13 @@ class Generations:
                     staged = target
                     self._sync_directory(self._directory)
                 # Filesystem sync may block: recheck immediately before visibility.
-                if self._observe_ref() != grant.revision or sequence != self._sequence:
+                if self._read_ref() != grant.revision or sequence != self._sequence:
                     self._dirty = True
                     raise ContextError("revision_conflict")
-                if self._observe_policy() != self._policy:
+                if self._current_policy() != self._policy:
                     self.revoke()
                     raise ContextError("policy_conflict")
+                self._check_approval(approval, grant)
                 self._validator._check(grant, snapshot)
                 old = self._active
                 self._active = _Generation(snapshot, grant, index, self._policy, staged)
@@ -309,7 +433,7 @@ class Generations:
             try:
                 expected_receipt = canonical({"epoch": grant.epoch, "manifest": grant.manifest})
                 self._write(receipt, expected_receipt)
-                if receipt.read_bytes() != expected_receipt:
+                if self._read_private(receipt) != expected_receipt:
                     raise ContextError("corrupt_staging")
                 os.replace(receipt, self._directory / "receipt.json")
                 self._epoch = grant.epoch
@@ -323,7 +447,7 @@ class Generations:
     @staticmethod
     def _read_private(path):
         try:
-            descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except OSError:
             raise ContextError("unsafe_storage") from None
         with os.fdopen(descriptor, "rb") as stream:
@@ -337,8 +461,12 @@ class Generations:
 
     @staticmethod
     def _write(path, data):
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         with os.fdopen(descriptor, "wb") as stream:
+            metadata = os.fstat(descriptor)
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o077:
+                raise ContextError("unsafe_storage")
+            stream.truncate(0)
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
@@ -366,8 +494,21 @@ class Generations:
 
     def _reclaim_retired(self):
         """Retry unpinned cleanup without changing committed authority or outcomes."""
+        try:
+            now = self._clock()
+            if not isinstance(now, (int, float)):
+                raise ValueError()
+        except Exception:
+            now = float("nan")
+        generations = tuple(self._retired) + ((self._active,) if self._active is not None else ())
+        for generation in generations:
+            if not math.isfinite(now) or now >= generation.grant.expires:
+                generation.revoked = True
+                if generation is self._active:
+                    self._active = None
+                    self._retired.append(generation)
         for generation in tuple(self._retired):
-            if generation.readers:
+            if generation.operations or (generation.readers and not generation.revoked):
                 continue
             try:
                 self._discard(generation)
@@ -376,7 +517,8 @@ class Generations:
             else:
                 self._retired.remove(generation)
         if self._failure == "cleanup_pending" and not any(
-            not generation.readers for generation in self._retired
+            not generation.operations and (generation.revoked or not generation.readers)
+            for generation in self._retired
         ):
             self._failure = None
 
@@ -386,10 +528,11 @@ class Generations:
 
     def close(self):
         with self._lock:
+            self._reclaim_retired()
             if (
                 self._building
-                or any(g.readers for g in self._retired)
-                or (self._active is not None and self._active.readers)
+                or any(g.operations or (g.readers and not g.revoked) for g in self._retired)
+                or (self._active is not None and (self._active.readers or self._active.operations))
             ):
                 raise ContextError("index_busy")
             self.revoke()
@@ -399,12 +542,13 @@ class Generations:
 
     def bind(self, caller, destination, collection, revision):
         with self._lock:
+            self._current_policy()
+            self._reclaim_retired()
             generation = self._active
             if self._closed or generation is None or generation.revoked:
                 raise ContextError("denied")
-            if self._observe_policy() != self._policy:
-                self.revoke()
-                raise ContextError("denied")
+            if self._observation_failed or revision != self._observed:
+                raise ContextError("revision_conflict")
             grant = generation.grant
             if (caller, destination, collection, revision) != (
                 grant.caller,
@@ -420,6 +564,7 @@ class Generations:
     def revoke(self):
         with self._lock:
             self._sequence += 1
+            self._fence = object()
             if self._active is not None:
                 self._retired.append(self._active)
                 self._active = None
@@ -435,18 +580,18 @@ class GenerationPermit:
     def __init__(self, owner, generation):
         self._owner = owner
         self._generation = generation
-        self.grant = generation.grant
         self._closed = False
+
+    @property
+    def grant(self):
+        return self._generation.grant
 
     def check(self):
         with self._owner._lock:
             if self._closed or self._generation.revoked:
                 raise ContextError("denied")
-            if self._owner._observe_policy() != self._generation.policy:
-                if self._owner._active is self._generation:
-                    self._owner.revoke()
-                else:
-                    self._generation.revoked = True
+            policy = self._owner._current_policy()
+            if self._generation.revoked or policy != self._generation.policy:
                 raise ContextError("denied")
             self._owner._validator._check(self.grant, self._generation.snapshot)
 
@@ -460,9 +605,15 @@ class GenerationPermit:
                 {k: self._generation.snapshot.files[k] for k in self.grant.labels}
             )
             index = self._generation.index
-        result = operation(files, index)
-        self.check()
-        return result
+            self._generation.operations += 1
+        try:
+            result = operation(files, index)
+            self.check()
+            return result
+        finally:
+            with self._owner._lock:
+                self._generation.operations -= 1
+                self._owner._reclaim_retired()
 
     def close(self):
         with self._owner._lock:

@@ -16,6 +16,13 @@ CALLER = Caller("owner", "client", True)
 DESTINATION = Destination("alias", "route", "context-local", "model", "template", "tokenizer")
 
 
+def publish(owner, snapshot, grant, *, approved_sha256):
+    approval = owner.approve(
+        snapshot, grant, approved_sha256=approved_sha256, expected_policy=owner._read_policy()
+    )
+    return owner.publish(snapshot, grant, approved_sha256=approved_sha256, approval=approval)
+
+
 def view(revision, epoch, data):
     snapshot = Snapshot("project", revision, epoch, "context-local", {"code.py": data})
     grant = Grant(
@@ -48,22 +55,22 @@ def test_coalescing_reconciliation_and_pinned_readers():
     owner.tick()
     assert len(calls) == 2
     first, grant = view(ref[0], 1, b"def old_symbol():\n    pass\n")
-    owner.publish(first, grant, approved_sha256=first.sha256)
+    publish(owner, first, grant, approved_sha256=first.sha256)
     old = owner.bind(CALLER, DESTINATION, "project", ref[0])
     ref[0] = "b" * 40
     now[0] = 60
     owner.tick()
     assert owner.status()["pending_review"]
     second, next_grant = view(ref[0], 2, b"def new_symbol():\n    pass\n")
-    owner.publish(second, next_grant, approved_sha256=second.sha256)
+    publish(owner, second, next_grant, approved_sha256=second.sha256)
     assert search(old, "old_symbol").records
     with owner.bind(CALLER, DESTINATION, "project", ref[0]) as current:
         assert search(current, "new_symbol").records
     third, third_grant = view(ref[0], 3, b"def third():\n    pass\n")
     with pytest.raises(ContextError, match="retirement_pending"):
-        owner.publish(third, third_grant, approved_sha256=third.sha256)
+        publish(owner, third, third_grant, approved_sha256=third.sha256)
     old.close()
-    owner.publish(third, third_grant, approved_sha256=third.sha256)
+    publish(owner, third, third_grant, approved_sha256=third.sha256)
 
 
 def test_changed_ref_and_revocation_prevent_disclosure():
@@ -73,10 +80,10 @@ def test_changed_ref_and_revocation_prevent_disclosure():
     first, grant = view(ref[0], 1, b"source\n")
     ref[0] = "b" * 40
     with pytest.raises(ContextError, match="revision_conflict"):
-        owner.publish(first, grant, approved_sha256=first.sha256)
+        publish(owner, first, grant, approved_sha256=first.sha256)
     owner.tick()
     second, grant = view(ref[0], 2, b"source\n")
-    owner.publish(second, grant, approved_sha256=second.sha256)
+    publish(owner, second, grant, approved_sha256=second.sha256)
     lease = owner.bind(CALLER, DESTINATION, "project", ref[0])
     with pytest.raises(ContextError, match="denied"):
         lease.evaluate(lambda files: owner.revoke())
@@ -88,14 +95,14 @@ def test_revoke_keeps_draining_readers_bounded():
     owner = Generations(lambda: ref, clock=lambda: 1)
     owner.tick()
     snapshot, grant = view(ref, 1, b"source\n")
-    owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
     lease = owner.bind(CALLER, DESTINATION, "project", ref)
     owner.revoke()
     next_snapshot, next_grant = view(ref, 2, b"new source\n")
-    with pytest.raises(ContextError, match="retirement_pending"):
-        owner.publish(next_snapshot, next_grant, approved_sha256=next_snapshot.sha256)
+    publish(owner, next_snapshot, next_grant, approved_sha256=next_snapshot.sha256)
+    with pytest.raises(ContextError, match="denied"):
+        lease.check()
     lease.close()
-    owner.publish(next_snapshot, next_grant, approved_sha256=next_snapshot.sha256)
 
 
 @POSIX_STORAGE
@@ -105,7 +112,7 @@ def test_durable_restart_rejects_replay_and_corrupt_receipt(tmp_path):
     owner = Generations(lambda: ref, clock=lambda: 1, directory=directory)
     owner.tick()
     snapshot, grant = view(ref, 1, b"source\n")
-    owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
     with pytest.raises(ContextError, match="storage_unavailable"):
         Generations(lambda: ref, directory=directory)
     owner.close()
@@ -116,7 +123,7 @@ def test_durable_restart_rejects_replay_and_corrupt_receipt(tmp_path):
     assert recovered.status()["active"] is None
     assert not list(directory.glob("staging-*"))
     with pytest.raises(ContextError, match="stale_epoch"):
-        recovered.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+        publish(recovered, snapshot, grant, approved_sha256=snapshot.sha256)
     recovered.close()
     (directory / "receipt.json").write_bytes(b"broken")
     with pytest.raises(ContextError, match="storage_unavailable"):
@@ -137,7 +144,7 @@ def test_interrupted_build_preserves_authorized_previous(tmp_path, monkeypatch, 
     )
     owner.tick()
     first, grant = view(ref[0], 1, b"old\n")
-    owner.publish(first, grant, approved_sha256=first.sha256)
+    publish(owner, first, grant, approved_sha256=first.sha256)
     lease = owner.bind(CALLER, DESTINATION, "project", ref[0])
     second, next_grant = view(ref[0], 2, b"new\n")
     original_index = module.LexicalIndex
@@ -160,7 +167,7 @@ def test_interrupted_build_preserves_authorized_previous(tmp_path, monkeypatch, 
     monkeypatch.setattr(module, "LexicalIndex", interrupted)
     monkeypatch.setattr(owner, "_write", failing_write)
     with pytest.raises(ContextError):
-        owner.publish(second, next_grant, approved_sha256=second.sha256)
+        publish(owner, second, next_grant, approved_sha256=second.sha256)
     assert not list((tmp_path / "state").glob("staging-*"))
     if fault == "policy":
         with pytest.raises(ContextError, match="denied"):
@@ -177,18 +184,18 @@ def test_quota_and_draining_generation_disk_bound(tmp_path):
     owner = Generations(lambda: ref, clock=lambda: 1, directory=tmp_path / "state")
     owner.tick()
     first, grant = view(ref, 1, b"old\n")
-    owner.publish(first, grant, approved_sha256=first.sha256)
+    publish(owner, first, grant, approved_sha256=first.sha256)
     lease = owner.bind(CALLER, DESTINATION, "project", ref)
     second, grant = view(ref, 2, b"new\n")
-    owner.publish(second, grant, approved_sha256=second.sha256)
+    publish(owner, second, grant, approved_sha256=second.sha256)
     assert len(list((tmp_path / "state").glob("generation-*"))) == 2
     third, grant = view(ref, 3, b"third\n")
     with pytest.raises(ContextError, match="retirement_pending"):
-        owner.publish(third, grant, approved_sha256=third.sha256)
+        publish(owner, third, grant, approved_sha256=third.sha256)
     lease.close()
     owner._quota_bytes = 1
     with pytest.raises(ContextError, match="quota_exceeded"):
-        owner.publish(third, grant, approved_sha256=third.sha256)
+        publish(owner, third, grant, approved_sha256=third.sha256)
     assert len(list((tmp_path / "state").glob("generation-*"))) == 1
     owner.close()
 
@@ -201,7 +208,7 @@ def test_revocation_during_blocked_read_and_build(tmp_path, monkeypatch):
     owner = Generations(lambda: "a" * 40, clock=lambda: 1, directory=tmp_path / "state")
     owner.tick()
     snapshot, grant = view("a" * 40, 1, b"old\n")
-    owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
     lease = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
     entered, resume = threading.Event(), threading.Event()
     errors = []
@@ -239,7 +246,7 @@ def test_revocation_during_blocked_read_and_build(tmp_path, monkeypatch):
 
     def build():
         try:
-            owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+            publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
         except ContextError as error:
             errors.append(str(error))
 
@@ -304,7 +311,8 @@ def test_100_seeded_git_transitions_against_clean_rebuild(tmp_path):
             target = paths[0] if operation == "edit" and paths else repository / f"file_{step}.py"
             target.write_text(f"def symbol_{step}():\n    return {randomizer.randrange(1000)}\n")
         git("add", "-A")
-        git("commit", "--allow-empty", "-qm", f"transition {step}")
+        if operation != "reset":
+            git("commit", "--allow-empty", "-qm", f"transition {step}")
         # One third of events are missed; periodic reconciliation is authoritative.
         if step % 3:
             owner.hint()
@@ -323,7 +331,7 @@ def test_100_seeded_git_transitions_against_clean_rebuild(tmp_path):
         grant = Grant(
             CALLER, DESTINATION, "project", revision, snapshot.sha256, step, frozenset(names), 1000
         )
-        owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+        publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
         # Independent legacy authority builds directly from freshly read Git blobs.
         rebuilt = candidate_snapshot(
             repository,
@@ -358,7 +366,7 @@ def test_100_seeded_git_transitions_against_clean_rebuild(tmp_path):
             )
             owner.tick()
             with pytest.raises(ContextError, match="stale_epoch"):
-                owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+                publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
     owner.close()
 
 
@@ -408,7 +416,7 @@ def test_broader_snapshot_is_not_materialized(tmp_path):
     owner = Generations(lambda: "a" * 40, clock=lambda: 1, directory=tmp_path / "state")
     owner.tick()
     with pytest.raises(ContextError, match="scope_mismatch"):
-        owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+        publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
     assert not list((tmp_path / "state").glob("generation-*"))
     owner.close()
 
@@ -418,14 +426,14 @@ def test_old_revoked_permit_cannot_revoke_new_policy():
     owner = Generations(lambda: "a" * 40, clock=lambda: 1, observe_policy=lambda: policy[0])
     owner.tick()
     snapshot, grant = view("a" * 40, 1, b"old")
-    owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
     old = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
     policy[0] = 2
     owner.hint()
     owner.tick()
     old.close()
     snapshot, grant = view("a" * 40, 2, b"new")
-    owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
     with pytest.raises(ContextError, match="denied"):
         old.check()
     with owner.bind(CALLER, DESTINATION, "project", "a" * 40) as current:
@@ -447,7 +455,7 @@ def test_unsupported_durable_platform_is_typed_before_filesystem_access(tmp_path
         owner = Generations(lambda: "a" * 40, clock=lambda: 1)
         owner.tick()
         snapshot, grant = view("a" * 40, 1, b"source")
-        owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+        publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
         owner.close()
     assert not directory.exists()
     with monkeypatch.context() as patch:
@@ -474,7 +482,7 @@ def test_lost_receipt_never_reinitializes_or_deletes_orphans(tmp_path, damage):
     owner = Generations(lambda: "a" * 40, clock=lambda: 1, directory=directory)
     owner.tick()
     snapshot, grant = view("a" * 40, 7, b"source")
-    owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
     # Simulate process termination without clean shutdown, releasing its OS lock.
     owner._directory_lock.close()
     receipt = directory / "receipt.json"
@@ -503,7 +511,7 @@ def test_cleanup_failure_after_publication_or_reader_close_is_retryable(
     owner = Generations(lambda: "a" * 40, clock=lambda: 1, directory=tmp_path / "state")
     owner.tick()
     snapshot, grant = view("a" * 40, 1, b"old")
-    owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
     lease = owner.bind(CALLER, DESTINATION, "project", "a" * 40) if pinned else None
     original = module.shutil.rmtree
 
@@ -515,7 +523,7 @@ def test_cleanup_failure_after_publication_or_reader_close_is_retryable(
     monkeypatch.setattr(module.shutil, "rmtree", fail_old)
     snapshot, grant = view("a" * 40, 2, b"new")
     # A committed publish must return success even when retired cleanup fails.
-    owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
     if lease:
         lease.close()
         lease.close()
@@ -527,13 +535,13 @@ def test_cleanup_failure_after_publication_or_reader_close_is_retryable(
         assert current.evaluate(dict) == {"code.py": b"new"}
     third, third_grant = view("a" * 40, 3, b"third")
     with pytest.raises(ContextError, match="retirement_pending"):
-        owner.publish(third, third_grant, approved_sha256=third.sha256)
+        publish(owner, third, third_grant, approved_sha256=third.sha256)
     monkeypatch.setattr(module.shutil, "rmtree", original)
     # Reconciliation retries even when no new ref notification is due.
     owner.tick()
     assert owner.status()["retired"] == 0
     assert owner.status()["failure"] is None
-    owner.publish(third, third_grant, approved_sha256=third.sha256)
+    publish(owner, third, third_grant, approved_sha256=third.sha256)
     owner.close()
 
 
@@ -544,10 +552,10 @@ def test_revocation_denies_all_readers_before_failed_cleanup(tmp_path, monkeypat
     owner = Generations(lambda: "a" * 40, clock=lambda: 1, directory=tmp_path / "state")
     owner.tick()
     first, grant = view("a" * 40, 1, b"old")
-    owner.publish(first, grant, approved_sha256=first.sha256)
+    publish(owner, first, grant, approved_sha256=first.sha256)
     old = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
     second, grant = view("a" * 40, 2, b"new")
-    owner.publish(second, grant, approved_sha256=second.sha256)
+    publish(owner, second, grant, approved_sha256=second.sha256)
     original = module.shutil.rmtree
 
     def failed_cleanup(path):
@@ -579,7 +587,7 @@ def test_failed_permit_enter_releases_reader(cause):
     owner = Generations(lambda: "a" * 40, clock=lambda: now[0], observe_policy=lambda: policy[0])
     owner.tick()
     snapshot, grant = view("a" * 40, 1, b"source")
-    owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
     permit = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
     if cause == "expiry":
         now[0] = 1001
@@ -617,7 +625,7 @@ def test_failed_stage_cleanup_does_not_replace_active_generation(tmp_path, monke
     owner = Generations(lambda: "a" * 40, clock=lambda: 1, directory=tmp_path / "state")
     owner.tick()
     first, grant = view("a" * 40, 1, b"old")
-    owner.publish(first, grant, approved_sha256=first.sha256)
+    publish(owner, first, grant, approved_sha256=first.sha256)
     old = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
     original = module.shutil.rmtree
 
@@ -634,7 +642,7 @@ def test_failed_stage_cleanup_does_not_replace_active_generation(tmp_path, monke
     monkeypatch.setattr(module, "LexicalIndex", cancel_build)
     second, grant = view("a" * 40, 2, b"new")
     with pytest.raises(ContextError, match="storage_unavailable"):
-        owner.publish(second, grant, approved_sha256=second.sha256)
+        publish(owner, second, grant, approved_sha256=second.sha256)
     assert old.evaluate(dict) == {"code.py": b"old"}
     assert not owner.status()["building"]
     assert list((tmp_path / "state").glob("staging-*"))
@@ -645,5 +653,407 @@ def test_failed_stage_cleanup_does_not_replace_active_generation(tmp_path, monke
     recovered.tick()
     assert not list((tmp_path / "state").glob("staging-*"))
     with pytest.raises(ContextError, match="stale_epoch"):
-        recovered.publish(second, grant, approved_sha256=second.sha256)
+        publish(recovered, second, grant, approved_sha256=second.sha256)
     recovered.close()
+
+
+@POSIX_STORAGE
+def test_delayed_first_open_cannot_reset_epoch(tmp_path, monkeypatch):
+    import fcntl
+    import threading
+
+    entered, resume = threading.Event(), threading.Event()
+    original = fcntl.flock
+    results = []
+
+    def delayed_flock(*args):
+        if threading.current_thread().name == "delayed-owner":
+            entered.set()
+            assert resume.wait(3)
+        return original(*args)
+
+    monkeypatch.setattr(fcntl, "flock", delayed_flock)
+    directory = tmp_path / "state"
+
+    def delayed_open():
+        owner = Generations(lambda: "a" * 40, clock=lambda: 1, directory=directory)
+        results.append(owner.status()["epoch"])
+        owner.close()
+
+    thread = threading.Thread(target=delayed_open, name="delayed-owner")
+    thread.start()
+    assert entered.wait(3)
+    owner = Generations(lambda: "a" * 40, clock=lambda: 1, directory=directory)
+    owner.tick()
+    snapshot, grant = view("a" * 40, 7, b"source")
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
+    owner.close()
+    resume.set()
+    thread.join(3)
+    assert not thread.is_alive()
+    assert results == [7]
+
+
+@POSIX_STORAGE
+@pytest.mark.parametrize("name", ["owner.json", "owner.lock", "receipt.json", "receipt.tmp"])
+def test_fifo_metadata_denied_without_blocking(tmp_path, name):
+    import time
+
+    directory = tmp_path / "state"
+    owner = Generations(lambda: "a" * 40, clock=lambda: 1, directory=directory)
+    owner.tick()
+    if name != "receipt.tmp":
+        owner.close()
+    path = directory / name
+    path.unlink(missing_ok=True)
+    os.mkfifo(path, 0o600)
+    started = time.monotonic()
+    with pytest.raises(ContextError):
+        if name == "receipt.tmp":
+            snapshot, grant = view("a" * 40, 1, b"source")
+            publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
+        else:
+            Generations(lambda: "a" * 40, directory=directory)
+    assert time.monotonic() - started < 1
+    if name == "receipt.tmp":
+        assert owner.status()["failure"] == "storage_unavailable"
+        owner.close()
+
+
+@POSIX_STORAGE
+@pytest.mark.parametrize("transition", ["policy", "revoke", "restart"])
+def test_unused_approval_cannot_cross_authorization_fence(tmp_path, transition):
+    policy = ["P1"]
+    directory = tmp_path / "state"
+    owner = Generations(
+        lambda: "a" * 40, clock=lambda: 1, directory=directory, observe_policy=lambda: policy[0]
+    )
+    owner.tick()
+    snapshot, grant = view("a" * 40, 100, b"source")
+    approval = owner.approve(snapshot, grant, approved_sha256=snapshot.sha256, expected_policy="P1")
+    if transition == "policy":
+        policy[0] = "P2"
+        owner.hint()
+        owner.tick()
+    elif transition == "revoke":
+        owner.revoke()
+    else:
+        owner.close()
+        owner = Generations(
+            lambda: "a" * 40, clock=lambda: 1, directory=directory, observe_policy=lambda: policy[0]
+        )
+        owner.tick()
+    with pytest.raises(ContextError, match="approval_stale"):
+        owner.publish(snapshot, grant, approved_sha256=snapshot.sha256, approval=approval)
+    # A genuinely new owner approval is allowed, including after restart.
+    fresh = owner.approve(
+        snapshot, grant, approved_sha256=snapshot.sha256, expected_policy=policy[0]
+    )
+    owner.publish(snapshot, grant, approved_sha256=snapshot.sha256, approval=fresh)
+    owner.close()
+
+
+def test_observer_failure_revokes_policy_before_git_and_blocks_stale_binds():
+    ref, policy = ["a" * 40], ["P1"]
+    owner = Generations(lambda: ref[0], clock=lambda: 1, observe_policy=lambda: policy[0])
+    owner.tick()
+    snapshot, grant = view(ref[0], 1, b"source")
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
+    old = owner.bind(CALLER, DESTINATION, "project", ref[0])
+    ref[0] = "b" * 40
+    owner.hint()
+    owner.tick()
+    with pytest.raises(ContextError, match="revision_conflict"):
+        owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+    assert old.evaluate(dict) == {"code.py": b"source"}
+    policy[0], ref[0] = "P2", None
+    owner.hint()
+    with pytest.raises(ContextError, match="observation_failed"):
+        owner.tick()
+    assert owner.status()["failure"] == "observation_failed"
+    assert owner.status()["pending_review"]
+    with pytest.raises(ContextError):
+        old.check()
+    with pytest.raises(ContextError):
+        owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+    old.close()
+    owner.close()
+
+
+def test_expired_unclosed_leases_do_not_block_fresh_generation():
+    from dataclasses import replace
+
+    now = [1]
+    owner = Generations(lambda: "a" * 40, clock=lambda: now[0])
+    owner.tick()
+    first, grant = view("a" * 40, 1, b"old")
+    publish(owner, first, grant, approved_sha256=first.sha256)
+    old = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+    second, grant = view("a" * 40, 2, b"next")
+    publish(owner, second, grant, approved_sha256=second.sha256)
+    current = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+    with pytest.raises(AttributeError):
+        current.grant = replace(grant, expires=10000)
+    now[0] = 1001
+    owner.tick()
+    assert owner.status()["retired"] == 0
+    for permit in (old, current):
+        with pytest.raises(ContextError):
+            permit.check()
+    third, grant = view("a" * 40, 3, b"fresh")
+    grant = replace(grant, expires=2000)
+    publish(owner, third, grant, approved_sha256=third.sha256)
+    old.close()
+    current.close()
+    owner.close()
+
+
+def test_close_during_callback_preserves_operation_pin():
+    import threading
+
+    owner = Generations(lambda: "a" * 40, clock=lambda: 1)
+    owner.tick()
+    first, grant = view("a" * 40, 1, b"old")
+    publish(owner, first, grant, approved_sha256=first.sha256)
+    old = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+    entered, resume = threading.Event(), threading.Event()
+    errors = []
+
+    def operation(files):
+        entered.set()
+        assert resume.wait(3)
+        return files
+
+    def read():
+        try:
+            old.evaluate(operation)
+        except ContextError as error:
+            errors.append(str(error))
+
+    thread = threading.Thread(target=read)
+    thread.start()
+    assert entered.wait(3)
+    old.close()
+    second, grant = view("a" * 40, 2, b"new")
+    publish(owner, second, grant, approved_sha256=second.sha256)
+    third, grant = view("a" * 40, 3, b"third")
+    with pytest.raises(ContextError, match="retirement_pending"):
+        publish(owner, third, grant, approved_sha256=third.sha256)
+    resume.set()
+    thread.join(3)
+    assert errors == ["denied"]
+    publish(owner, third, grant, approved_sha256=third.sha256)
+    owner.close()
+
+
+@pytest.mark.parametrize("boundary", ["approve", "publish", "permit"])
+def test_observed_policy_aba_invalidates_old_approval(boundary):
+    policy = ["P1"]
+    owner = Generations(lambda: "a" * 40, clock=lambda: 1, observe_policy=lambda: policy[0])
+    owner.tick()
+    first, grant = view("a" * 40, 1, b"old")
+    publish(owner, first, grant, approved_sha256=first.sha256)
+    permit = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+    next_view, next_grant = view("a" * 40, 100, b"next")
+    approval = owner.approve(
+        next_view, next_grant, approved_sha256=next_view.sha256, expected_policy="P1"
+    )
+    policy[0] = "P2"
+    with pytest.raises(ContextError):
+        if boundary == "approve":
+            owner.approve(
+                next_view, next_grant, approved_sha256=next_view.sha256, expected_policy="P1"
+            )
+        elif boundary == "publish":
+            owner.publish(
+                next_view, next_grant, approved_sha256=next_view.sha256, approval=approval
+            )
+        else:
+            permit.check()
+    policy[0] = "P1"
+    with pytest.raises(ContextError, match="approval_stale"):
+        owner.publish(next_view, next_grant, approved_sha256=next_view.sha256, approval=approval)
+    permit.close()
+    owner.close()
+
+
+@pytest.mark.parametrize("epoch", [-1, 0, 2**63, 10**250])
+def test_approval_epoch_is_bounded(epoch):
+    owner = Generations(lambda: "a" * 40, clock=lambda: 1)
+    snapshot, grant = view("a" * 40, epoch, b"source")
+    with pytest.raises(ContextError, match="denied"):
+        owner.approve(snapshot, grant, approved_sha256=snapshot.sha256, expected_policy=None)
+    with pytest.raises(ContextError, match="denied"):
+        owner.approve(None, object(), approved_sha256="bad", expected_policy=None)
+
+
+@POSIX_STORAGE
+@pytest.mark.parametrize("fault", ["cancel", "staging_disk", "corrupt", "receipt_disk", "restart"])
+def test_fault_results_and_recovery_match_fresh_git_oracle(tmp_path, monkeypatch, fault):
+    import subprocess
+    import anvil_serving.context.generations as module
+    from anvil_serving.context.authority import Authority
+    from anvil_serving.context.export import Collection, candidate_snapshot
+    from anvil_serving.context.generations import git_ref_observer
+
+    repository = tmp_path / "repository"
+    repository.mkdir()
+
+    def git(*args):
+        return (
+            subprocess.check_output(
+                ["git", "-c", "user.name=Example", "-c", "user.email=example@example.test", *args],
+                cwd=repository,
+            )
+            .decode()
+            .strip()
+        )
+
+    git("init", "-q")
+    (repository / "code.py").write_text("def anchor():\n    return 1\n")
+    git("add", ".")
+    git("commit", "-qm", "first")
+    first_revision = git("rev-parse", "HEAD")
+    observer = git_ref_observer(repository)
+    owner = Generations(observer, clock=lambda: 1, directory=tmp_path / "state", field_index=True)
+    owner.tick()
+
+    def reviewed(epoch):
+        snapshot = candidate_snapshot(
+            repository,
+            collection="project",
+            revision=observer(),
+            epoch=epoch,
+            destination="context-local",
+            paths=["code.py"],
+        )
+        grant = Grant(
+            CALLER,
+            DESTINATION,
+            "project",
+            snapshot.revision,
+            snapshot.sha256,
+            epoch,
+            frozenset(snapshot.files),
+            1000,
+        )
+        return snapshot, grant
+
+    oracle_number = 0
+
+    def compare(permit, snapshot, grant):
+        nonlocal oracle_number
+        oracle_number += 1
+        rebuilt = candidate_snapshot(
+            repository,
+            collection="project",
+            revision=snapshot.revision,
+            epoch=snapshot.epoch,
+            destination="context-local",
+            paths=["code.py"],
+        )
+        assert rebuilt.manifest == snapshot.manifest
+        assert permit._generation.snapshot.manifest == rebuilt.manifest
+        authority = Authority(
+            Collection(tmp_path / f"oracle-{oracle_number}", "project"),
+            clock=lambda: 1,
+            field_index=True,
+        )
+        authority.activate(rebuilt, grant, approved_sha256=rebuilt.sha256)
+        oracle = authority.bind(CALLER, DESTINATION, "project")
+        assert permit.evaluate(dict) == oracle.evaluate(dict)
+        for query in ("anchor", "next_symbol", "missing"):
+            for strategy in ("v1", "v4"):
+                assert (
+                    search(permit, query, strategy=strategy).records
+                    == search(oracle, query, strategy=strategy).records
+                )
+
+            def ranks(files, index):
+                return (
+                    sorted(index.rank({query.encode()}, lambda: None)),
+                    sorted(index.fields.rank(index, query.encode(), lambda: None)),
+                )
+
+            assert permit.evaluate_indexed(ranks) == oracle.evaluate_indexed(ranks)
+
+    first, first_grant = reviewed(1)
+    publish(owner, first, first_grant, approved_sha256=first.sha256)
+    old = owner.bind(CALLER, DESTINATION, "project", first.revision)
+    compare(old, first, first_grant)
+    (repository / "code.py").write_text("def next_symbol():\n    return 2\n")
+    git("add", ".")
+    git("commit", "-qm", "second")
+    owner.hint()
+    owner.tick()
+    second, grant = reviewed(2)
+    with monkeypatch.context() as patch:
+        original_write, original_index = owner._write, module.LexicalIndex
+
+        def write(path, data):
+            if (fault == "staging_disk" and path.name.isdigit()) or (
+                fault == "receipt_disk" and path.name == "receipt.tmp"
+            ):
+                raise OSError(28, "injected disk full")
+            original_write(path, b"corrupt" if fault == "corrupt" and path.name.isdigit() else data)
+
+        def index(files, cancelled):
+            if fault == "cancel":
+                owner.cancel()
+            return original_index(files, cancelled)
+
+        patch.setattr(owner, "_write", write)
+        patch.setattr(module, "LexicalIndex", index)
+        if fault != "restart":
+            with pytest.raises(ContextError):
+                publish(owner, second, grant, approved_sha256=second.sha256)
+            assert owner.status()["failure"] is not None
+            compare(old, first, first_grant)
+    old.close()
+    # Fresh process lifetime requires fresh explicit approval; no stale bytes are reused.
+    owner.close()
+    owner = Generations(observer, clock=lambda: 1, directory=tmp_path / "state", field_index=True)
+    owner.tick()
+    second, grant = reviewed(3)
+    publish(owner, second, grant, approved_sha256=second.sha256)
+    with owner.bind(CALLER, DESTINATION, "project", second.revision) as current:
+        compare(current, second, grant)
+    # Reset the ref to the actual previously seen commit, without making a new commit.
+    git("reset", "--hard", first_revision)
+    owner.hint()
+    owner.tick()
+    reset, grant = reviewed(4)
+    assert reset.revision == first.revision
+    publish(owner, reset, grant, approved_sha256=reset.sha256)
+    with owner.bind(CALLER, DESTINATION, "project", reset.revision) as current:
+        compare(current, reset, grant)
+    owner.close()
+
+
+def test_ref_error_at_activation_blocks_new_leases(monkeypatch):
+    import anvil_serving.context.generations as module
+
+    ref = ["a" * 40]
+    owner = Generations(lambda: ref[0], clock=lambda: 1)
+    owner.tick()
+    first, grant = view(ref[0], 1, b"old")
+    publish(owner, first, grant, approved_sha256=first.sha256)
+    old = owner.bind(CALLER, DESTINATION, "project", ref[0])
+    original = module.LexicalIndex
+
+    def disappear(files, cancelled):
+        index = original(files, cancelled)
+        ref[0] = None
+        return index
+
+    monkeypatch.setattr(module, "LexicalIndex", disappear)
+    next_view, grant = view("a" * 40, 2, b"new")
+    with pytest.raises(ContextError, match="observation_failed"):
+        publish(owner, next_view, grant, approved_sha256=next_view.sha256)
+    assert owner.status()["pending_review"]
+    assert owner.status()["failure"] == "observation_failed"
+    with pytest.raises(ContextError, match="revision_conflict"):
+        owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+    assert old.evaluate(dict) == {"code.py": b"old"}
+    old.close()
+    owner.close()
