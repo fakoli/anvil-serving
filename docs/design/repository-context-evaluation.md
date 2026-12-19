@@ -81,14 +81,25 @@ qualifies for owner review.
 `InventoryEntry` adds private issue-family, permission, historical review,
 ordinary-tool, task-test and control artifact pins around `StudyCase`.
 `validate_inventory` requires all five split names, disjoint declared issue
-families and revision families, valid source ranges and pins, and an external
-verifier for permission, history, leakage, tool and test reachability and
-positive/negative controls. The verifier is trusted code, not a manifest
-boolean: it must independently inspect the exact pinned artifacts and execute
-checks in a disposable isolated environment. It must establish that correct
-answers pass, a visible-only faulty patch fails the hidden checks, and, for
-transaction tasks, an incorrect simulated effect fails. The function does not
-supply that executor, verify its identity, establish semantic independence, or
-prove Git ancestry. A verifier that returns success without those checks is
-invalid. Material and review records remain private. A validated fixture is
-not an authorized corpus or a pilot readiness decision.
+families, revision families and source trees, valid evidence ranges, and the
+built-in `OfflineInventoryVerifier`. Its inputs include material keyed by task,
+independently approved permission and history digests bound to task, source,
+resolved local root, revisions, tools and controls; a local Git fixture;
+content-addressed artifacts, and visible test pins. It compares every source
+byte with the complete committed tree and requires the input to precede the
+fix. The caller must independently review that the permission applies to that
+source and that the historical input has no equivalent future fix.
+
+The bounded grader accepts only flat JSON states and pinned field-equality
+checks. It executes all visible and hidden checks against known-good and
+visible-only faulty states and rejects a wrong simulated effect for tool
+transactions. Other grader formats fail closed. Exact protected artifact bytes
+are rejected across all eligible source trees; semantic answer leakage still
+requires independent review. Tool pins identify supplied artifacts but do not
+certify that they are installed or executable. The current integration is an
+offline synthetic-fixture contract, not a general repository test executor.
+`validate_inventory` returns a content digest for the admitted registrations.
+`freeze_inventory` additionally applies the complete calibration and held-out
+study size and balance rules; the five-case synthetic fixture cannot pass that
+gate. Keep materials and review records private. No actual corpus has been approved
+or qualified, and successful admission cannot establish pilot readiness.

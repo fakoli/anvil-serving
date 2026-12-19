@@ -266,11 +266,14 @@ class InventoryEntry:
 def validate_inventory(entries: Sequence[InventoryEntry], *, verify) -> dict:
     """Validate private registrations using an independently supplied offline verifier.
 
-    The verifier receives an entry and a control name, and must return exactly
-    True only after checking the pinned material. It owns the isolated executor,
-    provenance review and source permissions. No input commands are executed here.
+    The bounded offline verifier checks pinned declarative artifacts, source
+    snapshots and controls. Independent review owns provenance and permissions.
+    No input commands are executed here.
     This is not authorization to inspect or run a real repository.
     """
+    from .context_inventory import OfflineInventoryVerifier
+
+    _require(type(verify) is OfflineInventoryVerifier, "unsupported inventory verifier")
     splits = {"development", "calibration", "decision", "replication", "negative"}
     _require({entry.case.split for entry in entries} == splits, "missing inventory split")
     families: dict[str, str] = {}
@@ -319,7 +322,47 @@ def validate_inventory(entries: Sequence[InventoryEntry], *, verify) -> dict:
         if entry.wrong_effect_sha256:
             protected.add(entry.wrong_effect_sha256)
     _require(input_revisions.keys().isdisjoint(fix_revisions), "solution revision in inputs")
+    from .context_inventory import reject_answer_bytes
+
+    private_artifacts: dict[str, bytes] = {}
     for entry in entries:
+        try:
+            artifacts = verify.materials[entry.case.task_id].artifacts
+            for pin in (
+                *entry.case.hidden_checks,
+                *entry.case.solution_blobs,
+                entry.correct_sha256,
+                entry.visible_fault_sha256,
+            ):
+                data = artifacts[pin]
+                _require(
+                    isinstance(data, bytes) and hashlib.sha256(data).hexdigest() == pin,
+                    "altered private artifact",
+                )
+                private_artifacts[pin] = data
+            if entry.wrong_effect_sha256:
+                data = artifacts[entry.wrong_effect_sha256]
+                _require(
+                    isinstance(data, bytes)
+                    and hashlib.sha256(data).hexdigest() == entry.wrong_effect_sha256,
+                    "altered private artifact",
+                )
+                private_artifacts[entry.wrong_effect_sha256] = data
+        except (KeyError, AttributeError, TypeError):
+            raise BenchmarkJobError("invalid_context_study", "missing private artifact") from None
+    tree_splits: dict[str, str] = {}
+    for entry in entries:
+        reject_answer_bytes(entry.case.source_files, private_artifacts)
+        tree = _digest(
+            {
+                path: hashlib.sha256(data).hexdigest()
+                for path, data in entry.case.source_files.items()
+            }
+        )
+        _require(
+            tree_splits.setdefault(tree, entry.case.split) == entry.case.split, "input tree overlap"
+        )
+
         case = entry.case
         _require(case.family in ("edit", "debug", "tool"), "invalid task family")
         _require(
@@ -335,23 +378,44 @@ def validate_inventory(entries: Sequence[InventoryEntry], *, verify) -> dict:
         _require(case.revision != case.fix_revision, "input is fix revision")
         _pin(case.prompt_sha256)
         _pin(case.expected_state_sha256)
+        _require(case.expected_state_sha256 == entry.correct_sha256, "state control mismatch")
         _source_manifest(case, protected)
-        checks = [
-            "permission",
-            "history",
-            "leakage",
-            "tools",
-            "tests_reachable",
-            "correct",
-            "visible_fault",
-        ]
-        if case.family == "tool":
-            checks.append("wrong_effect")
-        for check in checks:
-            _require(verify(entry, check) is True, f"independent check failed: {check}")
+        _require(verify.verify_entry(entry), "independent verification failed")
+    records = []
+    for entry in sorted(entries, key=lambda item: item.case.task_id):
+        case = entry.case
+        case_record = {
+            field.name: getattr(case, field.name)
+            for field in fields(case)
+            if field.name not in ("source_files", "evidence")
+        }
+        case_record["source_files"] = {
+            path: hashlib.sha256(data).hexdigest() for path, data in case.source_files.items()
+        }
+        case_record["evidence"] = [asdict(label) for label in case.evidence]
+        entry_record = {
+            field.name: getattr(entry, field.name)
+            for field in fields(entry)
+            if field.name != "case"
+        }
+        records.append({"case": case_record, "entry": entry_record})
     return {
         "schema": "context-study-inventory/v1",
         "entries": len(entries),
+        "inventory_sha256": _digest(records),
         "status": "validated_offline",
+        "pilot_ready": False,
+    }
+
+
+def freeze_inventory(entries: Sequence[InventoryEntry], *, verify, controls_sha256: str) -> dict:
+    """Apply the complete decision-study size and balance gate after admission."""
+    inventory = validate_inventory(entries, verify=verify)
+    cases = [entry.case for entry in entries if entry.case.split in _STAGES]
+    study = freeze_study(cases, controls_sha256=controls_sha256)
+    return {
+        **inventory,
+        "study_sha256": study["study_sha256"],
+        "freeze_sha256": _digest([inventory["inventory_sha256"], study["study_sha256"]]),
         "pilot_ready": False,
     }
