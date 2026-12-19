@@ -105,7 +105,7 @@ def _source_manifest(case: StudyCase, protected: set[str]) -> dict[str, str]:
         manifest[path] = hashlib.sha256(content).hexdigest()
         _require(manifest[path] not in protected, "protected fixture in eligible tree")
     _require(all(path in files for path in case.allowed_edits), "edit outside input tree")
-    _require(case.family == "tool" or case.allowed_edits, "missing edit boundary")
+    _require(case.family in ("tool", "debug") or case.allowed_edits, "missing edit boundary")
     _require(bool(case.evidence) is case.answerable, "evidence labels must match answerability")
     for label in case.evidence:
         content = files.get(label.path, b"")
@@ -295,6 +295,16 @@ def _snapshot_inventory(entries, verify):
                 visible_checks=tuple(material.visible_checks),
                 prompt=material.prompt,
                 synthetic_tool_sha256=material.synthetic_tool_sha256,
+                runtime_files=(
+                    MappingProxyType(dict(material.runtime_files))
+                    if material.runtime_files is not None
+                    else None
+                ),
+                sandbox_sha256=material.sandbox_sha256,
+                runtime_executable=material.runtime_executable,
+                source_projection=material.source_projection,
+                submission_mode=material.submission_mode,
+                transaction_initial_sha256=material.transaction_initial_sha256,
             )
             for key, material in dict(verify.materials).items()
         }
@@ -422,6 +432,18 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
                     "altered private artifact",
                 )
                 private_artifacts[pin] = data
+            material = verify.materials[entry.case.task_id]
+            if material.runtime_files is not None and material.submission_mode == "patch":
+                import json
+
+                for pin in (entry.correct_sha256, entry.visible_fault_sha256):
+                    replacements = json.loads(artifacts[pin])
+                    _require(isinstance(replacements, dict), "invalid patch controls")
+                    for path, text in replacements.items():
+                        _require(isinstance(text, str), "invalid patch control bytes")
+                        replacement = text.encode()
+                        if replacement and replacement != entry.case.source_files.get(path):
+                            private_artifacts[hashlib.sha256(replacement).hexdigest()] = replacement
             if entry.wrong_effect_sha256:
                 data = artifacts[entry.wrong_effect_sha256]
                 _require(
@@ -430,7 +452,7 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
                     "altered private artifact",
                 )
                 private_artifacts[entry.wrong_effect_sha256] = data
-        except (KeyError, AttributeError, TypeError):
+        except (KeyError, AttributeError, TypeError, ValueError):
             raise BenchmarkJobError("invalid_context_study", "missing private artifact") from None
     tree_splits: dict[str, str] = {}
     for entry in entries:

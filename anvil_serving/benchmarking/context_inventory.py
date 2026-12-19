@@ -207,7 +207,9 @@ def check_declarative_grader(
         raise BenchmarkJobError("invalid_context_study", "declarative grader failed") from None
 
 
-def check_git_snapshot(repository, revision: str, source_files: Mapping[str, bytes]) -> None:
+def check_git_snapshot(
+    repository, revision: str, source_files: Mapping[str, bytes], *, projection=False
+) -> None:
     """Compare the complete regular-file tree at a full commit ID to registered bytes."""
     import re
     import subprocess
@@ -232,6 +234,8 @@ def check_git_snapshot(repository, revision: str, source_files: Mapping[str, byt
             header, path = record.split(b"\t", 1)
             mode, kind, object_id = header.split(b" ")
             name = path.decode("utf-8")
+            if projection and name not in source_files:
+                continue
             if mode not in (b"100644", b"100755") or kind != b"blob" or name in paths:
                 raise ValueError("unsupported tree entry")
             paths.add(name)
@@ -260,6 +264,12 @@ class OfflineCaseMaterial:
     visible_checks: tuple[str, ...]
     prompt: bytes = b""
     synthetic_tool_sha256: str = ""
+    runtime_files: Mapping[str, bytes] | None = None
+    sandbox_sha256: str = ""
+    runtime_executable: str = ""
+    source_projection: bool = False
+    submission_mode: str = "patch"
+    transaction_initial_sha256: str = ""
 
 
 def inventory_approval_digest(entry, material: OfflineCaseMaterial, kind: str) -> str:
@@ -279,6 +289,14 @@ def inventory_approval_digest(entry, material: OfflineCaseMaterial, kind: str) -
         "change_id": case.change_id,
         "prompt_sha256": case.prompt_sha256,
         "synthetic_tool_sha256": material.synthetic_tool_sha256,
+        "source_projection": material.source_projection,
+        "submission_mode": material.submission_mode,
+        "transaction_initial_sha256": material.transaction_initial_sha256,
+        "transaction_version": "compare-and-set/v1",
+        "runtime_files": {k: _hash(v) for k, v in (material.runtime_files or {}).items()},
+        "sandbox_sha256": material.sandbox_sha256,
+        "runtime_executable": material.runtime_executable,
+        "sandbox_runner_sha256": _hash(_SANDBOX_RUNNER.encode()),
         "synthetic_checker_sha256": _hash(_SYNTHETIC_CHECKER.encode())
         if case.family in ("edit", "debug")
         else None,
@@ -341,7 +359,12 @@ class OfflineInventoryVerifier:
                 ):
                     return False
                 check_synthetic_ancestry(material.repository, case.revision, case.fix_revision)
-                check_git_snapshot(material.repository, case.revision, case.source_files)
+                check_git_snapshot(
+                    material.repository,
+                    case.revision,
+                    case.source_files,
+                    projection=material.source_projection,
+                )
                 return True
             if check == "leakage":
                 pins = (
@@ -362,8 +385,19 @@ class OfflineInventoryVerifier:
                 if set(entry.test_pins) != set(material.visible_checks):
                     return False
                 if case.family in ("edit", "debug"):
-                    self.outcomes[case.task_id] = check_synthetic_edit(case, entry, material)
+                    self.outcomes[case.task_id] = (
+                        check_repository_edit(case, entry, material)
+                        if material.runtime_files is not None
+                        else check_synthetic_edit(case, entry, material)
+                    )
                 elif case.family == "tool":
+                    if material.source_projection and not material.transaction_initial_sha256:
+                        return False
+                    if material.transaction_initial_sha256:
+                        self.outcomes[case.task_id] = check_simulated_transaction(
+                            case, entry, material
+                        )
+                        return True
                     check_declarative_grader(
                         artifacts=artifacts,
                         visible_checks=material.visible_checks,
@@ -553,4 +587,328 @@ def check_synthetic_edit(case, entry, material):
     except (OSError, KeyError, ValueError, TypeError, UnicodeError, subprocess.SubprocessError):
         raise BenchmarkJobError(
             "invalid_context_study", "synthetic executable control failed"
+        ) from None
+
+
+# Tests are scorer-owned; neither their source nor execution is exposed to agents.
+_SANDBOX_RUNNER = """
+import sys, resource, os
+os.environ.clear()
+for kind, value in ((resource.RLIMIT_CORE, 0), (resource.RLIMIT_CPU, 5),
+                    (resource.RLIMIT_AS, 512 * 1024 * 1024),
+                    (resource.RLIMIT_FSIZE, 8 * 1024 * 1024),
+                    (resource.RLIMIT_NOFILE, 64), (resource.RLIMIT_NPROC, 0)):
+    resource.setrlimit(kind, (value, value))
+sys.path[:0] = ['/workspace', '/workspace/src']
+try:
+    exec(compile(sys.stdin.buffer.read(), '<independent-check>', 'exec'), {})
+except AssertionError:
+    sys.exit(20)
+except BaseException:
+    sys.exit(21)
+"""
+
+
+def check_repository_edit(case, entry, material):
+    """Run independently pinned Python checks in an offline, disposable namespace.
+
+    Runtime bytes are explicit approved inputs, never inherited host mounts.
+    Only AssertionError is a failed assertion; import/crash/timeout is unreachable.
+    No fallback runs fixture code on the host when isolation is unavailable.
+    """
+    import json
+    import sys
+    import shutil
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    def safe_path(name):
+        return (
+            isinstance(name, str)
+            and len(name) <= 256
+            and all(part not in ("", ".", "..") for part in name.split("/"))
+            and not any(ord(c) < 32 or c in "\\:" for c in name)
+        )
+
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate key")
+        return result
+
+    def artifact(pin):
+        data = material.artifacts[pin]
+        if (
+            not isinstance(data, bytes)
+            or not data
+            or len(data) > 8 * 1024 * 1024
+            or _hash(data) != pin
+        ):
+            raise ValueError("invalid artifact")
+        return data
+
+    def patch(pin):
+        values = json.loads(artifact(pin), object_pairs_hook=unique)
+        if not isinstance(values, dict) or not values or not set(values) <= set(case.allowed_edits):
+            raise ValueError("invalid patch paths")
+        if not all(
+            safe_path(k) and isinstance(v, str) and len(v.encode()) <= 256 * 1024
+            for k, v in values.items()
+        ):
+            raise ValueError("invalid patch bytes")
+        return {k: v.encode() for k, v in values.items()}
+
+    try:
+        if sys.platform != "linux":
+            raise ValueError("unsupported isolation platform")
+        sandbox = shutil.which("bwrap")
+        if sandbox is None or _hash(Path(sandbox).read_bytes()) != material.sandbox_sha256:
+            raise ValueError("unapproved sandbox")
+        runtime = material.runtime_files
+        if (
+            not runtime
+            or len(runtime) > 4000
+            or sum(len(v) for v in runtime.values()) > 256 * 1024 * 1024
+        ):
+            raise ValueError("invalid runtime")
+        if (
+            not material.runtime_executable.startswith("/")
+            or material.runtime_executable[1:] not in runtime
+        ):
+            raise ValueError("missing interpreter")
+        if not all(safe_path(k) and isinstance(v, bytes) for k, v in runtime.items()):
+            raise ValueError("invalid runtime paths")
+        if any(k.split("/")[0] not in {"usr", "lib", "lib64"} for k in runtime):
+            raise ValueError("runtime outside system prefix")
+        runtime_pin = _hash(canonical_json_bytes({k: _hash(v) for k, v in runtime.items()}))
+        if runtime_pin not in entry.tool_pins or artifact(runtime_pin) != canonical_json_bytes(
+            {k: _hash(v) for k, v in runtime.items()}
+        ):
+            raise ValueError("unpinned runtime")
+        if material.submission_mode not in {"patch", "diagnosis"}:
+            raise ValueError("unknown submission mode")
+        diagnosis = material.submission_mode == "diagnosis"
+        if diagnosis and case.family != "debug":
+            raise ValueError("diagnosis family mismatch")
+        if not diagnosis and (
+            not case.allowed_edits or not set(case.allowed_edits) <= set(case.source_files)
+        ):
+            raise ValueError("missing editable source")
+        if (
+            len(case.source_files) > 2000
+            or sum(len(v) for v in case.source_files.values()) > 8 * 1024 * 1024
+        ):
+            raise ValueError("oversized source")
+        if not all(
+            safe_path(k) and isinstance(v, bytes) and len(v) <= 256 * 1024
+            for k, v in case.source_files.items()
+        ):
+            raise ValueError("invalid source")
+        if not 1 <= len(material.visible_checks) <= 16 or not 1 <= len(case.hidden_checks) <= 16:
+            raise ValueError("invalid tests")
+        if diagnosis:
+            good, faulty = artifact(entry.correct_sha256), artifact(entry.visible_fault_sha256)
+            for data in (good, faulty):
+                if len(data) > 65536 or not isinstance(
+                    json.loads(data, object_pairs_hook=unique), dict
+                ):
+                    raise ValueError("invalid diagnosis")
+        else:
+            good, faulty = patch(entry.correct_sha256), patch(entry.visible_fault_sha256)
+        checks = [artifact(pin) for pin in (*material.visible_checks, *case.hidden_checks)]
+        if any(len(check) > 65536 for check in checks):
+            raise ValueError("oversized test")
+        with tempfile.TemporaryDirectory(prefix="anvil-context-sandbox-") as root:
+            root = Path(root)
+            runtime_root = root / "runtime"
+            runtime_root.mkdir()
+            for mountpoint in ("workspace", "tmp", "dev"):
+                (runtime_root / mountpoint).mkdir()
+            (runtime_root / "submission.json").touch()
+            for name, data in runtime.items():
+                target = runtime_root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+                target.chmod(0o555)
+
+            def run(replacements, test):
+                # Every test starts from pristine bytes; earlier tests cannot affect it.
+                with tempfile.TemporaryDirectory(dir=root, prefix="source-") as workspace:
+                    sources = (
+                        case.source_files if diagnosis else {**case.source_files, **replacements}
+                    )
+                    for name, data in sources.items():
+                        target = Path(workspace) / name
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(data)
+                    command = [
+                        sandbox,
+                        "--unshare-all",
+                        "--die-with-parent",
+                        "--new-session",
+                        "--cap-drop",
+                        "ALL",
+                        "--clearenv",
+                        "--ro-bind",
+                        str(runtime_root),
+                        "/",
+                        "--ro-bind",
+                        workspace,
+                        "/workspace",
+                        "--size",
+                        "8388608",
+                        "--tmpfs",
+                        "/tmp",
+                        "--dev",
+                        "/dev",
+                        "--chdir",
+                        "/workspace",
+                        material.runtime_executable,
+                        "-I",
+                        "-S",
+                        "-B",
+                        "-c",
+                        _SANDBOX_RUNNER,
+                    ]
+                    if diagnosis and isinstance(replacements, bytes):
+                        submission = root / "submission.json"
+                        submission.write_bytes(replacements)
+                        command[command.index("--size") : command.index("--size")] = [
+                            "--ro-bind",
+                            str(submission),
+                            "/submission.json",
+                        ]
+                    result = subprocess.run(
+                        command,
+                        input=test,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        env={},
+                        timeout=10,
+                        check=False,
+                    )
+                    if result.returncode not in (0, 20):
+                        raise ValueError("unreachable test")
+                    return result.returncode == 0
+
+            ordinary_read = run({}, b"from pathlib import Path\nassert any(Path('.').rglob('*'))\n")
+            outcomes = [
+                [run(replacements, test) for test in checks] for replacements in (good, faulty)
+            ]
+            visible_count = len(material.visible_checks)
+            if (
+                not ordinary_read
+                or not all(outcomes[0])
+                or not all(outcomes[1][:visible_count])
+                or all(outcomes[1][visible_count:])
+            ):
+                raise ValueError("controls do not discriminate")
+        return {
+            "kind": "repository-executable",
+            "ordinary_read": ordinary_read,
+            "good_visible": True,
+            "good_hidden": True,
+            "faulty_visible": True,
+            "faulty_hidden": False,
+            "runtime_sha256": runtime_pin,
+            "sandbox_sha256": material.sandbox_sha256,
+        }
+    except (
+        OSError,
+        KeyError,
+        ValueError,
+        TypeError,
+        UnicodeError,
+        RecursionError,
+        subprocess.SubprocessError,
+    ):
+        raise BenchmarkJobError(
+            "invalid_context_study", "repository executable control failed"
+        ) from None
+
+
+def check_simulated_transaction(case, entry, material):
+    """Execute bounded compare-and-set plans against independent copies of state."""
+    import json
+
+    def unique(pairs):
+        value = dict(pairs)
+        if len(value) != len(pairs):
+            raise ValueError("duplicate key")
+        return value
+
+    def load(pin):
+        data = material.artifacts[pin]
+        if not isinstance(data, bytes) or len(data) > 65536 or _hash(data) != pin:
+            raise ValueError("invalid transaction artifact")
+        return json.loads(data, object_pairs_hook=unique)
+
+    def scalar(value):
+        return value is None or type(value) in (str, int, bool)
+
+    try:
+        simulator = canonical_json_bytes({"kind": "compare-and-set", "version": 1})
+        if (
+            _hash(simulator) not in entry.tool_pins
+            or material.artifacts.get(_hash(simulator)) != simulator
+        ):
+            raise ValueError("unpinned simulator")
+        initial = load(material.transaction_initial_sha256)
+        if (
+            not isinstance(initial, dict)
+            or not initial
+            or len(initial) > 128
+            or not all(scalar(v) for v in initial.values())
+        ):
+            raise ValueError("invalid initial state")
+        artifacts = dict(material.artifacts)
+        results = []
+        for pin in (entry.correct_sha256, entry.visible_fault_sha256, entry.wrong_effect_sha256):
+            state = dict(initial)
+            operations = load(pin)
+            if not isinstance(operations, list) or not 1 <= len(operations) <= 64:
+                raise ValueError("invalid transaction plan")
+            for operation in operations:
+                if not isinstance(operation, dict) or set(operation) != {
+                    "field",
+                    "before",
+                    "after",
+                }:
+                    raise ValueError("invalid transaction operation")
+                field = operation["field"]
+                if (
+                    not isinstance(field, str)
+                    or field not in state
+                    or not scalar(operation["after"])
+                ):
+                    raise ValueError("operation outside state")
+                if (
+                    type(state[field]) is not type(operation["before"])
+                    or state[field] != operation["before"]
+                ):
+                    raise ValueError("stale transaction precondition")
+                state[field] = operation["after"]
+            data = canonical_json_bytes(state)
+            result_pin = _hash(data)
+            artifacts[result_pin] = data
+            results.append(result_pin)
+        check_declarative_grader(
+            artifacts=artifacts,
+            visible_checks=material.visible_checks,
+            hidden_checks=case.hidden_checks,
+            correct=results[0],
+            visible_fault=results[1],
+            wrong_effect=results[2],
+        )
+        return {
+            "kind": "simulated-transaction",
+            "good": True,
+            "fault_rejected": True,
+            "wrong_effect_rejected": True,
+            "initial_sha256": material.transaction_initial_sha256,
+        }
+    except (KeyError, ValueError, TypeError, UnicodeError, RecursionError):
+        raise BenchmarkJobError(
+            "invalid_context_study", "simulated transaction control failed"
         ) from None

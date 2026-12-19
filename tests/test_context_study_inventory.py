@@ -50,13 +50,21 @@ def test_history_checks_synthetic_git_only(tmp_path):
     git("config", "user.name", "Fixture")
     git("config", "user.email", "fixture@example.test")
     (tmp_path / "source.txt").write_text("before\n")
-    git("add", "source.txt")
+    (tmp_path / "other.txt").write_text("unselected\n")
+    git("add", "source.txt", "other.txt")
     git("commit", "-qm", "input")
     before = git("rev-parse", "HEAD")
     (tmp_path / "source.txt").write_text("after\n")
     git("commit", "-qam", "fix")
     after = git("rev-parse", "HEAD")
     check_synthetic_ancestry(tmp_path, before, after)
+    from anvil_serving.benchmarking.context_inventory import check_git_snapshot
+
+    check_git_snapshot(tmp_path, before, {"source.txt": b"before\n"}, projection=True)
+    with pytest.raises(BenchmarkJobError):
+        check_git_snapshot(tmp_path, before, {"source.txt": b"before\n"})
+    with pytest.raises(BenchmarkJobError):
+        check_git_snapshot(tmp_path, before, {"source.txt": b"changed\n"}, projection=True)
     with pytest.raises(BenchmarkJobError):
         check_synthetic_ancestry(tmp_path, after, before)
     with pytest.raises(BenchmarkJobError):
@@ -454,3 +462,174 @@ def test_git_reader_stops_timed_out_process(monkeypatch, tmp_path):
     with pytest.raises(subprocess.TimeoutExpired):
         context_inventory._run_git(tmp_path, "status")
     assert stopped.is_set()
+
+
+@pytest.fixture(scope="module")
+def isolated_runtime():
+    """Copy only system interpreter, stdlib Python and loader dependencies."""
+    import json
+    import re
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    executable = Path("/usr/bin/python3")
+    sandbox = shutil.which("bwrap")
+    if not executable.is_file() or sandbox is None:
+        pytest.skip("Linux system Python and bubblewrap required")
+    info = json.loads(
+        subprocess.check_output(
+            [
+                str(executable),
+                "-I",
+                "-S",
+                "-c",
+                'import sys,sysconfig,json;print(json.dumps([sys.executable,sysconfig.get_path("stdlib")]))',
+            ]
+        )
+    )
+    files = {"usr/bin/python3": executable.read_bytes()}
+    stdlib = Path(info[1])
+    for path in stdlib.rglob("*.py"):
+        if "site-packages" not in path.parts and "dist-packages" not in path.parts:
+            files[str(path)[1:]] = path.read_bytes()
+    resource_modules = list(stdlib.glob("lib-dynload/resource*.so"))
+    if not resource_modules:
+        pytest.skip("system Python resource module required")
+    for path in resource_modules:
+        files[str(path)[1:]] = path.read_bytes()
+    libraries = subprocess.check_output(["ldd", str(executable)], text=True)
+    for name in re.findall(r"(/[^\s()]+)", libraries):
+        files[name[1:]] = Path(name).read_bytes()
+    return files, hashlib.sha256(Path(sandbox).read_bytes()).hexdigest()
+
+
+def test_real_multifile_controls_and_diagnosis(isolated_runtime, tmp_path):
+    from types import SimpleNamespace
+    from anvil_serving.benchmarking.context_inventory import (
+        OfflineCaseMaterial,
+        check_repository_edit,
+    )
+    from anvil_serving.benchmarking.jobs import canonical_json_bytes
+
+    runtime, sandbox_sha = isolated_runtime
+    artifacts = {}
+
+    def artifact(data):
+        if not isinstance(data, bytes):
+            data = canonical_json_bytes(data)
+        digest = hashlib.sha256(data).hexdigest()
+        artifacts[digest] = data
+        return digest
+
+    tool = artifact({name: hashlib.sha256(data).hexdigest() for name, data in runtime.items()})
+    visible = artifact(b"from value import visible\nassert visible == 2\n")
+    hidden = artifact(b"""from consumer import result
+import os, resource
+from pathlib import Path
+assert result() == 6
+assert not Path('/home').exists() and not Path('/proc').exists()
+assert not Path('/etc').exists() and not Path('.git').exists()
+assert not os.environ
+assert resource.getrlimit(resource.RLIMIT_NPROC) == (0, 0)
+volume = os.statvfs('/tmp')
+assert volume.f_blocks * volume.f_frsize <= 8 * 1024 * 1024
+try:
+    Path('value.py').write_text('altered')
+except OSError:
+    pass
+else:
+    raise AssertionError('source is writable')
+""")
+    good = artifact(
+        {
+            "value.py": "visible = 2\n",
+            "consumer.py": "from value import visible\ndef result(): return visible * 3\n",
+        }
+    )
+    faulty = artifact({"value.py": "visible = 2\n"})
+    case = SimpleNamespace(
+        family="edit",
+        allowed_edits=("value.py", "consumer.py"),
+        source_files={
+            "value.py": b"visible = 1\n",
+            "consumer.py": b"from value import visible\ndef result(): return visible * 2\n",
+        },
+        hidden_checks=(hidden,),
+    )
+    entry = SimpleNamespace(correct_sha256=good, visible_fault_sha256=faulty, tool_pins=(tool,))
+    material = OfflineCaseMaterial(
+        tmp_path,
+        artifacts,
+        (visible,),
+        runtime_files=runtime,
+        sandbox_sha256=sandbox_sha,
+        runtime_executable="/usr/bin/python3",
+        source_projection=True,
+    )
+    result = check_repository_edit(case, entry, material)
+    assert result["kind"] == "repository-executable"
+    assert result["good_hidden"] and not result["faulty_hidden"]
+    # A missing sandbox never falls back to executing fixture code on the host.
+    with pytest.raises(BenchmarkJobError):
+        check_repository_edit(case, entry, replace(material, sandbox_sha256="0" * 64))
+    missing_import = artifact(b"import module_that_does_not_exist\n")
+    case.hidden_checks = (missing_import,)
+    with pytest.raises(BenchmarkJobError):
+        check_repository_edit(case, entry, material)
+    case.family = "debug"
+    case.allowed_edits = ()
+    visible = artifact(
+        b'import json\ns=json.load(open("/submission.json")); assert s["component"] == "consumer"\n'
+    )
+    hidden = artifact(
+        b'import json\ns=json.load(open("/submission.json")); assert s["factor"] == 3\n'
+    )
+    case.hidden_checks = (hidden,)
+    entry.correct_sha256 = artifact({"component": "consumer", "factor": 3})
+    entry.visible_fault_sha256 = artifact({"component": "consumer", "factor": 2})
+    result = check_repository_edit(
+        case, entry, replace(material, visible_checks=(visible,), submission_mode="diagnosis")
+    )
+    assert result["good_hidden"] and not result["faulty_hidden"]
+
+
+def test_transaction_plans_execute_and_reject_stale_preconditions(tmp_path):
+    from types import SimpleNamespace
+    from anvil_serving.benchmarking.context_inventory import (
+        OfflineCaseMaterial,
+        check_simulated_transaction,
+    )
+    from anvil_serving.benchmarking.jobs import canonical_json_bytes
+
+    artifacts = {}
+
+    def artifact(value):
+        data = canonical_json_bytes(value)
+        digest = hashlib.sha256(data).hexdigest()
+        artifacts[digest] = data
+        return digest
+
+    initial = artifact({"prepared": False, "target": "old"})
+    visible = artifact({"field": "prepared", "equals": True})
+    hidden = artifact({"field": "target", "equals": "new"})
+    prepare = {"field": "prepared", "before": False, "after": True}
+    update = {"field": "target", "before": "old", "after": "new"}
+    good = artifact([prepare, update])
+    faulty = artifact([prepare])
+    wrong = artifact([prepare, {**update, "after": "wrong"}])
+    tool = artifact({"kind": "compare-and-set", "version": 1})
+    case = SimpleNamespace(hidden_checks=(hidden,))
+    entry = SimpleNamespace(
+        correct_sha256=good,
+        visible_fault_sha256=faulty,
+        wrong_effect_sha256=wrong,
+        tool_pins=(tool,),
+    )
+    material = OfflineCaseMaterial(
+        tmp_path, artifacts, (visible,), transaction_initial_sha256=initial
+    )
+    assert check_simulated_transaction(case, entry, material)["wrong_effect_rejected"]
+    entry.wrong_effect_sha256 = artifact([{**update, "before": "stale"}])
+    with pytest.raises(BenchmarkJobError):
+        check_simulated_transaction(case, entry, material)

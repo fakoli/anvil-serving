@@ -86,8 +86,8 @@ built-in `OfflineInventoryVerifier`. Its inputs include material keyed by task,
 independently approved permission and history digests bound to task, source,
 resolved local root, revisions, tools and controls; a local Git fixture;
 content-addressed artifacts, and visible test pins. It compares every source
-byte with the complete committed tree and requires the input to precede the
-fix. The caller must independently review that the permission applies to that
+byte with the complete committed tree, or an explicitly approved projection
+of regular Git blobs, and requires the input to precede the fix. The caller must independently review that the permission applies to that
 source and that the historical input has no equivalent future fix.
 
 Admission captures immutable copies of source, prompt and artifact bytes before
@@ -96,20 +96,39 @@ must match their pin. Exact protected artifact bytes are rejected in every
 eligible source tree and prompt; semantic answer leakage still requires
 independent review.
 
-For edit and debug fixtures, the bounded adapter accepts only a marked
-synthetic snapshot with a single editable JSON file and pinned field-equality
-checks. It copies the approved snapshot to a disposable workspace, verifies a
-file read using the pinned Python executable, applies each pinned whole-file
-control, and runs a fixed checker in separate time-limited subprocesses. It
-records the visible and hidden outcomes for the good and faulty edits. It does
-not execute source files, fixture-supplied programs or arbitrary test commands.
-The fixture marker is not proof of source ownership or independent review.
-Tool transactions retain a declarative simulated-state checker, including a
-wrong-effect control. Other grader formats fail closed. These checks establish
-only the offline synthetic-fixture contract; they do not qualify a general
-repository test runner or establish that all ordinary coding tools are present.
-`validate_inventory` returns a content digest for the admitted registrations.
+The synthetic adapter retains its single-JSON-file fixed-checker path. A
+separate Linux-only repository adapter applies pinned UTF-8 replacement maps
+across an approved set of files. It executes independently pinned Python tests
+inside Bubblewrap with isolated network, PID and user namespaces, read-only
+source and runtime, no host home or Git history, no inherited environment, and
+fresh source material for every test. The entire interpreter/runtime file map
+and sandbox binary are pinned. Runtime files are copied from explicitly supplied
+bytes; no host runtime directory is exposed. Temporary storage is capped at
+8 MiB, address space at 512 MiB, CPU at five seconds, wall time at ten seconds,
+and process creation is disabled. Missing isolation or an import/crash/timeout
+fails closed. An assertion failure differs from an unreachable test.
+
+The trusted offline verifier can also grade a separate bounded diagnosis JSON
+submission without inserting synthetic files into the eligible source. Correct
+controls must pass visible and hidden checks; plausible faulty controls must
+pass visible checks and fail a hidden check. Structured-answer checks do not
+by themselves prove a historical behavior reproduction. Test authors and
+independent reviewers must establish that distinction. This runner is for
+trusted offline fixture controls; it is not a general live scorer for adversarial
+agent programs, and its hidden tests must never become agent/provider inputs.
+
+Tool fixtures may execute a pinned `compare-and-set/v1` simulator: up to 64
+ordered operations over independently copied flat state, with exact typed
+preconditions and no external side effects. Grading evaluates the resulting
+state, including a valid plan producing a wrong effect. The earlier direct-state
+checker remains available for synthetic fixtures only. Independent review owns
+whether a simulated workflow represents the historical task faithfully.
+
+`validate_inventory` returns a digest of admitted registrations and rejects
+exact protected bytes, including changed whole-file patch controls, across
+source trees and prompts. Permission and history digests bind the projection,
+runtime, submission mode, simulator, tests and controls. Semantic leakage,
+related historical fixes and representativeness still require independent review.
 `freeze_inventory` additionally applies the complete calibration and held-out
-study size and balance rules; the five-case synthetic fixture cannot pass that
-gate. Keep materials and review records private. No actual corpus has been approved
-or qualified, and successful admission cannot establish pilot readiness.
+study size and balance rules. Keep materials and review records private. These
+building blocks alone do not qualify a real corpus or establish pilot readiness.
