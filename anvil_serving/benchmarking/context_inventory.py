@@ -64,7 +64,10 @@ def _run_git(repository, *args):
         except OSError:
             failed.append("Git output read failed")
         finally:
-            completed.set()
+            try:
+                process.stdout.close()
+            finally:
+                completed.set()
 
     reader = threading.Thread(target=read_output, daemon=True)
     deadline = time.monotonic() + _GIT_TIMEOUT_SECONDS
@@ -81,8 +84,6 @@ def _run_git(repository, *args):
             process.kill()
         process.wait()
         reader.join(timeout=1)
-        if not reader.is_alive():
-            process.stdout.close()
 
 
 def reject_answer_bytes(
