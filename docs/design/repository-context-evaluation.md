@@ -75,3 +75,20 @@ discordant tasks. Service bounds come from a separate paired-block analysis.
 A partial packet can show completed cells while holding the decision.
 Unknown incident counts remain unknown. Even the strongest result only
 qualifies for owner review.
+
+### Offline inventory admission building block
+
+`InventoryEntry` adds private issue-family, permission, historical review,
+ordinary-tool, task-test and control artifact pins around `StudyCase`.
+`validate_inventory` requires all five split names, disjoint declared issue
+families and revision families, valid source ranges and pins, and an external
+verifier for permission, history, leakage, tool and test reachability and
+positive/negative controls. The verifier is trusted code, not a manifest
+boolean: it must independently inspect the exact pinned artifacts and execute
+checks in a disposable isolated environment. It must establish that correct
+answers pass, a visible-only faulty patch fails the hidden checks, and, for
+transaction tasks, an incorrect simulated effect fails. The function does not
+supply that executor, verify its identity, establish semantic independence, or
+prove Git ancestry. A verifier that returns success without those checks is
+invalid. Material and review records remain private. A validated fixture is
+not an authorized corpus or a pilot readiness decision.

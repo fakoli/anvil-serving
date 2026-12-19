@@ -246,3 +246,112 @@ def score_attempt(
         passed = complete and all(value is True for value in hidden_results.values())
         reason = "passed" if passed else "hidden_failed"
     return {"counted": True, "solved": reason == "passed", "reason": reason}
+
+
+@dataclass(frozen=True)
+class InventoryEntry:
+    """Private registration metadata; provenance and execution need independent review."""
+
+    case: StudyCase
+    issue_family: str
+    source_permission_sha256: str
+    history_review_sha256: str
+    tool_pins: tuple[str, ...]
+    test_pins: tuple[str, ...]
+    correct_sha256: str
+    visible_fault_sha256: str
+    wrong_effect_sha256: str | None = None
+
+
+def validate_inventory(entries: Sequence[InventoryEntry], *, verify) -> dict:
+    """Validate private registrations using an independently supplied offline verifier.
+
+    The verifier receives an entry and a control name, and must return exactly
+    True only after checking the pinned material. It owns the isolated executor,
+    provenance review and source permissions. No input commands are executed here.
+    This is not authorization to inspect or run a real repository.
+    """
+    splits = {"development", "calibration", "decision", "replication", "negative"}
+    _require({entry.case.split for entry in entries} == splits, "missing inventory split")
+    families: dict[str, str] = {}
+    task_ids: set[str] = set()
+    protected = set()
+    input_revisions: dict[str, str] = {}
+    fix_revisions: set[str] = set()
+    for entry in entries:
+        case = entry.case
+        _require(case.task_id not in task_ids, "duplicate task")
+        task_ids.add(case.task_id)
+        _pin(case.fix_revision, git=True)
+        fix_revisions.add(case.fix_revision)
+        for revision in (case.revision, *case.related_revisions):
+            _pin(revision, git=True)
+            _require(
+                input_revisions.setdefault(revision, case.split) == case.split, "revision overlap"
+            )
+        _require(
+            isinstance(entry.issue_family, str) and entry.issue_family.strip(),
+            "missing issue family",
+        )
+        _require(
+            families.setdefault(entry.issue_family, case.split) == case.split,
+            "issue family overlap",
+        )
+        _require(entry.tool_pins and entry.test_pins, "missing tool or test pins")
+        for pin in (
+            entry.source_permission_sha256,
+            entry.history_review_sha256,
+            *entry.tool_pins,
+            *entry.test_pins,
+            entry.correct_sha256,
+            entry.visible_fault_sha256,
+            *case.hidden_checks,
+            *case.solution_blobs,
+        ):
+            _pin(pin)
+        if case.family == "tool":
+            _require(entry.wrong_effect_sha256 is not None, "missing wrong effect control")
+        if entry.wrong_effect_sha256 is not None:
+            _pin(entry.wrong_effect_sha256)
+        protected.update(case.hidden_checks)
+        protected.update(case.solution_blobs)
+        protected.update((entry.correct_sha256, entry.visible_fault_sha256))
+        if entry.wrong_effect_sha256:
+            protected.add(entry.wrong_effect_sha256)
+    _require(input_revisions.keys().isdisjoint(fix_revisions), "solution revision in inputs")
+    for entry in entries:
+        case = entry.case
+        _require(case.family in ("edit", "debug", "tool"), "invalid task family")
+        _require(
+            all(
+                isinstance(v, str) and v.strip()
+                for v in (case.task_id, case.repository, case.change_id, case.difficulty)
+            ),
+            "missing owner label",
+        )
+        _require(case.hidden_checks and case.solution_blobs, "missing private fixture pins")
+        _pin(case.revision, git=True)
+        _pin(case.fix_revision, git=True)
+        _require(case.revision != case.fix_revision, "input is fix revision")
+        _pin(case.prompt_sha256)
+        _pin(case.expected_state_sha256)
+        _source_manifest(case, protected)
+        checks = [
+            "permission",
+            "history",
+            "leakage",
+            "tools",
+            "tests_reachable",
+            "correct",
+            "visible_fault",
+        ]
+        if case.family == "tool":
+            checks.append("wrong_effect")
+        for check in checks:
+            _require(verify(entry, check) is True, f"independent check failed: {check}")
+    return {
+        "schema": "context-study-inventory/v1",
+        "entries": len(entries),
+        "status": "validated_offline",
+        "pilot_ready": False,
+    }
