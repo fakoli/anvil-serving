@@ -82,7 +82,7 @@ def _pin(value: str, *, git: bool = False) -> None:
 
 
 def oracle_ranges(case: StudyCase):
-    """Expand reviewed labels to full lines and coalesce overlapping excerpts."""
+    """Expand to full lines, coalesce overlaps, then split without dropping bytes."""
     ranges = []
     for label in sorted(case.evidence, key=lambda label: (label.path, label.start, label.end)):
         data = case.source_files[label.path]
@@ -91,9 +91,18 @@ def oracle_ranges(case: StudyCase):
         if ranges and ranges[-1][0] == label.path and start < ranges[-1][2]:
             _, start, previous_end = ranges.pop()
             end = max(end, previous_end)
-        _require(end - start <= 4096 and len(ranges) < 6, "oracle excerpt limits exceeded")
+        _require(len(ranges) < 6, "oracle excerpt limits exceeded")
         ranges.append((label.path, start, end))
-    return ranges
+
+    excerpts = []
+    for path, start, end in ranges:
+        data = case.source_files[path]
+        while start < end:
+            stop = end if end - start <= 4096 else data.rfind(b"\n", start, start + 4096) + 1
+            _require(stop > start and len(excerpts) < 6, "oracle excerpt limits exceeded")
+            excerpts.append((path, start, stop))
+            start = stop
+    return excerpts
 
 
 def _source_manifest(case: StudyCase, protected: set[str]) -> dict[str, str]:
