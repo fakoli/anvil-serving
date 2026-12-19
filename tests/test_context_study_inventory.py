@@ -1043,3 +1043,209 @@ def test_ordinary_participant_tools_are_bounded_and_exact():
     ):
         with pytest.raises(BenchmarkJobError):
             ordinary_participant_submission(("a.py",), mode, payload)
+
+
+@pytest.fixture
+def ordinary_admission():
+    """Participant capability admission needs neither Git nor an executable runtime."""
+    from types import SimpleNamespace
+    from anvil_serving.benchmarking import context_inventory as inventory
+    from anvil_serving.benchmarking.jobs import canonical_json_bytes
+
+    def make(mode, source=None, payload=None):
+        source = {"source.py": b"ordinary input\n"} if source is None else source
+        payload = (
+            payload
+            or {
+                "patch": {"source.py": "updated"},
+                "diagnosis": {"component": "source.py", "mechanism": "incorrect boundary"},
+                "named-actions/v2": {"kind": "actions", "actions": ["refresh"]},
+            }[mode]
+        )
+        artifacts = {}
+
+        def artifact(data):
+            digest = hashlib.sha256(data).hexdigest()
+            artifacts[digest] = data
+            return digest
+
+        runtime = {"python": b"unexecuted unit runtime"}
+        contract = artifact(inventory.ordinary_tool_contract(mode))
+        scorer = artifact(
+            canonical_json_bytes(
+                {"kind": "named-actions", "version": 2}
+                if mode == "named-actions/v2"
+                else {path: hashlib.sha256(data).hexdigest() for path, data in runtime.items()}
+            )
+        )
+        proposal = artifact(canonical_json_bytes(payload))
+        case = SimpleNamespace(
+            family="tool"
+            if mode == "named-actions/v2"
+            else "debug"
+            if mode == "diagnosis"
+            else "edit",
+            source_files=source,
+            allowed_edits=("source.py",) if mode == "patch" else (),
+        )
+        entry = SimpleNamespace(
+            case=case,
+            tool_pins=(contract, scorer),
+            correct_sha256=proposal,
+            visible_fault_sha256=proposal,
+            wrong_effect_sha256=None,
+        )
+        material = inventory.OfflineCaseMaterial(
+            repository=None,
+            artifacts=artifacts,
+            visible_checks=(),
+            runtime_files=runtime,
+            source_projection=True,
+            submission_mode=mode,
+            transaction_initial_sha256="1" * 64 if mode == "named-actions/v2" else "",
+            transaction_spec_sha256="2" * 64 if mode == "named-actions/v2" else "",
+        )
+        return entry, material
+
+    return make
+
+
+@pytest.mark.parametrize("mode", ["patch", "diagnosis", "named-actions/v2"])
+def test_ordinary_contract_admission_is_platform_independent(ordinary_admission, mode):
+    import json
+    from anvil_serving.benchmarking.context_inventory import (
+        check_ordinary_tools,
+        ordinary_tool_contract,
+    )
+
+    contract = ordinary_tool_contract(mode)
+    assert contract == ordinary_tool_contract(mode)
+    assert len(json.loads(contract)["implementation_sha256"]) == 64
+    if mode == "patch":
+        assert json.loads(contract)["submission"]["max_json_bytes"] == 8 * 1024 * 1024
+    entry, material = ordinary_admission(mode)
+    assert check_ordinary_tools(entry, material)["read_probes"] == 1
+    for pins in (entry.tool_pins[:1], entry.tool_pins + ("f" * 64,), (entry.tool_pins[0],) * 2):
+        original = entry.tool_pins
+        entry.tool_pins = pins
+        with pytest.raises(BenchmarkJobError, match="contract mismatch"):
+            check_ordinary_tools(entry, material)
+        entry.tool_pins = original
+    with pytest.raises(BenchmarkJobError):
+        check_ordinary_tools(entry, replace(material, artifacts={}))
+    for missing in (
+        ({"transaction_spec_sha256": ""}, {"transaction_initial_sha256": ""})
+        if mode == "named-actions/v2"
+        else ({"runtime_files": None},)
+    ):
+        with pytest.raises(BenchmarkJobError):
+            check_ordinary_tools(entry, replace(material, **missing))
+    for empty in ({}, {"source.py": b""}):
+        empty_entry, empty_material = ordinary_admission(mode, source=empty)
+        with pytest.raises(BenchmarkJobError):
+            check_ordinary_tools(empty_entry, empty_material)
+
+
+def test_ordinary_admission_validates_map_once_and_keeps_file_coverage(
+    ordinary_admission, monkeypatch
+):
+    from anvil_serving.benchmarking import context_inventory as inventory
+
+    original = inventory._validated_ordinary_source
+    snapshots = []
+
+    def validated(source):
+        snapshot = original(source)
+        snapshots.append(snapshot)
+        return snapshot
+
+    monkeypatch.setattr(inventory, "_validated_ordinary_source", validated)
+    files = {f"file_{index:04}.py": b"example content " * 8 for index in range(2000)}
+    entry, material = ordinary_admission("patch", source=files)
+    outcome = inventory.check_ordinary_tools(entry, material)
+    assert outcome["read_probes"] == 4000
+    assert outcome["search_probes"] == 1
+    assert len(snapshots) == 1
+    files["file_0000.py"] = b"changed after snapshot"
+    assert snapshots[0]["file_0000.py"] != files["file_0000.py"]
+    with pytest.raises(TypeError):
+        snapshots[0]["extra.py"] = b"not authorized"
+
+
+@pytest.mark.parametrize("mode", ["patch", "diagnosis", "named-actions/v2"])
+def test_ordinary_submission_refuses_oversize_before_parse_and_nested_json(
+    ordinary_admission, monkeypatch, mode
+):
+    import json
+    from anvil_serving.benchmarking.context_inventory import check_ordinary_tools
+
+    entry, material = ordinary_admission(mode)
+    limit = 8 * 1024 * 1024 if mode == "patch" else 65536
+    malformed = b" " * (limit + 1)
+    material.artifacts[entry.correct_sha256] = malformed
+    original = json.loads
+
+    def parse(data, *args, **kwargs):
+        assert data is not malformed, "oversized submission parsed"
+        return original(data, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", parse)
+    with pytest.raises(BenchmarkJobError, match="participant submission refused"):
+        check_ordinary_tools(entry, material)
+    material.artifacts[entry.correct_sha256] = b"[" * 10000 + b"0" + b"]" * 10000
+    with pytest.raises(BenchmarkJobError, match="participant submission refused"):
+        check_ordinary_tools(entry, material)
+
+
+def test_ordinary_submission_interfaces_and_caps():
+    from anvil_serving.benchmarking.context_inventory import (
+        ordinary_participant_submission,
+        ordinary_tool_contract,
+    )
+
+    with pytest.raises(BenchmarkJobError):
+        ordinary_tool_contract("unknown")
+    assert ordinary_participant_submission((), "diagnosis", {"component": "parser"})
+    assert ordinary_participant_submission(
+        (), "named-actions/v2", {"kind": "actions", "actions": ["refresh"]}
+    )
+    assert ordinary_participant_submission(
+        (), "named-actions/v2", {"kind": "abstain", "reason": "not_applicable"}
+    )
+    for edits, mode, payload in (
+        (("source.py",), "diagnosis", {"component": "parser"}),
+        ((), "diagnosis", {"message": "x" * 65536}),
+        (tuple(f"p{i}" for i in range(33)), "patch", {f"p{i}": "x" * 262144 for i in range(33)}),
+    ):
+        with pytest.raises(BenchmarkJobError):
+            ordinary_participant_submission(edits, mode, payload)
+
+
+def test_protected_scanner_hashes_once_with_exact_deletion_exemptions(monkeypatch):
+    from anvil_serving.benchmarking import context_inventory as inventory
+
+    data = b"remaining expression"
+    digest = hashlib.sha256(data).hexdigest()
+    artifacts = {digest: data}
+    original = inventory._hash
+    hashed = []
+
+    def count(value):
+        hashed.append(value)
+        return original(value)
+
+    monkeypatch.setattr(inventory, "_hash", count)
+    scanner = inventory.ProtectedArtifactScanner(artifacts)
+    artifacts.clear()
+    deletion_targets = {digest: {("owner", "source.py")}}
+    for _ in range(10):
+        scanner.reject(
+            {"source.py": b"before " + data}, deletion_targets=deletion_targets, task_id="owner"
+        )
+        scanner.reject({f"file{i}.py": b"ordinary input" for i in range(2000)})
+    for task, path in (("other", "source.py"), ("owner", "copy.py"), (None, "prompt")):
+        with pytest.raises(BenchmarkJobError, match="protected bytes"):
+            scanner.reject({path: data}, deletion_targets=deletion_targets, task_id=task)
+    assert hashed == [data]
+    with pytest.raises(BenchmarkJobError, match="invalid protected"):
+        inventory.ProtectedArtifactScanner({digest: b"changed"})

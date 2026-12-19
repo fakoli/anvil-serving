@@ -415,7 +415,7 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
         if entry.wrong_effect_sha256:
             protected.add(entry.wrong_effect_sha256)
     _require(input_revisions.keys().isdisjoint(fix_revisions), "solution revision in inputs")
-    from .context_inventory import reject_answer_bytes
+    from .context_inventory import ProtectedArtifactScanner
 
     private_artifacts: dict[str, bytes] = {}
     patch_artifacts: dict[str, bytes] = {}
@@ -448,6 +448,7 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
                 import json
 
                 for pin in (entry.correct_sha256, entry.visible_fault_sha256):
+                    _require(len(artifacts[pin]) <= 8 * 1024 * 1024, "oversized patch control")
                     replacements = json.loads(artifacts[pin])
                     _require(isinstance(replacements, dict), "invalid patch controls")
                     for path, text in replacements.items():
@@ -469,8 +470,10 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
                     "altered private artifact",
                 )
                 private_artifacts[entry.wrong_effect_sha256] = data
-        except (KeyError, AttributeError, TypeError, ValueError):
+        except (KeyError, AttributeError, TypeError, ValueError, RecursionError):
             raise BenchmarkJobError("invalid_context_study", "missing private artifact") from None
+    private_scanner = ProtectedArtifactScanner(private_artifacts)
+    patch_scanner = ProtectedArtifactScanner(patch_artifacts)
     tree_splits: dict[str, str] = {}
     for entry in entries:
         _require(protected.isdisjoint(entry.test_pins), "protected visible check")
@@ -478,14 +481,10 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
             protected.isdisjoint(verify.materials[entry.case.task_id].visible_checks),
             "protected visible check",
         )
-        reject_answer_bytes(entry.case.source_files, private_artifacts)
-        for path, source in entry.case.source_files.items():
-            eligible_patches = {
-                pin: data
-                for pin, data in patch_artifacts.items()
-                if (entry.case.task_id, path) not in deletion_targets.get(pin, set())
-            }
-            reject_answer_bytes({path: source}, eligible_patches)
+        private_scanner.reject(entry.case.source_files)
+        patch_scanner.reject(
+            entry.case.source_files, deletion_targets=deletion_targets, task_id=entry.case.task_id
+        )
         _require(entry.case.prompt_sha256 not in protected, "protected prompt")
         prompt = verify.materials[entry.case.task_id].prompt
         _require(
@@ -494,8 +493,8 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
             and hashlib.sha256(prompt).hexdigest() == entry.case.prompt_sha256,
             "invalid prompt bytes",
         )
-        reject_answer_bytes({"prompt": prompt}, private_artifacts)
-        reject_answer_bytes({"prompt": prompt}, patch_artifacts)
+        private_scanner.reject({"prompt": prompt})
+        patch_scanner.reject({"prompt": prompt})
         tree = _digest(
             {
                 path: hashlib.sha256(data).hexdigest()

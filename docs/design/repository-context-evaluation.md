@@ -158,8 +158,14 @@ matches) and exact authorized-path reads (4 KiB per call), plus the applicable
 bounded patch, diagnosis or named-action proposal interface. The tools operate
 only on the approved byte map and never expand access to a checkout. Admission
 checks exact contract bytes, refuses extra capabilities, and probes actual read
-content and search results for every case. The outcome records the contract pin
-and probe counts. Projected tool tasks require named-actions/v2; the earlier
+content and search results for every case. Each case validates one immutable
+source map and probes every file. Protected artifact digests are authenticated
+once per inventory before scanning source files and prompts; deletion exemptions
+remain confined to their exact owning task and path. Patch proposals are limited
+to 256 KiB per UTF-8 replacement and 8 MiB of aggregate JSON bytes; diagnosis
+and named-action proposals are limited to 64 KiB. Admission checks the raw byte
+limit before parsing and refuses excessive JSON nesting. The outcome records
+the contract pin and probe counts. Projected tool tasks require named-actions/v2; the earlier
 synthetic adapters remain separate. Contract review is required in addition to
 scorer and source approval. These offline probes do not constitute a live
 harness integration or a model call.

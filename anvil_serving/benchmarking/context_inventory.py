@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Mapping
 
 from .jobs import BenchmarkJobError, canonical_json_bytes
@@ -87,15 +88,34 @@ def _run_git(repository, *args):
         reader.join(timeout=1)
 
 
+@dataclass(frozen=True)
+class ProtectedArtifactScanner:
+    """Authenticate immutable protected bytes once, then scan approved views."""
+
+    artifacts: Mapping[str, bytes]
+
+    def __post_init__(self):
+        snapshot = dict(self.artifacts)
+        for pin, protected in snapshot.items():
+            if not isinstance(protected, bytes) or not protected or _hash(protected) != pin:
+                raise BenchmarkJobError("invalid_context_study", "invalid protected artifact")
+        object.__setattr__(self, "artifacts", MappingProxyType(snapshot))
+
+    def reject(self, source_files, *, deletion_targets=None, task_id=None):
+        for pin, protected in self.artifacts.items():
+            exemptions = deletion_targets.get(pin, ()) if deletion_targets else ()
+            if any(
+                protected in source and (task_id, path) not in exemptions
+                for path, source in source_files.items()
+            ):
+                raise BenchmarkJobError("invalid_context_study", "protected bytes in source")
+
+
 def reject_answer_bytes(
     source_files: Mapping[str, bytes], protected_artifacts: Mapping[str, bytes]
 ) -> None:
     """Reject exact or embedded protected artifact bytes from eligible source."""
-    for pin, protected in protected_artifacts.items():
-        if not protected or _hash(protected) != pin:
-            raise BenchmarkJobError("invalid_context_study", "invalid protected artifact")
-        if any(protected in source for source in source_files.values()):
-            raise BenchmarkJobError("invalid_context_study", "protected bytes in source")
+    ProtectedArtifactScanner(protected_artifacts).reject(source_files)
 
 
 def check_synthetic_ancestry(repository, input_revision: str, fix_revision: str) -> None:
@@ -1181,11 +1201,11 @@ def check_named_transaction(case, entry, material):
         ) from None
 
 
-def ordinary_source_operation(source_files, request):
-    """Bounded literal search and exact reads over an already approved byte map."""
+def _validated_ordinary_source(source_files):
+    """Copy and validate the complete authorized mapping exactly once."""
     try:
         source = dict(source_files)
-        if not 1 <= len(source) <= 2000 or sum(len(v) for v in source.values()) > 8 * 1024 * 1024:
+        if not 1 <= len(source) <= 2000:
             raise ValueError("source bounds exceeded")
         for path, data in source.items():
             if (
@@ -1197,6 +1217,23 @@ def ordinary_source_operation(source_files, request):
                 or len(data) > 256 * 1024
             ):
                 raise ValueError("invalid authorized source")
+        if sum(len(data) for data in source.values()) > 8 * 1024 * 1024:
+            raise ValueError("source bounds exceeded")
+        return MappingProxyType(source)
+    except (ValueError, TypeError, KeyError, UnicodeError, RuntimeError):
+        raise BenchmarkJobError(
+            "invalid_context_study", "ordinary source operation refused"
+        ) from None
+
+
+def ordinary_source_operation(source_files, request):
+    """Bounded literal search and exact reads over an approved byte map."""
+    return _ordinary_source_operation(_validated_ordinary_source(source_files), request)
+
+
+def _ordinary_source_operation(source, request):
+    """Operate on a private validated immutable source snapshot."""
+    try:
         if not isinstance(request, dict):
             raise ValueError("invalid ordinary operation")
         if request.get("operation") == "read":
@@ -1256,7 +1293,9 @@ def ordinary_tool_contract(submission_mode):
             "schema": "context-ordinary-tools/v1",
             "implementation_sha256": _hash(
                 (
-                    inspect.getsource(ordinary_source_operation)
+                    inspect.getsource(_validated_ordinary_source)
+                    + inspect.getsource(ordinary_source_operation)
+                    + inspect.getsource(_ordinary_source_operation)
                     + inspect.getsource(ordinary_participant_submission)
                 ).encode()
             ),
@@ -1281,11 +1320,13 @@ def ordinary_tool_contract(submission_mode):
                     "kind": "utf8-replacement-map",
                     "paths": "case.allowed_edits",
                     "max_file_bytes": 262144,
+                    "max_json_bytes": 8388608,
                 },
                 "diagnosis": {"kind": "json-object", "max_bytes": 65536, "workspace_edits": False},
                 "named-actions/v2": {
                     "kind": "named-action-ids-or-registered-abstention",
                     "max_actions": 64,
+                    "max_json_bytes": 65536,
                 },
             }[submission_mode],
         }
@@ -1318,11 +1359,12 @@ def check_ordinary_tools(entry, material):
         or any(material.artifacts.get(pin) != data for pin, data in expected.items())
     ):
         raise BenchmarkJobError("invalid_context_study", "participant tool contract mismatch")
+    source = _validated_ordinary_source(case.source_files)
     read_count = 0
-    for path, data in case.source_files.items():
+    for path, data in source.items():
         for start in {0, max(0, len(data) - 64)}:
-            result = ordinary_source_operation(
-                case.source_files, {"operation": "read", "path": path, "start": start, "length": 64}
+            result = _ordinary_source_operation(
+                source, {"operation": "read", "path": path, "start": start, "length": 64}
             )
             expected_content = data[start : start + 64]
             if result != {
@@ -1334,21 +1376,30 @@ def check_ordinary_tools(entry, material):
             }:
                 raise BenchmarkJobError("invalid_context_study", "ordinary read probe failed")
             read_count += 1
-    searchable = [(path, data) for path, data in sorted(case.source_files.items()) if data]
+    searchable = [(path, data) for path, data in sorted(source.items()) if data]
     if not searchable:
         raise BenchmarkJobError("invalid_context_study", "ordinary search probe unavailable")
     path, data = searchable[0]
     query = data.decode("utf-8")[:16]
-    result = ordinary_source_operation(case.source_files, {"operation": "search", "query": query})
+    result = _ordinary_source_operation(source, {"operation": "search", "query": query})
     if {"path": path, "start": 0, "end": len(query.encode())} not in result["matches"]:
         raise BenchmarkJobError("invalid_context_study", "ordinary search probe failed")
     import json
 
     for pin in (entry.correct_sha256, entry.visible_fault_sha256, entry.wrong_effect_sha256):
         if pin is not None:
-            ordinary_participant_submission(
-                case.allowed_edits, mode, json.loads(material.artifacts[pin])
-            )
+            try:
+                data = material.artifacts[pin]
+                if not isinstance(data, bytes) or len(data) > (
+                    8 * 1024 * 1024 if mode == "patch" else 65536
+                ):
+                    raise ValueError("submission outside budget")
+                payload = json.loads(data)
+            except (KeyError, ValueError, TypeError, UnicodeError, RecursionError):
+                raise BenchmarkJobError(
+                    "invalid_context_study", "participant submission refused"
+                ) from None
+            ordinary_participant_submission(case.allowed_edits, mode, payload)
     return {"contract_sha256": _hash(contract), "read_probes": read_count, "search_probes": 1}
 
 
