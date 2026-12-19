@@ -41,7 +41,32 @@ class Counter:
     limit: int
     count: Callable[[bytes], int]
     control_tokens: tuple[str, ...]
-    quarantined: bool = False
+    _lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )
+    _quarantined: bool = field(default=False, init=False)
+    admitted: int = field(default=0, init=False)
+
+    @property
+    def quarantined(self):
+        with self._lock:
+            return self._quarantined
+
+    @quarantined.setter
+    def quarantined(self, value):
+        if value is not True:
+            raise ValueError("replace a quarantined counter")
+        with self._lock:
+            self._quarantined = True
+
+    def dispatch(self, body, send):
+        # Admission is the handoff point. A quarantine stops subsequent
+        # admissions, not sends already in flight. Never hold the lock over I/O.
+        with self._lock:
+            if self._quarantined:
+                raise ContextError("unsupported_counter")
+            self.admitted += 1
+        return send(body)
 
     def measure(self, body):
         if (
@@ -77,12 +102,11 @@ class Prepared:
             destination != self.permit.grant.destination
             or destination != self._counter.destination
             or self._version != self._counter.version
-            or self._counter.quarantined
             or digest(self.body) != self.sha256
         ):
             raise ContextError("binding_changed")
         self.permit.check()
-        return send(self.body)
+        return self._counter.dispatch(self.body, send)
 
 
 def _validate(chat, destination):

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 from anvil_serving.context.authority import Authority, Caller, Destination, Grant
@@ -150,11 +151,21 @@ class Gateway:
             "native",
         )
         self.authorities = {}
+        self._cleanup = ExitStack()
+        self._close_lock = threading.Lock()
         self.committed = False
         self.builds = []
         self.slots = threading.BoundedSemaphore(2)
         self.closed = threading.Event()
         self.counter = Counter(self.destination, "native", cfg["limit"], self.count, ("<|", "<｜"))
+        try:
+            self._stage_collections(activate)
+        except BaseException:
+            self.close()
+            raise
+
+    def _stage_collections(self, activate):
+        cfg = self.config
         total = 0
         for name, entry in cfg["collections"].items():
             root = Path(entry["root"])
@@ -177,6 +188,7 @@ class Gateway:
             # receipts privately until every index, binding and listener is ready.
             with tempfile.TemporaryDirectory() as staging:
                 owner = Collection(Path(staging), name)
+                self._cleanup.callback(owner.deactivate)
                 owner.activate(snapshot, approved_sha256=entry["manifest"])
             grant = Grant(
                 _CALLER,
@@ -189,6 +201,7 @@ class Gateway:
                 cfg["expires"],
             )
             authority = Authority(owner, field_index=True)
+            self._cleanup.callback(authority.replace, None)
             start = time.perf_counter()
             authority.replace(grant)
             self.builds.append(
@@ -270,9 +283,11 @@ class Gateway:
             return False
 
     def close(self):
-        self.closed.set()
-        for authority in set(self.authorities.values()):
-            authority.replace(None)
+        with self._close_lock:
+            self.closed.set()
+            self.counter.quarantined = True
+            self.authorities.clear()
+            self._cleanup.close()
 
     def verify(self):
         if not self.armed():
@@ -324,9 +339,13 @@ class Gateway:
 
     def send(self, body):
         self.verify()
-        return _request(self.config["router_port"], _CHAT, body, self.token)
+        return self.counter.dispatch(
+            body, lambda data: _request(self.config["router_port"], _CHAT, data, self.token)
+        )
 
     def dispatch(self, path, raw):
+        if self.closed.is_set():
+            return 403, b"", {}
         if not self.committed:
             return 503, b"", {}
         if not self.slots.acquire(blocking=False):
@@ -340,6 +359,7 @@ class Gateway:
         except ContextError as exc:
             status = {
                 "denied": 403,
+                "inactive": 403,
                 "missing": 422,
                 "busy": 429,
                 "deadline": 504,
@@ -347,6 +367,7 @@ class Gateway:
                 "no_fit": 413,
                 "upstream": 502,
                 "invalid_count": 502,
+                "negative_delta": 502,
                 "unsupported_counter": 502,
             }.get(str(exc), 400)
             return status, b"", {}
@@ -419,6 +440,8 @@ class Gateway:
         if type(reported) is not int or reported != tokens:
             self.counter.quarantined = True
             raise ContextError("invalid_count")
+        if not self.armed():
+            raise ContextError("denied")
         return 200, canonical(result), headers
 
 

@@ -9,6 +9,7 @@ import re
 import sys
 import tempfile
 import time
+from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
 
@@ -110,26 +111,30 @@ class LocalContextTool:
         )
         if snapshot.sha256 != approved_manifest:
             raise ContextError("approval_mismatch")
-        self._temporary = tempfile.TemporaryDirectory(prefix="context-lab-")
-        self._owner = Collection(Path(self._temporary.name), collection)
-        self._caller = expected_caller
-        self._destination = expected_destination
-        self._authority = Authority(
-            self._owner, clock=time.time, field_index=strategy in ("v3", "v4")
-        )
-        if grant is None:
-            # Preserve the established owner-local experiment behavior.
-            grant = Grant(
-                self._caller,
-                self._destination,
-                collection,
-                revision,
-                approved_manifest,
-                epoch,
-                frozenset(snapshot.files),
-                time.time() + 300,
+        with ExitStack() as cleanup:
+            directory = cleanup.enter_context(tempfile.TemporaryDirectory(prefix="context-lab-"))
+            self._owner = Collection(Path(directory), collection)
+            cleanup.callback(self._owner.deactivate)
+            self._caller = expected_caller
+            self._destination = expected_destination
+            self._authority = Authority(
+                self._owner, clock=time.time, field_index=strategy in ("v3", "v4")
             )
-        self._authority.activate(snapshot, grant, approved_sha256=approved_manifest)
+            if grant is None:
+                # Preserve the established owner-local experiment behavior.
+                grant = Grant(
+                    self._caller,
+                    self._destination,
+                    collection,
+                    revision,
+                    approved_manifest,
+                    epoch,
+                    frozenset(snapshot.files),
+                    time.time() + 300,
+                )
+            cleanup.callback(self._authority.replace, None)
+            self._authority.activate(snapshot, grant, approved_sha256=approved_manifest)
+            self._cleanup = cleanup.pop_all()
         self._collection = collection
         self._strategy = strategy
 
@@ -203,9 +208,7 @@ class LocalContextTool:
         return {"role": "tool", "tool_call_id": tool_call_id, "content": content}
 
     def close(self):
-        self._authority.replace(None)
-        self._owner.deactivate()
-        self._temporary.cleanup()
+        self._cleanup.close()
 
     def __enter__(self):
         return self
