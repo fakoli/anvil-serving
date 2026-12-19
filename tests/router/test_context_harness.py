@@ -76,7 +76,7 @@ def test_local_tool_requires_exact_approval_and_returns_scoped_sources(tmp_path)
             tool.invoke(tool_call_id="call_1", question="needle")
 
 
-def test_cli_preview_then_local_test(tmp_path, capsys):
+def test_cli_preview_then_local_test(tmp_path, capsys, monkeypatch):
     from anvil_serving import cli
 
     repo = tmp_path / "repo"
@@ -116,6 +116,17 @@ def test_cli_preview_then_local_test(tmp_path, capsys):
         )
     )
     assert cli.main(["router", "context-local", "--spec", str(spec), "--question", "needle"]) == 0
+    assert json.loads(capsys.readouterr().out)["records"][0]["label"] == "source.txt"
+    import io
+    import sys
+
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"needle")))
+    assert (
+        cli.main(
+            ["router", "context-local", "--spec", str(spec), "--question", "-", "--strategy", "v4"]
+        )
+        == 0
+    )
     assert json.loads(capsys.readouterr().out)["records"][0]["label"] == "source.txt"
 
 
@@ -198,11 +209,12 @@ def test_v4_harness_follows_only_approved_files_and_blocks_control_markers(tmp_p
             tool.invoke(tool_call_id="two", question="poison")
 
 
-def test_malformed_spec_fails_closed(tmp_path):
+def test_malformed_spec_fails_closed(tmp_path, capsys):
     from anvil_serving.context_harness import main
 
     spec = tmp_path / "spec.json"
     spec.write_text("[]")
     spec.chmod(0o600)
-    with pytest.raises(ContextError):
-        main(["--spec", str(spec)])
+    assert main(["--spec", str(spec)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "" and captured.err == "Context lookup failed (invalid_export)\n"

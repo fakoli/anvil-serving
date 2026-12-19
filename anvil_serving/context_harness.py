@@ -6,6 +6,7 @@ The candidate manifest is not an approval or a grant.
 import argparse
 import json
 import re
+import sys
 import tempfile
 import time
 from dataclasses import asdict
@@ -74,7 +75,9 @@ class LocalContextTool:
         self._destination = Destination(
             "local", "local", "context-local", "local", "local", "local"
         )
-        self._authority = Authority(self._owner, field_index=strategy in ("v3", "v4"))
+        self._authority = Authority(
+            self._owner, clock=time.monotonic, field_index=strategy in ("v3", "v4")
+        )
         self._authority.replace(
             Grant(
                 self._caller,
@@ -84,7 +87,7 @@ class LocalContextTool:
                 approved_manifest,
                 epoch,
                 frozenset(snapshot.files),
-                time.time() + 300,
+                time.monotonic() + 300,
             )
         )
         self._collection = collection
@@ -188,6 +191,16 @@ def main(argv=None):
     parser.add_argument("--question", help="Run local retrieval against an approved declaration")
     parser.add_argument("--strategy", choices=("v1", "v3", "v4"), default="v1")
     args = parser.parse_args(argv)
+    try:
+        return _run(args)
+    except ContextError as exc:
+        print(f"Context lookup failed ({exc})", file=sys.stderr)
+    except (ValueError, OSError, RecursionError):
+        print("Context lookup failed (invalid input or local file)", file=sys.stderr)
+    return 1
+
+
+def _run(args):
     spec = _read_spec(args.spec)
     if not isinstance(spec, dict):
         raise ContextError("invalid_export")
@@ -206,6 +219,7 @@ def main(argv=None):
             "approved_manifest",
         }:
             raise ContextError("invalid_export")
+        question = sys.stdin.buffer.read(8193).decode() if args.question == "-" else args.question
         with LocalContextTool(**spec, strategy=args.strategy) as tool:
-            print(tool.invoke(tool_call_id="local_test", question=args.question)["content"])
+            print(tool.invoke(tool_call_id="local_test", question=question)["content"])
     return 0
