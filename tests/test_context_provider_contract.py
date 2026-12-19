@@ -174,3 +174,62 @@ def test_provider_metadata_is_bounded_and_consistent(tmp_path):
         0,
         True,
     )
+
+
+@pytest.mark.parametrize("container", [None, "text", b"text", bytearray(b"text")])
+def test_invalid_containers_fail_with_safe_reason(tmp_path, container):
+    _, permit, _, _ = authorized(tmp_path)
+    with pytest.raises(ContextError, match="^invalid_provider_result$"):
+        providers.hydrate(
+            permit, lambda *args: providers.CandidateBatch("fake", "v1", 0, False, container)
+        )
+
+
+def test_provider_iterator_fault_is_sanitized(tmp_path):
+    _, permit, _, _ = authorized(tmp_path)
+
+    def broken():
+        raise RuntimeError("private provider payload")
+        yield
+
+    with pytest.raises(ContextError, match="^invalid_provider_result$") as error:
+        providers.hydrate(
+            permit, lambda *args: providers.CandidateBatch("fake", "v1", 0, False, broken())
+        )
+    assert error.value.__cause__ is None
+
+
+def test_catalog_deadline_checked_before_dispatch_even_when_empty(tmp_path, monkeypatch):
+    _, permit, _, _ = authorized(tmp_path)
+    called = []
+
+    class EmptyPermit:
+        grant = permit.grant
+
+        def evaluate(self, operation):
+            return operation({})
+
+    ticks = iter([0.0, 0.0, 0.1, 0.3])
+    monkeypatch.setattr(providers.time, "monotonic", lambda: next(ticks))
+    with pytest.raises(ContextError, match="^deadline$"):
+        providers.hydrate(EmptyPermit(), lambda *args: called.append(True), timeout=0.25)
+    assert called == []
+
+
+def test_private_deadline_cannot_extend_timeout(tmp_path, monkeypatch):
+    _, permit, _, _ = authorized(tmp_path)
+    ticks = iter([0.0, 0.0, 0.1, 0.2, 0.3])
+    monkeypatch.setattr(providers.time, "monotonic", lambda: next(ticks))
+    with pytest.raises(ContextError, match="^deadline$"):
+        providers.hydrate(
+            permit, lambda *args: pytest.fail("late provider call"), timeout=0.25, _deadline=999
+        )
+
+
+def test_huge_timeout_is_invalid(tmp_path):
+    _, permit, _, _ = authorized(tmp_path)
+    for value in (10**400,):
+        with pytest.raises(ContextError, match="invalid_provider_request"):
+            providers.hydrate(permit, lambda *args: None, timeout=value)
+        with pytest.raises(ContextError, match="invalid_provider_request"):
+            providers.hydrate(permit, lambda *args: None, _deadline=value)

@@ -73,12 +73,12 @@ def _generation(grant):
     )
 
 
-def _source_id(grant, label):
-    return digest(canonical([_generation(grant), label]))
+def _source_id(generation, label):
+    return digest(canonical([generation, label]))
 
 
 def _valid_timeout(timeout):
-    return type(timeout) in (int, float) and math.isfinite(timeout) and 0 < timeout <= 0.25
+    return type(timeout) in (int, float) and 0 < timeout <= 0.25 and math.isfinite(timeout)
 
 
 def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: False, _deadline=None):
@@ -89,7 +89,15 @@ def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: Fals
     """
     if type(limit) is not int or not 1 <= limit <= 256 or not _valid_timeout(timeout):
         raise ContextError("invalid_provider_request")
-    deadline = _deadline if _deadline is not None else time.monotonic() + timeout
+    deadline = time.monotonic() + timeout
+    if _deadline is not None:
+        try:
+            valid_deadline = type(_deadline) in (int, float) and math.isfinite(_deadline)
+        except OverflowError:
+            valid_deadline = False
+        if not valid_deadline:
+            raise ContextError("invalid_provider_request")
+        deadline = min(deadline, _deadline)
 
     def check():
         if cancelled():
@@ -100,9 +108,25 @@ def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: Fals
     def evaluate(files):
         check()
         grant = permit.grant
-        sources = {_source_id(grant, label): (label, data) for label, data in files.items()}
-        catalog = tuple(Source(key, digest(data)) for key, (_, data) in sorted(sources.items()))
-        batch = provider(catalog, grant.revision, _generation(grant), check)
+        generation = _generation(grant)
+        check()
+        sources = {}
+        for label, data in files.items():
+            check()
+            sources[_source_id(generation, label)] = (label, data, digest(data))
+        catalog_items = []
+        for key, (_, _, blob) in sorted(sources.items()):
+            check()
+            catalog_items.append(Source(key, blob))
+        catalog = tuple(catalog_items)
+        check()
+        try:
+            batch = provider(catalog, grant.revision, generation, check)
+        except ContextError:
+            raise
+        except Exception:
+            raise ContextError("invalid_provider_result") from None
+        check()
         identifier = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,63}"
         if not (
             isinstance(batch, CandidateBatch)
@@ -115,7 +139,14 @@ def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: Fals
             and type(batch.saturated) is bool
         ):
             raise ContextError("invalid_provider_result")
-        offered = iter(batch.candidates)
+        if isinstance(batch.candidates, (str, bytes, bytearray)):
+            raise ContextError("invalid_provider_result")
+        try:
+            offered = iter(batch.candidates)
+        except ContextError:
+            raise
+        except Exception:
+            raise ContextError("invalid_provider_result") from None
 
         def checked():
             while True:
@@ -124,6 +155,10 @@ def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: Fals
                     item = next(offered)
                 except StopIteration:
                     return
+                except ContextError:
+                    raise
+                except Exception:
+                    raise ContextError("invalid_provider_result") from None
                 check()
                 yield item
 
@@ -141,11 +176,11 @@ def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: Fals
                 or item.file_id not in sources
             ):
                 raise ContextError("invalid_candidate")
-            label, data = sources[item.file_id]
+            label, data, blob = sources[item.file_id]
             if not (
                 item.revision == grant.revision
-                and item.generation == _generation(grant)
-                and item.blob == digest(data)
+                and item.generation == generation
+                and item.blob == blob
                 and type(item.start) is int
                 and type(item.end) is int
                 and 0 <= item.start < item.end <= len(data)
@@ -164,7 +199,7 @@ def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: Fals
             span_id = digest(
                 canonical(
                     [
-                        _generation(grant),
+                        generation,
                         grant.revision,
                         item.file_id,
                         item.blob,
@@ -210,7 +245,7 @@ def native_search(
         blobs = {source.file_id: source.blob for source in catalog}
         for record in native.records:
             check()
-            file_id = _source_id(permit.grant, record.label)
+            file_id = _source_id(generation, record.label)
             if file_id not in blobs or digest(record.text.encode("utf-8")) != record.sha256:
                 raise ContextError("invalid_candidate")
             yield Candidate(
@@ -281,7 +316,7 @@ def native_candidates(
         blobs = {source.file_id: source.blob for source in catalog}
         for label, start, end, text in records:
             check()
-            file_id = _source_id(permit.grant, label)
+            file_id = _source_id(generation, label)
             yield Candidate(
                 file_id,
                 revision,

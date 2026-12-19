@@ -181,7 +181,9 @@ def search(
     cancelled=lambda: False,
     _deadline=None,
 ):
-    deadline = _deadline if _deadline is not None else time.monotonic() + min(0.25, timeout)
+    deadline = time.monotonic() + min(0.25, timeout)
+    if _deadline is not None:
+        deadline = min(deadline, _deadline)
 
     def check():
         if cancelled():
