@@ -301,6 +301,11 @@ def test_configured_view_requires_exact_review(tmp_path):
     )
     assert candidate["manifest"] == snapshot.sha256
     assert configured_view(config)[0].sha256 == candidate["manifest"]
+    for invalid_ref in (123, "main", "refs/invalid space"):
+        with pytest.raises(ContextError, match="invalid_config"):
+            configured_view({**config, "ref": invalid_ref})
+    with pytest.raises(ContextError, match="invalid_config"):
+        configured_view({**config, "root": 42})
     for invalid in (0, 2**40):
         with pytest.raises(ContextError, match="invalid_config"):
             configured_view({**config, "peer_pid": invalid})
@@ -592,7 +597,15 @@ def test_real_worker_restart_denies_replay(tmp_path):
         assert control(state, "revoke", config_path)["active"] is None
         with pytest.raises(ContextError, match="stale_epoch"):
             control(state, "refresh", config_path)
-        control(state, "suspend", config_path)
+        stalled_shutdown = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            stalled_shutdown.connect(str(state / "control.sock"))
+            _read(stalled_shutdown, 32, time.monotonic() + 1)
+            started = time.monotonic()
+            control(state, "suspend", config_path)
+            assert time.monotonic() - started < 3
+        finally:
+            stalled_shutdown.close()
         cleanup_command = command.copy()
         cleanup_command[5] = "cleanup"
         stopped = subprocess.run(
@@ -679,7 +692,10 @@ def test_real_worker_restart_denies_replay(tmp_path):
             if control(state, "inspect", config_path)["active"] is None:
                 break
             time.sleep(0.05)
-        assert control(state, "inspect", config_path)["active"] is None
+        inactive = control(state, "inspect", config_path)
+        assert inactive["active"] is None
+        assert inactive["generation_age"] is None
+        assert inactive["last_verification"] is not None
         config["peer_pid"] = 2**40
         config_path.write_text(json.dumps(config))
         with pytest.raises(ContextError, match="invalid_config"):
@@ -1030,3 +1046,67 @@ def test_revoke_during_paused_refresh_does_not_publish(tmp_path):
 
                 os.kill(child, signal.SIGKILL)
         os.waitpid(child, 0)
+
+
+@pytest.mark.parametrize("scenario", ["cancelled", "lost_generation", "late_cancellation"])
+def test_post_publish_swap_fails_closed(scenario):
+    import threading
+    from types import SimpleNamespace
+    from anvil_serving.context.owner import finish_publication
+
+    grant = object()
+
+    class Validator:
+        def _check(self, grant, snapshot):
+            pass
+
+    class Generations:
+        _lock = threading.RLock()
+        _validator = Validator()
+
+        def __init__(self):
+            self._active = SimpleNamespace(grant=grant, snapshot=object())
+
+        def _current_policy(self):
+            if scenario == "lost_generation":
+                self._active = None
+
+        def _reclaim_retired(self):
+            pass
+
+        def revoke(self):
+            self._active = None
+
+        def status(self):
+            return {"active": "unexpected"}
+
+    generations = Generations()
+    old_read, old_write = os.pipe()
+    new_read, new_write = os.pipe()
+    owners = [(None, 0, 0, old_read)]
+    calls = []
+
+    def valid():
+        calls.append(1)
+        return scenario != "cancelled" and not (scenario == "late_cancellation" and len(calls) == 2)
+
+    try:
+        with pytest.raises(ContextError, match="cancelled"):
+            finish_publication(
+                generations,
+                grant,
+                owners,
+                (None, 0, 0, new_read),
+                threading.RLock(),
+                threading.Lock(),
+                valid,
+                [None],
+            )
+        assert generations._active is None
+        assert owners[0] is None
+        with pytest.raises(OSError):
+            os.fstat(old_read)
+    finally:
+        os.close(old_write)
+        os.close(new_read)
+        os.close(new_write)
