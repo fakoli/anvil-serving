@@ -281,10 +281,22 @@ def validate_inventory(entries: Sequence[InventoryEntry], *, verify) -> dict:
     protected = set()
     input_revisions: dict[str, str] = {}
     fix_revisions: set[str] = set()
+    identities: dict[tuple[str, str], str] = {}
     for entry in entries:
         case = entry.case
         _require(case.task_id not in task_ids, "duplicate task")
         task_ids.add(case.task_id)
+        for kind, values in (
+            ("change", (case.change_id,)),
+            ("fix", (case.fix_revision,)),
+            ("prompt", (case.prompt_sha256,)),
+            ("solution", case.solution_blobs),
+        ):
+            for value in values:
+                _require(
+                    identities.setdefault((kind, value), case.split) == case.split,
+                    f"{kind} overlap across splits",
+                )
         _pin(case.fix_revision, git=True)
         fix_revisions.add(case.fix_revision)
         for revision in (case.revision, *case.related_revisions):
@@ -377,6 +389,7 @@ def validate_inventory(entries: Sequence[InventoryEntry], *, verify) -> dict:
         _pin(case.fix_revision, git=True)
         _require(case.revision != case.fix_revision, "input is fix revision")
         _pin(case.prompt_sha256)
+        _require(case.prompt_sha256 not in protected, "protected prompt")
         _pin(case.expected_state_sha256)
         _require(case.expected_state_sha256 == entry.correct_sha256, "state control mismatch")
         _source_manifest(case, protected)

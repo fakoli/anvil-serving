@@ -12,32 +12,77 @@ from typing import Mapping
 
 from .jobs import BenchmarkJobError, canonical_json_bytes
 
-
-@dataclass(frozen=True)
-class StateControl:
-    expected_sha256: str
-    correct_sha256: str
-    visible_fault_sha256: str
-    wrong_effect_sha256: str
+_GIT_TIMEOUT_SECONDS = 5
 
 
 def _hash(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def check_state_controls(control: StateControl, artifacts: Mapping[str, bytes]) -> None:
-    """Check artifact integrity and require both wrong controls to fail equality."""
-    pins = (
-        control.expected_sha256,
-        control.correct_sha256,
-        control.visible_fault_sha256,
-        control.wrong_effect_sha256,
+def _run_git(repository, *args):
+    """Run read-only Git with bounded output and a portable deadline."""
+    import os
+    import shutil
+    import subprocess
+    import threading
+    import time
+
+    executable = shutil.which("git")
+    if executable is None:
+        raise OSError("git unavailable")
+    environment = {
+        "HOME": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_NO_REPLACE_OBJECTS": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_NO_LAZY_FETCH": "1",
+    }
+    if "SystemRoot" in os.environ:
+        environment["SystemRoot"] = os.environ["SystemRoot"]
+    process = subprocess.Popen(
+        [executable, "-C", str(repository), *args],
+        env=environment,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
     )
-    if any(pin not in artifacts or _hash(artifacts[pin]) != pin for pin in pins):
-        raise BenchmarkJobError("invalid_context_study", "missing or altered control artifact")
-    expected, correct, visible_fault, wrong_effect = (artifacts[pin] for pin in pins)
-    if not expected or correct != expected or visible_fault == expected or wrong_effect == expected:
-        raise BenchmarkJobError("invalid_context_study", "invalid state controls")
+    output = bytearray()
+    completed = threading.Event()
+    failed = []
+
+    def read_output():
+        try:
+            while True:
+                chunk = process.stdout.read(65536)
+                if not chunk:
+                    break
+                if len(output) + len(chunk) > 1024 * 1024:
+                    failed.append("oversized Git output")
+                    break
+                output.extend(chunk)
+        except OSError:
+            failed.append("Git output read failed")
+        finally:
+            completed.set()
+
+    reader = threading.Thread(target=read_output, daemon=True)
+    deadline = time.monotonic() + _GIT_TIMEOUT_SECONDS
+    reader.start()
+    try:
+        if not completed.wait(max(0, deadline - time.monotonic())):
+            raise subprocess.TimeoutExpired(args, _GIT_TIMEOUT_SECONDS)
+        if failed:
+            raise ValueError(failed[0])
+        returncode = process.wait(timeout=max(0, deadline - time.monotonic()))
+        return returncode, bytes(output)
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        reader.join(timeout=1)
+        if not reader.is_alive():
+            process.stdout.close()
 
 
 def reject_answer_bytes(
@@ -58,7 +103,6 @@ def check_synthetic_ancestry(repository, input_revision: str, fix_revision: str)
     ancestry, not that the input has no equivalent fix or that its bytes match
     a registered source manifest; those require separate independent review.
     """
-    import os
     import re
     import subprocess
 
@@ -67,37 +111,20 @@ def check_synthetic_ancestry(repository, input_revision: str, fix_revision: str)
         for x in (input_revision, fix_revision)
     ):
         raise BenchmarkJobError("invalid_context_study", "invalid revision")
-    environment = {
-        "PATH": os.defpath,
-        "HOME": "/nonexistent",
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_NO_REPLACE_OBJECTS": "1",
-        "GIT_TERMINAL_PROMPT": "0",
-        "GIT_NO_LAZY_FETCH": "1",
-    }
     try:
-
-        def git(*args):
-            return subprocess.run(
-                ["git", "-C", str(repository), *args],
-                env=environment,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=5,
-                check=False,
-            )
-
         for revision in (input_revision, fix_revision):
-            result = git("rev-parse", "--verify", revision + "^{commit}")
-            if result.returncode or result.stdout.strip().decode("ascii") != revision:
+            status, output = _run_git(repository, "rev-parse", "--verify", revision + "^{commit}")
+            if status or output.strip().decode("ascii") != revision:
                 raise ValueError("missing commit")
-        forward = git("merge-base", "--is-ancestor", input_revision, fix_revision)
-        reverse = git("merge-base", "--is-ancestor", fix_revision, input_revision)
-        if forward.returncode != 0 or reverse.returncode != 1:
+        forward, _ = _run_git(
+            repository, "merge-base", "--is-ancestor", input_revision, fix_revision
+        )
+        reverse, _ = _run_git(
+            repository, "merge-base", "--is-ancestor", fix_revision, input_revision
+        )
+        if forward != 0 or reverse != 1:
             raise ValueError("invalid ancestry")
-    except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
+    except (OSError, ValueError, UnicodeError, subprocess.SubprocessError):
         raise BenchmarkJobError("invalid_context_study", "history verification failed") from None
 
 
@@ -181,57 +208,18 @@ def check_declarative_grader(
 
 def check_git_snapshot(repository, revision: str, source_files: Mapping[str, bytes]) -> None:
     """Compare the complete regular-file tree at a full commit ID to registered bytes."""
-    import os
     import re
     import subprocess
 
     if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision):
         raise BenchmarkJobError("invalid_context_study", "invalid revision")
-    environment = {
-        "PATH": os.defpath,
-        "HOME": "/nonexistent",
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_NO_REPLACE_OBJECTS": "1",
-        "GIT_TERMINAL_PROMPT": "0",
-        "GIT_NO_LAZY_FETCH": "1",
-    }
     try:
 
         def git(*args):
-            import selectors
-            import time
-
-            process = subprocess.Popen(
-                ["git", "-C", str(repository), *args],
-                env=environment,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-            )
-            output = bytearray()
-            deadline = time.monotonic() + 5
-            try:
-                with selectors.DefaultSelector() as selector:
-                    selector.register(process.stdout, selectors.EVENT_READ)
-                    while True:
-                        remaining = deadline - time.monotonic()
-                        if remaining <= 0 or not selector.select(remaining):
-                            raise subprocess.TimeoutExpired(args, 5)
-                        chunk = os.read(process.stdout.fileno(), 65536)
-                        if not chunk:
-                            break
-                        output.extend(chunk)
-                        if len(output) > 1024 * 1024:
-                            raise ValueError("oversized tree")
-                if process.wait(timeout=max(0.001, deadline - time.monotonic())):
-                    raise ValueError("git failed")
-                return bytes(output)
-            finally:
-                if process.poll() is None:
-                    process.kill()
-                process.wait()
-                process.stdout.close()
+            status, output = _run_git(repository, *args)
+            if status:
+                raise ValueError("git failed")
+            return output
 
         if git("rev-parse", "--verify", revision + "^{commit}").strip().decode("ascii") != revision:
             raise ValueError("invalid commit")
