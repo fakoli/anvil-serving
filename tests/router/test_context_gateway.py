@@ -489,7 +489,7 @@ def test_close_releases_snapshot_and_revokes_all_strategies(lab_gateway):
             pytest.fail("a closed lab must release its snapshot")
         with pytest.raises(context_gateway.ContextError):
             permit.check()
-    assert not gateway.authorities and not gateway._owners
+    assert not gateway.authorities
     for strategy in ("v1", "v3", "v4"):
         assert gateway.dispatch(_CONTEXT, canonical({**doc, "strategy": strategy}))[:2] == (
             403,
@@ -573,3 +573,32 @@ def test_quarantine_fences_both_dispatch_paths(lab_gateway, monkeypatch, path):
             release.set()
         assert future.result(timeout=5) == (502, b"", {})
     assert gateway.counter.admitted == len(fake.chat) == 1
+
+
+@pytest.mark.parametrize("failure", ["second_collection", "index_build"])
+def test_partial_gateway_construction_releases_activated_sources(lab_config, monkeypatch, failure):
+    path, config = lab_config
+    staged = []
+    original = context_gateway.Authority.replace
+
+    def replace(authority, grant):
+        original(authority, grant)
+        if grant is not None:
+            staged.append(authority)
+            if failure == "index_build":
+                raise RuntimeError("index failed")
+
+    monkeypatch.setattr(context_gateway.Authority, "replace", replace)
+    if failure == "second_collection":
+        # The manifest is valid for the first collection only.
+        config["collections"]["other"] = config["collections"]["clock"]
+        path.write_bytes(canonical(config))
+    error = RuntimeError if failure == "index_build" else context_gateway.ContextError
+    with pytest.raises(error):
+        context_gateway.Gateway(path, activate=True)
+    assert len(staged) == 1
+    authority = staged[0]
+    assert authority._permit is authority._index is None
+    with pytest.raises(context_gateway.ContextError, match="inactive"), authority._owner.read():
+        pytest.fail("startup failure retained an active snapshot")
+    assert not (path.parent / "epochs").exists()

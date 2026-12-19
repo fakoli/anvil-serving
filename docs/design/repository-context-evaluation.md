@@ -83,7 +83,8 @@ qualifies for owner review.
 
 ### Local harness contracts
 
-The standalone harnesses use two distinct finalization interfaces.
+Standalone harnesses can opt into two finalization interfaces. The built-in
+study driver enables neither automatically.
 `benchmarking.turn_budget.finalize_turn` prepares a bounded, request-local
 copy of chat history for a repository task. The SWE adapter uses
 `benchmarking.swe_finalization.finalization_notice` for a text reminder

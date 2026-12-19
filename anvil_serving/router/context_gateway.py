@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 from anvil_serving.context.authority import Authority, Caller, Destination, Grant
@@ -150,13 +151,21 @@ class Gateway:
             "native",
         )
         self.authorities = {}
-        self._owners = []
+        self._cleanup = ExitStack()
         self._close_lock = threading.Lock()
         self.committed = False
         self.builds = []
         self.slots = threading.BoundedSemaphore(2)
         self.closed = threading.Event()
         self.counter = Counter(self.destination, "native", cfg["limit"], self.count, ("<|", "<｜"))
+        try:
+            self._stage_collections(activate)
+        except BaseException:
+            self.close()
+            raise
+
+    def _stage_collections(self, activate):
+        cfg = self.config
         total = 0
         for name, entry in cfg["collections"].items():
             root = Path(entry["root"])
@@ -179,8 +188,8 @@ class Gateway:
             # receipts privately until every index, binding and listener is ready.
             with tempfile.TemporaryDirectory() as staging:
                 owner = Collection(Path(staging), name)
+                self._cleanup.callback(owner.deactivate)
                 owner.activate(snapshot, approved_sha256=entry["manifest"])
-            self._owners.append(owner)
             grant = Grant(
                 _CALLER,
                 self.destination,
@@ -192,6 +201,7 @@ class Gateway:
                 cfg["expires"],
             )
             authority = Authority(owner, field_index=True)
+            self._cleanup.callback(authority.replace, None)
             start = time.perf_counter()
             authority.replace(grant)
             self.builds.append(
@@ -276,12 +286,8 @@ class Gateway:
         with self._close_lock:
             self.closed.set()
             self.counter.quarantined = True
-            for authority in set(self.authorities.values()):
-                authority.replace(None)
-            for owner in self._owners:
-                owner.deactivate()
             self.authorities.clear()
-            self._owners.clear()
+            self._cleanup.close()
 
     def verify(self):
         if not self.armed():
