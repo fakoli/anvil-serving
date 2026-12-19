@@ -14,7 +14,7 @@ from ..context.export import ContextError, canonical, digest
 from ..context.packing import PACK_POLICY, prepare
 from ..context.search import Result, excerpt, search
 from ..operator_output import CommandResult, OperatorError
-from .context_study import EvidenceRange, StudyCase, freeze_study, score_attempt
+from .context_study import EvidenceRange, StudyCase, freeze_study, oracle_ranges, score_attempt
 from .jobs import BenchmarkJobError
 
 
@@ -26,6 +26,7 @@ def preview(cases, endpoint, stage="calibration"):
         study=plan["study_sha256"],
         policy=PACK_POLICY,
         retrieval="symbol-priority-v2",
+        input_accounting="per-turn-v1",
         read_budget={"limit": READ_LIMIT, "display": "tool-description-v1"},
         stage=stage,
         order=[c.task_id for c in cases if c.split == stage],
@@ -98,12 +99,10 @@ class LocalBinding:
 
 def _oracle(permit, case):
     def labelled(files):
-        records = []
-        for label in case.evidence:
-            data = files[label.path]
-            start = data.rfind(b"\n", 0, label.start) + 1
-            end = data.find(b"\n", label.end - 1) + 1 or len(data)
-            records.append(excerpt(permit, label.path, data, start, end))
+        records = [
+            excerpt(permit, path, files[path], start, end)
+            for path, start, end in oracle_ranges(case)
+        ]
         return Result(permit, tuple(records), len(records), False)
 
     return permit.evaluate(labelled)
@@ -146,7 +145,18 @@ def _validate_usage(usage, pack, counter, elapsed, arm):
         ]
     ):
         raise ContextError("invalid_usage")
-    if usage["input"] != pack.final:
+    # The trusted adapter reports native prompt usage for every model call.
+    # Only the first prompt has an independently packed body here.
+    turns = usage.get("input_by_turn")
+    if (
+        not isinstance(turns, list)
+        or not turns
+        or len(turns) > usage["input"]
+        or any(type(count) is not int or count <= 0 for count in turns)
+        or (usage["reads"] and len(turns) == 1)
+    ):
+        raise ContextError("invalid_usage")
+    if turns[0] != pack.final or sum(turns) != usage["input"]:
         counter.quarantined = True
         raise ContextError("count_drift")
     if elapsed > 600:

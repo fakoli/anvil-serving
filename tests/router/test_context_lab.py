@@ -43,7 +43,10 @@ def test_authenticated_paths_and_dispatch(lab):
     assert len(calls) == 2
     assert request(server, "POST", "/other", b"{}", auth)[0] == 404
     assert request(server, "POST", "/v1/chat/completions", b'{"stream":true}', auth)[0] == 400
-    assert request(server, "POST", "/v1/chat/completions", b"x" * 262145, auth)[0] == 413
+    # The listener rejects the advertised length before it reads the body.
+    # Sending the payload concurrently can race the connection close on macOS.
+    oversized = {**auth, "Content-Length": "262145"}
+    assert request(server, "POST", "/v1/chat/completions", headers=oversized)[0] == 413
     assert len(calls) == 2
 
 

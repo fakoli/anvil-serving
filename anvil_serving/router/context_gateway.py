@@ -6,6 +6,8 @@ import json
 import os
 import shlex
 import stat
+import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -74,7 +76,10 @@ def _request(port, path, body=None, token=None):
             raise ContextError("upstream")
         if response.status != 200:
             raise ContextError("busy" if response.status == 429 else "upstream")
-        return json.loads(raw)
+        try:
+            return json.loads(raw, object_pairs_hook=_unique_object)
+        except (ValueError, RecursionError):
+            raise ContextError("upstream") from None
     finally:
         conn.close()
 
@@ -145,6 +150,7 @@ class Gateway:
             "native",
         )
         self.authorities = {}
+        self.committed = False
         self.builds = []
         self.slots = threading.BoundedSemaphore(2)
         self.closed = threading.Event()
@@ -167,8 +173,11 @@ class Gateway:
                 raise ContextError("approval_mismatch")
             if not activate:
                 continue
-            owner = Collection(self.path.parent / "epochs", name)
-            owner.activate(snapshot, approved_sha256=entry["manifest"])
+            # The foreground lab keeps immutable owners in memory. Stage their
+            # receipts privately until every index, binding and listener is ready.
+            with tempfile.TemporaryDirectory() as staging:
+                owner = Collection(Path(staging), name)
+                owner.activate(snapshot, approved_sha256=entry["manifest"])
             grant = Grant(
                 _CALLER,
                 self.destination,
@@ -179,16 +188,74 @@ class Gateway:
                 frozenset(snapshot.files),
                 cfg["expires"],
             )
-            for strategy in ("v1", "v3"):
-                authority = Authority(owner, field_index=strategy == "v3")
-                start = time.perf_counter()
-                authority.replace(grant)
-                self.builds.append(
-                    dict(collection=name, strategy=strategy, seconds=time.perf_counter() - start)
+            authority = Authority(owner, field_index=True)
+            start = time.perf_counter()
+            authority.replace(grant)
+            self.builds.append(
+                dict(
+                    collection=name,
+                    strategies=["v1", "v3", "v4"],
+                    seconds=time.perf_counter() - start,
                 )
+            )
+            for strategy in ("v1", "v3", "v4"):
                 self.authorities[name, strategy] = authority
-            # Both field strategies share the same scoped, immutable postings.
-            self.authorities[name, "v4"] = self.authorities[name, "v3"]
+
+    def commit_epochs(self):
+        """Publish all receipts together after binding, before handling any request."""
+        import fcntl
+
+        if not self.authorities or self.committed:
+            raise ContextError("invalid_activation")
+        directory = self.path.parent / "epochs"
+        directory.mkdir(mode=0o700, exist_ok=True)
+        ledger = directory / ".committed"
+        descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(descriptor)
+            if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise ContextError("unprotected_file")
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            receipts = (
+                json.loads(_private(ledger), object_pairs_hook=_unique_object)
+                if os.path.lexists(ledger)
+                else {}
+            )
+            if not isinstance(receipts, dict):
+                raise ContextError("invalid_receipt")
+            for name, entry in self.config["collections"].items():
+                previous = receipts[name]["epoch"] if name in receipts else 0
+                legacy = directory / (name + ".json")
+                older = (
+                    json.loads(_private(legacy), object_pairs_hook=_unique_object)["epoch"]
+                    if os.path.lexists(legacy)
+                    else 0
+                )
+                if (
+                    type(previous) is not int
+                    or type(older) is not int
+                    or entry["epoch"] <= max(previous, older)
+                ):
+                    raise ContextError("approval_mismatch")
+                receipts[name] = dict(epoch=entry["epoch"], digest=entry["manifest"])
+            data = canonical(receipts)
+            if len(data) > 2**20:
+                raise ContextError("invalid_receipt")
+            with tempfile.NamedTemporaryFile(dir=directory, delete=False) as staged:
+                path = Path(staged.name)
+                try:
+                    staged.write(data)
+                    staged.flush()
+                    os.fsync(staged.fileno())
+                    if not self.armed():
+                        raise ContextError("denied")
+                    os.replace(path, ledger)
+                    os.fsync(descriptor)
+                finally:
+                    path.unlink(missing_ok=True)
+            self.committed = True
+        finally:
+            os.close(descriptor)
 
     def armed(self):
         try:
@@ -244,9 +311,14 @@ class Gateway:
         payload = canonical(dict(model=cfg["served_model"], messages=doc["messages"]))
         response = _request(cfg["counter_port"], "/tokenize", payload)
         if (
-            response["count"] != len(response["tokens"])
-            or response["max_model_len"] != cfg["limit"]
+            not isinstance(response, dict)
+            or type(response.get("count")) is not int
+            or response["count"] <= 0
+            or not isinstance(response.get("tokens"), list)
+            or response["count"] != len(response["tokens"])
+            or response.get("max_model_len") != cfg["limit"]
         ):
+            self.counter.quarantined = True
             raise ContextError("invalid_count")
         return response["count"]
 
@@ -255,10 +327,16 @@ class Gateway:
         return _request(self.config["router_port"], _CHAT, body, self.token)
 
     def dispatch(self, path, raw):
+        if not self.committed:
+            return 503, b"", {}
         if not self.slots.acquire(blocking=False):
             return 429, b"", {}
         try:
-            return self._dispatch(path, json.loads(raw.decode(), object_pairs_hook=_unique_object))
+            try:
+                doc = json.loads(raw.decode(), object_pairs_hook=_unique_object)
+            except (ValueError, RecursionError):
+                return 400, b"", {}
+            return self._dispatch(path, doc)
         except ContextError as exc:
             status = {
                 "denied": 403,
@@ -269,10 +347,20 @@ class Gateway:
                 "no_fit": 413,
                 "upstream": 502,
                 "invalid_count": 502,
+                "unsupported_counter": 502,
             }.get(str(exc), 400)
             return status, b"", {}
-        except (ValueError, TypeError, RecursionError):
-            return 400, b"", {}
+        except (
+            ValueError,
+            OSError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            RecursionError,
+            http.client.HTTPException,
+        ):
+            return 502, b"", {}
         finally:
             self.slots.release()
 
@@ -282,8 +370,11 @@ class Gateway:
         chat = doc.get("chat") if path == _CONTEXT else doc
         if not _chat_valid(chat, self.destination.alias):
             return 400, b"", {}
-        for message in chat["messages"]:
-            message["content"].encode()
+        try:
+            for message in chat["messages"]:
+                message["content"].encode()
+        except UnicodeEncodeError:
+            return 400, b"", {}
         headers = dict(_JSON)
         if path == _CHAT:
             original = canonical(chat)
@@ -292,11 +383,10 @@ class Gateway:
             if tokens + chat["max_tokens"] + 128 > self.counter.limit:
                 raise ContextError("no_fit")
             result = self.send(original)
-            if result["usage"]["prompt_tokens"] != tokens:
-                self.counter.quarantined = True
-                raise ContextError("invalid_count")
         else:
             if set(doc) != {"collection", "revision", "strategy", "chat"}:
+                return 400, b"", {}
+            if not all(isinstance(doc[k], str) for k in ("collection", "strategy", "revision")):
                 return 400, b"", {}
             key = doc["collection"], doc["strategy"]
             authority = self.authorities.get(key)
@@ -323,9 +413,12 @@ class Gateway:
                 self.destination,
                 lambda body: _request(self.config["router_port"], _CHAT, body, self.token),
             )
-            if result["usage"]["prompt_tokens"] != packed.final:
-                self.counter.quarantined = True
-                raise ContextError("invalid_count")
+            tokens = packed.final
+        usage = result.get("usage") if isinstance(result, dict) else None
+        reported = usage.get("prompt_tokens") if isinstance(usage, dict) else None
+        if type(reported) is not int or reported != tokens:
+            self.counter.quarantined = True
+            raise ContextError("invalid_count")
         return 200, canonical(result), headers
 
 
@@ -334,6 +427,27 @@ def main(argv=None):
     parser.add_argument("--config", required=True)
     parser.add_argument("--confirm", action="store_true")
     args = parser.parse_args(argv)
+    try:
+        return _run(args)
+    except (
+        ValueError,
+        OSError,
+        KeyError,
+        IndexError,
+        AttributeError,
+        TypeError,
+        RecursionError,
+        OverflowError,
+        http.client.HTTPException,
+    ):
+        print(
+            "Context lab unavailable. Check the protected configuration, bindings and listener.",
+            file=sys.stderr,
+        )
+        return 1
+
+
+def _run(args):
     gateway = Gateway(args.config, activate=args.confirm)
     cfg = gateway.config
     if not args.confirm:
@@ -347,6 +461,7 @@ def main(argv=None):
         gateway.verify()
         with create_server(cfg["listen_port"], gateway.access, gateway.dispatch) as server:
             server.timeout = 1
+            gateway.commit_epochs()
             print(
                 json.dumps(dict(applied=True, port=server.server_port, builds=gateway.builds)),
                 flush=True,

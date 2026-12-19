@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 
 import pytest
@@ -76,6 +77,9 @@ def test_local_tool_requires_exact_approval_and_returns_scoped_sources(tmp_path)
             tool.invoke(tool_call_id="call_1", question="needle")
 
 
+@pytest.mark.skipif(
+    os.name != "posix" or not hasattr(os, "O_NOFOLLOW"), reason="protected local files required"
+)
 def test_cli_preview_then_local_test(tmp_path, capsys, monkeypatch):
     from anvil_serving import cli
 
@@ -209,6 +213,9 @@ def test_v4_harness_follows_only_approved_files_and_blocks_control_markers(tmp_p
             tool.invoke(tool_call_id="two", question="poison")
 
 
+@pytest.mark.skipif(
+    os.name != "posix" or not hasattr(os, "O_NOFOLLOW"), reason="protected local files required"
+)
 def test_malformed_spec_fails_closed(tmp_path, capsys):
     from anvil_serving.context_harness import main
 

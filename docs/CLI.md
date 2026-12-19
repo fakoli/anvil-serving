@@ -211,6 +211,17 @@ required operands, choices, and defaults.
 | `serves logs` | Read bounded model serve logs. | `read` / `bounded` | `--follow` |
 | `serves multiplex` | Run the single-resident model multiplexer. | `process` / `foreground` | - |
 | `router` | Manage the deployed router and its lifecycle. | `read` / `bounded` | - |
+| `router context-owner` | Manage one experimental local context owner. | `read` / `bounded` | - |
+| `router context-owner preview` | Preview the reviewed view. | `read` / `bounded` | `--config`<br>`--directory` |
+| `router context-owner start` | Start the local owner. | `mutate` / `bounded` | `--config`<br>`--directory`<br>`--confirm` |
+| `router context-owner inspect` | Inspect owner state. | `read` / `bounded` | `--config`<br>`--directory` |
+| `router context-owner refresh` | Approve and publish the declared view. | `mutate` / `bounded` | `--config`<br>`--directory`<br>`--confirm` |
+| `router context-owner suspend` | Suspend the owner. | `mutate` / `bounded` | `--config`<br>`--directory`<br>`--confirm` |
+| `router context-owner revoke` | Revoke the active view. | `mutate` / `bounded` | `--config`<br>`--directory`<br>`--confirm` |
+| `router context-owner cleanup` | Stop and reclaim owner resources. | `mutate` / `bounded` | `--config`<br>`--directory`<br>`--confirm` |
+| `router context-local` | Prepare or test owner-local scoped context retrieval. | `read` / `foreground` | `--spec`<br>`--question`<br>`--strategy` |
+| `router context-compare` | Compare local context strategies against the selected router. | `mutate` / `foreground` | `--config`<br>`--collection`<br>`--question`<br>`--candidate`<br>`--confirm` |
+| `router context-lab` | Preview or run the local experimental context gateway. | `mutate` / `foreground` | `--config`<br>`--confirm` |
 | `router enroll-bot` | Verify a protected Hindsight bank before enabling its bot key. | `mutate` / `bounded` | `--bank`<br>`--provisioner`<br>`--prepared-tailscale`<br>`--confirm` |
 | `router startup-abort` | Abort one never-admitted failed startup while preserving retained accounting. | `mutate` / `bounded` | `--config`<br>`--preview-out`<br>`--confirm` |
 | `router recovery-status` | Inspect protected custody sidecars without authorizing recovery. | `read` / `bounded` | `--container`<br>`--ledger` |
@@ -275,6 +286,7 @@ required operands, choices, and defaults.
 | `eval benchmark campaign run` | Run one frozen arm with bounded C1 or C4 batches. | `mutate` / `bounded` | `--ownership-id`<br>`--arm`<br>`--confirm` |
 | `eval benchmark campaign report` | Report independent scores and matched populations. | `read` / `bounded` | `--ownership-id` |
 | `eval benchmark campaign cancel` | Persist cancellation and stop only campaign-owned children. | `mutate` / `bounded` | `--ownership-id`<br>`--confirm` |
+| `eval benchmark context-study` | Preview a frozen repository evidence study offline. | `read` / `bounded` | `--manifest`<br>`--stage` |
 | `eval benchmark speed` | Plan realistic SPEED-Bench workloads offline. | `read` / `bounded` | - |
 | `eval benchmark speed plan` | Validate prepared JSONL and print a deterministic offline plan. | `read` / `bounded` | `--manifest`<br>`--categories`<br>`--samples-per-category`<br>`--seed` |
 | `eval benchmark jev` | Replay selected evidence through a shadow Jev pilot. | `read` / `bounded` | `--config`<br>`--allow-export`<br>`--no-jev` |

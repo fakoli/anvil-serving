@@ -46,7 +46,11 @@ The in-process runner requires a trusted adapter for a separately commissioned
 isolated local endpoint. Its preflight must attest the approved digest,
 current stage prerequisites, identity, no redirects, and a passing model
 preflight. The adapter must enforce tool isolation, aggregate usage, timeout
-and cache protocol. Provide a separate executable scorer. No general URL,
+and cache protocol before each call. Report native prompt counts in
+`usage.input_by_turn` in request order, including repeated history and
+feedback. The first must match the packed request and their sum must equal
+`usage.input` and stay within 16,384 tokens. Report aggregate `usage.output`
+and `usage.reads` as well. Provide a separate executable scorer. No general URL,
 shell runner, automatic repair or gateway endpoint is supplied. The tests
 use deterministic stand-ins. A fake counter cannot qualify a chat template.
 

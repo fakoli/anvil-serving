@@ -1,4 +1,5 @@
 import json
+import os
 
 import pytest
 
@@ -62,6 +63,9 @@ def test_question_requires_bounded_utf8_before_binding(question):
         tool.invoke_call(call(json.dumps({"question": question})))
 
 
+@pytest.mark.skipif(
+    os.name != "posix" or not hasattr(os, "O_NOFOLLOW"), reason="protected local files required"
+)
 def test_protected_input_checks_the_opened_file(tmp_path, monkeypatch):
     from anvil_serving.context_harness import _read_spec
 
@@ -76,8 +80,6 @@ def test_protected_input_checks_the_opened_file(tmp_path, monkeypatch):
     for invalid in (alias, replacement):
         with pytest.raises(ContextError, match="unprotected_file"):
             _read_spec(invalid)
-    import os
-
     original = os.fstat
 
     def swap_after_stat(fd):
@@ -122,3 +124,11 @@ def test_local_export_enforces_total_before_reading_overflow_blob(tmp_path, monk
             paths=[f"{i}.txt" for i in range(33)],
         )
     assert reads == []
+
+
+def test_protected_files_fail_closed_without_nofollow(tmp_path, monkeypatch):
+    from anvil_serving.router.context_gateway import _private
+
+    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+    with pytest.raises(ContextError, match="unsupported_platform"):
+        _private(tmp_path / "unused")

@@ -1,5 +1,6 @@
 import http.client
 import json
+import os
 import subprocess
 import threading
 import time
@@ -10,6 +11,10 @@ import pytest
 from anvil_serving.context.export import canonical, digest, preview
 from anvil_serving.router import context_gateway
 from anvil_serving.router.context_lab import create_server
+
+pytestmark = pytest.mark.skipif(
+    os.name != "posix" or not hasattr(os, "O_NOFOLLOW"), reason="protected local files required"
+)
 
 _CHAT = "/v1/chat/completions"
 _CONTEXT = "/v1/context/chat/completions"
@@ -161,6 +166,7 @@ def lab_gateway(lab_config, monkeypatch):
     fake = FakeUpstreams(config)
     monkeypatch.setattr(context_gateway, "_request", fake.request)
     gateway = context_gateway.Gateway(path, activate=True)
+    gateway.commit_epochs()
     yield gateway, fake
     gateway.close()
 
@@ -362,6 +368,108 @@ def test_prompt_count_disagreement_quarantines_context_counter(lab_gateway, lab_
     assert gateway.counter.quarantined
 
     before = fake.calls.count("/tokenize")
-    assert _post(lab_http, _CONTEXT, canonical({**doc, "strategy": "v3"}))[0] >= 400
+    assert _post(lab_http, _CONTEXT, canonical({**doc, "strategy": "v3"}))[0] == 502
     assert fake.calls.count("/tokenize") == before
     assert len(fake.chat) == 1
+
+
+def test_bounded_startup_errors_and_retry(lab_config, monkeypatch, capsys):
+    path, config = lab_config
+    args = ["--config", str(path), "--confirm"]
+    fake = FakeUpstreams(config)
+    monkeypatch.setattr(context_gateway, "_request", fake.request)
+    assert context_gateway.main(["--config", str(path.with_suffix(".missing"))]) == 1
+    fake.counter_model = "wrong"
+    assert context_gateway.main(args) == 1
+    fake.counter_model = config["served_model"]
+
+    def occupied(*args):
+        raise OSError("private failure")
+
+    monkeypatch.setattr(context_gateway, "create_server", occupied)
+    assert context_gateway.main(args) == 1
+    errors = capsys.readouterr().err
+    assert errors.count("Context lab unavailable") == 3
+    assert str(path) not in errors and "private failure" not in errors
+    assert not (path.parent / "epochs").exists()
+    gateway = context_gateway.Gateway(path, activate=True)
+    assert gateway.dispatch(_CHAT, b"{}")[0] == 503
+    assert len(gateway.builds) == 1
+    gateway.commit_epochs()
+    gateway.close()
+    with pytest.raises(context_gateway.ContextError, match="approval_mismatch"):
+        context_gateway.Gateway(path, activate=True).commit_epochs()
+
+
+def test_collection_epochs_commit_together(lab_config, monkeypatch):
+    path, config = lab_config
+    second = dict(config["collections"]["clock"])
+    config["collections"]["later"] = second
+    path.write_bytes(canonical(config))
+    with pytest.raises(context_gateway.ContextError, match="approval_mismatch"):
+        context_gateway.Gateway(path, activate=True)
+    assert not (path.parent / "epochs").exists()
+    second["manifest"] = preview(
+        path.parent.parent / "repo",
+        collection="later",
+        revision=second["revision"],
+        epoch=1,
+        destination="context-lab",
+        reviewed=second["reviewed"],
+    ).sha256
+    path.write_bytes(canonical(config))
+    gateway = context_gateway.Gateway(path, activate=True)
+    directory = path.parent / "epochs"
+    directory.mkdir(mode=0o700)
+    ledger = directory / ".committed"
+    legacy = _private_file(directory / "later.json", canonical({"epoch": 1}))
+    with pytest.raises(context_gateway.ContextError, match="approval_mismatch"):
+        gateway.commit_epochs()
+    assert not ledger.exists()
+    legacy.unlink()
+    with monkeypatch.context() as patch:
+
+        def fail(*args):
+            raise OSError()
+
+        patch.setattr(os, "replace", fail)
+        with pytest.raises(OSError):
+            gateway.commit_epochs()
+    assert not ledger.exists()
+    gateway.commit_epochs()
+    assert set(json.loads(ledger.read_bytes())) == {"clock", "later"}
+    gateway.close()
+
+
+@pytest.mark.parametrize("path", [_CHAT, _CONTEXT])
+@pytest.mark.parametrize("malformed", [None, {}, {"usage": []}, {"usage": {"prompt_tokens": True}}])
+def test_uncounted_replies_quarantine_both_paths(lab_gateway, monkeypatch, path, malformed):
+    gateway, fake = lab_gateway
+
+    def reply(port, endpoint, *args, **kwargs):
+        if endpoint == _CHAT:
+            return malformed
+        return fake.request(port, endpoint, *args, **kwargs)
+
+    monkeypatch.setattr(context_gateway, "_request", reply)
+    doc = _context(gateway)
+    assert gateway.dispatch(path, canonical(doc if path == _CONTEXT else doc["chat"]))[:2] == (
+        502,
+        b"",
+    )
+    assert gateway.counter.quarantined
+
+
+def test_separate_upstream_and_client_parse_failures(lab_gateway, monkeypatch):
+    gateway, _ = lab_gateway
+
+    def broken(*args, **kwargs):
+        raise ValueError("private response")
+
+    monkeypatch.setattr(context_gateway, "_request", broken)
+    assert gateway.dispatch(_CHAT, b"{")[:2] == (400, b"")
+    assert gateway.dispatch(_CONTEXT, canonical({**_context(gateway), "strategy": []}))[:2] == (
+        400,
+        b"",
+    )
+    assert gateway.dispatch(_CONTEXT, canonical(_context(gateway)))[:2] == (502, b"")

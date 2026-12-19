@@ -1,10 +1,16 @@
 import json
+import os
 import secrets
 import time
 
 import pytest
 
 from anvil_serving.router import context_compare
+
+
+pytestmark = pytest.mark.skipif(
+    os.name != "posix" or not hasattr(os, "O_NOFOLLOW"), reason="protected local files required"
+)
 
 
 def setup_config(tmp_path):

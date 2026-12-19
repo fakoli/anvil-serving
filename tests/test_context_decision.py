@@ -158,3 +158,13 @@ def test_real_driver_rows_are_reported_without_extrapolation(tmp_path):
     calibration = report["results"]["cold-calibration"]
     assert calibration["failures"] == {"hidden_failed": 72}
     assert calibration["quality_passed"] is None
+
+
+def test_incomplete_first_cell_preserves_later_valid_results():
+    inputs = evidence()
+    del inputs["rows"][0]
+    report = decide(**inputs)
+    assert report["decision"] == "hold"
+    assert report["holds"].count("missing_or_invalid_attempts") == 1
+    assert "cold-calibration" not in report["results"]
+    assert len(report["results"]) == 5

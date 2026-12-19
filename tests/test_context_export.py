@@ -18,15 +18,25 @@ def repo(tmp_path):
 
     git("init", "-q")
     for path, data in {
-        "Clock.py": b"safe\n",
         "clock.py": b"safe\n",
         "bad": b"\0",
         "oversized_blob": b"a" * 262145,
     }.items():
         (tmp_path / path).write_bytes(data)
-    (tmp_path / "link").symlink_to("clock.py")
     git("add", "-A")
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "test")
+    # Create the collision in the pinned Git tree even on case-insensitive disks.
+    git(
+        "-c",
+        "core.ignorecase=false",
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        "100644",
+        git("rev-parse", "HEAD:clock.py"),
+        "Clock.py",
+    )
+    git("update-index", "--add", "--cacheinfo", "120000", git("rev-parse", "HEAD:clock.py"), "link")
     git("update-index", "--add", "--cacheinfo", "160000", git("rev-parse", "HEAD"), "sub")
     git(
         "-c",
@@ -38,6 +48,7 @@ def repo(tmp_path):
         "submodule",
     )
     revision = git("rev-parse", "HEAD")
+    assert {"Clock.py", "clock.py"} <= set(git("ls-tree", "--name-only", revision).splitlines())
     (tmp_path / "clock.py").write_text("not the approved content")
 
     def make(names=("clock.py",), epoch=1):
