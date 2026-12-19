@@ -297,7 +297,9 @@ def test_100_seeded_git_transitions_against_clean_rebuild(tmp_path):
         field_index=True,
     )
     randomizer = random.Random(90210)
-    operations = ["add", "edit", "delete", "rename", "reset"] * 20
+    operations = ["add", "edit", "delete", "rename", "reset"] * 24
+    real_ref_transitions = 0
+    previous_revision = initial
     randomizer.shuffle(operations)
     for step, operation in enumerate(operations, 1):
         paths = sorted(repository.glob("file*.py"))
@@ -319,6 +321,8 @@ def test_100_seeded_git_transitions_against_clean_rebuild(tmp_path):
             owner.hint()
         now[0] += 60
         revision = owner.tick()
+        real_ref_transitions += int(revision != previous_revision)
+        previous_revision = revision
         names = git("ls-tree", "-r", "--name-only", "HEAD").splitlines()
         snapshot = candidate_snapshot(
             repository,
@@ -367,6 +371,7 @@ def test_100_seeded_git_transitions_against_clean_rebuild(tmp_path):
             owner.tick()
             with pytest.raises(ContextError, match="stale_epoch"):
                 publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
+    assert real_ref_transitions >= 100
     owner.close()
 
 
@@ -1180,7 +1185,7 @@ def test_invalid_clock_cannot_escape_or_preserve_authority(invalid):
         now[0] = invalid
         return files
 
-    with pytest.raises(ContextError, match="invalid_clock"):
+    with pytest.raises(ContextError, match="invalid_clock|denied"):
         lease.evaluate(operation)
     assert owner.status()["active"] is None
     assert owner.status()["retired"] == 0
@@ -1285,8 +1290,8 @@ def test_one_shot_clock_fault_permanently_invalidates_authority(boundary, fault)
     publication_samples = {
         "publish_receipt": 2,
         "publish_stage": 4,
-        "publish_activate": 5,
-        "publish_cleanup": 6,
+        "publish_activate": 9,
+        "publish_cleanup": 10,
     }
     if boundary in publication_samples:
         pending[0] = publication_samples[boundary]
@@ -1325,7 +1330,7 @@ def test_one_shot_clock_fault_permanently_invalidates_authority(boundary, fault)
                 owner._monotonic = lambda: float("nan")
                 owner.tick()
     assert pending[0] is None
-    assert samples[0] - before <= 8  # No recursive validation/revocation resampling.
+    assert samples[0] - before <= 12  # No recursive validation/revocation resampling.
     assert owner.status()["active"] is None
     assert current._generation.revoked
     if not old._closed:
@@ -1394,4 +1399,174 @@ def test_transient_invalid_clock_preserves_closed_inflight_operation_pin():
     assert errors == ["denied"]
     assert owner.status()["retired"] == 0
     assert lease._generation.snapshot is None
+    owner.close()
+
+
+@pytest.mark.parametrize("fault", ["invalid_clock", "expired", "policy"])
+def test_cleanup_cannot_release_prepared_stale_result(fault):
+    from collections import deque
+
+    samples = deque()
+    policy = ["P1"]
+
+    def clock():
+        sample = samples.popleft() if samples else 1
+        if sample == "change_policy":
+            policy[0] = "P2"
+            return 1
+        return sample
+
+    owner = Generations(lambda: "a" * 40, clock=clock, observe_policy=lambda: policy[0])
+    owner.tick()
+    snapshot, grant = view("a" * 40, 1, b"source")
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
+    permit = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+
+    def prepare(files):
+        samples.extend(
+            [
+                1,
+                float("nan")
+                if fault == "invalid_clock"
+                else 1001
+                if fault == "expired"
+                else "change_policy",
+            ]
+        )
+        return files
+
+    with pytest.raises(ContextError):
+        permit.evaluate(prepare)
+    assert not samples
+    assert permit._generation.operations == 0
+    permit.close()
+    owner.close()
+
+
+def test_policy_change_observed_in_cleanup_prevents_release(monkeypatch):
+    policy = ["P1"]
+    owner = Generations(lambda: "a" * 40, clock=lambda: 1, observe_policy=lambda: policy[0])
+    owner.tick()
+    snapshot, grant = view("a" * 40, 1, b"source")
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
+    permit = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+    original = owner._reclaim_retired
+
+    def cleanup():
+        original()
+        policy[0] = "P2"
+
+    monkeypatch.setattr(owner, "_reclaim_retired", cleanup)
+    with pytest.raises(ContextError, match="denied"):
+        permit.evaluate(dict)
+    assert permit._generation.operations == 0
+    monkeypatch.setattr(owner, "_reclaim_retired", original)
+    permit.close()
+    owner.close()
+
+
+def test_ref_change_during_final_policy_sample_prevents_activation(tmp_path, monkeypatch):
+    ref = ["a" * 40]
+    owner = Generations(lambda: ref[0], clock=lambda: 1, directory=tmp_path / "state")
+    owner.tick()
+    snapshot, grant = view(ref[0], 1, b"source")
+    approval = owner.approve(snapshot, grant, approved_sha256=snapshot.sha256, expected_policy=None)
+    original = owner._validate_publication
+    boundaries = [0]
+
+    def validate(*args, **kwargs):
+        boundaries[0] += 1
+        if boundaries[0] == 4:  # Last validation, after the generation rename/sync.
+            calls = [0]
+
+            def policy():
+                calls[0] += 1
+                if calls[0] == 2:
+                    ref[0] = "b" * 40
+                return None
+
+            owner._observe_policy = policy
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(owner, "_validate_publication", validate)
+    with pytest.raises(ContextError, match="revision_conflict"):
+        owner.publish(snapshot, grant, approved_sha256=snapshot.sha256, approval=approval)
+    assert owner.status()["active"] is None
+    assert owner.status()["observed"] == "b" * 40
+    with pytest.raises(ContextError):
+        owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+    owner.close()
+
+
+@pytest.mark.parametrize("error", [ValueError, KeyboardInterrupt])
+def test_callback_exception_releases_operation_pin(error):
+    owner = Generations(lambda: "a" * 40, clock=lambda: 1)
+    owner.tick()
+    snapshot, grant = view("a" * 40, 1, b"source")
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
+    permit = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+
+    def operation(files):
+        permit.close()
+        raise error("callback stopped")
+
+    with pytest.raises(error):
+        permit.evaluate(operation)
+    assert permit._generation.operations == 0
+    second, grant = view("a" * 40, 2, b"new")
+    publish(owner, second, grant, approved_sha256=second.sha256)
+    assert owner.status()["retired"] == 0
+    owner.close()
+
+
+def test_expiry_during_final_policy_observer_denies_release():
+    now = [1]
+    owner = Generations(lambda: "a" * 40, clock=lambda: now[0])
+    owner.tick()
+    snapshot, grant = view("a" * 40, 1, b"source")
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
+    permit = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+
+    def prepare(files):
+        def slow_policy():
+            now[0] = 1001
+            return None
+
+        owner._observe_policy = slow_policy
+        return files
+
+    with pytest.raises(ContextError, match="denied"):
+        permit.evaluate(prepare)
+    assert permit._generation.operations == 0
+    permit.close()
+    owner.close()
+
+
+def test_expiry_during_final_ref_observer_denies_activation(monkeypatch):
+    now = [1]
+    owner = Generations(lambda: "a" * 40, clock=lambda: now[0])
+    owner.tick()
+    snapshot, grant = view("a" * 40, 1, b"source")
+    approval = owner.approve(snapshot, grant, approved_sha256=snapshot.sha256, expected_policy=None)
+    original = owner._validate_publication
+    boundaries = [0]
+
+    def validate(*args, **kwargs):
+        boundaries[0] += 1
+        if boundaries[0] == 4:
+            refs = [0]
+
+            def ref():
+                refs[0] += 1
+                if refs[0] == 2:
+                    now[0] = 1001
+                return "a" * 40
+
+            owner._observe_ref = ref
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(owner, "_validate_publication", validate)
+    with pytest.raises(ContextError, match="denied"):
+        owner.publish(snapshot, grant, approved_sha256=snapshot.sha256, approval=approval)
+    assert owner.status()["active"] is None
     owner.close()

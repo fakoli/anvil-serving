@@ -293,7 +293,13 @@ class Generations:
             raise ContextError("approval_stale")
 
     def _validate_publication(self, approval, grant, snapshot, sequence=None):
-        """One authority/ref contract before receipt, materialization and visibility."""
+        """Match ref observations around policy validation at each boundary.
+
+        Callbacks report current owner-controlled state. Matching ref samples bracket
+        the policy sample; this is not atomicity across independent external systems.
+        Release checks still revalidate authority before disclosing any results.
+        The owner clock must be trusted and side-effect-free.
+        """
         try:
             self._check_approval(approval, grant)
             if self._read_ref() != grant.revision or (
@@ -304,6 +310,14 @@ class Generations:
             self._validator._check(grant, snapshot)
             # Ref resolution may block; close policy changes observed during that I/O.
             self._check_approval(approval, grant)
+            # Policy resolution can also block or observe a concurrent ref change.
+            if self._read_ref() != grant.revision or (
+                sequence is not None and sequence != self._sequence
+            ):
+                self._dirty = True
+                raise ContextError("revision_conflict")
+            # A policy/ref observer can be slow; bound expiry at the final boundary.
+            self._validator._check(grant, snapshot)
         except ContextError as error:
             self._failure = str(error)
             raise
@@ -635,9 +649,12 @@ class GenerationPermit:
         with self._owner._lock:
             if self._closed or self._generation.revoked:
                 raise ContextError("denied")
+            self._owner._validator._check(self.grant, self._generation.snapshot)
             policy = self._owner._current_policy()
             if self._generation.revoked or policy != self._generation.policy:
                 raise ContextError("denied")
+            # The trusted clock has no authority-changing side effects. This last
+            # read catches expiry while the policy observer was blocked.
             self._owner._validator._check(self.grant, self._generation.snapshot)
 
     def evaluate(self, operation):
@@ -654,12 +671,18 @@ class GenerationPermit:
             self._generation.operations += 1
         try:
             result = operation(files, index)
-            self.check()
-            return result
-        finally:
+        except BaseException:
             with self._owner._lock:
                 self._generation.operations -= 1
                 self._owner._reclaim_retired()
+            raise
+        with self._owner._lock:
+            self._generation.operations -= 1
+            self._owner._reclaim_retired()
+            # Cleanup can observe expiry, clock faults or policy changes. Nothing
+            # that affects authority may run after this final successful check.
+            self.check()
+            return result
 
     def close(self):
         with self._owner._lock:
