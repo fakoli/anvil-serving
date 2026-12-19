@@ -1,6 +1,6 @@
 """Experimental, owner-validated candidate boundary for scoped retrieval."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import islice
 import math
 import re
@@ -35,6 +35,25 @@ class Evidence:
     end: int
     text: str
     provenance: str
+
+
+@dataclass(frozen=True)
+class CandidateBatch:
+    provider: str
+    version: str
+    count: int
+    saturated: bool
+    candidates: object
+
+
+@dataclass(frozen=True)
+class ProviderResult:
+    provider: str
+    version: str
+    candidates: int
+    saturated: bool
+    evidence: tuple[Evidence, ...]
+    ranked_candidates: int | None = None
 
 
 def _generation(grant):
@@ -83,7 +102,20 @@ def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: Fals
         grant = permit.grant
         sources = {_source_id(grant, label): (label, data) for label, data in files.items()}
         catalog = tuple(Source(key, digest(data)) for key, (_, data) in sorted(sources.items()))
-        offered = iter(provider(catalog, grant.revision, _generation(grant), check))
+        batch = provider(catalog, grant.revision, _generation(grant), check)
+        identifier = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,63}"
+        if not (
+            isinstance(batch, CandidateBatch)
+            and isinstance(batch.provider, str)
+            and re.fullmatch(identifier, batch.provider)
+            and isinstance(batch.version, str)
+            and re.fullmatch(identifier, batch.version)
+            and type(batch.count) is int
+            and 0 <= batch.count <= limit
+            and type(batch.saturated) is bool
+        ):
+            raise ContextError("invalid_provider_result")
+        offered = iter(batch.candidates)
 
         def checked():
             while True:
@@ -98,6 +130,8 @@ def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: Fals
         items = list(islice(checked(), limit + 1))
         if len(items) > limit:
             raise ContextError("candidate_overflow")
+        if len(items) != batch.count:
+            raise ContextError("invalid_provider_result")
         evidence = []
         for item in items:
             check()
@@ -141,19 +175,13 @@ def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: Fals
             )
             evidence.append(Evidence(span_id, label, item.start, item.end, text, item.provenance))
         check()
-        return tuple(evidence)
+        return ProviderResult(
+            batch.provider, batch.version, batch.count, batch.saturated, tuple(evidence)
+        )
 
     result = permit.evaluate(evaluate)
     check()
     return result
-
-
-@dataclass(frozen=True)
-class NativeResult:
-    version: str
-    candidates: int
-    saturated: bool
-    evidence: tuple[Evidence, ...]
 
 
 def native_search(
@@ -196,10 +224,17 @@ def native_search(
                 f"native/{strategy}",
             )
 
-    evidence = hydrate(
-        permit, offer, limit=6, timeout=remaining, cancelled=cancelled, _deadline=deadline
+    result = hydrate(
+        permit,
+        lambda *args: CandidateBatch(
+            "native", strategy, len(native.records), native.saturated, offer(*args)
+        ),
+        limit=6,
+        timeout=remaining,
+        cancelled=cancelled,
+        _deadline=deadline,
     )
-    return NativeResult(strategy, native.candidates, native.saturated, evidence)
+    return replace(result, ranked_candidates=native.candidates)
 
 
 def native_candidates(
@@ -258,6 +293,12 @@ def native_candidates(
                 f"native/{strategy}",
             )
 
-    evidence = hydrate(permit, offer, timeout=remaining, cancelled=cancelled, _deadline=deadline)
+    result = hydrate(
+        permit,
+        lambda *args: CandidateBatch("native", strategy, len(records), saturated, offer(*args)),
+        timeout=remaining,
+        cancelled=cancelled,
+        _deadline=deadline,
+    )
     check()
-    return NativeResult(strategy, len(records), saturated, evidence)
+    return result

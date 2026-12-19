@@ -7,6 +7,10 @@ from anvil_serving.context.export import ContextError
 from tests.test_context_authority import authorized
 
 
+def batch(provider, count):
+    return lambda *args: providers.CandidateBatch("fake", "v1", count, False, provider(*args))
+
+
 def test_hydration_binds_source_and_limits_untrusted_iteration(tmp_path):
     _, permit, _, _ = authorized(tmp_path)
 
@@ -19,8 +23,8 @@ def test_hydration_binds_source_and_limits_untrusted_iteration(tmp_path):
             source.file_id, revision, generation, source.blob, 0, 1, first, "test/v1"
         )
 
-    result = providers.hydrate(permit, lambda *args: [candidate(*args)])
-    assert len(result) == 1 and result[0].text == first
+    result = providers.hydrate(permit, batch(lambda *args: [candidate(*args)], 1))
+    assert len(result.evidence) == 1 and result.evidence[0].text == first
     for mutation in (
         {"file_id": "foreign"},
         {"revision": "wrong"},
@@ -28,7 +32,9 @@ def test_hydration_binds_source_and_limits_untrusted_iteration(tmp_path):
         {"blob": "wrong"},
     ):
         with pytest.raises(ContextError, match="invalid_candidate"):
-            providers.hydrate(permit, lambda *args: [replace(candidate(*args), **mutation)])
+            providers.hydrate(
+                permit, batch(lambda *args: [replace(candidate(*args), **mutation)], 1)
+            )
 
     seen = []
 
@@ -38,7 +44,7 @@ def test_hydration_binds_source_and_limits_untrusted_iteration(tmp_path):
             yield candidate(*args)
 
     with pytest.raises(ContextError, match="candidate_overflow"):
-        providers.hydrate(permit, unbounded, limit=2)
+        providers.hydrate(permit, batch(unbounded, 2), limit=2)
     assert len(seen) == 3
 
 
@@ -63,7 +69,10 @@ def test_native_wrapper_preserves_existing_output(tmp_path, strategy):
         )
     baseline = search.search(permit, "needle clock", strategy=strategy)
     wrapped = providers.native_search(permit, "needle clock", strategy=strategy)
-    assert (wrapped.candidates, wrapped.saturated) == (baseline.candidates, baseline.saturated)
+    assert (wrapped.ranked_candidates, wrapped.saturated) == (
+        baseline.candidates,
+        baseline.saturated,
+    )
     assert [(e.label, e.start, e.end, e.text) for e in wrapped.evidence] == [
         (e.label, e.start, e.end, e.text) for e in baseline.records
     ]
@@ -81,23 +90,23 @@ def test_invalid_utf8_boundary_revocation_and_deadline(tmp_path):
         ]
 
     with pytest.raises(ContextError, match="invalid_candidate"):
-        providers.hydrate(permit, split)
+        providers.hydrate(permit, batch(split, 1))
 
     def slow(*args):
         time.sleep(0.02)
         return []
 
     with pytest.raises(ContextError, match="deadline"):
-        providers.hydrate(permit, slow, timeout=0.005)
+        providers.hydrate(permit, batch(slow, 0), timeout=0.005)
     with pytest.raises(ContextError, match="cancelled"):
-        providers.hydrate(permit, slow, cancelled=lambda: True)
+        providers.hydrate(permit, batch(slow, 0), cancelled=lambda: True)
 
     def revoke(*args):
         authority.replace(None)
         return []
 
     with pytest.raises(ContextError, match="denied"):
-        providers.hydrate(permit, revoke)
+        providers.hydrate(permit, batch(revoke, 0))
 
 
 def test_distinct_sources_have_distinct_span_ids_and_malformed_values_fail(tmp_path):
@@ -109,14 +118,14 @@ def test_distinct_sources_have_distinct_span_ids_and_malformed_values_fail(tmp_p
             for s in catalog
         ]
 
-    result = providers.hydrate(permit, both)
-    assert len({item.span_id for item in result}) == 2
+    result = providers.hydrate(permit, batch(both, 2))
+    assert len({item.span_id for item in result.evidence}) == 2
     for mutation in ({"file_id": []}, {"provenance": "private text\n"}):
         with pytest.raises(ContextError, match="invalid_candidate"):
-            providers.hydrate(permit, lambda *args: [replace(both(*args)[0], **mutation)])
+            providers.hydrate(permit, batch(lambda *args: [replace(both(*args)[0], **mutation)], 1))
     for timeout in (True, float("nan"), float("inf"), "1"):
         with pytest.raises(ContextError, match="invalid_provider_request"):
-            providers.hydrate(permit, both, timeout=timeout)
+            providers.hydrate(permit, batch(both, 2), timeout=timeout)
 
 
 @pytest.mark.parametrize("strategy", ["v1", "v4"])
@@ -141,3 +150,27 @@ def test_native_candidates_are_ordered_before_packing(tmp_path, strategy):
     )
     result = providers.native_candidates(permit, "needle", strategy=strategy)
     assert [(e.label, e.start, e.end) for e in result.evidence] == [row[-3:] for row in expected]
+
+
+def test_provider_metadata_is_bounded_and_consistent(tmp_path):
+    _, permit, _, _ = authorized(tmp_path)
+    for provider, version, count, saturated in (
+        ("bad name", "v1", 0, False),
+        ("fake", "v1\n", 0, False),
+        ("fake", "v1", 1, False),
+        ("fake", "v1", 0, 1),
+    ):
+        with pytest.raises(ContextError, match="invalid_provider_result"):
+            providers.hydrate(
+                permit,
+                lambda *args: providers.CandidateBatch(provider, version, count, saturated, []),
+            )
+    result = providers.hydrate(
+        permit, lambda *args: providers.CandidateBatch("fake", "v1", 0, True, [])
+    )
+    assert (result.provider, result.version, result.candidates, result.saturated) == (
+        "fake",
+        "v1",
+        0,
+        True,
+    )
