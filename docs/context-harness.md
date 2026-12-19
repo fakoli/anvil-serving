@@ -1,6 +1,6 @@
 # Owner-local context retrieval
 
-`anvil-serving router context-local` prepares and tests a local, explicitly scoped Git snapshot without contacting a router or model. It does not enable the experimental HTTP gateway for real repositories. The input JSON must be an owner-owned file with mode `0600` or stricter; keep it and its output in private storage.
+`anvil-serving router context-local` prepares and tests a local, explicitly scoped Git snapshot without contacting a router or model. It does not enable the experimental HTTP gateway for real repositories. This CLI requires POSIX file protections. Use a private directory and a regular file owned by the current user with mode `0600` or stricter. Limit the allowlist to 2,000 files, 256 KiB per file and 8 MiB total. Start with a small set since export reads each Git blob separately.
 
 For a candidate preview, supply `--spec` with an object containing `root` (absolute Git worktree path), `collection` (slug), `revision` (full commit hash), `epoch` (positive integer), and `paths` (explicit list of tracked file paths). The command prints a candidate mapping of content hashes and a manifest digest. These hashes are **not approval**: review the exact pinned contents for secrets, generated material, and disclosure before use. Git's working tree changes are not included.
 
@@ -17,9 +17,10 @@ with LocalContextTool(**approved, strategy="v4") as tool:
     tools = [tool.function_tool()]
     # Send the tools with the request using an authorized local client.
     # Once the assistant message has arrived, handle each matching call.
-    for call in assistant_message.get("tool_calls", []):
-        if call["function"]["name"] == tools[0]["function"]["name"]:
-            results.append(tool.invoke_call(call))
+    calls = assistant_message.get("tool_calls") or []
+    if len(calls) > remaining_calls or len({c["id"] for c in calls}) != len(calls):
+        raise ValueError("Invalid tool batch")
+    results = [tool.invoke_call(call) for call in calls]
 ~~~
 
-Append the original assistant message followed by all correlated tool results before continuing. The harness owns the destination, authorization to disclose excerpts, token limits and turn count. Assemble any streamed fragments before calling the adapter. It rejects malformed arguments, duplicate keys and attempts to set repository options. Ordinary chat clients do not gain retrieval automatically.
+This example offers one tool. Reject the whole turn on an unknown function, invalid call or over-budget result. If there are other tools, dispatch every call to its own handler. Append the original assistant message followed by all correlated tool results before continuing. The harness owns the destination, authorization to disclose excerpts, token limits and turn count. Assemble any streamed fragments before calling the adapter. It rejects malformed arguments, duplicate keys and attempts to set repository options. Ordinary chat clients do not gain retrieval automatically.

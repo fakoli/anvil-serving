@@ -24,16 +24,27 @@ _CHAT = "/v1/chat/completions"
 
 
 def _private(path):
-    path = Path(path)
-    meta = path.lstat()
-    if (
-        not stat.S_ISREG(meta.st_mode)
-        or meta.st_mode & 0o077
-        or meta.st_uid != os.getuid()
-        or meta.st_size > 2**20
-    ):
-        raise ContextError("unprotected_file")
-    return path.read_bytes()
+    """Validate the same descriptor we read, even if a path is replaced."""
+    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
+        raise ContextError("unsupported_platform")
+    limit = 2**20
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as stream:
+            meta = os.fstat(stream.fileno())
+            if (
+                not stat.S_ISREG(meta.st_mode)
+                or meta.st_mode & 0o077
+                or meta.st_uid != os.getuid()
+                or meta.st_size > limit
+            ):
+                raise ContextError("unprotected_file")
+            raw = stream.read(limit + 1)
+            if len(raw) != meta.st_size:
+                raise ContextError("unprotected_file")
+            return raw
+    except OSError:
+        raise ContextError("unprotected_file") from None
 
 
 def _upstream_secret(config):

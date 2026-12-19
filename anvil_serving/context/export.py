@@ -180,6 +180,7 @@ def _read_snapshot(root, collection, revision, epoch, destination, reviewed):
         raise ContextError("invalid_revision")
     files = {}
     total = 0
+    byte_limit = 8 * 1024 * 1024 if destination == "context-local" else 33554432
     for name, approved in sorted(reviewed.items()):
         row = _git(root, "ls-tree", "-z", "--full-tree", revision, "--", name)
         match = re.fullmatch(
@@ -190,7 +191,7 @@ def _read_snapshot(root, collection, revision, epoch, destination, reviewed):
         oid = match[1].decode()
         size = int(_git(root, "cat-file", "-s", oid))
         total += size
-        if size > 262144 or total > 33554432:
+        if size > 262144 or total > byte_limit:
             raise ContextError("export_too_large")
         data = _git(root, "cat-file", "blob", oid)
         if len(data) != size or (approved is not None and digest(data) != approved):

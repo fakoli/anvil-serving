@@ -5,9 +5,7 @@ The candidate manifest is not an approval or a grant.
 
 import argparse
 import json
-import os
 import re
-import stat
 import tempfile
 import time
 from dataclasses import asdict
@@ -23,6 +21,7 @@ from anvil_serving.context.export import (
 )
 from anvil_serving.context.packing import _MARKERS
 from anvil_serving.context.search import search
+from anvil_serving.router.context_gateway import _private
 from anvil_serving.router.context_lab import _unique_object
 
 _TOOL_NAME = "search_repository"
@@ -40,8 +39,6 @@ def prepare_candidate(root, *, collection, revision, epoch, paths):
         destination="context-local",
         paths=paths,
     )
-    if sum(map(len, snapshot.files.values())) > 8 * 1024 * 1024:
-        raise ContextError("export_too_large")
     return {
         "revision": revision,
         "epoch": epoch,
@@ -70,8 +67,6 @@ class LocalContextTool:
         )
         if snapshot.sha256 != approved_manifest:
             raise ContextError("approval_mismatch")
-        if sum(map(len, snapshot.files.values())) > 8 * 1024 * 1024:
-            raise ContextError("export_too_large")
         self._temporary = tempfile.TemporaryDirectory(prefix="context-lab-")
         self._owner = Collection(Path(self._temporary.name), collection)
         self._owner.activate(snapshot, approved_sha256=approved_manifest)
@@ -134,8 +129,15 @@ class LocalContextTool:
             not isinstance(tool_call_id, str)
             or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", tool_call_id)
             or not isinstance(question, str)
+            or len(question) > 8192
             or not question.strip()
         ):
+            raise ContextError("invalid_tool_call")
+        try:
+            size = len(question.encode())
+        except UnicodeEncodeError:
+            raise ContextError("invalid_tool_call") from None
+        if size > 8192:
             raise ContextError("invalid_tool_call")
         permit = self._authority.bind(self._caller, self._destination, self._collection)
         result = search(permit, question, strategy=self._strategy)
@@ -170,17 +172,12 @@ class LocalContextTool:
 
 
 def _read_spec(path):
-    path = Path(path)
-    info = path.lstat()
-    if (
-        not stat.S_ISREG(info.st_mode)
-        or info.st_uid != os.getuid()
-        or info.st_mode & 0o077
-        or info.st_size > 1048576
-    ):
-        raise ContextError("unprotected_file")
-
-    return json.loads(path.read_bytes(), object_pairs_hook=_unique_object)
+    try:
+        return json.loads(_private(path), object_pairs_hook=_unique_object)
+    except ContextError:
+        raise
+    except (ValueError, RecursionError):
+        raise ContextError("invalid_export") from None
 
 
 def main(argv=None):
