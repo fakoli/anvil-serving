@@ -105,7 +105,7 @@ class LocalContextTool:
             or not grant.labels
             or not grant.labels <= reviewed.keys()
             or type(grant.expires) not in (int, float)
-            or not time.time() < grant.expires < float("inf")
+            or not time.time() < grant.expires <= 253402300799
         ):
             raise ContextError("denied")
         snapshot = preview(
@@ -138,13 +138,6 @@ class LocalContextTool:
                 frozenset(snapshot.files),
                 time.time() + 300,
             )
-        else:
-            if (
-                not isinstance(grant, Grant)
-                or grant.caller != self._caller
-                or grant.destination != self._destination
-            ):
-                raise ContextError("denied")
         self._authority.activate(snapshot, grant, approved_sha256=approved_manifest)
         self._collection = collection
         self._strategy = strategy

@@ -54,6 +54,7 @@ class Authority:
         self._building = None
         self._builds = 0
         self._reuses = 0
+        self._sequence = 0
 
     @property
     def index_stats(self):
@@ -66,19 +67,38 @@ class Authority:
             raise ContextError("denied")
         try:
             self._check(grant, snapshot)
-        except (AttributeError, TypeError, ValueError):
+        except (AttributeError, TypeError, ValueError, OverflowError):
             raise ContextError("denied") from None
-        self._owner.activate(
-            snapshot, approved_sha256=approved_sha256, _authorization=_SCOPED_ACTIVATION
-        )
-        try:
-            self.replace(grant)
-        except Exception:
-            self._owner.deactivate()
-            raise
+        # Share activation ownership across all authorities for this collection.
+        # Revocation does not take this lock and remains nonblocking during builds.
+        with self._owner._activation_lock:
+            with self._lock:
+                sequence = self._sequence
+            self._owner.activate(
+                snapshot, approved_sha256=approved_sha256, _authorization=_SCOPED_ACTIVATION
+            )
+            try:
+                self.replace(grant, _expected=(sequence, snapshot))
+            except Exception:
+                self._owner.deactivate(expected=snapshot)
+                raise
 
-    def replace(self, grant: Grant | None):
+    def replace(self, grant: Grant | None, *, _expected=None):
+        if grant is None:
+            return self._replace(grant, _expected=_expected)
+        with self._owner._activation_lock:
+            return self._replace(grant, _expected=_expected)
+
+    def _replace(self, grant: Grant | None, *, _expected=None):
         with self._lock:
+            if _expected is not None:
+                sequence, expected_snapshot = _expected
+                if sequence != self._sequence:
+                    raise ContextError("denied")
+                with self._owner.read() as current:
+                    if current is not expected_snapshot:
+                        raise ContextError("denied")
+            self._sequence += 1
             old_permit, old_index = self._permit, self._index
             self._permit = self._index = None
             if grant is not None and old_permit is not None and grant == old_permit.grant:
@@ -126,7 +146,7 @@ class Authority:
             and all(isinstance(v, str) and v for v in vars(grant.destination).values())
             and math.isfinite(now)
             and type(grant.expires) in (int, float)
-            and math.isfinite(grant.expires)
+            and grant.expires <= 253402300799
             and 0 < now < grant.expires
             and snapshot.destination == grant.destination.endpoint
             and snapshot.collection == grant.collection

@@ -204,9 +204,13 @@ def _read_snapshot(root, collection, revision, epoch, destination, reviewed, sco
         8 * 1024 * 1024 if destination == "context-local" or scope is not None else 33554432
     )
     names = sorted(reviewed)
-    tree = _git(root, "ls-tree", "-z", "--full-tree", revision, "--", *names)
+    # Keep path arguments bounded even on hosts with a small argument limit.
+    trees = (
+        _git(root, "ls-tree", "-z", "--full-tree", revision, "--", *names[start : start + 128])
+        for start in range(0, len(names), 128)
+    )
     entries = {}
-    for row in tree.split(b"\0"):
+    for row in b"".join(trees).split(b"\0"):
         if not row:
             continue
         match = re.fullmatch(rb"100(?:644|755) blob ([0-9a-f]+)\t(.+)", row)
@@ -278,6 +282,7 @@ class Collection:
         self.name = collection
         self._path = directory / (collection + ".json")
         self._lock = threading.RLock()
+        self._activation_lock = threading.RLock()
         self._active = None
         self._readers = {}
         self._epoch = json.loads(self._path.read_bytes())["epoch"] if self._path.exists() else 0
@@ -307,9 +312,10 @@ class Collection:
             self._active = snapshot
             self._epoch = snapshot.epoch
 
-    def deactivate(self):
+    def deactivate(self, *, expected=None):
         with self._lock:
-            self._active = None
+            if expected is None or self._active is expected:
+                self._active = None
 
     @contextmanager
     def read(self):
