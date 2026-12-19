@@ -200,6 +200,22 @@ def test_admission_uses_snapshot_and_executable_controls(tmp_path, monkeypatch):
     )
     result = validate_inventory(entries, verify=verify)
     assert result["entries"] == 5
+    from types import SimpleNamespace
+
+    case = entries[0].case
+    label = case.evidence[0]
+    for malformed in (
+        SimpleNamespace(**vars(entries[0])),
+        replace(entries[0], case=SimpleNamespace(**vars(case))),
+        replace(entries[0], case=replace(case, evidence=(SimpleNamespace(**vars(label)),))),
+        replace(entries[0], case=replace(case, evidence=(replace(label, path=[]),))),
+    ):
+        with pytest.raises(BenchmarkJobError, match="invalid inventory snapshot"):
+            validate_inventory([malformed, *entries[1:]], verify=verify)
+    with pytest.raises(BenchmarkJobError, match="issue family"):
+        validate_inventory(
+            [replace(entries[0], issue_family="calibration "), *entries[1:]], verify=verify
+        )
     for split in ("development", "calibration"):
         assert result["control_outcomes"][split] == {
             "kind": "synthetic-executable",
@@ -225,6 +241,8 @@ def test_admission_uses_snapshot_and_executable_controls(tmp_path, monkeypatch):
         original_verify = OfflineInventoryVerifier.verify_entry
         original_source = entries[1].case.source_files.copy()
         original_hidden = artifacts[hidden]
+        original_label = entries[1].case.evidence[0]
+        original_end = original_label.end
 
         def blocked_verify(self, entry):
             if not entered.is_set():
@@ -261,12 +279,14 @@ def test_admission_uses_snapshot_and_executable_controls(tmp_path, monkeypatch):
             assert entered.wait(5)
             entries[1].case.source_files.clear()
             entries[1].case.source_files["mutated"] = b"later"
+            object.__setattr__(original_label, "end", 0)
             artifacts[hidden] = b"altered after snapshot"
             resume.set()
             worker.join(10)
             assert not worker.is_alive()
             entries[1].case.source_files.clear()
             entries[1].case.source_files.update(original_source)
+            object.__setattr__(original_label, "end", original_end)
             artifacts[hidden] = original_hidden
             assert "error" not in outcome, outcome.get("error")
             assert outcome["result"]["inventory_sha256"] == result["inventory_sha256"]
@@ -574,6 +594,11 @@ else:
     result = check_repository_edit(case, entry, material)
     assert result["kind"] == "repository-executable"
     assert result["good_hidden"] and not result["faulty_hidden"]
+    # Abrupt termination during import must not count as a completed assertion.
+    entry.correct_sha256 = artifact({"value.py": "import os\nos._exit(42)\n"})
+    with pytest.raises(BenchmarkJobError, match="repository executable control failed"):
+        check_repository_edit(case, entry, material)
+    entry.correct_sha256 = good
     # A missing sandbox never falls back to executing fixture code on the host.
     with pytest.raises(BenchmarkJobError):
         check_repository_edit(case, entry, replace(material, sandbox_sha256="0" * 64))
@@ -634,6 +659,10 @@ def test_transaction_plans_execute_and_reject_stale_preconditions(tmp_path):
         tmp_path, artifacts, (visible,), transaction_initial_sha256=initial
     )
     assert check_simulated_transaction(case, entry, material)["wrong_effect_rejected"]
+    entry.wrong_effect_sha256 = faulty
+    with pytest.raises(BenchmarkJobError):
+        check_simulated_transaction(case, entry, material)
+    entry.wrong_effect_sha256 = wrong
     with pytest.raises(BenchmarkJobError, match="projected transaction needs named actions"):
         check_simulated_transaction(case, entry, replace(material, source_projection=True))
     entry.wrong_effect_sha256 = artifact([{**update, "before": "stale"}])
@@ -699,6 +728,14 @@ def test_named_actions_check_trace_and_complete_state_and_abstention(tmp_path):
     )
     outcome = check_simulated_transaction(case, entry, material)
     assert not outcome["controls"][2]["valid_trace"]
+    for invalid in (
+        entry.visible_fault_sha256,
+        plan("unknown_operation"),
+        artifact({"kind": "abstain", "reason": "unsupported_guess"}),
+    ):
+        entry.wrong_effect_sha256 = invalid
+        with pytest.raises(BenchmarkJobError, match="named transaction control failed"):
+            check_simulated_transaction(case, entry, material)
     entry.wrong_effect_sha256 = plan("prepare", "publish", "other_write")
     outcome = check_simulated_transaction(case, entry, material)
     assert outcome["controls"][2]["valid_trace"] and not outcome["controls"][2]["hidden"]
@@ -1249,3 +1286,25 @@ def test_protected_scanner_hashes_once_with_exact_deletion_exemptions(monkeypatc
     assert hashed == [data]
     with pytest.raises(BenchmarkJobError, match="invalid protected"):
         inventory.ProtectedArtifactScanner({digest: b"changed"})
+
+
+def test_only_snapshotted_files_reuse_digests(monkeypatch):
+    from anvil_serving.benchmarking import context_inventory as inventory
+
+    files = {"usr/bin/tool": b"approved"}
+    frozen = inventory._FrozenFiles(files)
+    expected = {"usr/bin/tool": pin("approved")}
+    hashed = []
+
+    def count(data):
+        hashed.append(data)
+        return hashlib.sha256(data).hexdigest()
+
+    monkeypatch.setattr(inventory, "_hash", count)
+    inventory._file_digests(frozen).clear()
+    files["usr/bin/tool"] = b"changed"
+    assert inventory._file_digests(frozen) == expected
+    assert inventory._file_digests(files) == {"usr/bin/tool": pin("changed")}
+    assert hashed == [b"approved", b"changed"]
+    with pytest.raises(TypeError):
+        inventory._FrozenFiles({"usr/bin/tool": bytearray(b"mutable")})

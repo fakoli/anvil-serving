@@ -1,8 +1,9 @@
 """Offline registration and scoring for the repository-context experiment.
 
-The fixture owner supplies reviewed, materialized files and Git provenance. No
-paths, commands, endpoints or Git objects are resolved here. Re-freeze against
-the approved digest before execution. Only the summary may leave the scorer.
+The fixture owner supplies reviewed, materialized files and Git provenance.
+Only trusted in-process inventory admission resolves local Git history and
+runs fixture controls. Re-freeze against the approved digest before execution.
+Only the summary may leave the scorer.
 """
 
 from __future__ import annotations
@@ -267,18 +268,31 @@ def _snapshot_inventory(entries, verify):
     """Capture all nested caller-owned input before any validation or digesting."""
     from pathlib import Path
     from types import MappingProxyType
-    from .context_inventory import OfflineCaseMaterial, OfflineInventoryVerifier
+    from .context_inventory import OfflineCaseMaterial, OfflineInventoryVerifier, _FrozenFiles
 
     _require(type(verify) is OfflineInventoryVerifier, "unsupported inventory verifier")
     try:
-        frozen_entries = tuple(
-            replace(
+
+        def snapshot_entry(entry):
+            if type(entry) is not InventoryEntry or type(entry.case) is not StudyCase:
+                raise TypeError("unsupported registration")
+            labels = tuple(entry.case.evidence)
+            if any(
+                type(label) is not EvidenceRange
+                or type(label.path) is not str
+                or type(label.sha256) is not str
+                or type(label.start) is not int
+                or type(label.end) is not int
+                for label in labels
+            ):
+                raise TypeError("unsupported evidence range")
+            return replace(
                 entry,
                 case=replace(
                     entry.case,
-                    source_files=MappingProxyType(dict(entry.case.source_files)),
+                    source_files=_FrozenFiles(entry.case.source_files),
                     related_revisions=tuple(entry.case.related_revisions),
-                    evidence=tuple(entry.case.evidence),
+                    evidence=tuple(replace(label) for label in labels),
                     allowed_edits=tuple(entry.case.allowed_edits),
                     hidden_checks=tuple(entry.case.hidden_checks),
                     solution_blobs=tuple(entry.case.solution_blobs),
@@ -286,8 +300,8 @@ def _snapshot_inventory(entries, verify):
                 tool_pins=tuple(entry.tool_pins),
                 test_pins=tuple(entry.test_pins),
             )
-            for entry in entries
-        )
+
+        frozen_entries = tuple(snapshot_entry(entry) for entry in entries)
         materials = {
             key: OfflineCaseMaterial(
                 repository=Path(material.repository).resolve(strict=True),
@@ -296,7 +310,7 @@ def _snapshot_inventory(entries, verify):
                 prompt=material.prompt,
                 synthetic_tool_sha256=material.synthetic_tool_sha256,
                 runtime_files=(
-                    MappingProxyType(dict(material.runtime_files))
+                    _FrozenFiles(material.runtime_files)
                     if material.runtime_files is not None
                     else None
                 ),
@@ -309,14 +323,6 @@ def _snapshot_inventory(entries, verify):
             )
             for key, material in dict(verify.materials).items()
         }
-        _require(
-            all(
-                isinstance(data, bytes)
-                for entry in frozen_entries
-                for data in entry.case.source_files.values()
-            ),
-            "invalid source bytes",
-        )
         _require(
             all(
                 isinstance(data, bytes)
@@ -352,7 +358,7 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
     Trusted pinned checks may execute inside the isolated repository adapter.
     This is not authorization to inspect or run a real repository.
     """
-    from .context_inventory import OfflineInventoryVerifier
+    from .context_inventory import OfflineInventoryVerifier, _file_digests
 
     _require(type(verify) is OfflineInventoryVerifier, "unsupported inventory verifier")
     splits = {"development", "calibration", "decision", "replication", "negative"}
@@ -386,8 +392,10 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
                 input_revisions.setdefault(revision, case.split) == case.split, "revision overlap"
             )
         _require(
-            isinstance(entry.issue_family, str) and entry.issue_family.strip(),
-            "missing issue family",
+            isinstance(entry.issue_family, str)
+            and entry.issue_family
+            and entry.issue_family == entry.issue_family.strip(),
+            "invalid issue family",
         )
         _require(
             families.setdefault(entry.issue_family, case.split) == case.split,
@@ -495,12 +503,7 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
         )
         private_scanner.reject({"prompt": prompt})
         patch_scanner.reject({"prompt": prompt})
-        tree = _digest(
-            {
-                path: hashlib.sha256(data).hexdigest()
-                for path, data in entry.case.source_files.items()
-            }
-        )
+        tree = _digest(_file_digests(entry.case.source_files))
         _require(
             tree_splits.setdefault(tree, entry.case.split) == entry.case.split, "input tree overlap"
         )
@@ -532,9 +535,7 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
             for field in fields(case)
             if field.name not in ("source_files", "evidence")
         }
-        case_record["source_files"] = {
-            path: hashlib.sha256(data).hexdigest() for path, data in case.source_files.items()
-        }
+        case_record["source_files"] = _file_digests(case.source_files)
         case_record["evidence"] = [asdict(label) for label in case.evidence]
         entry_record = {
             field.name: getattr(entry, field.name)

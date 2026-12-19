@@ -21,6 +21,36 @@ def _hash(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+class _FrozenFiles(Mapping[str, bytes]):
+    """Cache hashes only for byte maps owned by one admission snapshot."""
+
+    def __init__(self, files):
+        self._files = MappingProxyType(dict(files))
+        if not all(type(data) is bytes for data in self._files.values()):
+            raise TypeError("invalid file bytes")
+        self._digests = None
+
+    def __getitem__(self, key):
+        return self._files[key]
+
+    def __iter__(self):
+        return iter(self._files)
+
+    def __len__(self):
+        return len(self._files)
+
+    def digests(self):
+        if self._digests is None:
+            self._digests = {name: _hash(data) for name, data in self.items()}
+        return self._digests.copy()
+
+
+def _file_digests(files):
+    if type(files) is _FrozenFiles:
+        return files.digests()
+    return {name: _hash(data) for name, data in files.items()}
+
+
 def _run_git(repository, *args):
     """Run read-only Git with bounded output and a portable deadline."""
     import os
@@ -224,8 +254,10 @@ def check_declarative_grader(
             raise ValueError("correct control failed")
         if not run(visible, faulty) or run(hidden, faulty):
             raise ValueError("fault control failed")
-        if wrong_effect is not None and run(hidden, state(wrong_effect)):
-            raise ValueError("wrong effect accepted")
+        if wrong_effect is not None:
+            wrong = state(wrong_effect)
+            if run(hidden, wrong) or canonical_json_bytes(wrong) == canonical_json_bytes(faulty):
+                raise ValueError("missing independent wrong effect")
     except (KeyError, ValueError, TypeError, UnicodeError, RecursionError):
         raise BenchmarkJobError("invalid_context_study", "declarative grader failed") from None
 
@@ -325,7 +357,7 @@ def inventory_approval_digest(entry, material: OfflineCaseMaterial, kind: str) -
         "transaction_version": "named-actions/v2"
         if material.transaction_spec_sha256
         else "compare-and-set/v1",
-        "runtime_files": {k: _hash(v) for k, v in (material.runtime_files or {}).items()},
+        "runtime_files": _file_digests(material.runtime_files or {}),
         "sandbox_sha256": material.sandbox_sha256,
         "runtime_executable": material.runtime_executable,
         "sandbox_runner_sha256": _hash(_SANDBOX_RUNNER.encode()),
@@ -346,7 +378,7 @@ def inventory_approval_digest(entry, material: OfflineCaseMaterial, kind: str) -
         "revision": case.revision,
         "fix_revision": case.fix_revision,
         "related_revisions": list(case.related_revisions),
-        "source": {path: _hash(data) for path, data in case.source_files.items()},
+        "source": _file_digests(case.source_files),
         "tools": list(entry.tool_pins),
         "visible_checks": list(entry.test_pins),
         "hidden_checks": list(case.hidden_checks),
@@ -647,13 +679,18 @@ for kind, value in ((resource.RLIMIT_CORE, 0), (resource.RLIMIT_CPU, 5),
                     (resource.RLIMIT_NOFILE, 64), (resource.RLIMIT_NPROC, 0)):
     resource.setrlimit(kind, (value, value))
 sys.path[:0] = ['/workspace', '/workspace/src']
+receipt = os.dup(1)
+os.dup2(2, 1)
+nonce = sys.stdin.buffer.read(16)
+status = 42
 try:
     exec(compile(sys.stdin.buffer.read(), '<independent-check>', 'exec'), {})
 except AssertionError:
-    sys.exit(20)
+    status = 20
 except BaseException:
     sys.exit(21)
-sys.exit(42)
+os.write(receipt, nonce + bytes([status]))
+sys.exit(status)
 """
 
 
@@ -732,10 +769,9 @@ def check_repository_edit(case, entry, material):
             raise ValueError("invalid runtime paths")
         if any(k.split("/")[0] not in {"usr", "lib", "lib64"} for k in runtime):
             raise ValueError("runtime outside system prefix")
-        runtime_pin = _hash(canonical_json_bytes({k: _hash(v) for k, v in runtime.items()}))
-        if runtime_pin not in entry.tool_pins or artifact(runtime_pin) != canonical_json_bytes(
-            {k: _hash(v) for k, v in runtime.items()}
-        ):
+        runtime_manifest = canonical_json_bytes(_file_digests(runtime))
+        runtime_pin = _hash(runtime_manifest)
+        if runtime_pin not in entry.tool_pins or artifact(runtime_pin) != runtime_manifest:
             raise ValueError("unpinned runtime")
         if material.submission_mode not in {"patch", "diagnosis"}:
             raise ValueError("unknown submission mode")
@@ -830,17 +866,24 @@ def check_repository_edit(case, entry, material):
                             str(submission),
                             "/submission.json",
                         ]
-                    result = subprocess.run(
-                        command,
-                        input=test,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        env={},
-                        timeout=10,
-                        check=False,
-                    )
-                    if result.returncode not in (42, 20):
-                        raise ValueError("unreachable test")
+                    # Detect premature process exits in trusted controls. A receipt
+                    # from this interpreter cannot attest adversarial code.
+                    nonce = os.urandom(16)
+                    with tempfile.TemporaryFile(dir=root) as receipt:
+                        result = subprocess.run(
+                            command,
+                            input=nonce + test,
+                            stdout=receipt,
+                            stderr=subprocess.DEVNULL,
+                            env={},
+                            timeout=10,
+                            check=False,
+                        )
+                        receipt.seek(0)
+                        if result.returncode not in (42, 20) or receipt.read(18) != (
+                            nonce + bytes([result.returncode])
+                        ):
+                            raise ValueError("unreachable test")
                     return result.returncode == 42
 
             ordinary_read = run({}, b"from pathlib import Path\nassert any(Path('.').rglob('*'))\n")
@@ -1164,8 +1207,12 @@ def check_named_transaction(case, entry, material):
             return passed
 
         outcomes = []
-        for pin in (entry.correct_sha256, entry.visible_fault_sha256, entry.wrong_effect_sha256):
-            state, trace, valid = execute(load(pin))
+        plans = [
+            load(pin)
+            for pin in (entry.correct_sha256, entry.visible_fault_sha256, entry.wrong_effect_sha256)
+        ]
+        for plan in plans:
+            state, trace, valid = execute(plan)
             visible = checks(material.visible_checks, state)
             hidden = (
                 checks(case.hidden_checks, state)
@@ -1176,6 +1223,13 @@ def check_named_transaction(case, entry, material):
                 {"visible": visible, "hidden": hidden, "valid_trace": valid, "trace": trace}
             )
         good, faulty, wrong = outcomes
+        wrong_plan = plans[2]
+        if (
+            wrong_plan in plans[:2]
+            or wrong_plan["kind"] != "actions"
+            or not set(wrong_plan["actions"]) <= set(definitions)
+        ):
+            raise ValueError("wrong effect must exercise a separate defined action plan")
         if (
             not good["visible"]
             or not good["hidden"]
@@ -1349,9 +1403,7 @@ def check_ordinary_tools(entry, material):
             raise BenchmarkJobError(
                 "invalid_context_study", "projected task needs executable runtime"
             )
-        scorer = canonical_json_bytes(
-            {path: _hash(data) for path, data in material.runtime_files.items()}
-        )
+        scorer = canonical_json_bytes(_file_digests(material.runtime_files))
     expected = {_hash(contract): contract, _hash(scorer): scorer}
     if (
         len(entry.tool_pins) != 2
