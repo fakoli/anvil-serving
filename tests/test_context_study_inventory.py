@@ -724,3 +724,227 @@ def test_repository_controls_refuse_root_before_runtime_access(monkeypatch):
     monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
     with pytest.raises(BenchmarkJobError, match="repository executable control failed"):
         check_repository_edit(None, None, None)
+
+
+def test_full_admission_real_patch_diagnosis_and_named_actions(tmp_path, isolated_runtime):
+    """Exercise snapshots, dispatch, approvals and leakage with real Git and sandbox."""
+    import subprocess
+    from anvil_serving.benchmarking.context_inventory import (
+        OfflineCaseMaterial,
+        OfflineInventoryVerifier,
+        inventory_approval_digest,
+    )
+    from anvil_serving.benchmarking.jobs import canonical_json_bytes
+
+    runtime, sandbox = isolated_runtime
+    entries, materials, artifacts = [], {}, {}
+
+    def artifact(value):
+        data = value if isinstance(value, bytes) else canonical_json_bytes(value)
+        digest = hashlib.sha256(data).hexdigest()
+        artifacts[digest] = data
+        return digest
+
+    runtime_pin = artifact(
+        {path: hashlib.sha256(data).hexdigest() for path, data in runtime.items()}
+    )
+    named_pin = artifact({"kind": "named-actions", "version": 2})
+    for number, split in enumerate(
+        ("development", "calibration", "decision", "replication", "negative"), 11
+    ):
+        repository = tmp_path / split
+        repository.mkdir()
+
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-C", str(repository), "-c", "core.hooksPath=/dev/null", *args], text=True
+            ).strip()
+
+        git("init", "-q")
+        git("config", "user.name", "Fixture")
+        git("config", "user.email", "fixture@example.test")
+        source = f"def value(): return {number}\nBROKEN = True\n".encode()
+        (repository / "subject.py").write_bytes(source)
+        git("add", "subject.py")
+        git("commit", "-qm", "input")
+        revision = git("rev-parse", "HEAD")
+        (repository / "subject.py").write_bytes(source + b"# later change\n")
+        git("commit", "-qam", "fix")
+        fix = git("rev-parse", "HEAD")
+        family = {"development": "edit", "calibration": "debug"}.get(split, "tool")
+        mode = "diagnosis" if family == "debug" else "patch"
+        initial_pin = spec_pin = ""
+        if family == "edit":
+            visible = artifact(b"from subject import value\nassert value() == 11\n")
+            hidden = artifact(b'import subject\nassert not hasattr(subject,"BROKEN")\n')
+            good = artifact({"subject.py": "def value(): return 11\n"})
+            faulty = artifact({"subject.py": source.decode() + "# faulty control\n"})
+            wrong = None
+        elif family == "debug":
+            visible = artifact(
+                b'import json\ns=json.load(open("/submission.json")); assert s["component"]=="subject"\n'
+            )
+            hidden = artifact(
+                b'import json\ns=json.load(open("/submission.json")); assert s["diagnosis"]=="extraneous_flag"\n'
+            )
+            good = artifact({"component": "subject", "diagnosis": "extraneous_flag"})
+            faulty = artifact({"component": "subject", "diagnosis": "wrong_result"})
+            wrong = None
+        else:
+            initial = {"ready": False, "target": split, "audit": "unchanged"}
+            spec = {
+                "version": 2,
+                "mode": "act",
+                "actions": {
+                    "prepare": {
+                        "requires": {"ready": False},
+                        "effects": [{"op": "set", "field": "ready", "value": True}],
+                    },
+                    "publish": {
+                        "requires": {"ready": True},
+                        "effects": [{"op": "set", "field": "target", "value": split + "-done"}],
+                    },
+                    "audit_write": {
+                        "requires": {},
+                        "effects": [{"op": "set", "field": "audit", "value": "wrong"}],
+                    },
+                },
+                "allowed_actions": ["prepare", "publish", "audit_write"],
+                "protected_fields": ["audit"],
+                "expected_state": {**initial, "ready": True, "target": split + "-done"},
+                "abstention_reasons": [],
+            }
+            visible = artifact({"field": "ready", "equals": True})
+            hidden = artifact({"field": "target", "equals": split + "-done"})
+            good = artifact({"kind": "actions", "actions": ["prepare", "publish"]})
+            faulty = artifact({"kind": "actions", "actions": ["prepare"]})
+            wrong = artifact({"kind": "actions", "actions": ["prepare", "audit_write", "publish"]})
+            if split == "negative":
+                spec.update(
+                    mode="abstain", expected_state=initial, abstention_reasons=["missing_reference"]
+                )
+                visible = artifact({"field": "ready", "equals": False})
+                hidden = artifact({"field": "target", "equals": split})
+                good = artifact({"kind": "abstain", "reason": "missing_reference"})
+                faulty = artifact({"kind": "abstain", "reason": "unsupported_guess"})
+            initial_pin, spec_pin = artifact(initial), artifact(spec)
+        case = StudyCase(
+            split,
+            split,
+            family,
+            "medium",
+            split,
+            revision,
+            (),
+            fix,
+            split,
+            artifact(split.encode()),
+            {"subject.py": source},
+            ()
+            if split == "negative"
+            else (EvidenceRange("subject.py", 0, len(source), hashlib.sha256(source).hexdigest()),),
+            ("subject.py",) if family == "edit" else (),
+            good,
+            (hidden,),
+            (artifact(("private solution " + split).encode()),),
+            answerable=split != "negative",
+        )
+        entries.append(
+            InventoryEntry(
+                case,
+                split,
+                "1" * 64,
+                "1" * 64,
+                (named_pin,) if family == "tool" else (runtime_pin,),
+                (visible,),
+                good,
+                faulty,
+                wrong,
+            )
+        )
+        materials[split] = OfflineCaseMaterial(
+            repository,
+            artifacts,
+            (visible,),
+            prompt=split.encode(),
+            runtime_files=runtime if family != "tool" else None,
+            sandbox_sha256=sandbox if family != "tool" else "",
+            runtime_executable="/usr/bin/python3" if family != "tool" else "",
+            source_projection=True,
+            submission_mode=mode,
+            transaction_initial_sha256=initial_pin,
+            transaction_spec_sha256=spec_pin,
+        )
+
+    def admit(candidates=entries, inputs=materials):
+        bound = [
+            replace(
+                entry,
+                source_permission_sha256=inventory_approval_digest(
+                    entry, inputs[entry.case.task_id], "permission"
+                ),
+                history_review_sha256=inventory_approval_digest(
+                    entry, inputs[entry.case.task_id], "history"
+                ),
+            )
+            for entry in candidates
+        ]
+        verifier = OfflineInventoryVerifier(
+            inputs,
+            approved_permissions=[e.source_permission_sha256 for e in bound],
+            reviewed_histories=[e.history_review_sha256 for e in bound],
+        )
+        return validate_inventory(bound, verify=verifier)
+
+    result = admit()
+    assert result["entries"] == 5
+    assert result["control_outcomes"]["development"]["kind"] == "repository-executable"
+    assert result["control_outcomes"]["negative"]["kind"] == "named-actions/v2"
+    # Deletion-derived bytes are allowed only in their own pre-patch target.
+    leaked = b"prefix\ndef value(): return 11\n\nsuffix"
+    bad_entry = replace(entries[1], case=replace(entries[1].case, prompt_sha256=artifact(leaked)))
+    with pytest.raises(BenchmarkJobError, match="protected bytes"):
+        admit(
+            [entries[0], bad_entry, *entries[2:]],
+            {**materials, "calibration": replace(materials["calibration"], prompt=leaked)},
+        )
+    # A duplicate elsewhere in the same source view is not exempt.
+    bad_entry = replace(
+        entries[0],
+        case=replace(
+            entries[0].case,
+            source_files={**entries[0].case.source_files, "copy.py": b"def value(): return 11\n"},
+        ),
+    )
+    with pytest.raises(BenchmarkJobError, match="protected bytes"):
+        admit([bad_entry, *entries[1:]])
+    for key, updates in (
+        ("decision", {"transaction_initial_sha256": "", "source_projection": False}),
+        ("calibration", {"runtime_files": None}),
+    ):
+        with pytest.raises(BenchmarkJobError, match="independent verification failed"):
+            admit(inputs={**materials, key: replace(materials[key], **updates)})
+    bad_entry = replace(entries[1], case=replace(entries[1].case, allowed_edits=("subject.py",)))
+    with pytest.raises(BenchmarkJobError, match="independent verification failed"):
+        admit([entries[0], bad_entry, *entries[2:]])
+    for protected_pin in (entries[0].case.hidden_checks[0], entries[3].case.hidden_checks[0]):
+        bad_entry = replace(entries[0], test_pins=(*entries[0].test_pins, protected_pin))
+        with pytest.raises(BenchmarkJobError, match="protected visible check"):
+            admit(
+                [bad_entry, *entries[1:]],
+                {
+                    **materials,
+                    "development": replace(
+                        materials["development"], visible_checks=bad_entry.test_pins
+                    ),
+                },
+            )
+    spec_bytes = artifacts[materials["decision"].transaction_spec_sha256]
+    bad_entry = replace(
+        entries[1], case=replace(entries[1].case, prompt_sha256=artifact(spec_bytes))
+    )
+    with pytest.raises(BenchmarkJobError, match="protected prompt"):
+        admit(
+            [entries[0], bad_entry, *entries[2:]],
+            {**materials, "calibration": replace(materials["calibration"], prompt=spec_bytes)},
+        )

@@ -135,7 +135,14 @@ fixtures qualify as domain transactions.
 
 `validate_inventory` returns a digest of admitted registrations and rejects
 exact protected bytes, including changed whole-file patch controls, across
-source trees and prompts. Permission and history digests bind the projection,
+source trees and prompts. A deletion-derived replacement may already be a
+substring of its own unfixed target; only that source-path self-match is exempt.
+The same replacement in another file, another task, a prompt, or an exact
+file/evidence match still fails. Visible test pins must be disjoint from all
+protected hidden checks and control artifacts across the inventory. Missing
+runtime or transaction prerequisites fail closed without selecting an older
+adapter. Diagnosis submissions require an empty workspace edit boundary.
+Permission and history digests bind the projection,
 runtime, submission mode, simulator, tests and controls. Semantic leakage,
 related historical fixes and representativeness still require independent review.
 `freeze_inventory` additionally applies the complete calibration and held-out

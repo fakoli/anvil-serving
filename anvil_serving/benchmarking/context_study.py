@@ -418,6 +418,8 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
     from .context_inventory import reject_answer_bytes
 
     private_artifacts: dict[str, bytes] = {}
+    patch_artifacts: dict[str, bytes] = {}
+    deletion_targets: dict[str, set[tuple[str, str]]] = {}
     for entry in entries:
         try:
             artifacts = verify.materials[entry.case.task_id].artifacts
@@ -441,6 +443,7 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
                     "altered transaction specification",
                 )
                 private_artifacts[material.transaction_spec_sha256] = specification
+                protected.add(material.transaction_spec_sha256)
             if material.runtime_files is not None and material.submission_mode == "patch":
                 import json
 
@@ -451,7 +454,13 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
                         _require(isinstance(text, str), "invalid patch control bytes")
                         replacement = text.encode()
                         if replacement and replacement != entry.case.source_files.get(path):
-                            private_artifacts[hashlib.sha256(replacement).hexdigest()] = replacement
+                            replacement_pin = hashlib.sha256(replacement).hexdigest()
+                            protected.add(replacement_pin)
+                            patch_artifacts[replacement_pin] = replacement
+                            if replacement in entry.case.source_files.get(path, b""):
+                                deletion_targets.setdefault(replacement_pin, set()).add(
+                                    (entry.case.task_id, path)
+                                )
             if entry.wrong_effect_sha256:
                 data = artifacts[entry.wrong_effect_sha256]
                 _require(
@@ -464,7 +473,19 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
             raise BenchmarkJobError("invalid_context_study", "missing private artifact") from None
     tree_splits: dict[str, str] = {}
     for entry in entries:
+        _require(protected.isdisjoint(entry.test_pins), "protected visible check")
+        _require(
+            protected.isdisjoint(verify.materials[entry.case.task_id].visible_checks),
+            "protected visible check",
+        )
         reject_answer_bytes(entry.case.source_files, private_artifacts)
+        for path, source in entry.case.source_files.items():
+            eligible_patches = {
+                pin: data
+                for pin, data in patch_artifacts.items()
+                if (entry.case.task_id, path) not in deletion_targets.get(pin, set())
+            }
+            reject_answer_bytes({path: source}, eligible_patches)
         _require(entry.case.prompt_sha256 not in protected, "protected prompt")
         prompt = verify.materials[entry.case.task_id].prompt
         _require(
@@ -474,6 +495,7 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
             "invalid prompt bytes",
         )
         reject_answer_bytes({"prompt": prompt}, private_artifacts)
+        reject_answer_bytes({"prompt": prompt}, patch_artifacts)
         tree = _digest(
             {
                 path: hashlib.sha256(data).hexdigest()

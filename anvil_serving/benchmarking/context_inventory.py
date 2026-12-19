@@ -196,6 +196,8 @@ def check_declarative_grader(
         )
 
     try:
+        if not set(visible_checks).isdisjoint(hidden_checks):
+            raise ValueError("visible and hidden checks overlap")
         visible, hidden = checks(visible_checks), checks(hidden_checks)
         good, faulty = state(correct), state(visible_fault)
         if not run(visible, good) or not run(hidden, good):
@@ -395,6 +397,8 @@ class OfflineInventoryVerifier:
                 if set(entry.test_pins) != set(material.visible_checks):
                     return False
                 if case.family in ("edit", "debug"):
+                    if material.runtime_files is None and material.submission_mode != "patch":
+                        return False
                     self.outcomes[case.task_id] = (
                         check_repository_edit(case, entry, material)
                         if material.runtime_files is not None
@@ -403,7 +407,7 @@ class OfflineInventoryVerifier:
                 elif case.family == "tool":
                     if material.source_projection and not material.transaction_initial_sha256:
                         return False
-                    if material.transaction_initial_sha256:
+                    if material.transaction_initial_sha256 or material.transaction_spec_sha256:
                         self.outcomes[case.task_id] = check_simulated_transaction(
                             case, entry, material
                         )
@@ -468,6 +472,8 @@ def check_synthetic_edit(case, entry, material):
 
     artifacts = material.artifacts
     try:
+        if material.submission_mode != "patch":
+            raise ValueError("unsupported synthetic mode")
         if len(case.allowed_edits) != 1 or not case.allowed_edits[0].endswith(".json"):
             raise ValueError("unsupported edit")
         relative = case.allowed_edits[0]
@@ -674,6 +680,8 @@ def check_repository_edit(case, entry, material):
     try:
         if sys.platform != "linux" or os.geteuid() == 0:
             raise ValueError("unsupported isolation platform")
+        if not set(material.visible_checks).isdisjoint(case.hidden_checks):
+            raise ValueError("visible and hidden checks overlap")
         sandbox = shutil.which("bwrap")
         if sandbox is None or _hash(Path(sandbox).read_bytes()) != material.sandbox_sha256:
             raise ValueError("unapproved sandbox")
@@ -701,7 +709,7 @@ def check_repository_edit(case, entry, material):
         if material.submission_mode not in {"patch", "diagnosis"}:
             raise ValueError("unknown submission mode")
         diagnosis = material.submission_mode == "diagnosis"
-        if diagnosis and case.family != "debug":
+        if diagnosis and (case.family != "debug" or case.allowed_edits):
             raise ValueError("diagnosis family mismatch")
         if not diagnosis and (
             not case.allowed_edits or not set(case.allowed_edits) <= set(case.source_files)
@@ -960,6 +968,8 @@ def check_named_transaction(case, entry, material):
         return isinstance(value, str) and re.fullmatch("[a-z][a-z0-9_]{0,63}", value)
 
     try:
+        if not set(material.visible_checks).isdisjoint(case.hidden_checks):
+            raise ValueError("visible and hidden checks overlap")
         tool = canonical_json_bytes({"kind": "named-actions", "version": 2})
         if _hash(tool) not in entry.tool_pins or material.artifacts.get(_hash(tool)) != tool:
             raise ValueError("unpinned named action simulator")
