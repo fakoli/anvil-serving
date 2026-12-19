@@ -95,3 +95,23 @@ def test_failure_is_generic_and_does_not_retry(tmp_path, monkeypatch, capsys):
     )
     assert len(calls) == 1
     assert "secret-router-token" not in capsys.readouterr().err
+
+
+def test_section_candidate_preview(tmp_path, capsys):
+    config = setup_config(tmp_path)
+    assert (
+        context_compare.main(
+            [
+                "--config",
+                str(config),
+                "--collection",
+                "sample",
+                "--question",
+                "test",
+                "--candidate",
+                "v4",
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["strategies"] == ["incumbent", "v1", "v4"]

@@ -176,6 +176,8 @@ class Gateway:
                     dict(collection=name, strategy=strategy, seconds=time.perf_counter() - start)
                 )
                 self.authorities[name, strategy] = authority
+            # Both field strategies share the same scoped, immutable postings.
+            self.authorities[name, "v4"] = self.authorities[name, "v3"]
 
     def armed(self):
         try:
@@ -191,7 +193,7 @@ class Gateway:
 
     def close(self):
         self.closed.set()
-        for authority in self.authorities.values():
+        for authority in set(self.authorities.values()):
             authority.replace(None)
 
     def verify(self):

@@ -9,7 +9,7 @@ anvil-serving router context-lab --config /path/to/lab.json --confirm
 
 The first command previews the configuration; the second runs the gateway in the foreground. Stop it with Ctrl-C. Use the lab's configured bearer access token for requests. Keep the configuration and token in protected local storage.
 
-The gateway exposes `GET /healthz`, ordinary `POST /v1/chat/completions`, and `POST /v1/context/chat/completions`. The context endpoint accepts a collection, revision, strategy (`v1` or `v3`), and chat request. For example, using a synthetic collection and model alias:
+The gateway exposes `GET /healthz`, ordinary `POST /v1/chat/completions`, and `POST /v1/context/chat/completions`. The context endpoint accepts a collection, revision, strategy (`v1`, `v3` or `v4`), and chat request. For example, using a synthetic collection and model alias:
 
 ```json
 {
@@ -53,3 +53,11 @@ anvil-serving router context-compare --config /path/to/lab.json --collection exa
 ```
 
 The confirmed command sends the same text question to the configured router, then to the lab's `v1` and `v3` strategies. It shows bounded visible answers, token usage, and elapsed time. Quality is not graded. The preview sends no requests. Credentials remain in the protected files named by the lab configuration.
+
+Pass `--candidate v4` to compare the incumbent and v1 with section-aware retrieval.
+V4 shares the v3 field index. It prefers distinct sources, includes short files
+whole and looks for complete INI, TOML, top-level YAML and Markdown sections
+that fit the excerpt limit. Larger blocks use a line window. It gives example
+and historical paths less weight unless requested, and can spend up to two
+of six slots following explicit file references within the grant. This is
+lexical evidence selection. Source labels cannot establish deployment status.

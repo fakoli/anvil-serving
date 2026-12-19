@@ -14,6 +14,7 @@ def main(argv=None):
     parser.add_argument("--config", required=True)
     parser.add_argument("--collection", required=True)
     parser.add_argument("--question", required=True)
+    parser.add_argument("--candidate", choices=("v3", "v4"), default="v3")
     parser.add_argument("--confirm", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -56,7 +57,7 @@ def main(argv=None):
                     {
                         "applied": False,
                         "collection": args.collection,
-                        "strategies": ["incumbent", "v1", "v3"],
+                        "strategies": ["incumbent", "v1", args.candidate],
                     }
                 )
             )
@@ -69,7 +70,7 @@ def main(argv=None):
             "stream": False,
         }
         results = []
-        for strategy in ("incumbent", "v1", "v3"):
+        for strategy in ("incumbent", "v1", args.candidate):
             if (
                 _private(args.config) != original
                 or time.time() >= config["expires"]

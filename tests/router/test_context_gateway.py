@@ -299,7 +299,7 @@ def test_unexpected_counter_identity_blocks_tokenize_and_dispatch(lab_gateway, l
 def test_repeated_context_strategies_and_ordinary_relay(lab_gateway, lab_http):
     gateway, fake = lab_gateway
     route_before = deepcopy(fake.route_status)
-    for strategy in ("v1", "v3"):
+    for strategy in ("v1", "v3", "v4"):
         previous_digest = None
         doc = _context(gateway, strategy=strategy)
         for _ in range(2):
@@ -330,14 +330,14 @@ def test_repeated_context_strategies_and_ordinary_relay(lab_gateway, lab_http):
             previous_digest = headers["X-Anvil-Context-Digest"]
             final_user["content"] = question.lstrip("\n")
             assert sent == doc["chat"]
-    assert len(fake.chat) == 4
+    assert len(fake.chat) == 6
 
     fake.calls.clear()
     status, body, headers = _post(lab_http, _CHAT, canonical(doc["chat"]))
     assert status == 200
     assert fake.calls.count(_CHAT) == 1
     assert fake.calls.count("/tokenize") == 1
-    assert len(fake.chat) == 5 and fake.chat[-1] == doc["chat"]
+    assert len(fake.chat) == 7 and fake.chat[-1] == doc["chat"]
     assert json.loads(body)["choices"][0]["message"]["content"] == "fixture answer"
     assert not any(header.startswith("X-Anvil-Context-") for header in headers)
     assert fake.route_status == route_before
