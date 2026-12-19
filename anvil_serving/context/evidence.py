@@ -1,0 +1,154 @@
+"""Bounded, session-local follow-up reads over owner-validated evidence."""
+
+import secrets
+import threading
+from dataclasses import dataclass
+
+from .export import ContextError, canonical, digest
+from .providers import Evidence, _generation, _source_id
+from .sections import ranges
+
+
+@dataclass(frozen=True)
+class PartialEvidence:
+    label: str
+    start: int
+    end: int
+    text: str
+    provenance: str
+    file_size: int
+    complete: bool
+    sections: tuple
+    handle: str
+    remaining_reads: int
+    remaining_tokens: int
+
+
+class ReadSession:
+    """An explicit per-session budget; handles never contain source identifiers."""
+
+    def __init__(self, permit, *, reads, tokens, count, max_handles=6):
+        if (
+            type(reads) is not int
+            or not 0 <= reads <= 6
+            or type(tokens) is not int
+            or not 0 <= tokens <= 16384
+            or type(max_handles) is not int
+            or not 1 <= max_handles <= 6
+            or not callable(count)
+        ):
+            raise ContextError("invalid_budget")
+        permit.check()
+        self._permit = permit
+        self._reads = reads
+        self._tokens = tokens
+        self._count = count
+        self._max_handles = max_handles
+        self._handles = {}
+        self._lock = threading.Lock()
+
+    def describe(self, evidence):
+        with self._lock:
+            if not isinstance(evidence, Evidence) or len(self._handles) >= self._max_handles:
+                raise ContextError("invalid_evidence")
+
+            def validate(files):
+                data = files.get(evidence.label)
+                if data is None or type(evidence.start) is not int or type(evidence.end) is not int:
+                    raise ContextError("invalid_evidence")
+                start, end = evidence.start, evidence.end
+                generation = _generation(self._permit.grant)
+                file_id = _source_id(generation, evidence.label)
+                expected = digest(
+                    canonical(
+                        [generation, self._permit.grant.revision, file_id, digest(data), start, end]
+                    )
+                )
+                if not (
+                    0 <= start < end <= len(data)
+                    and end - start <= 4096
+                    and data[start:end] == evidence.text.encode("utf-8")
+                    and expected == evidence.span_id
+                ):
+                    raise ContextError("invalid_evidence")
+                return len(data), ranges(evidence.label, data)
+
+            size, section_ranges = self._permit.evaluate(validate)
+            self._permit.check()
+            handle = secrets.token_urlsafe(32)
+            self._handles[handle] = (evidence.label, evidence.provenance)
+            return PartialEvidence(
+                evidence.label,
+                evidence.start,
+                evidence.end,
+                evidence.text,
+                evidence.provenance,
+                size,
+                evidence.start == 0 and evidence.end == size,
+                section_ranges,
+                handle,
+                self._reads,
+                self._tokens,
+            )
+
+    def close(self):
+        """Revoke every retained handle in this session."""
+        with self._lock:
+            self._handles.clear()
+            self._reads = 0
+
+    def read(self, handle, *, start=None, end=None, section=None):
+        with self._lock:
+            if handle not in self._handles or self._reads <= 0:
+                raise ContextError("denied")
+            label, provenance = self._handles[handle]
+
+            def load(files):
+                data = files[label]
+                if section is not None:
+                    available = ranges(label, data)
+                    if (
+                        start is not None
+                        or end is not None
+                        or type(section) is not int
+                        or not 0 <= section < len(available)
+                    ):
+                        raise ContextError("invalid_range")
+                    _, left, right = available[section]
+                else:
+                    left, right = start, end
+                if (
+                    type(left) is not int
+                    or type(right) is not int
+                    or not 0 <= left < right <= len(data)
+                    or right - left > 4096
+                    or (left and data[left - 1] != 10)
+                    or (right < len(data) and data[right - 1] != 10)
+                ):
+                    raise ContextError("invalid_range")
+                try:
+                    text = data[left:right].decode("utf-8")
+                except UnicodeDecodeError:
+                    raise ContextError("invalid_range") from None
+                cost = self._count(text)
+                if type(cost) is not int or cost < 0 or cost > self._tokens:
+                    raise ContextError("budget_exceeded")
+                return left, right, text, cost, len(data), ranges(label, data)
+
+            left, right, text, cost, size, section_ranges = self._permit.evaluate(load)
+            self._permit.check()
+            self._reads -= 1
+            self._tokens -= cost
+            return PartialEvidence(
+                label,
+                left,
+                right,
+                text,
+                provenance,
+                size,
+                left == 0 and right == size,
+                section_ranges,
+                handle,
+                self._reads,
+                self._tokens,
+            )

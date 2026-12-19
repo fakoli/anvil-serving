@@ -108,3 +108,38 @@ def select(ranked, files, query, check, expand):
             if links == 2:
                 break
     return list(dict.fromkeys(windows + extra))
+
+
+def ranges(label, data):
+    """Return ordered byte ranges, including a preamble and repeated headers."""
+    suffix = label.lower().rpartition(".")[2]
+    marker = {
+        "md": _HEADING,
+        "yaml": _YAML,
+        "yml": _YAML,
+        "toml": _TABLE,
+        "ini": _TABLE,
+        "cfg": _TABLE,
+    }.get(suffix)
+    matches = list(marker.finditer(data)) if marker else []
+    if len(matches) > 128:
+        from .export import ContextError
+
+        raise ContextError("section_overflow")
+    starts = [match.start() for match in matches]
+    if not starts or starts[0] != 0:
+        starts.insert(0, 0)
+    result = []
+    for index, start in enumerate(starts):
+        end = starts[index + 1] if index + 1 < len(starts) else len(data)
+        if start == end:
+            continue
+        title = data[start : data.find(b"\n", start) if b"\n" in data[start:] else end].decode(
+            "utf-8"
+        )
+        if len(title.encode("utf-8")) > 1024:
+            from .export import ContextError
+
+            raise ContextError("section_overflow")
+        result.append((title, start, end))
+    return tuple(result)
