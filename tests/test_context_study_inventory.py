@@ -634,6 +634,8 @@ def test_transaction_plans_execute_and_reject_stale_preconditions(tmp_path):
         tmp_path, artifacts, (visible,), transaction_initial_sha256=initial
     )
     assert check_simulated_transaction(case, entry, material)["wrong_effect_rejected"]
+    with pytest.raises(BenchmarkJobError, match="projected transaction needs named actions"):
+        check_simulated_transaction(case, entry, replace(material, source_projection=True))
     entry.wrong_effect_sha256 = artifact([{**update, "before": "stale"}])
     with pytest.raises(BenchmarkJobError):
         check_simulated_transaction(case, entry, material)

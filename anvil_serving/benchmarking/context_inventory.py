@@ -863,6 +863,10 @@ def check_simulated_transaction(case, entry, material):
     """Execute bounded compare-and-set plans against independent copies of state."""
     import json
 
+    if material.source_projection and not material.transaction_spec_sha256:
+        raise BenchmarkJobError(
+            "invalid_context_study", "projected transaction needs named actions"
+        )
     if material.transaction_spec_sha256:
         return check_named_transaction(case, entry, material)
 
