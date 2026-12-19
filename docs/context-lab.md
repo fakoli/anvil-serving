@@ -42,3 +42,14 @@ For example, a synthetic full revision has the form `0123456789abcdef0123456789a
 Use synthetic collections only. A single lab credential can access every collection in that configuration. The route pin combines the current complete route revision number and effective route SHA-256 separated by a colon. The gateway verifies the counter's reported served name and context size. The operator separately attests the managed model revision. A route check and subsequent chat admission are separate operations. An intervening route publication or configured unavailable redirect cannot be ruled out by the gateway alone. Do not use this listener for confidential material or as a shared authorization boundary.
 
 On restart, prepare a higher epoch and matching manifest for each collection. Keep a separate protected directory for each experiment. The ordinary path still uses the existing router's authentication, readiness and admission controls. No automatic retrieval is performed on ordinary chat. An error from an explicit context request does not cause a second request.
+
+## Compare context strategies
+
+With the lab already running, preview a comparison and then explicitly run it:
+
+```sh
+anvil-serving router context-compare --config /path/to/lab.json --collection example --question 'What do the notes say?'
+anvil-serving router context-compare --config /path/to/lab.json --collection example --question 'What do the notes say?' --confirm
+```
+
+The confirmed command sends the same text question to the configured router, then to the lab's `v1` and `v3` strategies. It shows bounded visible answers, token usage, and elapsed time. Quality is not graded. The preview sends no requests. Credentials remain in the protected files named by the lab configuration.

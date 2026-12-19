@@ -52,7 +52,9 @@ def _request(port, path, body=None, token=None):
     headers = dict(_JSON)
     if token:
         headers["Authorization"] = "Bearer " + token
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=600 if path == _CHAT else 10)
+    conn = http.client.HTTPConnection(
+        "127.0.0.1", port, timeout=630 if path in (_CHAT, _CONTEXT) else 10
+    )
     try:
         conn.request("GET" if body is None else "POST", path, body, headers)
         response = conn.getresponse()
