@@ -119,23 +119,44 @@ def preview(
     destination: str,
     reviewed: Mapping[str, str],
 ) -> Snapshot:
-    """Resolve exact path/hash pairs. The human review includes secret and generated-file exclusion."""
+    """Resolve exact path/hash pairs after explicit content review."""
+    if (
+        not isinstance(reviewed, Mapping)
+        or not reviewed
+        or any(
+            not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
+            for value in reviewed.values()
+        )
+    ):
+        raise ContextError("invalid_export")
+    return _read_snapshot(root, collection, revision, epoch, destination, reviewed)
+
+
+def candidate_snapshot(
+    root: Path, *, collection: str, revision: str, epoch: int, destination: str, paths: list[str]
+) -> Snapshot:
+    """Read a candidate for review; the resulting manifest is not approval."""
+    if not isinstance(paths, list) or not paths or any(not isinstance(p, str) for p in paths):
+        raise ContextError("invalid_export")
+    if len(set(paths)) != len(paths):
+        raise ContextError("invalid_export")
+    return _read_snapshot(root, collection, revision, epoch, destination, dict.fromkeys(paths))
+
+
+def _read_snapshot(root, collection, revision, epoch, destination, reviewed):
     if not (
         _slug(collection)
         and _slug(destination)
         and type(epoch) is int
         and epoch > 0
         and 0 < len(reviewed) <= 2000
+        and isinstance(revision, str)
         and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", revision)
+        and all(isinstance(name, str) for name in reviewed)
     ):
         raise ContextError("invalid_export")
-    if _git(root, "rev-parse", "--show-toplevel").rstrip(b"\n") != os.fsencode(root.resolve()):
-        raise ContextError("unknown_root")
-    if _git(root, "cat-file", "-t", revision) != b"commit\n":
-        raise ContextError("invalid_revision")
-    files, labels = {}, set()
-    total = 0
-    for name, approved in sorted(reviewed.items()):
+    labels = set()
+    for name in reviewed:
         folded = name.casefold()
         if (
             len(name.encode()) > 256
@@ -150,10 +171,16 @@ def preview(
                 for p in folded.split("/")
             )
             or folded.endswith((".key", ".pem", ".env", ".p12", ".min.js", ".generated.py"))
-            or not re.fullmatch(r"[0-9a-f]{64}", approved)
         ):
             raise ContextError("excluded_source")
         labels.add(folded)
+    if _git(root, "rev-parse", "--show-toplevel").rstrip(b"\n") != os.fsencode(root.resolve()):
+        raise ContextError("unknown_root")
+    if _git(root, "cat-file", "-t", revision) != b"commit\n":
+        raise ContextError("invalid_revision")
+    files = {}
+    total = 0
+    for name, approved in sorted(reviewed.items()):
         row = _git(root, "ls-tree", "-z", "--full-tree", revision, "--", name)
         match = re.fullmatch(
             rb"100(?:644|755) blob ([0-9a-f]+)\t" + re.escape(name.encode()) + b"\0", row
@@ -166,7 +193,7 @@ def preview(
         if size > 262144 or total > 33554432:
             raise ContextError("export_too_large")
         data = _git(root, "cat-file", "blob", oid)
-        if len(data) != size or digest(data) != approved:
+        if len(data) != size or (approved is not None and digest(data) != approved):
             raise ContextError("unreviewed_content")
         try:
             data.decode("utf8")
