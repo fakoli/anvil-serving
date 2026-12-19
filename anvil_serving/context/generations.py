@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 
@@ -83,22 +84,43 @@ class Generations:
             self._directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             if self._directory.is_symlink() or self._directory.stat().st_mode & 0o077:
                 raise ContextError("unsafe_storage")
-            self._directory_lock = open(self._directory / "owner.lock", "a+b")
+            marker = self._directory / "owner.json"
+            if not marker.exists():
+                if any(self._directory.iterdir()):
+                    raise ContextError("unowned_storage")
+                self._write(marker, b'{"owner":"context-generations/v1"}')
+            if self._read_private(marker) != b'{"owner":"context-generations/v1"}':
+                raise ContextError("unowned_storage")
+            try:
+                descriptor = os.open(
+                    self._directory / "owner.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600
+                )
+            except OSError:
+                raise ContextError("unsafe_storage") from None
+            self._directory_lock = os.fdopen(descriptor, "a+b")
+            metadata = os.fstat(descriptor)
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o077:
+                self._directory_lock.close()
+                raise ContextError("unsafe_storage")
             try:
                 fcntl.flock(self._directory_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 receipt = self._directory / "receipt.json"
                 if receipt.exists():
                     if receipt.is_symlink() or receipt.stat().st_size > 4096:
                         raise ValueError()
-                    state = json.loads(receipt.read_bytes())
+                    state = json.loads(self._read_private(receipt))
                     if type(state["epoch"]) is not int or state["epoch"] < 1:
                         raise ValueError()
                     self._epoch = state["epoch"]
-                for path in self._directory.glob("generation-*"):
-                    shutil.rmtree(path)
-                for path in self._directory.glob("staging-*"):
-                    shutil.rmtree(path)
-                (self._directory / "receipt.tmp").unlink(missing_ok=True)
+                for path in self._directory.iterdir():
+                    if re.fullmatch(r"generation-[1-9][0-9]*|staging-[a-z0-9_]{8}", path.name):
+                        if path.is_symlink() or not path.is_dir():
+                            raise ValueError()
+                        shutil.rmtree(path)
+                temporary_receipt = self._directory / "receipt.tmp"
+                if temporary_receipt.is_symlink():
+                    raise ValueError()
+                temporary_receipt.unlink(missing_ok=True)
             except Exception:
                 self._directory_lock.close()
                 raise ContextError("storage_unavailable") from None
@@ -158,6 +180,8 @@ class Generations:
             self._validator._check(grant, snapshot)
         except (AttributeError, TypeError, ValueError, OverflowError):
             raise ContextError("denied") from None
+        if grant.labels != snapshot.files.keys():
+            raise ContextError("scope_mismatch")
         with self._lock:
             if self._closed:
                 raise ContextError("denied")
@@ -281,9 +305,24 @@ class Generations:
         self._epoch = grant.epoch
 
     @staticmethod
+    def _read_private(path):
+        try:
+            descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError:
+            raise ContextError("unsafe_storage") from None
+        with os.fdopen(descriptor, "rb") as stream:
+            metadata = os.fstat(stream.fileno())
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o077:
+                raise ContextError("unsafe_storage")
+            data = stream.read(4097)
+            if len(data) > 4096:
+                raise ContextError("unsafe_storage")
+            return data
+
+    @staticmethod
     def _write(path, data):
-        with open(path, "wb") as stream:
-            os.chmod(path, 0o600)
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, "wb") as stream:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
@@ -366,9 +405,13 @@ class GenerationPermit:
 
     def check(self):
         with self._owner._lock:
-            if self._owner._observe_policy() != self._generation.policy:
-                self._owner.revoke()
             if self._closed or self._generation.revoked:
+                raise ContextError("denied")
+            if self._owner._observe_policy() != self._generation.policy:
+                if self._owner._active is self._generation:
+                    self._owner.revoke()
+                else:
+                    self._generation.revoked = True
                 raise ContextError("denied")
             self._owner._validator._check(self.grant, self._generation.snapshot)
 
@@ -376,9 +419,13 @@ class GenerationPermit:
         return self.evaluate_indexed(lambda files, index: operation(files))
 
     def evaluate_indexed(self, operation):
-        self.check()
-        files = MappingProxyType({k: self._generation.snapshot.files[k] for k in self.grant.labels})
-        result = operation(files, self._generation.index)
+        with self._owner._lock:
+            self.check()
+            files = MappingProxyType(
+                {k: self._generation.snapshot.files[k] for k in self.grant.labels}
+            )
+            index = self._generation.index
+        result = operation(files, index)
         self.check()
         return result
 

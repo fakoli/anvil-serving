@@ -102,8 +102,8 @@ def test_durable_restart_rejects_replay_and_corrupt_receipt(tmp_path):
     with pytest.raises(ContextError, match="storage_unavailable"):
         Generations(lambda: ref, directory=directory)
     owner.close()
-    (directory / "staging-interrupted").mkdir()
-    (directory / "staging-interrupted" / "partial").write_bytes(b"partial")
+    (directory / "staging-abcdefgh").mkdir()
+    (directory / "staging-abcdefgh" / "partial").write_bytes(b"partial")
     recovered = Generations(lambda: ref, clock=lambda: 1, directory=directory)
     recovered.tick()
     assert recovered.status()["active"] is None
@@ -348,4 +348,74 @@ def test_100_seeded_git_transitions_against_clean_rebuild(tmp_path):
             owner.tick()
             with pytest.raises(ContextError, match="stale_epoch"):
                 owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    owner.close()
+
+
+def test_storage_ownership_and_symlinks_preserve_unrelated_files(tmp_path):
+    directory = tmp_path / "unowned"
+    directory.mkdir(mode=0o700)
+    unrelated = directory / "generation-123"
+    unrelated.mkdir()
+    (unrelated / "keep").write_bytes(b"unrelated")
+    with pytest.raises(ContextError, match="unowned_storage"):
+        Generations(lambda: "a" * 40, directory=directory)
+    assert (unrelated / "keep").read_bytes() == b"unrelated"
+    directory = tmp_path / "owned"
+    owner = Generations(lambda: "a" * 40, directory=directory)
+    owner.close()
+    unrelated = directory / "generation-not-owned"
+    unrelated.mkdir()
+    (unrelated / "keep").write_bytes(b"unrelated")
+    owner = Generations(lambda: "a" * 40, directory=directory)
+    owner.close()
+    assert (unrelated / "keep").read_bytes() == b"unrelated"
+    target = tmp_path / "target"
+    target.write_bytes(b"keep")
+    (directory / "receipt.json").symlink_to(target)
+    with pytest.raises(ContextError, match="storage_unavailable"):
+        Generations(lambda: "a" * 40, directory=directory)
+    assert target.read_bytes() == b"keep"
+    (directory / "receipt.json").unlink()
+    (directory / "owner.lock").unlink()
+    (directory / "owner.lock").symlink_to(target)
+    with pytest.raises(ContextError, match="unsafe_storage"):
+        Generations(lambda: "a" * 40, directory=directory)
+    assert target.read_bytes() == b"keep"
+
+
+def test_broader_snapshot_is_not_materialized(tmp_path):
+    from dataclasses import replace
+
+    snapshot = Snapshot(
+        "project", "a" * 40, 1, "context-local", {"code.py": b"allowed", "other.py": b"not granted"}
+    )
+    _, grant = view("a" * 40, 1, b"allowed")
+    grant = replace(grant, manifest=snapshot.sha256)
+    owner = Generations(lambda: "a" * 40, clock=lambda: 1, directory=tmp_path / "state")
+    owner.tick()
+    with pytest.raises(ContextError, match="scope_mismatch"):
+        owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    assert not list((tmp_path / "state").glob("generation-*"))
+    owner.close()
+
+
+def test_old_revoked_permit_cannot_revoke_new_policy():
+    policy = [1]
+    owner = Generations(lambda: "a" * 40, clock=lambda: 1, observe_policy=lambda: policy[0])
+    owner.tick()
+    snapshot, grant = view("a" * 40, 1, b"old")
+    owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    old = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+    policy[0] = 2
+    owner.hint()
+    owner.tick()
+    old.close()
+    snapshot, grant = view("a" * 40, 2, b"new")
+    owner.publish(snapshot, grant, approved_sha256=snapshot.sha256)
+    with pytest.raises(ContextError, match="denied"):
+        old.check()
+    with owner.bind(CALLER, DESTINATION, "project", "a" * 40) as current:
+        assert current.evaluate(dict) == {"code.py": b"new"}
+        with pytest.raises(ContextError, match="denied"):
+            current.evaluate(lambda files: current.close())
     owner.close()
