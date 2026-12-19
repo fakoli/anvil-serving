@@ -113,3 +113,9 @@ boundary. As with any polling observer, they cannot prove detection of an
 unobserved change and restoration with indistinguishable filesystem metadata;
 a monotonic external policy version or reliable change journal is needed for
 that stronger guarantee. A stopped owner's cleanup retains its epoch receipt.
+
+The data socket keeps a bounded nonce history and fails closed if that history
+is exhausted; restart and a new approval are then required for data access.
+Control commands use a separate fresh per-connection challenge, so data traffic
+cannot exhaust lifecycle control. If a response would exceed the frame limit,
+the owner drops trailing verified excerpts to keep the response within the bound.

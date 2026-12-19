@@ -17,6 +17,7 @@ from anvil_serving.context.transport import (
 )
 
 
+@pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"), reason="Linux peer credentials required")
 def test_peer_identity_and_single_frame():
     left, right = socket.socketpair()
     with left, right:
@@ -51,6 +52,7 @@ def test_oversized_and_timeout():
             receive_frame(right, REQUEST_LIMIT, time.monotonic() + 0.01)
 
 
+@pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"), reason="Linux peer credentials required")
 def test_client_exchange_on_real_unix_socket(tmp_path):
     import threading
     from anvil_serving.context.transport import RESPONSE_LIMIT, exchange, receive_request
@@ -93,6 +95,7 @@ def test_client_exchange_on_real_unix_socket(tmp_path):
         assert not errors
 
 
+@pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"), reason="Linux peer credentials required")
 def test_client_rejects_wrong_nonce(tmp_path):
     import threading
     from anvil_serving.context.transport import RESPONSE_LIMIT, exchange
@@ -160,7 +163,7 @@ def test_owner_uses_generation_grant_and_revocation(tmp_path, monkeypatch):
         snapshot, grant, approved_sha256=snapshot.sha256, expected_policy=None
     )
     generations.publish(snapshot, grant, approved_sha256=snapshot.sha256, approval=approval)
-    owner = ContextOwner(generations, caller, destination, "project", revision)
+    owner = ContextOwner(generations, caller, destination, "project", revision, grant)
     from anvil_serving.context.transport import RESPONSE_LIMIT
 
     left, right = socket.socketpair()
@@ -287,6 +290,12 @@ def test_configured_view_requires_exact_review(tmp_path):
         configured_view(config)
 
 
+@pytest.mark.skipif(
+    not hasattr(socket, "SO_PEERCRED")
+    or not hasattr(os, "pidfd_open")
+    or not os.path.isdir("/proc/self/fd"),
+    reason="Linux pidfd and proc required",
+)
 def test_real_worker_restart_denies_replay(tmp_path):
     import hashlib
     import json
@@ -415,6 +424,55 @@ def test_real_worker_restart_denies_replay(tmp_path):
         pid = json.loads(launched.stdout)["pid"]
         assert control(state, "inspect", config_path)["active"] is None
         assert control(state, "refresh", config_path)["active"] == revision
+        from anvil_serving.context.transport import _read
+
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as first:
+            first.connect(str(state / "control.sock"))
+            old_challenge = _read(first, 32, time.monotonic() + 1).decode()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as second:
+            second.connect(str(state / "control.sock"))
+            deadline = time.monotonic() + 1
+            new_challenge = _read(second, 32, deadline).decode()
+            assert new_challenge != old_challenge
+            send_frame(
+                second,
+                {"version": 1, "nonce": old_challenge, "payload": {}},
+                REQUEST_LIMIT,
+                deadline,
+            )
+            with pytest.raises(ContextError):
+                receive_frame(second, REQUEST_LIMIT, deadline)
+        assert control(state, "inspect", config_path)["active"] == revision
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as malformed:
+            malformed.connect(str(state / "control.sock"))
+            deadline = time.monotonic() + 1
+            challenge = _read(malformed, 32, deadline).decode()
+            identity = hashlib.sha256(os.fsencode(os.path.abspath(config_path))).hexdigest()
+            send_frame(
+                malformed,
+                {
+                    "version": 1,
+                    "nonce": challenge,
+                    "payload": {
+                        "action": [],
+                        "config_path_sha256": identity,
+                        "config_sha256": None,
+                    },
+                },
+                REQUEST_LIMIT,
+                deadline,
+            )
+            from anvil_serving.context.transport import RESPONSE_LIMIT
+
+            assert (
+                receive_frame(malformed, RESPONSE_LIMIT, deadline)["payload"]["error"] == "denied"
+            )
+        assert control(state, "inspect", config_path)["active"] == revision
+        with pytest.raises(ContextError, match="stale_epoch"):
+            control(state, "refresh", config_path)
+        assert exchange(
+            state / "data.sock", {"query": "example"}, owner_uid=os.getuid(), owner_pid=pid
+        )["records"]
         descriptors = f"/proc/{pid}/fd"
         baseline_descriptors = len(os.listdir(descriptors))
         assert os.readlink(f"{descriptors}/1") == "/dev/null"
@@ -552,3 +610,114 @@ def test_response_size_bound():
     with left, right:
         with pytest.raises(ContextError, match="invalid_frame"):
             send_frame(left, {"data": "x" * RESPONSE_LIMIT}, RESPONSE_LIMIT, time.monotonic() + 1)
+
+
+def test_generation_binding_denies_old_owner_before_search(monkeypatch):
+    from contextlib import contextmanager
+    from anvil_serving.context import owner as module
+
+    class Permit:
+        grant = object()
+
+    class Generations:
+        @contextmanager
+        def bind(self, *args):
+            yield Permit()
+
+    old_owner = module.ContextOwner(
+        Generations(), "caller", "destination", "collection", "revision", object()
+    )
+    called = []
+    monkeypatch.setattr(module, "search", lambda *a, **k: called.append(True))
+    left, right = socket.socketpair()
+    with left, right, pytest.raises(ContextError, match="denied"):
+        old_owner.serve_lookup(
+            left, {"nonce": "a" * 32, "payload": {"query": "x"}}, time.monotonic() + 1
+        )
+    assert not called
+
+
+def test_envelope_budget_trims_verified_tail(monkeypatch):
+    import json
+    import threading
+    from contextlib import contextmanager
+    from anvil_serving.context import owner as module
+    from anvil_serving.context.transport import RESPONSE_LIMIT
+
+    grant = object()
+
+    class Permit:
+        def __init__(self):
+            self.grant = grant
+
+        def check(self):
+            pass
+
+    class Generations:
+        _lock = threading.RLock()
+
+        @contextmanager
+        def bind(self, *args):
+            yield Permit()
+
+    class Result:
+        def wire(self):
+            return json.dumps({"nonce": "0" * 32, "records": ["x" * 32700]}).encode()
+
+    monkeypatch.setattr(module, "search", lambda *a, **k: Result())
+    owner = module.ContextOwner(
+        Generations(), "caller", "destination", "collection", "revision", grant
+    )
+    left, right = socket.socketpair()
+    with left, right:
+        deadline = time.monotonic() + 1
+        owner.serve_lookup(left, {"nonce": "a" * 32, "payload": {"query": "x"}}, deadline)
+        assert receive_frame(right, RESPONSE_LIMIT, deadline)["payload"]["records"] == []
+
+
+def test_frame_parse_after_deadline_is_rejected(monkeypatch):
+    from anvil_serving.context import transport
+
+    original = transport.json.loads
+
+    def slow_parse(*args, **kwargs):
+        result = original(*args, **kwargs)
+        time.sleep(0.02)
+        return result
+
+    monkeypatch.setattr(transport.json, "loads", slow_parse)
+    left, right = socket.socketpair()
+    with left, right:
+        deadline = time.monotonic() + 0.01
+        send_frame(left, {"value": 1}, REQUEST_LIMIT, deadline)
+        with pytest.raises(ContextError, match="timeout"):
+            receive_frame(right, REQUEST_LIMIT, deadline)
+
+
+def test_data_nonce_capacity_is_bounded():
+    from anvil_serving.context.owner import DataNonces
+
+    nonces = DataNonces(limit=1)
+    nonces.claim("first")
+    with pytest.raises(ContextError, match="denied"):
+        nonces.claim("first")
+    with pytest.raises(ContextError, match="denied"):
+        nonces.claim("second")
+
+
+def test_stopped_cleanup_rejects_unreclaimed_artifacts(tmp_path):
+    from anvil_serving.context.owner import cleanup_stopped
+
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+    lock = state / "service.lock"
+    lock.touch(mode=0o600)
+    generations = state / "generations"
+    generations.mkdir(mode=0o700)
+    receipt = generations / "receipt.json"
+    receipt.write_text('{"epoch":0,"manifest":null}')
+    receipt.chmod(0o600)
+    assert cleanup_stopped(state)["epoch_receipt_retained"]
+    (generations / "staging-abcdefgh").mkdir()
+    with pytest.raises(ContextError, match="cleanup_pending"):
+        cleanup_stopped(state)

@@ -90,6 +90,8 @@ def receive_frame(connection, limit, deadline):
         )
     except (ValueError, UnicodeDecodeError, RecursionError):
         raise ContextError("invalid_frame") from None
+    if time.monotonic() >= deadline:
+        raise ContextError("timeout")
     if not isinstance(value, dict):
         raise ContextError("invalid_frame")
     return value

@@ -13,13 +13,31 @@ from .export import ContextError
 from .search import search
 
 
+class DataNonces:
+    """Bound data-plane replay state independently of lifecycle control."""
+
+    def __init__(self, limit=65536):
+        import threading
+
+        self._limit = limit
+        self._seen = set()
+        self._lock = threading.Lock()
+
+    def claim(self, nonce):
+        with self._lock:
+            if nonce in self._seen or len(self._seen) >= self._limit:
+                raise ContextError("denied")
+            self._seen.add(nonce)
+
+
 class ContextOwner:
-    def __init__(self, generations, caller, destination, collection, revision):
+    def __init__(self, generations, caller, destination, collection, revision, grant):
         self.generations = generations
         self.caller = caller
         self.destination = destination
         self.collection = collection
         self.revision = revision
+        self.grant = grant
 
     def serve_lookup(self, connection, request, deadline, *, cancelled=lambda: False):
         """Run native search and hand off its result while its grant is pinned."""
@@ -39,6 +57,8 @@ class ContextOwner:
             with self.generations.bind(
                 self.caller, self.destination, self.collection, self.revision
             ) as permit:
+                if permit.grant != self.grant:
+                    raise ContextError("denied")
                 result = search(permit, payload["query"], _deadline=deadline, cancelled=cancelled)
                 # Linearize the last authority check and bounded handoff against
                 # revocation. The send timeout cannot exceed the request deadline.
@@ -48,6 +68,19 @@ class ContextOwner:
                         raise ContextError("cancelled")
                     response = json.loads(result.wire())
                     response.pop("nonce", None)
+                    from .export import canonical
+
+                    while (
+                        len(
+                            canonical(
+                                {"version": 1, "nonce": request["nonce"], "payload": response}
+                            )
+                        )
+                        > RESPONSE_LIMIT
+                    ):
+                        if not response["records"]:
+                            raise ContextError("invalid_frame")
+                        response["records"].pop()
                     send_frame(
                         connection,
                         {"version": 1, "nonce": request["nonce"], "payload": response},
@@ -308,7 +341,12 @@ def _worker(config_path, directory, handshake_descriptor):
     initial_root, initial_ref = config["root"], config["ref"]
     observer = git_ref_observer(Path(initial_root), initial_ref)
 
+    policy_guard = threading.local()
+
     def policy():
+        cancelled = getattr(policy_guard, "cancelled", None)
+        if cancelled is not None and cancelled():
+            raise ContextError("cancelled")
         current, _, fingerprint = _read_protected_config(config_path)
         if current.get("root") != initial_root or current.get("ref") != initial_ref:
             raise ContextError("invalid_config")
@@ -337,7 +375,7 @@ def _worker(config_path, directory, handshake_descriptor):
     slots = threading.BoundedSemaphore(2)
     closing = threading.Event()
     current_owner = [None]
-    seen_nonces = set()
+    data_nonces = DataNonces()
     handshake = socket.socket(fileno=handshake_descriptor)
     try:
         # A crashed predecessor can leave sockets. Reclaim only sockets whose
@@ -424,12 +462,6 @@ def _worker(config_path, directory, handshake_descriptor):
             raise ContextError("startup_aborted")
         handshake.close()
 
-        def claim_nonce(nonce):
-            with threads_lock:
-                if nonce in seen_nonces or len(seen_nonces) >= 65536:
-                    raise ContextError("denied")
-                seen_nonces.add(nonce)
-
         def data_request(connection):
             peer_descriptor = None
             try:
@@ -444,7 +476,7 @@ def _worker(config_path, directory, handshake_descriptor):
                     request = receive_request(
                         connection, peer_uid=uid, peer_pid=pid, deadline=deadline
                     )
-                    claim_nonce(request["nonce"])
+                    data_nonces.claim(request["nonce"])
                     poller = select.poll()
                     poller.register(connection, select.POLLHUP | select.POLLERR | select.POLLNVAL)
                     peer_poller = select.poll()
@@ -471,10 +503,18 @@ def _worker(config_path, directory, handshake_descriptor):
         def control_request(connection):
             with connection:
                 deadline = time.monotonic() + 10
+                import secrets
+                from .transport import require_peer
+
+                require_peer(connection, uid=os.getuid())
+                challenge = secrets.token_hex(16)
+                connection.settimeout(max(0.001, deadline - time.monotonic()))
+                connection.sendall(challenge.encode("ascii"))
                 request = receive_request(
                     connection, peer_uid=os.getuid(), peer_pid=None, deadline=deadline
                 )
-                claim_nonce(request["nonce"])
+                if request["nonce"] != challenge:
+                    raise ContextError("denied")
                 try:
                     payload = request["payload"]
                     if (
@@ -484,63 +524,76 @@ def _worker(config_path, directory, handshake_descriptor):
                     ):
                         raise ContextError("denied")
                     action = payload["action"]
+                    if not isinstance(action, str):
+                        raise ContextError("denied")
                     if action != "refresh" and payload["config_sha256"] is not None:
                         raise ContextError("denied")
                     if action == "inspect":
                         response = generations.status()
                     elif action == "refresh":
-                        selected, content, expected = _read_protected_config(config_path)
-                        if payload["config_sha256"] != hashlib.sha256(content).hexdigest():
-                            raise ContextError("denied")
-                        snapshot, grant = configured_view(selected)
-                        if not hasattr(os, "pidfd_open"):
-                            raise ContextError("peer_unavailable")
-                        peer_descriptor = os.pidfd_open(selected["peer_pid"], 0)
+                        disconnect = select.poll()
+                        disconnect.register(
+                            connection, select.POLLHUP | select.POLLERR | select.POLLNVAL
+                        )
+                        policy_guard.cancelled = lambda: (
+                            time.monotonic() >= deadline or bool(disconnect.poll(0))
+                        )
                         try:
-                            peer_poller = select.poll()
-                            peer_poller.register(
-                                peer_descriptor, select.POLLIN | select.POLLHUP | select.POLLERR
-                            )
-                            if peer_poller.poll(0):
+                            selected, content, expected = _read_protected_config(config_path)
+                            if payload["config_sha256"] != hashlib.sha256(content).hexdigest():
                                 raise ContextError("denied")
-                            generations.hint()
-                            generations.tick()
-                            approval = generations.approve(
-                                snapshot,
-                                grant,
-                                approved_sha256=selected["manifest"],
-                                expected_policy=expected,
-                            )
-                            generations.publish(
-                                snapshot,
-                                grant,
-                                approved_sha256=selected["manifest"],
-                                approval=approval,
-                            )
-                            if peer_poller.poll(0):
-                                generations.revoke()
-                                raise ContextError("denied")
-                            with threads_lock:
-                                old = current_owner[0]
-                                current_owner[0] = (
-                                    ContextOwner(
-                                        generations,
-                                        grant.caller,
-                                        grant.destination,
-                                        grant.collection,
-                                        grant.revision,
-                                    ),
-                                    selected["peer_uid"],
-                                    selected["peer_pid"],
-                                    peer_descriptor,
+                            snapshot, grant = configured_view(selected)
+                            if not hasattr(os, "pidfd_open"):
+                                raise ContextError("peer_unavailable")
+                            peer_descriptor = os.pidfd_open(selected["peer_pid"], 0)
+                            try:
+                                peer_poller = select.poll()
+                                peer_poller.register(
+                                    peer_descriptor, select.POLLIN | select.POLLHUP | select.POLLERR
                                 )
-                                peer_descriptor = None
-                                if old is not None:
-                                    os.close(old[3])
+                                if peer_poller.poll(0):
+                                    raise ContextError("denied")
+                                generations.hint()
+                                generations.tick()
+                                approval = generations.approve(
+                                    snapshot,
+                                    grant,
+                                    approved_sha256=selected["manifest"],
+                                    expected_policy=expected,
+                                )
+                                generations.publish(
+                                    snapshot,
+                                    grant,
+                                    approved_sha256=selected["manifest"],
+                                    approval=approval,
+                                )
+                                if peer_poller.poll(0) or policy_guard.cancelled():
+                                    generations.revoke()
+                                    raise ContextError("denied")
+                                with threads_lock:
+                                    old = current_owner[0]
+                                    current_owner[0] = (
+                                        ContextOwner(
+                                            generations,
+                                            grant.caller,
+                                            grant.destination,
+                                            grant.collection,
+                                            grant.revision,
+                                            grant,
+                                        ),
+                                        selected["peer_uid"],
+                                        selected["peer_pid"],
+                                        peer_descriptor,
+                                    )
+                                    peer_descriptor = None
+                                    if old is not None:
+                                        os.close(old[3])
+                            finally:
+                                if peer_descriptor is not None:
+                                    os.close(peer_descriptor)
+                            response = generations.status()
                         finally:
-                            if peer_descriptor is not None:
-                                os.close(peer_descriptor)
-                        response = generations.status()
+                            del policy_guard.cancelled
                     elif action in {"revoke", "suspend", "cleanup"}:
                         with threads_lock:
                             old = current_owner[0]
@@ -550,6 +603,12 @@ def _worker(config_path, directory, handshake_descriptor):
                         generations.revoke()
                         response = generations.status()
                         if action in {"suspend", "cleanup"}:
+                            if (
+                                response["retired"]
+                                or response["building"]
+                                or response["failure"] == "cleanup_pending"
+                            ):
+                                raise ContextError("cleanup_pending")
                             closing.set()
                     else:
                         raise ContextError("denied")
@@ -613,7 +672,7 @@ def _worker(config_path, directory, handshake_descriptor):
                                 peer_pid=active[2],
                                 deadline=deadline,
                             )
-                            claim_nonce(request["nonce"])
+                            data_nonces.claim(request["nonce"])
                             send_frame(
                                 connection,
                                 {
@@ -668,7 +727,6 @@ def _worker(config_path, directory, handshake_descriptor):
 def control(directory, action, config_path):
     import hashlib
     import os
-    import secrets
     import select
     import socket
     import stat
@@ -712,7 +770,6 @@ def control(directory, action, config_path):
         if action == "refresh"
         else None
     )
-    nonce = secrets.token_hex(16)
     deadline = time.monotonic() + 10
     descriptor = None
     try:
@@ -729,6 +786,9 @@ def control(directory, action, config_path):
             check_socket()
             if poller.poll(0):
                 raise ContextError("unavailable")
+            from .transport import _read
+
+            nonce = _read(connection, 32, deadline).decode("ascii")
             send_frame(
                 connection,
                 {
@@ -783,6 +843,36 @@ def cleanup_stopped(directory):
                 path = directory / name
                 if path.exists() or path.is_symlink():
                     raise ContextError("cleanup_pending")
+            from .generations import Generations
+            import re
+
+            generation_directory = _private_directory(directory / "generations")
+            try:
+                receipt = json.loads(
+                    Generations._read_private(generation_directory / "receipt.json")
+                )
+                epoch, manifest = receipt["epoch"], receipt["manifest"]
+                if (
+                    set(receipt) != {"epoch", "manifest"}
+                    or type(epoch) is not int
+                    or epoch < 0
+                    or (epoch == 0 and manifest is not None)
+                    or (
+                        epoch > 0
+                        and (
+                            not isinstance(manifest, str)
+                            or not re.fullmatch(r"[0-9a-f]{64}", manifest)
+                        )
+                    )
+                ):
+                    raise ValueError()
+                if any(
+                    path.name.startswith(("generation-", "staging-"))
+                    for path in generation_directory.iterdir()
+                ):
+                    raise ValueError()
+            except (KeyError, TypeError, ValueError, OSError, ContextError):
+                raise ContextError("cleanup_pending") from None
             return {"applied": True, "stopped": True, "epoch_receipt_retained": True}
         finally:
             os.close(descriptor)
