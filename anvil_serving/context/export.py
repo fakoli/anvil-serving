@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -30,10 +31,13 @@ def canonical(value) -> bytes:
 
 
 def _git(root, *args):
+    executable = shutil.which("git.exe") if os.name == "nt" else "git"
+    if not executable:
+        raise ContextError("git_unavailable")
     try:
         return subprocess.run(
             [
-                "git",
+                executable,
                 "--no-replace-objects",
                 "--literal-pathspecs",
                 "-c",
@@ -174,7 +178,8 @@ def _read_snapshot(root, collection, revision, epoch, destination, reviewed):
         ):
             raise ContextError("excluded_source")
         labels.add(folded)
-    if _git(root, "rev-parse", "--show-toplevel").rstrip(b"\n") != os.fsencode(root.resolve()):
+    top = _git(root, "rev-parse", "--show-toplevel").removesuffix(b"\n")
+    if not top or Path(os.fsdecode(top)).resolve() != root.resolve():
         raise ContextError("unknown_root")
     if _git(root, "cat-file", "-t", revision) != b"commit\n":
         raise ContextError("invalid_revision")

@@ -41,7 +41,7 @@ For example, a synthetic full revision has the form `0123456789abcdef0123456789a
 
 Use synthetic collections only. A single lab credential can access every collection in that configuration. The route pin combines the current complete route revision number and effective route SHA-256 separated by a colon. The gateway verifies the counter's reported served name and context size. The operator separately attests the managed model revision. A route check and subsequent chat admission are separate operations. An intervening route publication or configured unavailable redirect cannot be ruled out by the gateway alone. Do not use this listener for confidential material or as a shared authorization boundary.
 
-On restart, prepare a higher epoch and matching manifest for each collection. Keep a separate protected directory for each experiment. The ordinary path still uses the existing router's authentication, readiness and admission controls. No automatic retrieval is performed on ordinary chat. An error from an explicit context request does not cause a second request.
+The lab records all approved epochs together once every index is built, the upstream checks pass and the listener binds. A failure before this point leaves the previous approvals intact. After activation, prepare a higher epoch and matching manifest for each collection before restarting. Keep a separate protected directory for each experiment. The ordinary path still uses the existing router's authentication, readiness and admission controls. No automatic retrieval is performed on ordinary chat. An error from an explicit context request does not cause a second request.
 
 ## Compare context strategies
 

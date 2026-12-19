@@ -13,6 +13,8 @@ from collections import Counter
 from dataclasses import asdict, dataclass, fields
 from typing import Mapping, Sequence
 
+from ..context.export import canonical, digest
+from ..context.search import Excerpt
 from .jobs import BenchmarkJobError, canonical_json_bytes
 
 _STAGES = {"calibration": 6, "decision": 60, "replication": 60}
@@ -76,6 +78,21 @@ def _pin(value: str, *, git: bool = False) -> None:
     )
 
 
+def oracle_ranges(case: StudyCase):
+    """Expand reviewed labels to full lines and coalesce overlapping excerpts."""
+    ranges = []
+    for label in sorted(case.evidence, key=lambda label: (label.path, label.start, label.end)):
+        data = case.source_files[label.path]
+        start = data.rfind(b"\n", 0, label.start) + 1
+        end = data.find(b"\n", label.end - 1) + 1 or len(data)
+        if ranges and ranges[-1][0] == label.path and start < ranges[-1][2]:
+            _, start, previous_end = ranges.pop()
+            end = max(end, previous_end)
+        _require(end - start <= 4096 and len(ranges) < 6, "oracle excerpt limits exceeded")
+        ranges.append((label.path, start, end))
+    return ranges
+
+
 def _source_manifest(case: StudyCase, protected: set[str]) -> dict[str, str]:
     files = case.source_files
     _require(0 < len(files) <= 2000, "invalid file count")
@@ -122,6 +139,12 @@ def _source_manifest(case: StudyCase, protected: set[str]) -> dict[str, str]:
             excerpt.decode("utf-8")
         except UnicodeDecodeError:
             raise BenchmarkJobError("invalid_context_study", "invalid UTF-8 boundary") from None
+    # Reserve the envelope (grant pin, epoch, expiry and nonce) in Result.wire.
+    records = []
+    for path, start, end in oracle_ranges(case):
+        chunk = files[path][start:end]
+        records.append(asdict(Excerpt(path, start, end, chunk.decode(), digest(chunk), "0" * 64)))
+    _require(len(canonical(records)) + 256 <= 32768, "oracle wire limit exceeded")
     return manifest
 
 
