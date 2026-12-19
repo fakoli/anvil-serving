@@ -1465,6 +1465,7 @@ def test_policy_change_observed_in_cleanup_prevents_release(monkeypatch):
     owner.close()
 
 
+@POSIX_STORAGE
 def test_ref_change_during_final_policy_sample_prevents_activation(tmp_path, monkeypatch):
     ref = ["a" * 40]
     owner = Generations(lambda: ref[0], clock=lambda: 1, directory=tmp_path / "state")
