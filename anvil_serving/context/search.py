@@ -158,9 +158,14 @@ def _rank_candidates(files, index, terms, question, strategy, check):
 
 
 def _validate_query(question, hints, strategy):
+    if not isinstance(question, str) or len(question) > 8192:
+        raise ContextError("invalid_query")
+    try:
+        size = len(question.encode())
+    except UnicodeEncodeError:
+        raise ContextError("invalid_query") from None
     if (
-        len(question) > 8192
-        or len(question.encode()) > 8192
+        size > 8192
         or len(hints) > 8
         or any(not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,63}", hint) for hint in hints)
     ):

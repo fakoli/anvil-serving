@@ -32,15 +32,6 @@ def prepare_candidate(root, *, collection, revision, epoch, paths, package=None)
     """Produce content pins for human review from an exact local Git commit."""
     if not isinstance(root, (str, Path)) or not Path(root).is_absolute():
         raise ContextError("invalid_root")
-    if not isinstance(paths, list) or any(not isinstance(path, str) for path in paths):
-        raise ContextError("invalid_export")
-    if package is not None and (
-        not isinstance(package, str)
-        or not package
-        or any(not part or part.startswith(".") for part in package.split("/"))
-        or any(not isinstance(path, str) or not path.startswith(package + "/") for path in paths)
-    ):
-        raise ContextError("invalid_export")
     snapshot = candidate_snapshot(
         Path(root),
         collection=collection,

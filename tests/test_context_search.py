@@ -41,7 +41,7 @@ def test_deadline_and_cleanup(tmp_path, monkeypatch):
 
 def test_recheck_and_bounds(tmp_path):
     auth, p, _, _ = authorized(tmp_path)
-    for query, hints in [("é" * 4097, ()), ("", ["x"] * 9), ("", ["../x"])]:
+    for query, hints in [("é" * 4097, ()), ("\ud800", ()), ("", ["x"] * 9), ("", ["../x"])]:
         with pytest.raises(ContextError, match="invalid_query"):
             search(p, query, hints=hints)
     result = search(p, "clock")

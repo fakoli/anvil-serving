@@ -299,7 +299,7 @@ def _private_directory(path):
     from pathlib import Path
 
     path = Path(path)
-    if not path.is_absolute():
+    if not path.is_absolute() or not hasattr(os, "getuid") or not hasattr(os, "O_NOFOLLOW"):
         raise ContextError("unsafe_storage")
     try:
         info = path.lstat()
@@ -435,6 +435,7 @@ def _worker(config_path, directory, handshake_descriptor):
     reconcile_thread = None
     threads_lock = threading.Lock()
     slots = threading.BoundedSemaphore(2)
+    busy_slot = threading.Lock()
     control_slots = threading.BoundedSemaphore(4)
     refresh_slot = threading.Lock()
     authority_lock = threading.RLock()
@@ -505,6 +506,7 @@ def _worker(config_path, directory, handshake_descriptor):
             owned_paths[path] = (info.st_dev, info.st_ino)
             os.chmod(path, 0o600)
             listener.listen(2)
+            listener.setblocking(False)
         descriptor = os.open(
             custody_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
         )
@@ -529,7 +531,7 @@ def _worker(config_path, directory, handshake_descriptor):
             raise ContextError("startup_aborted")
         handshake.close()
 
-        def data_request(connection):
+        def data_request(connection, slot):
             peer_descriptor = None
             try:
                 with connection:
@@ -544,6 +546,18 @@ def _worker(config_path, directory, handshake_descriptor):
                         connection, peer_uid=uid, peer_pid=pid, deadline=deadline
                     )
                     data_nonces.claim(request["nonce"])
+                    if slot is busy_slot:
+                        send_frame(
+                            connection,
+                            {
+                                "version": 1,
+                                "nonce": request["nonce"],
+                                "payload": {"error": "busy"},
+                            },
+                            RESPONSE_LIMIT,
+                            deadline,
+                        )
+                        return
                     poller = select.poll()
                     poller.register(connection, select.POLLHUP | select.POLLERR | select.POLLNVAL)
                     peer_poller = select.poll()
@@ -563,7 +577,7 @@ def _worker(config_path, directory, handshake_descriptor):
             finally:
                 if peer_descriptor is not None:
                     os.close(peer_descriptor)
-                slots.release()
+                slot.release()
                 with threads_lock:
                     threads.discard(threading.current_thread())
 
@@ -767,7 +781,10 @@ def _worker(config_path, directory, handshake_descriptor):
                 invalidate_owner()
             readable, _, _ = select.select(listeners, [], [], 1)
             for listener in readable:
-                connection, _ = listener.accept()
+                try:
+                    connection, _ = listener.accept()
+                except (BlockingIOError, ConnectionAbortedError, InterruptedError):
+                    continue
                 if listener is listeners[0]:
                     if not control_slots.acquire(blocking=False):
                         connection.close()
@@ -789,34 +806,16 @@ def _worker(config_path, directory, handshake_descriptor):
                         control_connections.add(connection)
                         threads.add(thread)
                     thread.start()
-                elif not slots.acquire(blocking=False):
-                    try:
-                        deadline = time.monotonic() + 0.25
-                        active = current_owner[0]
-                        if active is not None:
-                            request = receive_request(
-                                connection,
-                                peer_uid=active[1],
-                                peer_pid=active[2],
-                                deadline=deadline,
-                            )
-                            data_nonces.claim(request["nonce"])
-                            send_frame(
-                                connection,
-                                {
-                                    "version": 1,
-                                    "nonce": request["nonce"],
-                                    "payload": {"error": "busy"},
-                                },
-                                RESPONSE_LIMIT,
-                                deadline,
-                            )
-                    except (ContextError, OSError):
-                        pass
-                    finally:
-                        connection.close()
                 else:
-                    thread = threading.Thread(target=data_request, args=(connection,))
+                    # One bounded responder can report saturation without blocking
+                    # control acceptance or consuming a retrieval slot.
+                    slot = slots
+                    if not slot.acquire(blocking=False):
+                        slot = busy_slot
+                        if not slot.acquire(blocking=False):
+                            connection.close()
+                            continue
+                    thread = threading.Thread(target=data_request, args=(connection, slot))
                     with threads_lock:
                         threads.add(thread)
                     thread.start()
@@ -963,11 +962,12 @@ def control(directory, action, config_path):
 
 def cleanup_stopped(directory):
     """Confirm a fully stopped owner while retaining its anti-replay receipt."""
-    import fcntl
     import os
     import stat
 
     directory = _private_directory(directory)
+    import fcntl
+
     try:
         descriptor = os.open(directory / "service.lock", os.O_RDWR | os.O_NOFOLLOW)
         try:

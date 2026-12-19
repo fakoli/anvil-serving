@@ -242,14 +242,10 @@ def native_search(
         cancelled=cancelled,
         _deadline=deadline,
     )
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise ContextError("deadline")
 
-    def offer(catalog, revision, generation, check):
+    def offer(catalog, revision, generation, _check):
         blobs = {source.file_id: source.blob for source in catalog}
         for record in native.records:
-            check()
             file_id = _source_id(generation, record.label)
             if file_id not in blobs or digest(record.text.encode("utf-8")) != record.sha256:
                 raise ContextError("invalid_candidate")
@@ -270,7 +266,7 @@ def native_search(
             "native", strategy, len(native.records), native.saturated, offer(*args)
         ),
         limit=6,
-        timeout=remaining,
+        timeout=timeout,
         cancelled=cancelled,
         _deadline=deadline,
     )
@@ -313,14 +309,12 @@ def native_candidates(
         return records, saturated
 
     records, saturated = permit.evaluate_indexed(rank)
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise ContextError("deadline")
 
-    def offer(catalog, revision, generation, check):
+    def offer(catalog, revision, generation, _check):
         blobs = {source.file_id: source.blob for source in catalog}
+        # hydrate checks before and after each next(). Keep caller aborts
+        # outside the iterator where provider exceptions are sanitized.
         for label, start, end, text in records:
-            check()
             file_id = _source_id(generation, label)
             yield Candidate(
                 file_id,
@@ -336,7 +330,7 @@ def native_candidates(
     result = hydrate(
         permit,
         lambda *args: CandidateBatch("native", strategy, len(records), saturated, offer(*args)),
-        timeout=remaining,
+        timeout=timeout,
         cancelled=cancelled,
         _deadline=deadline,
     )

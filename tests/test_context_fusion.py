@@ -180,3 +180,40 @@ def test_native_v1_v4_pair_and_baseline_parity(tmp_path):
         assert {c.source for c in row.contributions} == {
             name for name, order in result.list_order if row.evidence.span_id in order
         }
+
+
+@pytest.mark.parametrize("reason", ["cancelled", "deadline"])
+def test_native_list_preserves_abort_at_every_check(tmp_path, monkeypatch, reason):
+    _, permit, _, _ = authorized(tmp_path)
+    lists = [("native", fusion.native_list(permit, "clock"))]
+    now = 0.0
+    checks = 0
+    abort_at = None
+    monkeypatch.setattr(fusion.time, "monotonic", lambda: now)
+
+    def cancelled():
+        nonlocal checks, now
+        checks += 1
+        if checks == abort_at:
+            if reason == "cancelled":
+                return True
+            now = 1.0
+        return False
+
+    fusion.fuse(permit, None, lists, enabled=True, cancelled=cancelled)
+    for abort_at in range(1, checks + 1):
+        checks = 0
+        now = 0.0
+        with pytest.raises(ContextError, match=f"^{reason}$"):
+            fusion.fuse(permit, None, lists, enabled=True, cancelled=cancelled)
+
+
+def test_rounded_deadline_never_exceeds_provider_timeout(tmp_path, monkeypatch):
+    import math
+
+    _, permit, _, _ = authorized(tmp_path)
+    # Adding 250 ms rounds up at this clock reading.
+    monkeypatch.setattr(fusion.time, "monotonic", lambda: math.nextafter(1.0, 0.0))
+    assert providers.native_search(permit, "clock").evidence
+    lists = [("native", fusion.native_list(permit, "clock"))]
+    assert fusion.fuse(permit, None, lists, enabled=True).ranking
