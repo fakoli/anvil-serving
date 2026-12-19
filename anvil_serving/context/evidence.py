@@ -26,6 +26,13 @@ class PartialEvidence:
     remaining_tokens: int
 
 
+def _sections_complete(start, end, section_ranges):
+    intersected = [
+        (left, right) for _, left, right in section_ranges if start < right and end > left
+    ]
+    return bool(intersected) and all(start <= left and end >= right for left, right in intersected)
+
+
 class ReadSession:
     """An explicit per-session budget; handles never contain source identifiers."""
 
@@ -100,10 +107,7 @@ class ReadSession:
                 evidence.provenance,
                 size,
                 evidence.start == 0 and evidence.end == size,
-                any(
-                    evidence.start <= left and evidence.end >= right
-                    for _, left, right in section_ranges
-                ),
+                _sections_complete(evidence.start, evidence.end, section_ranges),
                 section_ranges,
                 handle,
                 self._reads,
@@ -135,6 +139,7 @@ class ReadSession:
 
             def load(files):
                 data = files[label]
+                available = None
                 if section is not None:
                     available = ranges(label, data)
                     if (
@@ -163,7 +168,14 @@ class ReadSession:
                 cost = self._count(text)
                 if type(cost) is not int or cost <= 0 or cost > self._tokens:
                     raise ContextError("budget_exceeded")
-                return left, right, text, cost, len(data), ranges(label, data)
+                return (
+                    left,
+                    right,
+                    text,
+                    cost,
+                    len(data),
+                    (available if available is not None else ranges(label, data)),
+                )
 
             left, right, text, cost, size, section_ranges = self._permit.evaluate(load)
             self._permit.check()
@@ -175,10 +187,7 @@ class ReadSession:
                 provenance,
                 size,
                 left == 0 and right == size,
-                any(
-                    left <= section_left and right >= section_right
-                    for _, section_left, section_right in section_ranges
-                ),
+                _sections_complete(left, right, section_ranges),
                 section_ranges,
                 handle,
                 self._reads - 1,

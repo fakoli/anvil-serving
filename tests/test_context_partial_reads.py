@@ -134,3 +134,43 @@ def test_metadata_does_not_expand_unread_headers(tmp_path):
     evidence = providers.native_search(permit, "body").evidence[0]
     item = ReadSession(permit, reads=1, tokens=100, count=len).describe(evidence)
     assert secret not in repr(item.sections)
+
+
+@pytest.mark.parametrize(
+    ("start_marker", "end_marker", "complete"),
+    [
+        (b"preamble", b"# One", True),
+        (b"preamble", b"last", False),
+        (b"body", None, False),
+        (b"# One", b"# Two", True),
+        (b"# One", None, True),
+    ],
+)
+def test_all_intersected_sections_must_be_complete(tmp_path, start_marker, end_marker, complete):
+    data = b"preamble\n# One\nbody\n# Two\nfirst\nlast\n"
+    authority, permit, _, _ = authorized(tmp_path, {"active.md": data})
+    start = data.index(start_marker)
+    end = data.index(end_marker) if end_marker is not None else len(data)
+
+    def offer(catalog, revision, generation, check):
+        source = catalog[0]
+        candidate = providers.Candidate(
+            source.file_id,
+            revision,
+            generation,
+            source.blob,
+            start,
+            end,
+            data[start:end].decode(),
+            "test/v1",
+        )
+        return providers.CandidateBatch("test", "v1", 1, False, [candidate])
+
+    evidence = providers.hydrate(permit, offer).evidence[0]
+    session = ReadSession(permit, reads=1, tokens=100, count=len)
+    described = session.describe(evidence)
+    assert described.section_complete is complete
+    assert session.read(described.handle, start=start, end=end).section_complete is complete
+    authority.replace(permit.grant)
+    with pytest.raises(ContextError, match="denied"):
+        session.describe(evidence)
