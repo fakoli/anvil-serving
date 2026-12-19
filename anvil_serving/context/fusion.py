@@ -59,7 +59,7 @@ def _remaining(deadline, cancelled):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise ContextError("deadline")
-    return remaining
+    return min(remaining, 0.25)
 
 
 def fuse(permit, baseline, lists, *, enabled=False, timeout=0.25, cancelled=lambda: False):

@@ -76,7 +76,9 @@ class Fake:
         return dict(
             binding=None if self.fault == "identity" else self.binding,
             answer="candidate",
-            usage=None if self.fault == "usage" else dict(input=len(body), output=33, reads=0),
+            usage=None
+            if self.fault == "usage"
+            else dict(input=len(body), input_by_turn=[len(body)], output=33, reads=0),
         )
 
 
@@ -154,7 +156,9 @@ def test_counterbalanced(study, tmp_path):
             )
         assert r["recalled"] == (r["arm"] in ("B", "O"))
         assert doc["max_tokens"] == 32768
-    assert log.stat().st_mode & 0o077 == 0 and "tick_ms" not in log.read_text()
+    assert "tick_ms" not in log.read_text()
+    if sys.platform != "win32":
+        assert log.stat().st_mode & 0o077 == 0
 
 
 @pytest.mark.parametrize("failure", ["preflight", "confirmation", "usage", "identity", "transport"])
@@ -169,6 +173,45 @@ def test_stop_and_private_failure(study, tmp_path, failure):
     else:
         assert len(fake.sent) == 1 and json.loads(log.read_text())["solved"] is False
         assert "private text" not in log.read_text()
+
+
+def test_tool_turns_use_aggregate_input_budget(study, tmp_path, monkeypatch):
+    fake = study[1]
+    send = fake.send
+
+    def send_with_tool(body, timeout):
+        reply = send(body, timeout)
+        if "tools" in json.loads(body):
+            reply["usage"].update(
+                input=16384, input_by_turn=[len(body), 16384 - len(body)], reads=2
+            )
+        return reply
+
+    monkeypatch.setattr(fake, "send", send_with_tool)
+    rows = run(study, tmp_path / "attempts")
+    assert all(row["input"] == 16384 and row["reads"] == 2 for row in rows if row["arm"] != "U")
+
+
+@pytest.mark.parametrize(
+    ("turns", "total", "reason"),
+    [
+        ([201, 16184], 16385, "invalid_usage"),
+        ([200, 16184], 16384, "count_drift"),
+        ([201, 42], 201, "count_drift"),
+        ([201], 201, "invalid_usage"),
+        ([201, True], 202, "invalid_usage"),
+        (None, 201, "invalid_usage"),
+    ],
+)
+def test_reject_incomplete_or_drifting_usage(turns, total, reason):
+    from types import SimpleNamespace
+    from anvil_serving.benchmarking.context_study_runner import _validate_usage
+
+    counter = SimpleNamespace(quarantined=False)
+    usage = dict(input=total, input_by_turn=turns, reads=1, output=100)
+    with pytest.raises(ContextError, match=reason):
+        _validate_usage(usage, SimpleNamespace(final=201), counter, 1, "B")
+    assert counter.quarantined is (reason == "count_drift")
 
 
 def test_simulation_only():
@@ -219,3 +262,29 @@ def test_read_budget_is_rendered_from_original_tools():
     for invalid in (True, -1, 7, 1.5):
         with pytest.raises(ContextError):
             with_read_budget(doc, invalid)
+
+
+def test_oracle_registration_checks_the_expanded_wire(study):
+    from anvil_serving.benchmarking.context_study import EvidenceRange, oracle_ranges
+    from anvil_serving.benchmarking.jobs import BenchmarkJobError
+
+    cases, fake = study
+    path = "src/clock.py"
+
+    def labelled(text, offsets):
+        return replace(
+            cases[0],
+            source_files={path: text.encode()},
+            evidence=tuple(EvidenceRange(path, i, i + 1, digest(text[i])) for i in offsets),
+        )
+
+    merged = labelled("first line\n", range(8))
+    assert oracle_ranges(merged) == [(path, 0, 11)]
+    preview([merged, *cases[1:]], fake.binding)
+    for case in (
+        labelled("x" * 4097, [0]),
+        labelled("x\n" * 7, range(0, 14, 2)),
+        labelled(("\t" * 4095 + "\n") * 6, range(0, 24576, 4096)),
+    ):
+        with pytest.raises(BenchmarkJobError, match="oracle"):
+            preview([case, *cases[1:]], fake.binding)

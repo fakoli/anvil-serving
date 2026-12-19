@@ -52,7 +52,7 @@ def test_hydration_binds_source_and_limits_untrusted_iteration(tmp_path):
 def test_native_wrapper_preserves_existing_output(tmp_path, strategy):
     from anvil_serving.context import search
 
-    authority, permit, _, snapshot = authorized(
+    authority, permit, _, _ = authorized(
         tmp_path,
         {
             "core.py": b"def clock():\n    return 'needle'\n",

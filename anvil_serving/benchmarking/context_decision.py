@@ -261,8 +261,13 @@ def decide(
                 group = groups[binding.cache, stage]
                 expected = preview(cases, binding, stage)["approval_sha256"]
                 selected = [c for c in cases if c.split == stage]
-                _validate_rows(selected, group, binding.cache, stage, expected)
-                summary = _quality(selected, group)
+                try:
+                    _validate_rows(selected, group, binding.cache, stage, expected)
+                    summary = _quality(selected, group)
+                except (KeyError, ValueError, TypeError, AttributeError, IndexError):
+                    if "missing_or_invalid_attempts" not in holds:
+                        holds.append("missing_or_invalid_attempts")
+                    continue
                 summaries[key] = {**summary, "approval_sha256": expected}
                 if summary["quality_passed"] is False:
                     holds.append(key)

@@ -94,7 +94,7 @@ def test_changed_generation_and_close_deny_handles(tmp_path):
 
 
 def test_revocation_during_count_discards_result(tmp_path):
-    authority, permit, _, _, item, _ = setup_session(tmp_path)
+    authority, permit, *_ = setup_session(tmp_path)
 
     def revoke(text):
         authority.replace(None)

@@ -102,6 +102,9 @@ nav:
           - Overview: journeys/evaluation-evidence.md
           - Methodology and evidence rules: benchmarks/methodology.md
           - Context, agentic, and SWE jobs: benchmarks/context-agentic-swe.md
+          - Repository context evaluation: design/repository-context-evaluation.md
+          - Local context harness: context-harness.md
+          - Experimental context lab: context-lab.md
           - Finding publication format: benchmarks/finding-format.md
           - External benchmarks: EXTERNAL-BENCHMARKS.md
           - SPEED-Bench integration: benchmarks/speed-bench.md

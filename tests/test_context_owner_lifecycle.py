@@ -17,6 +17,11 @@ from anvil_serving.context.transport import (
 )
 
 
+POSIX_STORAGE = pytest.mark.skipif(
+    os.name != "posix" or not hasattr(os, "O_NOFOLLOW"), reason="private storage requires POSIX"
+)
+
+
 @pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"), reason="Linux peer credentials required")
 def test_peer_identity_and_single_frame():
     left, right = socket.socketpair()
@@ -135,6 +140,7 @@ def test_disconnect_before_complete_frame():
             receive_frame(right, REQUEST_LIMIT, time.monotonic() + 1)
 
 
+@POSIX_STORAGE
 def test_owner_uses_generation_grant_and_revocation(tmp_path, monkeypatch):
     from anvil_serving.context.authority import Caller, Destination, Grant
     from anvil_serving.context.export import Snapshot
@@ -214,6 +220,7 @@ def test_owner_uses_generation_grant_and_revocation(tmp_path, monkeypatch):
     generations.close()
 
 
+@POSIX_STORAGE
 def test_protected_config_rejects_unsafe_modes_and_symlink(tmp_path):
     from anvil_serving.context.owner import read_protected_config
 
@@ -236,6 +243,7 @@ def test_protected_config_rejects_unsafe_modes_and_symlink(tmp_path):
         read_protected_config(config)
 
 
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX peer identity required")
 def test_configured_view_requires_exact_review(tmp_path):
     import hashlib
     import subprocess
@@ -842,6 +850,17 @@ def test_data_nonce_capacity_is_bounded():
         nonces.claim("second")
 
 
+@pytest.mark.parametrize("action", ["inspect", "start", "cleanup"])
+def test_missing_owner_identity_returns_typed_error(tmp_path, monkeypatch, capsys, action):
+    from anvil_serving.context.owner import dispatch
+
+    monkeypatch.delattr(os, "getuid", raising=False)
+    args = [action, "--directory", str(tmp_path), "--config", str(tmp_path / "config"), "--confirm"]
+    assert dispatch(args) == 1
+    assert capsys.readouterr().out.strip() == '{"error": "unsafe_storage"}'
+
+
+@POSIX_STORAGE
 def test_stopped_cleanup_rejects_unreclaimed_artifacts(tmp_path):
     from anvil_serving.context.owner import cleanup_stopped
 
@@ -977,6 +996,19 @@ def test_revoke_during_paused_refresh_does_not_publish(tmp_path):
             parent_socket.close()
             os.close(ready_read)
             os.close(release_write)
+            from anvil_serving.context import transport
+
+            receive_request = transport.receive_request
+
+            def pause_data(connection, **kwargs):
+                if kwargs["peer_pid"] is not None:
+                    os.write(ready_write, b"D")
+                    connection.settimeout(5)
+                    connection.recv(1)
+                    raise ContextError("disconnected")
+                return receive_request(connection, **kwargs)
+
+            transport.receive_request = pause_data
             original = owner.configured_view
             count = [0]
 
@@ -1002,6 +1034,21 @@ def test_revoke_during_paused_refresh_does_not_publish(tmp_path):
         assert parent_socket.recv(1) == b"R"
         parent_socket.sendall(b"A")
         assert owner.control(state, "refresh", path)["active"] == revision
+        # Both lookup slots and the bounded busy responder can stall independently.
+        occupied = [socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) for _ in range(3)]
+        try:
+            for connection in occupied:
+                connection.connect(str(state / "data.sock"))
+                assert select.select([ready_read], [], [], 5)[0]
+                assert os.read(ready_read, 1) == b"D"
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as overflow:
+                overflow.settimeout(1)
+                overflow.connect(str(state / "data.sock"))
+                assert overflow.recv(1) == b""
+            assert owner.control(state, "inspect", path)["active"] == revision
+        finally:
+            for connection in occupied:
+                connection.close()
         config["epoch"] = 2
         config["manifest"] = preview(
             repo,

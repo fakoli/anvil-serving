@@ -46,7 +46,11 @@ The in-process runner requires a trusted adapter for a separately commissioned
 isolated local endpoint. Its preflight must attest the approved digest,
 current stage prerequisites, identity, no redirects, and a passing model
 preflight. The adapter must enforce tool isolation, aggregate usage, timeout
-and cache protocol. Provide a separate executable scorer. No general URL,
+and cache protocol before each call. Report native prompt counts in
+`usage.input_by_turn` in request order, including repeated history and
+feedback. The first must match the packed request and their sum must equal
+`usage.input` and stay within 16,384 tokens. Report aggregate `usage.output`
+and `usage.reads` as well. Provide a separate executable scorer. No general URL,
 shell runner, automatic repair or gateway endpoint is supplied. The tests
 use deterministic stand-ins. A fake counter cannot qualify a chat template.
 
@@ -78,6 +82,11 @@ qualifies for owner review.
 
 ### Offline inventory admission building block
 
+A trusted fixture author calls `validate_inventory` or `freeze_inventory`
+directly in the isolated preparation environment. The CLI preview does
+not execute inventory controls. Keep fixture data, approved identities and
+receipts private. Review them again when a bound runtime or runner changes.
+
 `InventoryEntry` adds private issue-family, permission, historical review,
 ordinary-tool, task-test and control artifact pins around `StudyCase`.
 `validate_inventory` requires all five split names, disjoint declared issue
@@ -106,9 +115,11 @@ and sandbox binary are pinned. Runtime files are copied from explicitly supplied
 bytes; no host runtime directory is exposed. Temporary storage is capped at
 8 MiB, address space at 512 MiB, CPU at five seconds, wall time at ten seconds,
 and process creation is disabled. Missing isolation or an import/crash/timeout
-fails closed. Successful completion requires a dedicated runner exit status;
-an ordinary zero exit is not a passing test. An assertion failure differs from
-an unreachable test.
+fails closed. The runner must return both its dedicated status and a matching
+single-run completion receipt after the check finishes. A premature exit,
+even with the expected status, leaves the check unreachable. A failed
+assertion has its own status and receipt. The receipt detects accidental
+early exits in trusted code.
 
 The trusted offline verifier can also grade a separate bounded diagnosis JSON
 submission without inserting synthetic files into the eligible source. Correct
@@ -118,6 +129,10 @@ by themselves prove a historical behavior reproduction. Test authors and
 independent reviewers must establish that distinction. This runner is for
 trusted offline fixture controls; it is not a general live scorer for adversarial
 agent programs, and its hidden tests must never become agent/provider inputs.
+
+The wrong-effect control must propose a distinct plan using defined actions.
+An unknown action or a duplicate of the visible-fault plan cannot establish
+that the hidden checks detect a wrong effect.
 
 Real transaction fixtures use pinned `named-actions/v2` definitions. Plans select
 reviewed domain action IDs; callers cannot choose write targets, values or
