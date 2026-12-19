@@ -31,12 +31,8 @@ class DataNonces:
 
 
 class ContextOwner:
-    def __init__(self, generations, caller, destination, collection, revision, grant):
+    def __init__(self, generations, grant):
         self.generations = generations
-        self.caller = caller
-        self.destination = destination
-        self.collection = collection
-        self.revision = revision
         self.grant = grant
 
     def serve_lookup(self, connection, request, deadline, *, cancelled=lambda: False):
@@ -55,7 +51,10 @@ class ContextOwner:
             if cancelled() or time.monotonic() >= deadline:
                 raise ContextError("cancelled")
             with self.generations.bind(
-                self.caller, self.destination, self.collection, self.revision
+                self.grant.caller,
+                self.grant.destination,
+                self.grant.collection,
+                self.grant.revision,
             ) as permit:
                 if permit.grant != self.grant:
                     raise ContextError("denied")
@@ -573,14 +572,7 @@ def _worker(config_path, directory, handshake_descriptor):
                                 with threads_lock:
                                     old = current_owner[0]
                                     current_owner[0] = (
-                                        ContextOwner(
-                                            generations,
-                                            grant.caller,
-                                            grant.destination,
-                                            grant.collection,
-                                            grant.revision,
-                                            grant,
-                                        ),
+                                        ContextOwner(generations, grant),
                                         selected["peer_uid"],
                                         selected["peer_pid"],
                                         peer_descriptor,
@@ -603,7 +595,7 @@ def _worker(config_path, directory, handshake_descriptor):
                         generations.revoke()
                         response = generations.status()
                         if action in {"suspend", "cleanup"}:
-                            if (
+                            if action == "suspend" and (
                                 response["retired"]
                                 or response["building"]
                                 or response["failure"] == "cleanup_pending"
@@ -817,6 +809,8 @@ def control(directory, action, config_path):
             remaining = max(0, int((deadline - time.monotonic()) * 1000))
             if not poller.poll(remaining):
                 raise ContextError("shutdown_pending")
+            if action == "cleanup":
+                return cleanup_stopped(directory)
         return response["payload"]
     except OSError:
         raise ContextError("unavailable") from None

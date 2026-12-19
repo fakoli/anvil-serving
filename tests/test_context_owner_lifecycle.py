@@ -163,7 +163,7 @@ def test_owner_uses_generation_grant_and_revocation(tmp_path, monkeypatch):
         snapshot, grant, approved_sha256=snapshot.sha256, expected_policy=None
     )
     generations.publish(snapshot, grant, approved_sha256=snapshot.sha256, approval=approval)
-    owner = ContextOwner(generations, caller, destination, "project", revision, grant)
+    owner = ContextOwner(generations, grant)
     from anvil_serving.context.transport import RESPONSE_LIMIT
 
     left, right = socket.socketpair()
@@ -588,6 +588,18 @@ def test_real_worker_restart_denies_replay(tmp_path):
         assert control(state, "inspect", config_path)["active"] is None
         with pytest.raises(ContextError, match="stale_epoch"):
             control(state, "refresh", config_path)
+        for name in ("staging-abcdefgh", "generation-999"):
+            leftover = state / "generations" / name
+            leftover.mkdir()
+            with pytest.raises(ContextError, match="cleanup_pending"):
+                control(state, "cleanup", config_path)
+            assert leftover.is_dir()
+            leftover.rmdir()
+            pid = launch_worker(config_path, state)["pid"]
+        (state / "generations" / "receipt.json").unlink()
+        with pytest.raises(ContextError, match="cleanup_pending"):
+            control(state, "cleanup", config_path)
+        assert not (state / "custody.json").exists()
     finally:
         if (state / "custody.json").exists():
             control(state, "cleanup", config_path)
@@ -624,9 +636,12 @@ def test_generation_binding_denies_old_owner_before_search(monkeypatch):
         def bind(self, *args):
             yield Permit()
 
-    old_owner = module.ContextOwner(
-        Generations(), "caller", "destination", "collection", "revision", object()
+    from types import SimpleNamespace
+
+    old_grant = SimpleNamespace(
+        caller="caller", destination="destination", collection="collection", revision="revision"
     )
+    old_owner = module.ContextOwner(Generations(), old_grant)
     called = []
     monkeypatch.setattr(module, "search", lambda *a, **k: called.append(True))
     left, right = socket.socketpair()
@@ -644,7 +659,11 @@ def test_envelope_budget_trims_verified_tail(monkeypatch):
     from anvil_serving.context import owner as module
     from anvil_serving.context.transport import RESPONSE_LIMIT
 
-    grant = object()
+    from types import SimpleNamespace
+
+    grant = SimpleNamespace(
+        caller="caller", destination="destination", collection="collection", revision="revision"
+    )
 
     class Permit:
         def __init__(self):
@@ -665,9 +684,7 @@ def test_envelope_budget_trims_verified_tail(monkeypatch):
             return json.dumps({"nonce": "0" * 32, "records": ["x" * 32700]}).encode()
 
     monkeypatch.setattr(module, "search", lambda *a, **k: Result())
-    owner = module.ContextOwner(
-        Generations(), "caller", "destination", "collection", "revision", grant
-    )
+    owner = module.ContextOwner(Generations(), grant)
     left, right = socket.socketpair()
     with left, right:
         deadline = time.monotonic() + 1
