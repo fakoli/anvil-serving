@@ -24,7 +24,7 @@ from .context_study import (
 )
 from .jobs import BenchmarkJobError
 
-ORACLE_POLICY = "coalesce-split-full-lines-4096-continuous-recall-v2"
+ORACLE_POLICY = "coalesce-adjacent-split-full-lines-4096-continuous-recall-v3"
 
 
 def preview(cases, endpoint, stage="calibration"):

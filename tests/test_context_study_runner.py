@@ -281,9 +281,12 @@ def test_oracle_registration_checks_the_expanded_wire(study):
     merged = labelled("first line\n", range(8))
     assert oracle_ranges(merged) == [(path, 0, 11)]
     preview([merged, *cases[1:]], fake.binding)
+    consecutive = labelled("x\n" * 7, range(0, 14, 2))
+    assert oracle_ranges(consecutive) == [(path, 0, 14)]
+    preview([consecutive, *cases[1:]], fake.binding)
     for case in (
         labelled("x" * 4097, [0]),
-        labelled("x\n" * 7, range(0, 14, 2)),
+        labelled("x\ny\n" * 7, range(0, 28, 4)),
         labelled(("\t" * 4095 + "\n") * 6, range(0, 24576, 4096)),
     ):
         with pytest.raises(BenchmarkJobError, match="oracle"):
@@ -365,7 +368,9 @@ def test_oracle_attempt_scores_only_final_packed_records(study, tmp_path, monkey
     fake = Fake(tmp_path / "split", cases)
     approval = preview(cases, fake.binding)["approval_sha256"]
     with monkeypatch.context() as patch:
-        patch.setattr(runner, "ORACLE_POLICY", "old-policy")
+        patch.setattr(
+            runner, "ORACLE_POLICY", "coalesce-split-full-lines-4096-continuous-recall-v2"
+        )
         assert preview(cases, fake.binding)["approval_sha256"] != approval
 
     prepare, send = fake.prepare, fake.send
