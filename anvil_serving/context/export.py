@@ -282,7 +282,7 @@ class Collection:
         self.name = collection
         self._path = directory / (collection + ".json")
         self._lock = threading.RLock()
-        self._activation_lock = threading.RLock()
+        self._version = 0
         self._active = None
         self._readers = {}
         self._epoch = json.loads(self._path.read_bytes())["epoch"] if self._path.exists() else 0
@@ -311,11 +311,16 @@ class Collection:
                     path.unlink(missing_ok=True)
             self._active = snapshot
             self._epoch = snapshot.epoch
+            self._version += 1
+            return self._version
 
-    def deactivate(self, *, expected=None):
+    def deactivate(self, *, expected=None, expected_version=None):
         with self._lock:
-            if expected is None or self._active is expected:
+            if (expected is None or self._active is expected) and (
+                expected_version is None or self._version == expected_version
+            ):
                 self._active = None
+                self._version += 1
 
     @contextmanager
     def read(self):

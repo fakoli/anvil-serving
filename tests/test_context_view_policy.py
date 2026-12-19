@@ -411,9 +411,10 @@ def test_revocation_between_owner_activation_and_index_build_cannot_restore_gran
     original = owner.activate
 
     def delayed(*args, **kwargs):
-        original(*args, **kwargs)
+        version = original(*args, **kwargs)
         ready.set()
         assert resume.wait(5)
+        return version
 
     monkeypatch.setattr(owner, "activate", delayed)
     failures = []
@@ -433,3 +434,89 @@ def test_revocation_between_owner_activation_and_index_build_cannot_restore_gran
     assert not thread.is_alive() and failures == ["denied"]
     with pytest.raises(export.ContextError):
         authority.bind(caller, destination, "test")
+
+
+def test_other_authority_adopting_snapshot_survives_failed_activation(tmp_path, monkeypatch):
+    import threading
+    import time
+    from anvil_serving.context import authority as auth
+
+    owner = export.Collection(tmp_path, "test")
+    snapshot = export.Snapshot("test", "a" * 40, 1, "context-local", {"pkg/a": b"data"}, "pkg")
+    caller = auth.Caller("owner-local", "explicit-tool", True)
+    destination = auth.Destination("local", "local", "context-local", "local", "local", "local")
+    grant = auth.Grant(
+        caller,
+        destination,
+        "test",
+        snapshot.revision,
+        snapshot.sha256,
+        1,
+        frozenset(snapshot.files),
+        time.time() + 60,
+    )
+    first, second = auth.Authority(owner), auth.Authority(owner)
+    entered, release = threading.Event(), threading.Event()
+    original = auth.LexicalIndex
+
+    def delayed(files, cancelled):
+        if threading.current_thread().name == "first-activation":
+            entered.set()
+            assert release.wait(5)
+        return original(files, cancelled)
+
+    monkeypatch.setattr(auth, "LexicalIndex", delayed)
+    failures = []
+
+    def activate():
+        try:
+            first.activate(snapshot, grant, approved_sha256=snapshot.sha256)
+        except export.ContextError as exc:
+            failures.append(str(exc))
+
+    thread = threading.Thread(target=activate, name="first-activation")
+    thread.start()
+    assert entered.wait(5)
+    second.replace(grant)
+    first.replace(None)
+    release.set()
+    thread.join(5)
+    assert not thread.is_alive() and failures == ["denied"]
+    assert (
+        second.bind(caller, destination, "test").evaluate(lambda files: files["pkg/a"]) == b"data"
+    )
+
+
+def test_competing_grant_is_rejected_without_queue_and_cannot_outlive_revoke(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from tests.test_context_authority import authorized
+
+    authority, permit, _, _ = authorized(tmp_path)
+    authority.replace(None)
+    from anvil_serving.context.index import LexicalIndex
+
+    index_type = LexicalIndex
+    original = index_type.__init__
+    entered, release = Event(), Event()
+
+    def delayed(self, files, cancelled):
+        entered.set()
+        assert release.wait(3)
+        original(self, files, cancelled)
+
+    monkeypatch.setattr(index_type, "__init__", delayed)
+    with ThreadPoolExecutor(2) as pool:
+        pending = pool.submit(authority.replace, permit.grant)
+        assert entered.wait(3)
+        rival = pool.submit(authority.replace, permit.grant)
+        try:
+            with pytest.raises(export.ContextError, match="index_busy"):
+                rival.result(timeout=2)
+            authority.replace(None)
+        finally:
+            release.set()
+        with pytest.raises(export.ContextError, match="denied"):
+            pending.result(timeout=3)
+    with pytest.raises(export.ContextError, match="denied"):
+        authority.bind(permit.grant.caller, permit.grant.destination, permit.grant.collection)

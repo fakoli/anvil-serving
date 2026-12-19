@@ -69,35 +69,23 @@ class Authority:
             self._check(grant, snapshot)
         except (AttributeError, TypeError, ValueError, OverflowError):
             raise ContextError("denied") from None
-        # Share activation ownership across all authorities for this collection.
-        # Revocation does not take this lock and remains nonblocking during builds.
-        with self._owner._activation_lock:
-            with self._lock:
-                sequence = self._sequence
-            self._owner.activate(
-                snapshot, approved_sha256=approved_sha256, _authorization=_SCOPED_ACTIVATION
-            )
-            try:
-                self.replace(grant, _expected=(sequence, snapshot))
-            except Exception:
-                self._owner.deactivate(expected=snapshot)
-                raise
+        with self._lock:
+            sequence = self._sequence
+        version = self._owner.activate(
+            snapshot, approved_sha256=approved_sha256, _authorization=_SCOPED_ACTIVATION
+        )
+        try:
+            self.replace(grant, _expected=(sequence, snapshot))
+        except Exception:
+            self._owner.deactivate(expected=snapshot, expected_version=version)
+            raise
 
     def replace(self, grant: Grant | None, *, _expected=None):
-        if grant is None:
-            return self._replace(grant, _expected=_expected)
-        with self._owner._activation_lock:
-            return self._replace(grant, _expected=_expected)
-
-    def _replace(self, grant: Grant | None, *, _expected=None):
-        with self._lock:
+        with self._lock, self._owner._lock:
             if _expected is not None:
                 sequence, expected_snapshot = _expected
-                if sequence != self._sequence:
+                if sequence != self._sequence or self._owner._active is not expected_snapshot:
                     raise ContextError("denied")
-                with self._owner.read() as current:
-                    if current is not expected_snapshot:
-                        raise ContextError("denied")
             self._sequence += 1
             old_permit, old_index = self._permit, self._index
             self._permit = self._index = None
@@ -106,6 +94,7 @@ class Authority:
                     self._check(grant, snapshot)
                     self._index = old_index
                     self._permit = Permit(self, grant)
+                    self._owner._version += 1
                     self._reuses += 1
                     return
             if self._building is not None:
@@ -126,13 +115,15 @@ class Authority:
                     from .fields import FieldIndex
 
                     index.fields = FieldIndex(files, index, cancelled.is_set)
-                with self._lock, self._owner.read() as current:
+                with self._lock, self._owner._lock:
+                    current = self._owner._active
                     if cancelled.is_set() or current is not snapshot:
                         raise ContextError("denied")
                     self._check(grant, current)
                     self._index = index
                     self._builds += 1
                     self._permit = Permit(self, grant)
+                    self._owner._version += 1
         finally:
             with self._lock:
                 self._building = None
