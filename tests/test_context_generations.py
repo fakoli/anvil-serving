@@ -1229,3 +1229,169 @@ def test_policy_change_during_ref_resolution_prevents_receipt(monkeypatch):
     assert owner.status()["epoch"] == 0
     assert owner.status()["active"] is None
     owner.close()
+
+
+@pytest.mark.parametrize(
+    "boundary",
+    [
+        "check",
+        "pre_evaluate",
+        "post_evaluate",
+        "bind_reclaim",
+        "bind_validate",
+        "approve_first",
+        "approve_final",
+        "publish_first",
+        "publish_receipt",
+        "publish_stage",
+        "publish_activate",
+        "publish_cleanup",
+        "reclaim",
+        "monotonic",
+    ],
+)
+@pytest.mark.parametrize("fault", ["nan", "exception"])
+def test_one_shot_clock_fault_permanently_invalidates_authority(boundary, fault):
+    pending = [None]
+    samples = [0]
+
+    def clock():
+        samples[0] += 1
+        if pending[0] is not None:
+            if pending[0] == 0:
+                pending[0] = None
+                if fault == "exception":
+                    raise RuntimeError("untrusted clock diagnostic")
+                return float("nan")
+            pending[0] -= 1
+        return 1
+
+    owner = Generations(lambda: "a" * 40, clock=clock)
+    owner.tick()
+    first, grant = view("a" * 40, 1, b"old")
+    publish(owner, first, grant, approved_sha256=first.sha256)
+    old = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+    second, grant = view("a" * 40, 2, b"current")
+    publish(owner, second, grant, approved_sha256=second.sha256)
+    current = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+    future, future_grant = view("a" * 40, 100, b"future")
+    approval = owner.approve(
+        future, future_grant, approved_sha256=future.sha256, expected_policy=None
+    )
+    # Publication must have no draining reader to reach its receipt validation.
+    if boundary.startswith("publish"):
+        old.close()
+    pending[0] = 1 if boundary in ("bind_validate", "approve_final") else 0
+    publication_samples = {
+        "publish_receipt": 2,
+        "publish_stage": 4,
+        "publish_activate": 5,
+        "publish_cleanup": 6,
+    }
+    if boundary in publication_samples:
+        pending[0] = publication_samples[boundary]
+    before = samples[0]
+    if boundary == "reclaim":
+        owner.tick()  # Cleanup intentionally absorbs the fault after invalidation.
+    elif boundary == "publish_cleanup":
+        # The committed generation is immediately revoked by the cleanup clock fault.
+        owner.publish(future, future_grant, approved_sha256=future.sha256, approval=approval)
+    else:
+        with pytest.raises(ContextError):
+            if boundary == "check":
+                current.check()
+            elif boundary == "pre_evaluate":
+                current.evaluate(lambda files: pytest.fail("callback ran after invalid sample"))
+            elif boundary == "post_evaluate":
+                pending[0] = None
+
+                def operation(files):
+                    pending[0] = 0
+                    return files
+
+                current.evaluate(operation)
+            elif boundary.startswith("bind"):
+                owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+            elif boundary.startswith("approve"):
+                owner.approve(
+                    future, future_grant, approved_sha256=future.sha256, expected_policy=None
+                )
+            elif boundary.startswith("publish"):
+                owner.publish(
+                    future, future_grant, approved_sha256=future.sha256, approval=approval
+                )
+            else:
+                pending[0] = None
+                owner._monotonic = lambda: float("nan")
+                owner.tick()
+    assert pending[0] is None
+    assert samples[0] - before <= 8  # No recursive validation/revocation resampling.
+    assert owner.status()["active"] is None
+    assert current._generation.revoked
+    if not old._closed:
+        assert old._generation.revoked
+    for permit in (old, current):
+        with pytest.raises(ContextError, match="denied"):
+            permit.evaluate(dict)
+    with pytest.raises(ContextError, match="approval_stale"):
+        owner.publish(future, future_grant, approved_sha256=future.sha256, approval=approval)
+    # Good subsequent time does not resurrect grants; a fresh approval is required.
+    old.close()
+    current.close()
+    future, future_grant = view("a" * 40, 101, b"freshly approved")
+    fresh = owner.approve(future, future_grant, approved_sha256=future.sha256, expected_policy=None)
+    owner.publish(future, future_grant, approved_sha256=future.sha256, approval=fresh)
+    owner.close()
+
+
+def test_transient_invalid_clock_preserves_closed_inflight_operation_pin():
+    import threading
+
+    bad = [False]
+    calls = [0]
+
+    def clock():
+        calls[0] += 1
+        if bad[0]:
+            bad[0] = False
+            return float("nan")
+        return 1
+
+    owner = Generations(lambda: "a" * 40, clock=clock)
+    owner.tick()
+    snapshot, grant = view("a" * 40, 1, b"source")
+    publish(owner, snapshot, grant, approved_sha256=snapshot.sha256)
+    lease = owner.bind(CALLER, DESTINATION, "project", "a" * 40)
+    entered, resume = threading.Event(), threading.Event()
+    errors = []
+
+    def operation(files):
+        entered.set()
+        assert resume.wait(3)
+        return files
+
+    def read():
+        try:
+            lease.evaluate(operation)
+        except ContextError as error:
+            errors.append(str(error))
+
+    worker = threading.Thread(target=read)
+    worker.start()
+    assert entered.wait(3)
+    lease.close()
+    bad[0] = True
+    before = calls[0]
+    owner.tick()
+    assert calls[0] == before + 1
+    assert owner.status()["active"] is None
+    assert owner.status()["retired"] == 1
+    assert lease._generation.operations == 1
+    assert lease._generation.snapshot is not None
+    resume.set()
+    worker.join(3)
+    assert not worker.is_alive()
+    assert errors == ["denied"]
+    assert owner.status()["retired"] == 0
+    assert lease._generation.snapshot is None
+    owner.close()

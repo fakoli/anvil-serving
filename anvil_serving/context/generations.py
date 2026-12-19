@@ -169,7 +169,7 @@ class Generations:
                 raise ContextError("storage_unavailable") from None
         self._clock = clock
         self._monotonic = monotonic
-        self._validator = Authority(None, clock=lambda: self._clock_value(self._clock))
+        self._validator = Authority(None, clock=self._read_clock)
         self._lock = threading.RLock()
         self._dirty = True
         self._next_reconcile = 0
@@ -187,7 +187,7 @@ class Generations:
         """Reconcile once per minute or after any number of coalesced hints."""
         with self._lock:
             self._reclaim_retired()
-            now = self._clock_value(self._monotonic, allow_zero=True)
+            now = self._read_clock(self._monotonic, allow_zero=True)
             if not self._dirty and now < self._next_reconcile:
                 return self._observed
             self._current_policy()
@@ -524,10 +524,22 @@ class Generations:
         except Exception:
             raise ContextError("invalid_clock") from None
 
+    def _read_clock(self, callback=None, *, allow_zero=False):
+        """Invalidate authority on the first bad sample, without reading time again."""
+        with self._lock:
+            try:
+                return self._clock_value(
+                    self._clock if callback is None else callback, allow_zero=allow_zero
+                )
+            except ContextError:
+                self._invalidate_authority()
+                self._failure = "invalid_clock"
+                raise
+
     def _reclaim_retired(self):
         """Retry unpinned cleanup without changing committed authority or outcomes."""
         try:
-            now = self._clock_value(self._clock)
+            now = self._read_clock()
         except ContextError:
             now = float("nan")
         generations = tuple(self._retired) + ((self._active,) if self._active is not None else ())
@@ -591,16 +603,19 @@ class Generations:
             generation.readers += 1
             return GenerationPermit(self, generation)
 
+    def _invalidate_authority(self):
+        """Caller holds the lock. No callbacks or cleanup may run in this step."""
+        self._sequence += 1
+        self._fence = object()
+        if self._active is not None:
+            self._retired.append(self._active)
+            self._active = None
+        for generation in self._retired:
+            generation.revoked = True
+
     def revoke(self):
         with self._lock:
-            self._sequence += 1
-            self._fence = object()
-            if self._active is not None:
-                self._retired.append(self._active)
-                self._active = None
-            # Deny every generation before touching fallible storage.
-            for generation in self._retired:
-                generation.revoked = True
+            self._invalidate_authority()
             self._reclaim_retired()
 
 
