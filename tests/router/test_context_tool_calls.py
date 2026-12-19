@@ -96,18 +96,20 @@ def test_local_export_enforces_total_before_reading_overflow_blob(tmp_path, monk
 
     reads = []
 
-    def fake_git(root, *args):
+    def fake_git(root, *args, input_bytes=None):
         if args[0] == "rev-parse":
-            return bytes(root)
+            return bytes(root) + b"\n"
         if args[0] == "ls-tree":
-            return b"100644 blob " + b"a" * 40 + b"\t" + args[-1].encode() + b"\0"
+            return b"".join(
+                b"100644 blob " + b"a" * 40 + b"\t" + name.encode() + b"\0"
+                for name in args[args.index("--") + 1 :]
+            )
         if args[1] == "-t":
             return b"commit\n"
-        if args[1] == "-s":
-            return b"262144\n"
-        assert args[1] == "blob"
-        reads.append(args[-1])
-        return b"x" * 262144
+        if args[1] == "--batch-check":
+            return (b"a" * 40 + b" blob 262144\n") * len(input_bytes.splitlines())
+        reads.append(args)
+        raise AssertionError("blob read before preflight")
 
     monkeypatch.setattr(export, "_git", fake_git)
     with pytest.raises(ContextError, match="export_too_large"):
@@ -119,4 +121,4 @@ def test_local_export_enforces_total_before_reading_overflow_blob(tmp_path, monk
             destination="context-local",
             paths=[f"{i}.txt" for i in range(33)],
         )
-    assert len(reads) == 32
+    assert reads == []

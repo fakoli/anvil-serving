@@ -29,7 +29,7 @@ def canonical(value) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
-def _git(root, *args):
+def _git(root, *args, input_bytes=None):
     try:
         return subprocess.run(
             [
@@ -45,7 +45,8 @@ def _git(root, *args):
             cwd=root,
             check=True,
             timeout=5,
-            stdin=subprocess.DEVNULL,
+            input=input_bytes,
+            stdin=subprocess.DEVNULL if input_bytes is None else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             env={
@@ -72,6 +73,7 @@ class Snapshot:
     epoch: int
     destination: str
     files: Mapping[str, bytes]
+    scope: str | None = None
 
     def __post_init__(self):
         object.__setattr__(
@@ -93,17 +95,18 @@ class Snapshot:
                     lines=data.count(b"\n") + int(bool(data) and not data.endswith(b"\n")),
                 )
             )
-        return canonical(
-            dict(
-                schema="anvil-serving.context-export/v1",
-                collection=self.collection,
-                revision=self.revision,
-                algorithm=algorithm,
-                epoch=self.epoch,
-                destination=self.destination,
-                records=records,
-            )
+        manifest = dict(
+            schema="anvil-serving.context-export/v1",
+            collection=self.collection,
+            revision=self.revision,
+            algorithm=algorithm,
+            epoch=self.epoch,
+            destination=self.destination,
+            records=records,
         )
+        if self.scope is not None:
+            manifest["scope"] = self.scope
+        return canonical(manifest)
 
     @cached_property
     def sha256(self):
@@ -118,6 +121,7 @@ def preview(
     epoch: int,
     destination: str,
     reviewed: Mapping[str, str],
+    scope: str | None = None,
 ) -> Snapshot:
     """Resolve exact path/hash pairs after explicit content review."""
     if (
@@ -129,21 +133,30 @@ def preview(
         )
     ):
         raise ContextError("invalid_export")
-    return _read_snapshot(root, collection, revision, epoch, destination, reviewed)
+    return _read_snapshot(root, collection, revision, epoch, destination, reviewed, scope)
 
 
 def candidate_snapshot(
-    root: Path, *, collection: str, revision: str, epoch: int, destination: str, paths: list[str]
+    root: Path,
+    *,
+    collection: str,
+    revision: str,
+    epoch: int,
+    destination: str,
+    paths: list[str],
+    scope: str | None = None,
 ) -> Snapshot:
     """Read a candidate for review; the resulting manifest is not approval."""
     if not isinstance(paths, list) or not paths or any(not isinstance(p, str) for p in paths):
         raise ContextError("invalid_export")
     if len(set(paths)) != len(paths):
         raise ContextError("invalid_export")
-    return _read_snapshot(root, collection, revision, epoch, destination, dict.fromkeys(paths))
+    return _read_snapshot(
+        root, collection, revision, epoch, destination, dict.fromkeys(paths), scope
+    )
 
 
-def _read_snapshot(root, collection, revision, epoch, destination, reviewed):
+def _read_snapshot(root, collection, revision, epoch, destination, reviewed, scope):
     if not (
         _slug(collection)
         and _slug(destination)
@@ -153,6 +166,13 @@ def _read_snapshot(root, collection, revision, epoch, destination, reviewed):
         and isinstance(revision, str)
         and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", revision)
         and all(isinstance(name, str) for name in reviewed)
+    ):
+        raise ContextError("invalid_export")
+    if scope is not None and (
+        not isinstance(scope, str)
+        or not scope
+        or any(not part or part.startswith(".") for part in scope.split("/"))
+        or any(not name.startswith(scope + "/") for name in reviewed)
     ):
         raise ContextError("invalid_export")
     labels = set()
@@ -180,20 +200,55 @@ def _read_snapshot(root, collection, revision, epoch, destination, reviewed):
         raise ContextError("invalid_revision")
     files = {}
     total = 0
-    byte_limit = 8 * 1024 * 1024 if destination == "context-local" else 33554432
-    for name, approved in sorted(reviewed.items()):
-        row = _git(root, "ls-tree", "-z", "--full-tree", revision, "--", name)
-        match = re.fullmatch(
-            rb"100(?:644|755) blob ([0-9a-f]+)\t" + re.escape(name.encode()) + b"\0", row
-        )
+    byte_limit = (
+        8 * 1024 * 1024 if destination == "context-local" or scope is not None else 33554432
+    )
+    names = sorted(reviewed)
+    tree = _git(root, "ls-tree", "-z", "--full-tree", revision, "--", *names)
+    entries = {}
+    for row in tree.split(b"\0"):
+        if not row:
+            continue
+        match = re.fullmatch(rb"100(?:644|755) blob ([0-9a-f]+)\t(.+)", row)
         if not match:
             raise ContextError("invalid_tree_entry")
-        oid = match[1].decode()
-        size = int(_git(root, "cat-file", "-s", oid))
+        try:
+            name = match[2].decode("utf8")
+        except UnicodeDecodeError:
+            raise ContextError("invalid_tree_entry") from None
+        if name not in reviewed or name in entries:
+            raise ContextError("invalid_tree_entry")
+        entries[name] = match[1].decode("ascii")
+    if set(entries) != set(names):
+        raise ContextError("invalid_tree_entry")
+    oids = [entries[name] for name in names]
+    query = ("\n".join(oids) + "\n").encode("ascii")
+    sizes = _git(root, "cat-file", "--batch-check", input_bytes=query).splitlines()
+    if len(sizes) != len(names):
+        raise ContextError("invalid_tree_entry")
+    lengths = []
+    for oid, row in zip(oids, sizes):
+        match = re.fullmatch(oid.encode() + rb" blob ([0-9]+)", row)
+        if not match:
+            raise ContextError("invalid_tree_entry")
+        size = int(match[1])
         total += size
         if size > 262144 or total > byte_limit:
             raise ContextError("export_too_large")
-        data = _git(root, "cat-file", "blob", oid)
+        lengths.append(size)
+    blobs = _git(root, "cat-file", "--batch", input_bytes=query)
+    offset = 0
+    for name, oid, size in zip(names, oids, lengths):
+        header = f"{oid} blob {size}\n".encode("ascii")
+        if blobs[offset : offset + len(header)] != header:
+            raise ContextError("invalid_tree_entry")
+        offset += len(header)
+        data = blobs[offset : offset + size]
+        offset += size
+        if blobs[offset : offset + 1] != b"\n":
+            raise ContextError("invalid_tree_entry")
+        offset += 1
+        approved = reviewed[name]
         if len(data) != size or (approved is not None and digest(data) != approved):
             raise ContextError("unreviewed_content")
         try:
@@ -203,7 +258,12 @@ def _read_snapshot(root, collection, revision, epoch, destination, reviewed):
         if b"\0" in data or re.search(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----", data):
             raise ContextError("excluded_source")
         files[name] = data
-    return Snapshot(collection, revision, epoch, destination, files)
+    if offset != len(blobs):
+        raise ContextError("invalid_tree_entry")
+    return Snapshot(collection, revision, epoch, destination, files, scope)
+
+
+_SCOPED_ACTIVATION = object()
 
 
 class Collection:
@@ -222,8 +282,10 @@ class Collection:
         self._readers = {}
         self._epoch = json.loads(self._path.read_bytes())["epoch"] if self._path.exists() else 0
 
-    def activate(self, snapshot: Snapshot, *, approved_sha256: str):
+    def activate(self, snapshot: Snapshot, *, approved_sha256: str, _authorization=None):
         with self._lock:
+            if snapshot.scope is not None and _authorization is not _SCOPED_ACTIVATION:
+                raise ContextError("denied")
             if (
                 snapshot.collection != self.name
                 or snapshot.epoch <= self._epoch

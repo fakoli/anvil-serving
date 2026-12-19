@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from .export import Collection, ContextError
+from .export import Collection, ContextError, _SCOPED_ACTIVATION
 from .index import LexicalIndex
 
 
@@ -60,6 +60,23 @@ class Authority:
         with self._lock:
             return {"builds": self._builds, "reuses": self._reuses}
 
+    def activate(self, snapshot, grant: Grant, *, approved_sha256: str):
+        """Activate only after checking every owner-approved binding against the view."""
+        if not isinstance(grant, Grant) or approved_sha256 != grant.manifest:
+            raise ContextError("denied")
+        try:
+            self._check(grant, snapshot)
+        except (AttributeError, TypeError, ValueError):
+            raise ContextError("denied") from None
+        self._owner.activate(
+            snapshot, approved_sha256=approved_sha256, _authorization=_SCOPED_ACTIVATION
+        )
+        try:
+            self.replace(grant)
+        except Exception:
+            self._owner.deactivate()
+            raise
+
     def replace(self, grant: Grant | None):
         with self._lock:
             old_permit, old_index = self._permit, self._index
@@ -108,11 +125,13 @@ class Authority:
             and grant.caller.client
             and all(isinstance(v, str) and v for v in vars(grant.destination).values())
             and math.isfinite(now)
+            and type(grant.expires) in (int, float)
             and math.isfinite(grant.expires)
             and 0 < now < grant.expires
             and snapshot.destination == grant.destination.endpoint
             and snapshot.collection == grant.collection
             and snapshot.revision == grant.revision
+            and type(grant.epoch) is int
             and snapshot.epoch == grant.epoch
             and snapshot.sha256 == grant.manifest
             and isinstance(grant.labels, frozenset)
