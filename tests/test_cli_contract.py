@@ -94,6 +94,7 @@ def test_mutating_commands_declare_confirmation_or_retain_handler_owned_policy()
 @pytest.mark.parametrize("path,forward_confirm", [
     (("models", "sync"), False),
     (("models", "cache", "remove"), True),
+    (("router", "context-lab"), True),
 ])
 def test_explicit_confirmation_is_consumed_before_guarded_handler_dispatch(
     monkeypatch, path, forward_confirm
@@ -132,6 +133,18 @@ def test_interactive_confirmation_dispatches_without_forwarding_policy_flag(monk
 
     assert cli.main(["serves", "down", "heavy", "--manifest", "serves.toml"]) == 0
     assert calls == [["down", "heavy", "--manifest", "serves.toml"]]
+
+
+@pytest.mark.parametrize("flags", [[], ["--confirm"]])
+def test_context_lab_dispatches_local_config_and_confirmation(monkeypatch, flags):
+    calls = []
+    monkeypatch.setattr(cli.sys, "stdin", io.StringIO())
+    monkeypatch.setattr(HandlerRef, "resolve", lambda self: lambda argv: calls.append(argv) or 0)
+    assert cli.main(["router", "context-lab", "--config", "/tmp/lab.json", *flags]) == 0
+    assert calls == [["--config", "/tmp/lab.json", *flags]]
+    node = _leaf(("router", "context-lab"))
+    assert node.execution_policy == "offline"
+    assert node.output_policy == "foreground"
 
 
 def test_interactive_eof_fails_closed_without_dispatch(monkeypatch, capsys):

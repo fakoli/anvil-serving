@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "collection": "demo",
+  "revision": "1111111111111111111111111111111111111111",
+  "hints": ["clock"],
+  "chat": {
+    "model": "test",
+    "messages": [{"role": "user", "content": "How does clock work?"}],
+    "max_tokens": 32768,
+    "stream": true,
+    "tools": [{"type": "function", "function": {"name": "read"}}]
+  }
+}
