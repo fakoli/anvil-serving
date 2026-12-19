@@ -151,13 +151,17 @@ def search(
         or any(not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,63}", hint) for hint in hints)
     ):
         raise ContextError("invalid_query")
-    if strategy not in ("v1", "v2"):
+    if strategy not in ("v1", "v2", "v3"):
         raise ContextError("invalid_strategy")
     terms = _query_terms(question, hints)
 
     def select(files, index):
         use_v2 = strategy == "v2" and all(label.endswith((".py", ".pyi")) for label in files)
-        if use_v2:
+        if strategy == "v3":
+            if not hasattr(index, "fields"):
+                raise ContextError("field_index_unavailable")
+            candidates = index.fields.rank(index, b" ".join(sorted(terms)), check)
+        elif use_v2:
             signals = ranking.code_signals(question, terms)
             candidates = ranking.rank(files, index, terms, signals, check)
         else:

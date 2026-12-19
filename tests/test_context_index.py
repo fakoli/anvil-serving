@@ -37,6 +37,7 @@ def test_digest_and_index_are_reused_only_for_one_view(tmp_path, monkeypatch):
 def test_revoke_during_build_cannot_republish(tmp_path, monkeypatch):
     auth, permit, _, _ = authorized(tmp_path)
     index_type = type(auth._index)
+    auth.replace(None)
     original = index_type.__init__
     building, release = Event(), Event()
 
@@ -109,6 +110,7 @@ def test_revoke_during_lookup_discards_results(tmp_path):
 @pytest.mark.parametrize("limit", ["_MAX_LINES", "_MAX_TERMS", "_MAX_POSTINGS"])
 def test_index_overflow_fails_closed(tmp_path, monkeypatch, limit):
     auth, permit, _, _ = authorized(tmp_path)
+    auth.replace(None)
     monkeypatch.setattr("anvil_serving.context.index." + limit, 0)
     with pytest.raises(ContextError, match="index_too_large"):
         auth.replace(permit.grant)
@@ -120,6 +122,7 @@ def test_index_overflow_fails_closed(tmp_path, monkeypatch, limit):
 def test_concurrent_grant_replacement_is_bounded(tmp_path, monkeypatch):
     auth, permit, _, _ = authorized(tmp_path)
     index_type = type(auth._index)
+    auth.replace(None)
     original = index_type.__init__
     building, release = Event(), Event()
     builders = []

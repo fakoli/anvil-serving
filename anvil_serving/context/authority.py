@@ -44,17 +44,33 @@ class Grant:
 class Authority:
     """One active read grant per study client. Revocation invalidates every open handle."""
 
-    def __init__(self, owner: Collection, *, clock=time.time):
+    def __init__(self, owner: Collection, *, clock=time.time, field_index=False):
+        self._field_index = field_index
         self._owner = owner
         self._clock = clock
         self._lock = threading.RLock()
         self._permit = None
         self._index = None
         self._building = None
+        self._builds = 0
+        self._reuses = 0
+
+    @property
+    def index_stats(self):
+        with self._lock:
+            return {"builds": self._builds, "reuses": self._reuses}
 
     def replace(self, grant: Grant | None):
         with self._lock:
+            old_permit, old_index = self._permit, self._index
             self._permit = self._index = None
+            if grant is not None and old_permit is not None and grant == old_permit.grant:
+                with self._owner.read() as snapshot:
+                    self._check(grant, snapshot)
+                    self._index = old_index
+                    self._permit = Permit(self, grant)
+                    self._reuses += 1
+                    return
             if self._building is not None:
                 self._building.set()
                 if grant is not None:
@@ -69,11 +85,16 @@ class Authority:
                 self._check(grant, snapshot)
                 files = {label: snapshot.files[label] for label in grant.labels}
                 index = LexicalIndex(files, cancelled.is_set)
+                if self._field_index:
+                    from .fields import FieldIndex
+
+                    index.fields = FieldIndex(files, index, cancelled.is_set)
                 with self._lock, self._owner.read() as current:
                     if cancelled.is_set() or current is not snapshot:
                         raise ContextError("denied")
                     self._check(grant, current)
                     self._index = index
+                    self._builds += 1
                     self._permit = Permit(self, grant)
         finally:
             with self._lock:

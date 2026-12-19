@@ -11,6 +11,12 @@ def commands() -> CommandNode:
         "router",
         "Manage the deployed router and its lifecycle.",
         children=(
+            _node("context-lab", "Preview or run the local experimental context gateway.",
+                handler=_handler("anvil_serving.router.context_gateway", attribute="main", argv_prefix=(), forward_confirm_flag=True),
+                mutation_class="mutate", execution_policy="offline", output_policy="foreground",
+                options=(_option("--config", summary="Local experiment configuration (required).", value_name="PATH"),
+                         _option("--confirm", summary="Run the local foreground gateway.", requires_confirmation=True)),
+                docs_anchor="docs/context-lab.md"),
             _node("enroll-bot", "Verify a protected Hindsight bank before enabling its bot key.",
                 handler=_handler("anvil_serving.router.bot_enrollment", attribute="dispatch",
                                  argv_prefix=(), forward_confirm_flag=True),
