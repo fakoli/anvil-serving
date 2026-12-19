@@ -113,8 +113,9 @@ the owner-local harness, CLI and its documentation and tests. The worktree was
 clean at inspection. These changes do not establish equivalence of live behavior.
 The synthetic replay reported 48 matching prefixes; its private evidence remains
 separate from this small public-safe fixture. The fixture checks both rankers,
-exact source range, serialized body digest and counts, invalid revision,
-destination binding and altered result and receipt. Its byte counter is a
+exact source range, serialized body digest and counts, an empty revision, stale grant epoch, destination binding, an altered result
+and receipt, and a changed pack policy against a frozen study approval. The
+policy mismatch refuses before harness access or evidence creation. Its byte counter is a
 fixture, not a tokenizer qualification or evidence of real model identity.
 
 Anvil owns the export, authority, search, packing, local tool and scorer. The
