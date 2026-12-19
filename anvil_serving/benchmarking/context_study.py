@@ -20,6 +20,8 @@ from .jobs import BenchmarkJobError, canonical_json_bytes
 _STAGES = {"calibration": 6, "decision": 60, "replication": 60}
 _ARMS = ("U", "A", "B", "O")
 _ATTEMPTS = 3
+# Bound the exact variable part of Result.wire, checked on every prepared grant.
+ORACLE_ENVELOPE_BYTES = 256
 _LIMITS = {"input_tokens": 16_384, "output_tokens": 32_768, "reads": 6, "seconds": 600}
 
 
@@ -144,7 +146,7 @@ def _source_manifest(case: StudyCase, protected: set[str]) -> dict[str, str]:
     for path, start, end in oracle_ranges(case):
         chunk = files[path][start:end]
         records.append(asdict(Excerpt(path, start, end, chunk.decode(), digest(chunk), "0" * 64)))
-    _require(len(canonical(records)) + 256 <= 32768, "oracle wire limit exceeded")
+    _require(len(canonical(records)) + ORACLE_ENVELOPE_BYTES <= 32768, "oracle wire limit exceeded")
     return manifest
 
 

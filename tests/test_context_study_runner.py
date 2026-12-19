@@ -288,3 +288,15 @@ def test_oracle_registration_checks_the_expanded_wire(study):
     ):
         with pytest.raises(BenchmarkJobError, match="oracle"):
             preview([case, *cases[1:]], fake.binding)
+
+
+def test_oversized_grant_envelope_stops_before_dispatch(study, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    cases, fake = study
+    task = cases[0].task_id
+    grant = replace(fake.permits[task].grant, epoch=10**500)
+    monkeypatch.setitem(fake.permits, task, SimpleNamespace(grant=grant))
+    with pytest.raises(ContextError):
+        run(study, tmp_path / "evidence")
+    assert not fake.sent

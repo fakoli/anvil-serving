@@ -1,6 +1,6 @@
 # Context lab
 
-The context lab is an experimental local foreground gateway for comparing context strategies alongside the existing router. Give it a protected JSON configuration file:
+The lab and comparison commands require a POSIX host with protected file access (Linux or macOS). The context lab is an experimental local foreground gateway for comparing context strategies alongside the existing router. Give it a protected JSON configuration file:
 
 ```sh
 anvil-serving router context-lab --config /path/to/lab.json
