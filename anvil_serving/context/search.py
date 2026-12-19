@@ -7,6 +7,7 @@ import re
 import time
 from dataclasses import asdict, dataclass
 
+from . import ranking
 from .authority import Permit
 from .export import ContextError, canonical, digest
 from .index import WORD
@@ -131,7 +132,9 @@ def _query_terms(question, hints):
     return terms
 
 
-def search(permit: Permit, question: str, *, hints=(), timeout=0.25, cancelled=lambda: False):
+def search(
+    permit: Permit, question: str, *, hints=(), strategy="v1", timeout=0.25, cancelled=lambda: False
+):
     deadline = time.monotonic() + min(0.25, timeout)
 
     def check():
@@ -148,21 +151,32 @@ def search(permit: Permit, question: str, *, hints=(), timeout=0.25, cancelled=l
         or any(not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,63}", hint) for hint in hints)
     ):
         raise ContextError("invalid_query")
+    if strategy not in ("v1", "v2"):
+        raise ContextError("invalid_strategy")
     terms = _query_terms(question, hints)
 
     def select(files, index):
+        use_v2 = strategy == "v2" and all(label.endswith((".py", ".pyi")) for label in files)
+        if use_v2:
+            signals = ranking.code_signals(question, terms)
+            candidates = ranking.rank(files, index, terms, signals, check)
+        else:
+            candidates = index.rank(terms, check)
         total = 0
 
         def metadata():
             nonlocal total
-            for candidate in index.rank(terms, check):
+            for candidate in candidates:
                 total += 1
                 yield candidate
 
         ranked = heapq.nsmallest(256, metadata())
         check()
         result = Result(permit, (), len(ranked), total > 256)
-        for label, start, end in _windows(ranked, files):
+        windows = _windows(ranked, files)
+        if use_v2:
+            windows = ranking.prioritize(windows, files, index, terms, signals, check, _windows)
+        for label, start, end in windows:
             check()
             record = excerpt(permit, label, files[label], start, end)
             trial = Result(permit, (*result.records, record), len(ranked), total > 256)
