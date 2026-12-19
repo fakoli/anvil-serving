@@ -1,0 +1,554 @@
+"""Transport checks use socketpairs only; no managed or live services."""
+
+import os
+import socket
+import struct
+import time
+
+import pytest
+
+from anvil_serving.context.export import ContextError
+from anvil_serving.context.transport import (
+    REQUEST_LIMIT,
+    peer_credentials,
+    receive_frame,
+    require_peer,
+    send_frame,
+)
+
+
+def test_peer_identity_and_single_frame():
+    left, right = socket.socketpair()
+    with left, right:
+        assert peer_credentials(left)[:2] == (os.getpid(), os.getuid())
+        require_peer(left, uid=os.getuid(), pid=os.getpid())
+        with pytest.raises(ContextError, match="denied"):
+            require_peer(left, uid=os.getuid() + 1)
+        deadline = time.monotonic() + 1
+        send_frame(left, {"version": 1}, REQUEST_LIMIT, deadline)
+        assert receive_frame(right, REQUEST_LIMIT, deadline) == {"version": 1}
+
+
+@pytest.mark.parametrize("body", [b'{"x":1,"x":2}', b"{}{}"])
+def test_reject_duplicate_keys_and_frames(body):
+    left, right = socket.socketpair()
+    with left, right:
+        left.sendall(struct.pack("!I", len(body)) + body)
+        left.shutdown(socket.SHUT_WR)
+        with pytest.raises(ContextError, match="invalid_frame"):
+            receive_frame(right, REQUEST_LIMIT, time.monotonic() + 1)
+
+
+def test_oversized_and_timeout():
+    left, right = socket.socketpair()
+    with left, right:
+        left.sendall(struct.pack("!I", REQUEST_LIMIT + 1))
+        with pytest.raises(ContextError, match="invalid_frame"):
+            receive_frame(right, REQUEST_LIMIT, time.monotonic() + 1)
+    left, right = socket.socketpair()
+    with left, right:
+        with pytest.raises(ContextError, match="timeout"):
+            receive_frame(right, REQUEST_LIMIT, time.monotonic() + 0.01)
+
+
+def test_client_exchange_on_real_unix_socket(tmp_path):
+    import threading
+    from anvil_serving.context.transport import RESPONSE_LIMIT, exchange, receive_request
+
+    path = tmp_path / "owner.sock"
+    errors = []
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(str(path))
+        os.chmod(path, 0o600)
+        listener.listen(1)
+
+        def server():
+            try:
+                connection, _ = listener.accept()
+                with connection:
+                    deadline = time.monotonic() + 0.25
+                    request = receive_request(
+                        connection, peer_uid=os.getuid(), peer_pid=os.getpid(), deadline=deadline
+                    )
+                    send_frame(
+                        connection,
+                        {
+                            "version": 1,
+                            "nonce": request["nonce"],
+                            "payload": {"echo": request["payload"]["query"]},
+                        },
+                        RESPONSE_LIMIT,
+                        deadline,
+                    )
+            except Exception as error:
+                errors.append(error)
+
+        worker = threading.Thread(target=server)
+        worker.start()
+        assert exchange(
+            path, {"query": "synthetic"}, owner_uid=os.getuid(), owner_pid=os.getpid()
+        ) == {"echo": "synthetic"}
+        worker.join(timeout=1)
+        assert not worker.is_alive()
+        assert not errors
+
+
+def test_client_rejects_wrong_nonce(tmp_path):
+    import threading
+    from anvil_serving.context.transport import RESPONSE_LIMIT, exchange
+
+    path = tmp_path / "owner.sock"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(str(path))
+        os.chmod(path, 0o600)
+        listener.listen(1)
+
+        def server():
+            connection, _ = listener.accept()
+            with connection:
+                deadline = time.monotonic() + 1
+                receive_frame(connection, REQUEST_LIMIT, deadline)
+                send_frame(
+                    connection,
+                    {"version": 1, "nonce": "0" * 32, "payload": {}},
+                    RESPONSE_LIMIT,
+                    deadline,
+                )
+
+        worker = threading.Thread(target=server)
+        worker.start()
+        with pytest.raises(ContextError, match="invalid_frame"):
+            exchange(path, {}, owner_uid=os.getuid(), owner_pid=os.getpid())
+        worker.join(timeout=1)
+        assert not worker.is_alive()
+
+
+def test_disconnect_before_complete_frame():
+    left, right = socket.socketpair()
+    with left, right:
+        left.sendall(struct.pack("!I", 10) + b"{}")
+        left.close()
+        with pytest.raises(ContextError, match="disconnected"):
+            receive_frame(right, REQUEST_LIMIT, time.monotonic() + 1)
+
+
+def test_owner_uses_generation_grant_and_revocation(tmp_path, monkeypatch):
+    from anvil_serving.context.authority import Caller, Destination, Grant
+    from anvil_serving.context.export import Snapshot
+    from anvil_serving.context.generations import Generations
+    from anvil_serving.context.owner import ContextOwner
+
+    revision = "a" * 40
+    caller = Caller("owner", "client", True)
+    destination = Destination("alias", "route", "context-local", "model", "template", "tokenizer")
+    snapshot = Snapshot(
+        "project", revision, 1, "context-local", {"code.py": b"def example():\n    pass\n"}
+    )
+    grant = Grant(
+        caller,
+        destination,
+        "project",
+        revision,
+        snapshot.sha256,
+        1,
+        frozenset(snapshot.files),
+        1000,
+    )
+    generations = Generations(lambda: revision, clock=lambda: 1, directory=tmp_path / "state")
+    generations.tick()
+    approval = generations.approve(
+        snapshot, grant, approved_sha256=snapshot.sha256, expected_policy=None
+    )
+    generations.publish(snapshot, grant, approved_sha256=snapshot.sha256, approval=approval)
+    owner = ContextOwner(generations, caller, destination, "project", revision)
+    from anvil_serving.context.transport import RESPONSE_LIMIT
+
+    left, right = socket.socketpair()
+    with left, right:
+        deadline = time.monotonic() + 1
+        owner.serve_lookup(left, {"nonce": "a" * 32, "payload": {"query": "example"}}, deadline)
+        assert receive_frame(right, RESPONSE_LIMIT, deadline)["payload"]["records"]
+    from anvil_serving.context import owner as owner_module
+
+    original_search = owner_module.search
+
+    def slow_search(*args, **kwargs):
+        result = original_search(*args, **kwargs)
+        time.sleep(0.02)
+        return result
+
+    monkeypatch.setattr(owner_module, "search", slow_search)
+    left, right = socket.socketpair()
+    with left, right:
+        with pytest.raises(ContextError, match="cancelled"):
+            owner.serve_lookup(
+                left, {"nonce": "a" * 32, "payload": {"query": "example"}}, time.monotonic() + 0.01
+            )
+        right.settimeout(0.01)
+        with pytest.raises(TimeoutError):
+            right.recv(1)
+    monkeypatch.setattr(owner_module, "search", original_search)
+    left, right = socket.socketpair()
+    with left, right:
+        with pytest.raises(ContextError, match="cancelled"):
+            owner.serve_lookup(
+                left,
+                {"nonce": "a" * 32, "payload": {"query": "example"}},
+                time.monotonic() + 1,
+                cancelled=lambda: True,
+            )
+        with pytest.raises(ContextError, match="invalid_query"):
+            owner.serve_lookup(
+                left,
+                {"nonce": "a" * 32, "payload": {"query": "example", "caller": "other"}},
+                time.monotonic() + 1,
+            )
+        generations.revoke()
+        with pytest.raises(ContextError, match="denied"):
+            owner.serve_lookup(
+                left, {"nonce": "a" * 32, "payload": {"query": "example"}}, time.monotonic() + 1
+            )
+    generations.close()
+
+
+def test_protected_config_rejects_unsafe_modes_and_symlink(tmp_path):
+    from anvil_serving.context.owner import read_protected_config
+
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    config = private / "config.json"
+    config.write_text('{"version":1}')
+    config.chmod(0o600)
+    assert read_protected_config(config)[0] == {"version": 1}
+    config.chmod(0o644)
+    with pytest.raises(ContextError, match="unsafe_config"):
+        read_protected_config(config)
+    config.chmod(0o600)
+    link = private / "link"
+    link.symlink_to(config)
+    with pytest.raises(ContextError, match="unsafe_config"):
+        read_protected_config(link)
+    config.write_text('{"version":1,"version":2}')
+    with pytest.raises(ContextError, match="unsafe_config"):
+        read_protected_config(config)
+
+
+def test_configured_view_requires_exact_review(tmp_path):
+    import hashlib
+    import subprocess
+    from anvil_serving.context.export import preview
+    from anvil_serving.context.owner import configured_view
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "config", "user.name", "Synthetic"], check=True)
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "config", "user.email", "synthetic@example.test"], check=True
+    )
+    (tmp_path / "code.py").write_text("def example():\n    pass\n")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "code.py"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-qm", "fixture"], check=True)
+    revision = subprocess.check_output(
+        ["git", "-C", str(tmp_path), "rev-parse", "HEAD"], text=True
+    ).strip()
+    reviewed = {"code.py": hashlib.sha256((tmp_path / "code.py").read_bytes()).hexdigest()}
+    snapshot = preview(
+        tmp_path,
+        collection="project",
+        revision=revision,
+        epoch=1,
+        destination="context-local",
+        reviewed=reviewed,
+    )
+    config = {
+        "version": 1,
+        "root": str(tmp_path),
+        "ref": "HEAD",
+        "collection": "project",
+        "revision": revision,
+        "epoch": 1,
+        "destination": {
+            "alias": "alias",
+            "route_revision": "route",
+            "endpoint": "context-local",
+            "model_revision": "model",
+            "template": "template",
+            "tokenizer": "tokenizer",
+        },
+        "caller": {"principal": "owner", "client": "client"},
+        "reviewed": reviewed,
+        "manifest": snapshot.sha256,
+        "expires": time.time() + 60,
+        "peer_uid": os.getuid(),
+        "peer_pid": os.getpid(),
+    }
+    assert configured_view(config)[0].sha256 == snapshot.sha256
+    config["manifest"] = "0" * 64
+    with pytest.raises(ContextError, match="approval_mismatch"):
+        configured_view(config)
+
+
+def test_real_worker_restart_denies_replay(tmp_path):
+    import hashlib
+    import json
+    import subprocess
+    from anvil_serving.context.export import preview
+    from anvil_serving.context.owner import control, launch_worker
+    from anvil_serving.context.transport import exchange
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "config", "user.name", "Synthetic"], check=True)
+    subprocess.run(
+        ["git", "-C", str(root), "config", "user.email", "synthetic@example.test"], check=True
+    )
+    (root / "code.py").write_text("def example():\n    pass\n")
+    subprocess.run(["git", "-C", str(root), "add", "code.py"], check=True)
+    subprocess.run(["git", "-C", str(root), "commit", "-qm", "fixture"], check=True)
+    revision = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+    ).strip()
+    reviewed = {"code.py": hashlib.sha256((root / "code.py").read_bytes()).hexdigest()}
+    snapshot = preview(
+        root,
+        collection="project",
+        revision=revision,
+        epoch=1,
+        destination="context-local",
+        reviewed=reviewed,
+    )
+    config = {
+        "version": 1,
+        "root": str(root),
+        "ref": "HEAD",
+        "collection": "project",
+        "revision": revision,
+        "epoch": 1,
+        "destination": {
+            "alias": "alias",
+            "route_revision": "route",
+            "endpoint": "context-local",
+            "model_revision": "model",
+            "template": "template",
+            "tokenizer": "tokenizer",
+        },
+        "caller": {"principal": "owner", "client": "client"},
+        "reviewed": reviewed,
+        "manifest": snapshot.sha256,
+        "expires": time.time() + 60,
+        "peer_uid": os.getuid(),
+        "peer_pid": os.getpid(),
+    }
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    config_path = private / "config.json"
+    config_path.write_text(json.dumps(config))
+    config_path.chmod(0o600)
+    state = private / "state"
+    state.mkdir(mode=0o700)
+    pid = None
+    try:
+        import sys
+        from pathlib import Path
+
+        source_root = Path(__file__).resolve().parents[1]
+        environment = {"PATH": os.defpath, "PYTHONPATH": str(source_root), "LANG": "C.UTF-8"}
+        parent_socket, child_socket = socket.socketpair()
+        aborted = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "anvil_serving.context.owner",
+                "--worker",
+                str(config_path),
+                str(state),
+                str(child_socket.fileno()),
+            ],
+            cwd=source_root,
+            env=environment,
+            pass_fds=(child_socket.fileno(),),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        child_socket.close()
+        parent_socket.settimeout(5)
+        assert parent_socket.recv(1) == b"R"
+        parent_socket.close()
+        assert aborted.wait(timeout=5) != 0
+        assert not (state / "control.sock").exists()
+        assert not (state / "data.sock").exists()
+        assert not (state / "custody.json").exists()
+        foreign = state / "control.sock"
+        foreign.write_text("unowned")
+        with pytest.raises(ContextError, match="startup_failed"):
+            launch_worker(config_path, state)
+        assert foreign.read_text() == "unowned"
+        foreign.unlink()
+        command = [
+            sys.executable,
+            "-c",
+            "from anvil_serving.cli import main; import sys; sys.exit(main(sys.argv[1:]))",
+            "router",
+            "context-owner",
+            "start",
+            "--config",
+            str(config_path),
+            "--directory",
+            str(state),
+        ]
+        preview_command = command.copy()
+        preview_command[5] = "preview"
+        preview_result = subprocess.run(
+            preview_command, env=environment, capture_output=True, text=True, check=True
+        )
+        preview_output = json.loads(preview_result.stdout)
+        assert preview_output["manifest"] == snapshot.sha256
+        assert preview_output["destination"]["endpoint"] == "context-local"
+        assert preview_output["labels"] == ["code.py"]
+        preview_start = subprocess.run(
+            command, env=environment, capture_output=True, text=True, check=True
+        )
+        assert json.loads(preview_start.stdout)["applied"] is False
+        launched = subprocess.run(
+            command + ["--confirm"], env=environment, capture_output=True, text=True, check=True
+        )
+        pid = json.loads(launched.stdout)["pid"]
+        assert control(state, "inspect", config_path)["active"] is None
+        assert control(state, "refresh", config_path)["active"] == revision
+        descriptors = f"/proc/{pid}/fd"
+        baseline_descriptors = len(os.listdir(descriptors))
+        assert os.readlink(f"{descriptors}/1") == "/dev/null"
+        assert os.readlink(f"{descriptors}/2") == "/dev/null"
+        for _ in range(10):
+            assert exchange(
+                state / "data.sock", {"query": "example"}, owner_uid=os.getuid(), owner_pid=pid
+            )["records"]
+        for _ in range(100):
+            if len(os.listdir(descriptors)) <= baseline_descriptors:
+                break
+            time.sleep(0.01)
+        assert len(os.listdir(descriptors)) <= baseline_descriptors
+        other_config = private / "other.json"
+        other_config.write_text(config_path.read_text())
+        other_config.chmod(0o600)
+        with pytest.raises(ContextError):
+            control(state, "revoke", other_config)
+        assert control(state, "inspect", config_path)["active"] == revision
+        occupied = [socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) for _ in range(2)]
+        try:
+            for connection in occupied:
+                connection.connect(str(state / "data.sock"))
+            time.sleep(0.03)
+            assert exchange(
+                state / "data.sock", {"query": "example"}, owner_uid=os.getuid(), owner_pid=pid
+            ) == {"error": "busy"}
+        finally:
+            for connection in occupied:
+                connection.close()
+        time.sleep(0.03)
+        assert exchange(
+            state / "data.sock", {"query": "example"}, owner_uid=os.getuid(), owner_pid=pid
+        )["records"]
+        child_code = "from anvil_serving.context.transport import exchange; import sys; exchange(sys.argv[1], {'query':'example'}, owner_uid=int(sys.argv[2]), owner_pid=int(sys.argv[3]))"
+        wrong_peer = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                child_code,
+                str(state / "data.sock"),
+                str(os.getuid()),
+                str(pid),
+            ],
+            env=environment,
+            capture_output=True,
+            text=True,
+        )
+        assert wrong_peer.returncode != 0
+        assert "def example" not in wrong_peer.stdout + wrong_peer.stderr
+        from anvil_serving.context.transport import RESPONSE_LIMIT
+
+        for attempt in range(2):
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                connection.connect(str(state / "data.sock"))
+                deadline = time.monotonic() + 0.25
+                send_frame(
+                    connection,
+                    {"version": 1, "nonce": "c" * 32, "payload": {"query": "example"}},
+                    REQUEST_LIMIT,
+                    deadline,
+                )
+                if attempt == 0:
+                    assert receive_frame(connection, RESPONSE_LIMIT, deadline)["payload"]["records"]
+                else:
+                    with pytest.raises(ContextError):
+                        receive_frame(connection, RESPONSE_LIMIT, deadline)
+        changed = dict(config)
+        changed["destination"] = {**config["destination"], "route_revision": "changed"}
+        config_path.write_text(json.dumps(changed))
+        config_path.write_text(json.dumps(config))
+        with pytest.raises(ContextError):
+            exchange(
+                state / "data.sock", {"query": "example"}, owner_uid=os.getuid(), owner_pid=pid
+            )
+        assert control(state, "inspect", config_path)["active"] is None
+        assert control(state, "revoke", config_path)["active"] is None
+        with pytest.raises(ContextError, match="stale_epoch"):
+            control(state, "refresh", config_path)
+        control(state, "suspend", config_path)
+        cleanup_command = command.copy()
+        cleanup_command[5] = "cleanup"
+        stopped = subprocess.run(
+            cleanup_command + ["--confirm"],
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert json.loads(stopped.stdout)["epoch_receipt_retained"] is True
+        for _ in range(100):
+            if not (state / "custody.json").exists():
+                break
+            time.sleep(0.01)
+        pid = launch_worker(config_path, state)["pid"]
+        assert control(state, "inspect", config_path)["active"] is None
+        with pytest.raises(ContextError, match="stale_epoch"):
+            control(state, "refresh", config_path)
+        assert control(state, "inspect", config_path)["active"] is None
+        import select
+        import signal
+
+        descriptor = os.pidfd_open(pid, 0)
+        try:
+            os.kill(pid, signal.SIGKILL)
+            poller = select.poll()
+            poller.register(descriptor, select.POLLIN)
+            assert poller.poll(5000)
+        finally:
+            os.close(descriptor)
+        assert (state / "custody.json").exists()
+        pid = launch_worker(config_path, state)["pid"]
+        assert control(state, "inspect", config_path)["active"] is None
+        with pytest.raises(ContextError, match="stale_epoch"):
+            control(state, "refresh", config_path)
+    finally:
+        if (state / "custody.json").exists():
+            control(state, "cleanup", config_path)
+
+
+def test_reject_second_framed_message():
+    left, right = socket.socketpair()
+    with left, right:
+        frame = struct.pack("!I", 2) + b"{}"
+        left.sendall(frame + frame)
+        left.shutdown(socket.SHUT_WR)
+        with pytest.raises(ContextError, match="invalid_frame"):
+            receive_frame(right, REQUEST_LIMIT, time.monotonic() + 1)
+
+
+def test_response_size_bound():
+    from anvil_serving.context.transport import RESPONSE_LIMIT
+
+    left, right = socket.socketpair()
+    with left, right:
+        with pytest.raises(ContextError, match="invalid_frame"):
+            send_frame(left, {"data": "x" * RESPONSE_LIMIT}, RESPONSE_LIMIT, time.monotonic() + 1)

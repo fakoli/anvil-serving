@@ -61,3 +61,55 @@ that fit the excerpt limit. Larger blocks use a line window. It gives example
 and historical paths less weight unless requested, and can spend up to two
 of six slots following explicit file references within the grant. This is
 lexical evidence selection. Source labels cannot establish deployment status.
+
+## Managed context owner
+
+The experimental owner is independent of ordinary routing. It requires Linux
+with Unix peer credentials and pidfds, a private owner-controlled directory,
+and a protected JSON declaration in a private directory. Prepare and review an
+exact committed view before activation:
+
+```sh
+anvil-serving router context-owner preview --config /path/to/owner.json --directory /path/to/private-state
+anvil-serving router context-owner start --config /path/to/owner.json --directory /path/to/private-state --confirm
+anvil-serving router context-owner refresh --config /path/to/owner.json --directory /path/to/private-state --confirm
+anvil-serving router context-owner inspect --config /path/to/owner.json --directory /path/to/private-state
+```
+
+The declaration has `version: 1`, absolute Git `root`, `ref` (`HEAD` or a
+full `refs/...` name), `collection`, full commit `revision`, positive `epoch`,
+`reviewed` mapping paths to SHA-256 values, exact approved `manifest`, and
+Unix-seconds `expires`. `caller` contains `principal` and `client`;
+`destination` contains `alias`, `route_revision`, `endpoint`, `model_revision`,
+`template` and `tokenizer`. `peer_uid` and `peer_pid` identify the authorized
+local client process; the owner pins its lifetime with a pidfd. The caller
+cannot provide these authority values in a query. Preview reports the manifest,
+revision, file count and byte count; it does not approve or start a service.
+Both the configuration and its containing directory must be owned by the
+operator and inaccessible to other users. The state directory must already
+exist with the same private permissions. The private socket directory also
+means access is limited to processes running as the owning OS user. Treat that
+user account as the control-plane trust boundary.
+
+A confirmed refresh is an explicit approval of the exact protected declaration.
+The service starts with no active view. Revocation discards the active grant;
+restart requires another explicit approval with a higher epoch and matching
+manifest. Changing the registered root or ref requires a restart. Ref and
+policy changes are reconciled at least once a minute while the owner runs.
+Queries use a separate bounded v1 Unix socket; ordinary chat never contacts it.
+The two slots do not queue retrieval work, and the local query deadline is
+250 ms. Results are never written to general service logs.
+
+Use the same `--config` and `--directory` arguments with `revoke`, `suspend`,
+or `cleanup`, followed by `--confirm`, for mutations. Suspend and cleanup wait
+for the owner to stop. The epoch receipt remains to prevent replay. A crash
+with a complete custody record permits recovery of matching socket inodes;
+unidentified files or an incomplete custody record cause a fail-closed start
+and require operator investigation. This lab interface does not authorize a
+live gateway, private corpus, client rollout or model promotion.
+
+Policy checks compare the protected file's contents and file identity at each
+boundary. As with any polling observer, they cannot prove detection of an
+unobserved change and restoration with indistinguishable filesystem metadata;
+a monotonic external policy version or reliable change journal is needed for
+that stronger guarantee. A stopped owner's cleanup retains its epoch receipt.

@@ -1,0 +1,855 @@
+"""In-process core of the experimental owner.
+
+Authority is supplied by trusted operator code. No caller-supplied principal,
+root, grant, destination or revision is accepted by the lookup surface.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+
+from .export import ContextError
+from .search import search
+
+
+class ContextOwner:
+    def __init__(self, generations, caller, destination, collection, revision):
+        self.generations = generations
+        self.caller = caller
+        self.destination = destination
+        self.collection = collection
+        self.revision = revision
+
+    def serve_lookup(self, connection, request, deadline, *, cancelled=lambda: False):
+        """Run native search and hand off its result while its grant is pinned."""
+        from .transport import RESPONSE_LIMIT, send_frame
+
+        payload = request["payload"]
+        if (
+            not isinstance(payload, dict)
+            or set(payload) != {"query"}
+            or not isinstance(payload["query"], str)
+        ):
+            raise ContextError("invalid_query")
+
+        def operation():
+            if cancelled() or time.monotonic() >= deadline:
+                raise ContextError("cancelled")
+            with self.generations.bind(
+                self.caller, self.destination, self.collection, self.revision
+            ) as permit:
+                result = search(permit, payload["query"], _deadline=deadline, cancelled=cancelled)
+                # Linearize the last authority check and bounded handoff against
+                # revocation. The send timeout cannot exceed the request deadline.
+                with self.generations._lock:
+                    permit.check()
+                    if cancelled() or time.monotonic() >= deadline:
+                        raise ContextError("cancelled")
+                    response = json.loads(result.wire())
+                    response.pop("nonce", None)
+                    send_frame(
+                        connection,
+                        {"version": 1, "nonce": request["nonce"], "payload": response},
+                        RESPONSE_LIMIT,
+                        deadline,
+                    )
+
+        return operation()
+
+
+def _read_protected_config(path):
+    """Read one stable private file and return its policy fingerprint."""
+    import hashlib
+    import os
+    import stat
+    from pathlib import Path
+
+    path = Path(path)
+    if not path.is_absolute() or not hasattr(os, "O_NOFOLLOW"):
+        raise ContextError("unsafe_config")
+    try:
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(directory)
+            if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise ContextError("unsafe_config")
+            descriptor = os.open(
+                path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
+            )
+            try:
+                info = os.fstat(descriptor)
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077
+                ):
+                    raise ContextError("unsafe_config")
+                data = b""
+                while len(data) <= 65536:
+                    chunk = os.read(descriptor, 65537 - len(data))
+                    if not chunk:
+                        break
+                    data += chunk
+                if len(data) > 65536:
+                    raise ContextError("unsafe_config")
+                final_info = os.fstat(descriptor)
+                path_info = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
+
+                def identity(item):
+                    return (
+                        item.st_dev,
+                        item.st_ino,
+                        item.st_mode,
+                        item.st_uid,
+                        item.st_gid,
+                        item.st_size,
+                        item.st_mtime_ns,
+                        item.st_ctime_ns,
+                    )
+
+                if identity(info) != identity(final_info) or identity(info) != identity(path_info):
+                    raise ContextError("unsafe_config")
+                fingerprint = hashlib.sha256(
+                    data + b"\0" + repr(identity(info)).encode()
+                ).hexdigest()
+            finally:
+                os.close(descriptor)
+        finally:
+            os.close(directory)
+    except OSError:
+        raise ContextError("unsafe_config") from None
+    try:
+        from .transport import _pairs
+
+        value = json.loads(
+            data,
+            object_pairs_hook=_pairs,
+            parse_constant=lambda _: (_ for _ in ()).throw(ValueError()),
+        )
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        raise ContextError("unsafe_config") from None
+    if not isinstance(value, dict):
+        raise ContextError("unsafe_config")
+    return value, data, fingerprint
+
+
+def read_protected_config(path):
+    """Read bounded operator configuration from a private owner-controlled directory."""
+    value, data, _ = _read_protected_config(path)
+    return value, data
+
+
+def configured_view(config):
+    """Build a candidate only from a strict protected operator declaration."""
+    from pathlib import Path
+    from .authority import Authority, Caller, Destination, Grant
+    from .export import preview
+
+    expected = {
+        "version",
+        "root",
+        "ref",
+        "collection",
+        "revision",
+        "epoch",
+        "destination",
+        "caller",
+        "reviewed",
+        "manifest",
+        "expires",
+        "peer_uid",
+        "peer_pid",
+    }
+    if set(config) != expected or type(config["version"]) is not int or config["version"] != 1:
+        raise ContextError("invalid_config")
+    if (
+        not isinstance(config["root"], str)
+        or not Path(config["root"]).is_absolute()
+        or not isinstance(config["caller"], dict)
+        or set(config["caller"]) != {"principal", "client"}
+        or not isinstance(config["destination"], dict)
+        or set(config["destination"])
+        != {"alias", "route_revision", "endpoint", "model_revision", "template", "tokenizer"}
+        or type(config["peer_uid"]) is not int
+        or config["peer_uid"] < 0
+        or type(config["peer_pid"]) is not int
+        or config["peer_pid"] <= 0
+    ):
+        raise ContextError("invalid_config")
+    try:
+        caller = Caller(**config["caller"], scoped_context_read=True)
+        destination = Destination(**config["destination"])
+        snapshot = preview(
+            Path(config["root"]),
+            collection=config["collection"],
+            revision=config["revision"],
+            epoch=config["epoch"],
+            destination=destination.endpoint,
+            reviewed=config["reviewed"],
+        )
+        grant = Grant(
+            caller,
+            destination,
+            config["collection"],
+            config["revision"],
+            config["manifest"],
+            config["epoch"],
+            frozenset(config["reviewed"]),
+            config["expires"],
+        )
+    except ContextError:
+        raise
+    except (TypeError, ValueError, KeyError):
+        raise ContextError("invalid_config") from None
+    if snapshot.sha256 != grant.manifest:
+        raise ContextError("approval_mismatch")
+    try:
+        Authority(None)._check(grant, snapshot)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        raise ContextError("denied") from None
+    return snapshot, grant
+
+
+def _private_directory(path):
+    import os
+    import stat
+    from pathlib import Path
+
+    path = Path(path)
+    if not path.is_absolute():
+        raise ContextError("unsafe_storage")
+    try:
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ContextError("unsafe_storage")
+    except OSError:
+        raise ContextError("unsafe_storage") from None
+    return path
+
+
+def launch_worker(config_path, directory):
+    """Start an owned worker with a parent/child startup handshake.
+
+    The child exits if its launcher disappears before accepting custody.
+    """
+    import os
+    import select
+    import socket
+    import subprocess
+    import sys
+
+    directory = _private_directory(directory)
+    read_protected_config(config_path)
+    parent, child = socket.socketpair()
+    process = None
+    try:
+        environment = {
+            "PATH": os.defpath,
+            "LANG": "C.UTF-8",
+            "PYTHONPATH": os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+        }
+        source_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "anvil_serving.context.owner",
+                "--worker",
+                str(config_path),
+                str(directory),
+                str(child.fileno()),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=environment,
+            cwd=source_root,
+            close_fds=True,
+            pass_fds=(child.fileno(),),
+            start_new_session=True,
+        )
+        child.close()
+        if not select.select([parent], [], [], 10)[0] or parent.recv(1) != b"R":
+            raise ContextError("startup_failed")
+        parent.sendall(b"A")
+        return {"pid": process.pid, "started": True, "applied": True}
+    except (OSError, ContextError):
+        if process is not None:
+            if process.poll() is None:
+                process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        raise ContextError("startup_failed") from None
+    finally:
+        parent.close()
+        child.close()
+
+
+def _worker(config_path, directory, handshake_descriptor):
+    """Own one experimental local view until explicitly suspended."""
+    import fcntl
+    import hashlib
+    import os
+    import select
+    import socket
+    import stat
+    import threading
+    from pathlib import Path
+
+    from .generations import Generations, git_ref_observer
+    from .transport import RESPONSE_LIMIT, receive_request, send_frame
+
+    directory = _private_directory(directory)
+    config, _ = read_protected_config(config_path)
+    initial_root, initial_ref = config["root"], config["ref"]
+    observer = git_ref_observer(Path(initial_root), initial_ref)
+
+    def policy():
+        current, _, fingerprint = _read_protected_config(config_path)
+        if current.get("root") != initial_root or current.get("ref") != initial_ref:
+            raise ContextError("invalid_config")
+        return fingerprint
+
+    lock_descriptor = os.open(
+        directory / "service.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600
+    )
+    lock_info = os.fstat(lock_descriptor)
+    if (
+        not stat.S_ISREG(lock_info.st_mode)
+        or lock_info.st_uid != os.getuid()
+        or lock_info.st_mode & 0o077
+    ):
+        os.close(lock_descriptor)
+        raise ContextError("unsafe_storage")
+    fcntl.flock(lock_descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    control_path, data_path = directory / "control.sock", directory / "data.sock"
+    custody_path = directory / "custody.json"
+    listeners = []
+    owned_paths = {}
+    generations = None
+    threads = set()
+    reconcile_thread = None
+    threads_lock = threading.Lock()
+    slots = threading.BoundedSemaphore(2)
+    closing = threading.Event()
+    current_owner = [None]
+    seen_nonces = set()
+    handshake = socket.socket(fileno=handshake_descriptor)
+    try:
+        # A crashed predecessor can leave sockets. Reclaim only sockets whose
+        # exact inodes were durably recorded by that worker under this lock.
+        if custody_path.exists() or custody_path.is_symlink():
+            custody_info = custody_path.lstat()
+            old_custody, _ = read_protected_config(custody_path)
+            if (
+                set(old_custody) != {"schema", "pid", "sockets"}
+                or old_custody["schema"] != "context-owner-custody/v1"
+                or type(old_custody["pid"]) is not int
+                or old_custody["pid"] <= 0
+                or not isinstance(old_custody["sockets"], dict)
+                or set(old_custody["sockets"]) != {"control.sock", "data.sock"}
+            ):
+                raise ContextError("unsafe_storage")
+            stale = []
+            for path in (control_path, data_path):
+                expected = old_custody["sockets"][path.name]
+                if (
+                    not isinstance(expected, list)
+                    or len(expected) != 2
+                    or any(type(value) is not int or value < 0 for value in expected)
+                ):
+                    raise ContextError("unsafe_storage")
+                if path.exists() or path.is_symlink():
+                    info = path.lstat()
+                    if (
+                        not stat.S_ISSOCK(info.st_mode)
+                        or info.st_uid != os.getuid()
+                        or [info.st_dev, info.st_ino] != expected
+                    ):
+                        raise ContextError("unsafe_storage")
+                    stale.append((path, (info.st_dev, info.st_ino)))
+            for path, identity in stale:
+                info = path.lstat()
+                if (info.st_dev, info.st_ino) != identity:
+                    raise ContextError("unsafe_storage")
+            fresh_custody = custody_path.lstat()
+            if (fresh_custody.st_dev, fresh_custody.st_ino) != (
+                custody_info.st_dev,
+                custody_info.st_ino,
+            ):
+                raise ContextError("unsafe_storage")
+            for path, _ in stale:
+                path.unlink()
+            custody_path.unlink()
+        for path in (control_path, data_path):
+            if path.exists() or path.is_symlink():
+                raise ContextError("unsafe_storage")
+        generations = Generations(
+            observer, directory=directory / "generations", observe_policy=policy
+        )
+        generations.tick()
+        for path in (control_path, data_path):
+            listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            listeners.append(listener)
+            listener.bind(str(path))
+            info = path.lstat()
+            owned_paths[path] = (info.st_dev, info.st_ino)
+            os.chmod(path, 0o600)
+            listener.listen(2)
+        descriptor = os.open(
+            custody_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
+        )
+        custody_info = os.fstat(descriptor)
+        owned_paths[custody_path] = (custody_info.st_dev, custody_info.st_ino)
+        with os.fdopen(descriptor, "w") as stream:
+            json.dump(
+                {
+                    "schema": "context-owner-custody/v1",
+                    "pid": os.getpid(),
+                    "sockets": {
+                        path.name: list(owned_paths[path]) for path in (control_path, data_path)
+                    },
+                },
+                stream,
+            )
+            stream.flush()
+            os.fsync(stream.fileno())
+        handshake.settimeout(10)
+        handshake.sendall(b"R")
+        if handshake.recv(1) != b"A":
+            raise ContextError("startup_aborted")
+        handshake.close()
+
+        def claim_nonce(nonce):
+            with threads_lock:
+                if nonce in seen_nonces or len(seen_nonces) >= 65536:
+                    raise ContextError("denied")
+                seen_nonces.add(nonce)
+
+        def data_request(connection):
+            peer_descriptor = None
+            try:
+                with connection:
+                    deadline = time.monotonic() + 0.25
+                    with threads_lock:
+                        active = current_owner[0]
+                        if active is None:
+                            raise ContextError("denied")
+                        peer_descriptor = os.dup(active[3])
+                    uid, pid = active[1], active[2]
+                    request = receive_request(
+                        connection, peer_uid=uid, peer_pid=pid, deadline=deadline
+                    )
+                    claim_nonce(request["nonce"])
+                    poller = select.poll()
+                    poller.register(connection, select.POLLHUP | select.POLLERR | select.POLLNVAL)
+                    peer_poller = select.poll()
+                    peer_poller.register(
+                        peer_descriptor, select.POLLIN | select.POLLHUP | select.POLLERR
+                    )
+                    active[0].serve_lookup(
+                        connection,
+                        request,
+                        deadline,
+                        cancelled=lambda: (
+                            closing.is_set() or bool(poller.poll(0)) or bool(peer_poller.poll(0))
+                        ),
+                    )
+            except (ContextError, OSError):
+                pass
+            finally:
+                if peer_descriptor is not None:
+                    os.close(peer_descriptor)
+                slots.release()
+                with threads_lock:
+                    threads.discard(threading.current_thread())
+
+        def control_request(connection):
+            with connection:
+                deadline = time.monotonic() + 10
+                request = receive_request(
+                    connection, peer_uid=os.getuid(), peer_pid=None, deadline=deadline
+                )
+                claim_nonce(request["nonce"])
+                try:
+                    payload = request["payload"]
+                    if (
+                        set(payload) != {"action", "config_path_sha256", "config_sha256"}
+                        or payload["config_path_sha256"]
+                        != hashlib.sha256(os.fsencode(os.path.abspath(config_path))).hexdigest()
+                    ):
+                        raise ContextError("denied")
+                    action = payload["action"]
+                    if action != "refresh" and payload["config_sha256"] is not None:
+                        raise ContextError("denied")
+                    if action == "inspect":
+                        response = generations.status()
+                    elif action == "refresh":
+                        selected, content, expected = _read_protected_config(config_path)
+                        if payload["config_sha256"] != hashlib.sha256(content).hexdigest():
+                            raise ContextError("denied")
+                        snapshot, grant = configured_view(selected)
+                        if not hasattr(os, "pidfd_open"):
+                            raise ContextError("peer_unavailable")
+                        peer_descriptor = os.pidfd_open(selected["peer_pid"], 0)
+                        try:
+                            peer_poller = select.poll()
+                            peer_poller.register(
+                                peer_descriptor, select.POLLIN | select.POLLHUP | select.POLLERR
+                            )
+                            if peer_poller.poll(0):
+                                raise ContextError("denied")
+                            generations.hint()
+                            generations.tick()
+                            approval = generations.approve(
+                                snapshot,
+                                grant,
+                                approved_sha256=selected["manifest"],
+                                expected_policy=expected,
+                            )
+                            generations.publish(
+                                snapshot,
+                                grant,
+                                approved_sha256=selected["manifest"],
+                                approval=approval,
+                            )
+                            if peer_poller.poll(0):
+                                generations.revoke()
+                                raise ContextError("denied")
+                            with threads_lock:
+                                old = current_owner[0]
+                                current_owner[0] = (
+                                    ContextOwner(
+                                        generations,
+                                        grant.caller,
+                                        grant.destination,
+                                        grant.collection,
+                                        grant.revision,
+                                    ),
+                                    selected["peer_uid"],
+                                    selected["peer_pid"],
+                                    peer_descriptor,
+                                )
+                                peer_descriptor = None
+                                if old is not None:
+                                    os.close(old[3])
+                        finally:
+                            if peer_descriptor is not None:
+                                os.close(peer_descriptor)
+                        response = generations.status()
+                    elif action in {"revoke", "suspend", "cleanup"}:
+                        with threads_lock:
+                            old = current_owner[0]
+                            current_owner[0] = None
+                            if old is not None:
+                                os.close(old[3])
+                        generations.revoke()
+                        response = generations.status()
+                        if action in {"suspend", "cleanup"}:
+                            closing.set()
+                    else:
+                        raise ContextError("denied")
+                except ContextError as error:
+                    import re
+
+                    reason = str(error)
+                    response = {
+                        "error": reason
+                        if re.fullmatch(r"[a-z_]{1,64}", reason)
+                        else "owner_unavailable"
+                    }
+                except OSError:
+                    response = {"error": "owner_unavailable"}
+                send_frame(
+                    connection,
+                    {"version": 1, "nonce": request["nonce"], "payload": response},
+                    RESPONSE_LIMIT,
+                    deadline,
+                )
+
+        def invalidate_owner():
+            generations.revoke()
+            with threads_lock:
+                old = current_owner[0]
+                current_owner[0] = None
+                if old is not None:
+                    os.close(old[3])
+
+        def reconcile():
+            while not closing.wait(40):
+                try:
+                    generations.hint()
+                    generations.tick()
+                except ContextError:
+                    invalidate_owner()
+
+        reconcile_thread = threading.Thread(target=reconcile)
+        reconcile_thread.start()
+        while not closing.is_set():
+            try:
+                generations.tick()
+            except ContextError:
+                invalidate_owner()
+            readable, _, _ = select.select(listeners, [], [], 1)
+            for listener in readable:
+                connection, _ = listener.accept()
+                if listener is listeners[0]:
+                    try:
+                        control_request(connection)
+                    except (ContextError, OSError):
+                        connection.close()
+                elif not slots.acquire(blocking=False):
+                    try:
+                        deadline = time.monotonic() + 0.25
+                        active = current_owner[0]
+                        if active is not None:
+                            request = receive_request(
+                                connection,
+                                peer_uid=active[1],
+                                peer_pid=active[2],
+                                deadline=deadline,
+                            )
+                            claim_nonce(request["nonce"])
+                            send_frame(
+                                connection,
+                                {
+                                    "version": 1,
+                                    "nonce": request["nonce"],
+                                    "payload": {"error": "busy"},
+                                },
+                                RESPONSE_LIMIT,
+                                deadline,
+                            )
+                    except (ContextError, OSError):
+                        pass
+                    finally:
+                        connection.close()
+                else:
+                    thread = threading.Thread(target=data_request, args=(connection,))
+                    with threads_lock:
+                        threads.add(thread)
+                    thread.start()
+    finally:
+        closing.set()
+        with threads_lock:
+            old = current_owner[0]
+            current_owner[0] = None
+            if old is not None:
+                os.close(old[3])
+        for listener in listeners:
+            listener.close()
+        if reconcile_thread is not None:
+            reconcile_thread.join()
+        with threads_lock:
+            active_threads = tuple(threads)
+        for thread in active_threads:
+            thread.join()
+        try:
+            if generations is not None:
+                generations.close()
+        finally:
+            try:
+                for path, identity in owned_paths.items():
+                    try:
+                        info = path.lstat()
+                        if (info.st_dev, info.st_ino) == identity:
+                            path.unlink()
+                    except FileNotFoundError:
+                        pass
+            finally:
+                handshake.close()
+                os.close(lock_descriptor)
+
+
+def control(directory, action, config_path):
+    import hashlib
+    import os
+    import secrets
+    import select
+    import socket
+    import stat
+    from .transport import REQUEST_LIMIT, RESPONSE_LIMIT, receive_frame, require_peer, send_frame
+
+    directory = _private_directory(directory)
+    custody, _ = read_protected_config(directory / "custody.json")
+    if (
+        set(custody) != {"schema", "pid", "sockets"}
+        or custody["schema"] != "context-owner-custody/v1"
+        or type(custody["pid"]) is not int
+        or custody["pid"] <= 0
+        or not isinstance(custody["sockets"], dict)
+        or set(custody["sockets"]) != {"control.sock", "data.sock"}
+    ):
+        raise ContextError("unsafe_storage")
+    expected = custody["sockets"]["control.sock"]
+    if (
+        not isinstance(expected, list)
+        or len(expected) != 2
+        or any(type(value) is not int or value < 0 for value in expected)
+    ):
+        raise ContextError("unsafe_storage")
+    path = directory / "control.sock"
+
+    def check_socket():
+        info = path.lstat()
+        if (
+            not stat.S_ISSOCK(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_mode & 0o077
+            or [info.st_dev, info.st_ino] != expected
+        ):
+            raise ContextError("unsafe_storage")
+
+    if not hasattr(os, "pidfd_open"):
+        raise ContextError("peer_unavailable")
+    path_digest = hashlib.sha256(os.fsencode(os.path.abspath(config_path))).hexdigest()
+    config_digest = (
+        hashlib.sha256(read_protected_config(config_path)[1]).hexdigest()
+        if action == "refresh"
+        else None
+    )
+    nonce = secrets.token_hex(16)
+    deadline = time.monotonic() + 10
+    descriptor = None
+    try:
+        descriptor = os.pidfd_open(custody["pid"], 0)
+        poller = select.poll()
+        poller.register(descriptor, select.POLLIN | select.POLLHUP | select.POLLERR)
+        if poller.poll(0):
+            raise ContextError("unavailable")
+        check_socket()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(10)
+            connection.connect(str(path))
+            require_peer(connection, uid=os.getuid(), pid=custody["pid"])
+            check_socket()
+            if poller.poll(0):
+                raise ContextError("unavailable")
+            send_frame(
+                connection,
+                {
+                    "version": 1,
+                    "nonce": nonce,
+                    "payload": {
+                        "action": action,
+                        "config_path_sha256": path_digest,
+                        "config_sha256": config_digest,
+                    },
+                },
+                REQUEST_LIMIT,
+                deadline,
+            )
+            response = receive_frame(connection, RESPONSE_LIMIT, deadline)
+        if (
+            set(response) != {"version", "nonce", "payload"}
+            or type(response["version"]) is not int
+            or response["version"] != 1
+            or response["nonce"] != nonce
+        ):
+            raise ContextError("invalid_frame")
+        if isinstance(response["payload"], dict) and set(response["payload"]) == {"error"}:
+            raise ContextError(response["payload"]["error"])
+        if action in {"suspend", "cleanup"}:
+            remaining = max(0, int((deadline - time.monotonic()) * 1000))
+            if not poller.poll(remaining):
+                raise ContextError("shutdown_pending")
+        return response["payload"]
+    except OSError:
+        raise ContextError("unavailable") from None
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def cleanup_stopped(directory):
+    """Confirm a fully stopped owner while retaining its anti-replay receipt."""
+    import fcntl
+    import os
+    import stat
+
+    directory = _private_directory(directory)
+    try:
+        descriptor = os.open(directory / "service.lock", os.O_RDWR | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise ContextError("unsafe_storage")
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            for name in ("control.sock", "data.sock", "custody.json"):
+                path = directory / name
+                if path.exists() or path.is_symlink():
+                    raise ContextError("cleanup_pending")
+            return {"applied": True, "stopped": True, "epoch_receipt_retained": True}
+        finally:
+            os.close(descriptor)
+    except OSError:
+        raise ContextError("cleanup_pending") from None
+
+
+def dispatch(argv=None):
+    import argparse
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description="Manage the experimental local context owner")
+    parser.add_argument(
+        "action", choices=("preview", "start", "inspect", "refresh", "suspend", "revoke", "cleanup")
+    )
+    parser.add_argument("--config", required=True)
+    parser.add_argument("--directory", required=True)
+    parser.add_argument("--confirm", action="store_true")
+    args = parser.parse_args(argv)
+    config_path, directory = Path(args.config).absolute(), Path(args.directory).absolute()
+    try:
+        if args.action == "preview":
+            config, _ = read_protected_config(config_path)
+            snapshot, grant = configured_view(config)
+            output = {
+                "applied": False,
+                "revision": snapshot.revision,
+                "manifest": snapshot.sha256,
+                "destination": vars(grant.destination),
+                "labels": sorted(snapshot.files),
+                "files": len(snapshot.files),
+                "bytes": sum(map(len, snapshot.files.values())),
+            }
+        elif args.action == "inspect":
+            output = control(directory, "inspect", config_path)
+        elif not args.confirm:
+            output = {"applied": False, "action": args.action}
+        elif args.action == "start":
+            output = launch_worker(config_path, directory)
+        elif args.action == "cleanup" and not (directory / "custody.json").exists():
+            output = cleanup_stopped(directory)
+        else:
+            output = control(directory, args.action, config_path)
+        print(json.dumps(output, sort_keys=True))
+        return 0
+    except ContextError as error:
+        import re
+
+        reason = str(error)
+        print(
+            json.dumps(
+                {"error": reason if re.fullmatch(r"[a-z_]{1,64}", reason) else "owner_unavailable"}
+            )
+        )
+        return 1
+    except (OSError, ValueError):
+        print(json.dumps({"error": "owner_unavailable"}))
+        return 1
+
+
+if __name__ == "__main__":
+    import sys
+
+    if len(sys.argv) == 5 and sys.argv[1] == "--worker":
+        try:
+            _worker(sys.argv[2], sys.argv[3], int(sys.argv[4]))
+        except Exception:
+            sys.exit(1)
+    else:
+        sys.exit(dispatch())
