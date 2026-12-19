@@ -41,9 +41,10 @@ def setup_session(tmp_path):
 def test_section_ranges_and_exact_reads(tmp_path):
     _, _, _, session, item, data = setup_session(tmp_path)
     assert item.file_size == len(data) and not item.complete
-    assert [row[0] for row in item.sections] == ["preamble é", "# Same", "# Same"]
+    assert [row[0] for row in item.sections] == ["preamble", "section 2", "section 3"]
     result = session.read(item.handle, section=2)
     assert result.text == "# Same\nlate_key=42\n"
+    assert result.section_complete and not result.complete
     assert result.remaining_reads == 1 and result.remaining_tokens == 100 - len(result.text)
     assert data[result.start : result.end].decode() == result.text
     with pytest.raises(ContextError):
@@ -104,3 +105,32 @@ def test_revocation_during_count_discards_result(tmp_path):
     described = session.describe(result.evidence[0])
     with pytest.raises(ContextError, match="denied"):
         session.read(described.handle, section=1)
+
+
+def test_closed_malformed_and_zero_cost_rejected(tmp_path):
+    from dataclasses import replace
+
+    _, permit, _, session, item, _ = setup_session(tmp_path)
+    evidence = providers.native_search(permit, "late_key").evidence[0]
+    with pytest.raises(ContextError):
+        session.read([], section=1)
+    with pytest.raises(ContextError):
+        session.describe(replace(evidence, label=[]))
+    zero = ReadSession(permit, reads=1, tokens=100, count=lambda _: 0)
+    handle = zero.describe(evidence).handle
+    with pytest.raises(ContextError, match="budget_exceeded"):
+        zero.read(handle, section=1)
+    session.close()
+    with pytest.raises(ContextError):
+        session.describe(evidence)
+    with pytest.raises(ContextError):
+        session.read(item.handle, section=1)
+
+
+def test_metadata_does_not_expand_unread_headers(tmp_path):
+    secret = "private_body_value"
+    data = f"preamble {secret}\n# {secret}\nbody\n# {secret}\nmore\n".encode()
+    _, permit, _, _ = authorized(tmp_path, {"active.md": data})
+    evidence = providers.native_search(permit, "body").evidence[0]
+    item = ReadSession(permit, reads=1, tokens=100, count=len).describe(evidence)
+    assert secret not in repr(item.sections)

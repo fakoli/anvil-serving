@@ -1,8 +1,9 @@
 """Bounded, session-local follow-up reads over owner-validated evidence."""
 
+import re
 import secrets
 import threading
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from .export import ContextError, canonical, digest
 from .providers import Evidence, _generation, _source_id
@@ -18,6 +19,7 @@ class PartialEvidence:
     provenance: str
     file_size: int
     complete: bool
+    section_complete: bool
     sections: tuple
     handle: str
     remaining_reads: int
@@ -45,11 +47,21 @@ class ReadSession:
         self._count = count
         self._max_handles = max_handles
         self._handles = {}
+        self._closed = False
         self._lock = threading.Lock()
 
     def describe(self, evidence):
         with self._lock:
-            if not isinstance(evidence, Evidence) or len(self._handles) >= self._max_handles:
+            if (
+                self._closed
+                or not isinstance(evidence, Evidence)
+                or not isinstance(evidence.label, str)
+                or not isinstance(evidence.text, str)
+                or not isinstance(evidence.provenance, str)
+                or not isinstance(evidence.span_id, str)
+                or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}", evidence.provenance) is None
+                or len(self._handles) >= self._max_handles
+            ):
                 raise ContextError("invalid_evidence")
 
             def validate(files):
@@ -64,10 +76,14 @@ class ReadSession:
                         [generation, self._permit.grant.revision, file_id, digest(data), start, end]
                     )
                 )
+                try:
+                    encoded = evidence.text.encode("utf-8")
+                except UnicodeEncodeError:
+                    raise ContextError("invalid_evidence") from None
                 if not (
                     0 <= start < end <= len(data)
                     and end - start <= 4096
-                    and data[start:end] == evidence.text.encode("utf-8")
+                    and data[start:end] == encoded
                     and expected == evidence.span_id
                 ):
                     raise ContextError("invalid_evidence")
@@ -76,8 +92,7 @@ class ReadSession:
             size, section_ranges = self._permit.evaluate(validate)
             self._permit.check()
             handle = secrets.token_urlsafe(32)
-            self._handles[handle] = (evidence.label, evidence.provenance)
-            return PartialEvidence(
+            result = PartialEvidence(
                 evidence.label,
                 evidence.start,
                 evidence.end,
@@ -85,21 +100,36 @@ class ReadSession:
                 evidence.provenance,
                 size,
                 evidence.start == 0 and evidence.end == size,
+                any(
+                    evidence.start <= left and evidence.end >= right
+                    for _, left, right in section_ranges
+                ),
                 section_ranges,
                 handle,
                 self._reads,
                 self._tokens,
             )
+            if len(canonical(asdict(result))) > 32768:
+                raise ContextError("overflow")
+            self._permit.check()
+            self._handles[handle] = (evidence.label, evidence.provenance)
+            return result
 
     def close(self):
         """Revoke every retained handle in this session."""
         with self._lock:
+            self._closed = True
             self._handles.clear()
             self._reads = 0
 
     def read(self, handle, *, start=None, end=None, section=None):
         with self._lock:
-            if handle not in self._handles or self._reads <= 0:
+            if (
+                self._closed
+                or not isinstance(handle, str)
+                or handle not in self._handles
+                or self._reads <= 0
+            ):
                 raise ContextError("denied")
             label, provenance = self._handles[handle]
 
@@ -131,15 +161,13 @@ class ReadSession:
                 except UnicodeDecodeError:
                     raise ContextError("invalid_range") from None
                 cost = self._count(text)
-                if type(cost) is not int or cost < 0 or cost > self._tokens:
+                if type(cost) is not int or cost <= 0 or cost > self._tokens:
                     raise ContextError("budget_exceeded")
                 return left, right, text, cost, len(data), ranges(label, data)
 
             left, right, text, cost, size, section_ranges = self._permit.evaluate(load)
             self._permit.check()
-            self._reads -= 1
-            self._tokens -= cost
-            return PartialEvidence(
+            result = PartialEvidence(
                 label,
                 left,
                 right,
@@ -147,8 +175,18 @@ class ReadSession:
                 provenance,
                 size,
                 left == 0 and right == size,
+                any(
+                    left <= section_left and right >= section_right
+                    for _, section_left, section_right in section_ranges
+                ),
                 section_ranges,
                 handle,
-                self._reads,
-                self._tokens,
+                self._reads - 1,
+                self._tokens - cost,
             )
+            if len(canonical(asdict(result))) > 32768:
+                raise ContextError("overflow")
+            self._permit.check()
+            self._reads -= 1
+            self._tokens -= cost
+            return result

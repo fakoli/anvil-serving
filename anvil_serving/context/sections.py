@@ -1,6 +1,7 @@
 """Bounded section selection and one-hop references inside a checked grant."""
 
 import re
+from itertools import islice
 from posixpath import dirname, join, normpath
 
 from .fields import tokens
@@ -121,7 +122,7 @@ def ranges(label, data):
         "ini": _TABLE,
         "cfg": _TABLE,
     }.get(suffix)
-    matches = list(marker.finditer(data)) if marker else []
+    matches = list(islice(marker.finditer(data), 129)) if marker else []
     if len(matches) > 128:
         from .export import ContextError
 
@@ -134,12 +135,10 @@ def ranges(label, data):
         end = starts[index + 1] if index + 1 < len(starts) else len(data)
         if start == end:
             continue
-        title = data[start : data.find(b"\n", start) if b"\n" in data[start:] else end].decode(
-            "utf-8"
+        title = (
+            "preamble"
+            if start == 0 and (not matches or matches[0].start() != 0)
+            else f"section {index + 1}"
         )
-        if len(title.encode("utf-8")) > 1024:
-            from .export import ContextError
-
-            raise ContextError("section_overflow")
         result.append((title, start, end))
     return tuple(result)
