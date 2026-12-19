@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 from itertools import islice
+import math
+import re
 import time
 
 from .export import ContextError, canonical, digest
@@ -35,19 +37,40 @@ class Evidence:
     provenance: str
 
 
+def _generation(grant):
+    return digest(
+        canonical(
+            [
+                grant.collection,
+                grant.revision,
+                grant.manifest,
+                grant.epoch,
+                sorted(grant.labels),
+                grant.expires,
+                vars(grant.caller),
+                vars(grant.destination),
+            ]
+        )
+    )
+
+
 def _source_id(grant, label):
-    return digest(canonical([grant.manifest, grant.revision, label]))
+    return digest(canonical([_generation(grant), label]))
 
 
-def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: False):
+def _valid_timeout(timeout):
+    return type(timeout) in (int, float) and math.isfinite(timeout) and 0 < timeout <= 0.25
+
+
+def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: False, _deadline=None):
     """Ask a provider for candidates and hydrate only from the checked owner view.
 
     Providers must cooperate with the supplied check for prompt cancellation. Results
     are checked again after each call and before release, including permit revocation.
     """
-    if type(limit) is not int or not 1 <= limit <= 256 or not 0 < timeout <= 0.25:
+    if type(limit) is not int or not 1 <= limit <= 256 or not _valid_timeout(timeout):
         raise ContextError("invalid_provider_request")
-    deadline = time.monotonic() + timeout
+    deadline = _deadline if _deadline is not None else time.monotonic() + timeout
 
     def check():
         if cancelled():
@@ -60,7 +83,7 @@ def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: Fals
         grant = permit.grant
         sources = {_source_id(grant, label): (label, data) for label, data in files.items()}
         catalog = tuple(Source(key, digest(data)) for key, (_, data) in sorted(sources.items()))
-        offered = iter(provider(catalog, grant.revision, grant.manifest, check))
+        offered = iter(provider(catalog, grant.revision, _generation(grant), check))
 
         def checked():
             while True:
@@ -78,19 +101,24 @@ def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: Fals
         evidence = []
         for item in items:
             check()
-            if not isinstance(item, Candidate) or item.file_id not in sources:
+            if (
+                not isinstance(item, Candidate)
+                or not isinstance(item.file_id, str)
+                or item.file_id not in sources
+            ):
                 raise ContextError("invalid_candidate")
             label, data = sources[item.file_id]
             if not (
                 item.revision == grant.revision
-                and item.generation == grant.manifest
+                and item.generation == _generation(grant)
                 and item.blob == digest(data)
                 and type(item.start) is int
                 and type(item.end) is int
                 and 0 <= item.start < item.end <= len(data)
+                and item.end - item.start <= 4096
                 and isinstance(item.text, str)
                 and isinstance(item.provenance, str)
-                and 0 < len(item.provenance) <= 128
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}", item.provenance) is not None
             ):
                 raise ContextError("invalid_candidate")
             try:
@@ -100,7 +128,16 @@ def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: Fals
             if text != item.text:
                 raise ContextError("invalid_candidate")
             span_id = digest(
-                canonical([grant.manifest, grant.revision, item.blob, item.start, item.end])
+                canonical(
+                    [
+                        _generation(grant),
+                        grant.revision,
+                        item.file_id,
+                        item.blob,
+                        item.start,
+                        item.end,
+                    ]
+                )
             )
             evidence.append(Evidence(span_id, label, item.start, item.end, text, item.provenance))
         check()
@@ -109,3 +146,118 @@ def hydrate(permit, provider, *, limit=256, timeout=0.25, cancelled=lambda: Fals
     result = permit.evaluate(evaluate)
     check()
     return result
+
+
+@dataclass(frozen=True)
+class NativeResult:
+    version: str
+    candidates: int
+    saturated: bool
+    evidence: tuple[Evidence, ...]
+
+
+def native_search(
+    permit, question, *, strategy="v1", hints=(), timeout=0.25, cancelled=lambda: False
+):
+    """Validate existing native output without changing its ranking or packing."""
+    from . import search
+
+    if strategy not in ("v1", "v4") or not _valid_timeout(timeout):
+        raise ContextError("invalid_provider_request")
+    deadline = time.monotonic() + timeout
+    native = search.search(
+        permit,
+        question,
+        strategy=strategy,
+        hints=hints,
+        timeout=timeout,
+        cancelled=cancelled,
+        _deadline=deadline,
+    )
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise ContextError("deadline")
+
+    def offer(catalog, revision, generation, check):
+        blobs = {source.file_id: source.blob for source in catalog}
+        for record in native.records:
+            check()
+            file_id = _source_id(permit.grant, record.label)
+            if file_id not in blobs or digest(record.text.encode("utf-8")) != record.sha256:
+                raise ContextError("invalid_candidate")
+            yield Candidate(
+                file_id,
+                revision,
+                generation,
+                blobs[file_id],
+                record.start,
+                record.end,
+                record.text,
+                f"native/{strategy}",
+            )
+
+    evidence = hydrate(
+        permit, offer, limit=6, timeout=remaining, cancelled=cancelled, _deadline=deadline
+    )
+    return NativeResult(strategy, native.candidates, native.saturated, evidence)
+
+
+def native_candidates(
+    permit, question, *, strategy="v1", hints=(), timeout=0.25, cancelled=lambda: False
+):
+    """Return ranked native candidates before section selection and packing.
+
+    Native rankers are trusted in-process implementations. Their work checks the
+    deadline cooperatively; this API does not execute arbitrary remote workers.
+    """
+    from . import search
+
+    if strategy not in ("v1", "v4") or not _valid_timeout(timeout):
+        raise ContextError("invalid_provider_request")
+    deadline = time.monotonic() + timeout
+
+    def check():
+        if cancelled():
+            raise ContextError("cancelled")
+        if time.monotonic() >= deadline:
+            raise ContextError("deadline")
+
+    check()
+    terms = search._validate_query(question, hints, strategy)
+
+    def rank(files, index):
+        ranked, saturated, _, _ = search._rank_candidates(
+            files, index, terms, question, strategy, check
+        )
+        records = []
+        for row in ranked:
+            check()
+            label, start, end = row[-3:]
+            data = files[label]
+            records.append((label, start, end, data[start:end].decode("utf-8")))
+        return records, saturated
+
+    records, saturated = permit.evaluate_indexed(rank)
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise ContextError("deadline")
+
+    def offer(catalog, revision, generation, check):
+        blobs = {source.file_id: source.blob for source in catalog}
+        for label, start, end, text in records:
+            check()
+            file_id = _source_id(permit.grant, label)
+            yield Candidate(
+                file_id,
+                revision,
+                generation,
+                blobs[file_id],
+                start,
+                end,
+                text,
+                f"native/{strategy}",
+            )
+
+    evidence = hydrate(permit, offer, timeout=remaining, cancelled=cancelled, _deadline=deadline)
+    check()
+    return NativeResult(strategy, len(records), saturated, evidence)
