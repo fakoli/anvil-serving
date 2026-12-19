@@ -119,3 +119,16 @@ is exhausted; restart and a new approval are then required for data access.
 Control commands use a separate fresh per-connection challenge, so data traffic
 cannot exhaust lifecycle control. If a response would exceed the frame limit,
 the owner drops trailing verified excerpts to keep the response within the bound.
+
+To create a scoped candidate, put the absolute `root`, `collection`, pinned
+`revision`, `epoch`, list of `paths`, and `package` prefix in a protected JSON
+file, then run:
+
+```sh
+anvil-serving router context-local --spec /path/to/candidate.json
+```
+
+Review the returned candidate before copying its `reviewed`, `manifest`, and
+`package` values into the owner declaration. The package is included in the
+manifest and is enforced again during refresh. Candidate generation does not
+approve or activate the view.

@@ -247,13 +247,16 @@ def test_configured_view_requires_exact_review(tmp_path):
     subprocess.run(
         ["git", "-C", str(tmp_path), "config", "user.email", "synthetic@example.test"], check=True
     )
-    (tmp_path / "code.py").write_text("def example():\n    pass\n")
-    subprocess.run(["git", "-C", str(tmp_path), "add", "code.py"], check=True)
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "code.py").write_text("def example():\n    pass\n")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "pkg/code.py"], check=True)
     subprocess.run(["git", "-C", str(tmp_path), "commit", "-qm", "fixture"], check=True)
     revision = subprocess.check_output(
         ["git", "-C", str(tmp_path), "rev-parse", "HEAD"], text=True
     ).strip()
-    reviewed = {"code.py": hashlib.sha256((tmp_path / "code.py").read_bytes()).hexdigest()}
+    reviewed = {
+        "pkg/code.py": hashlib.sha256((tmp_path / "pkg" / "code.py").read_bytes()).hexdigest()
+    }
     snapshot = preview(
         tmp_path,
         collection="project",
@@ -261,9 +264,11 @@ def test_configured_view_requires_exact_review(tmp_path):
         epoch=1,
         destination="context-local",
         reviewed=reviewed,
+        scope="pkg",
     )
     config = {
         "version": 1,
+        "package": "pkg",
         "root": str(tmp_path),
         "ref": "HEAD",
         "collection": "project",
@@ -284,7 +289,23 @@ def test_configured_view_requires_exact_review(tmp_path):
         "peer_uid": os.getuid(),
         "peer_pid": os.getpid(),
     }
-    assert configured_view(config)[0].sha256 == snapshot.sha256
+    from anvil_serving.context_harness import prepare_candidate
+
+    candidate = prepare_candidate(
+        str(tmp_path),
+        collection="project",
+        revision=revision,
+        epoch=1,
+        paths=["pkg/code.py"],
+        package="pkg",
+    )
+    assert candidate["manifest"] == snapshot.sha256
+    assert configured_view(config)[0].sha256 == candidate["manifest"]
+    for invalid in (0, 2**40):
+        with pytest.raises(ContextError, match="invalid_config"):
+            configured_view({**config, "peer_pid": invalid})
+    with pytest.raises(ContextError, match="invalid_config"):
+        configured_view({**config, "caller": {"principal": 42, "client": "client"}})
     config["manifest"] = "0" * 64
     with pytest.raises(ContextError, match="approval_mismatch"):
         configured_view(config)
@@ -424,6 +445,21 @@ def test_real_worker_restart_denies_replay(tmp_path):
         pid = json.loads(launched.stdout)["pid"]
         assert control(state, "inspect", config_path)["active"] is None
         assert control(state, "refresh", config_path)["active"] == revision
+        stalled = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            stalled.connect(str(state / "control.sock"))
+            from anvil_serving.context.transport import _read
+
+            _read(stalled, 32, time.monotonic() + 1)
+            inspected = control(state, "inspect", config_path)
+            assert inspected["active"] == revision
+            assert inspected["last_verification"] is not None
+            assert inspected["generation_age"] >= 0
+            assert exchange(
+                state / "data.sock", {"query": "example"}, owner_uid=os.getuid(), owner_pid=pid
+            )["records"]
+        finally:
+            stalled.close()
         from anvil_serving.context.transport import _read
 
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as first:
@@ -544,11 +580,15 @@ def test_real_worker_restart_denies_replay(tmp_path):
         changed["destination"] = {**config["destination"], "route_revision": "changed"}
         config_path.write_text(json.dumps(changed))
         config_path.write_text(json.dumps(config))
+        for _ in range(60):
+            if control(state, "inspect", config_path)["active"] is None:
+                break
+            time.sleep(0.05)
+        assert control(state, "inspect", config_path)["active"] is None
         with pytest.raises(ContextError):
             exchange(
                 state / "data.sock", {"query": "example"}, owner_uid=os.getuid(), owner_pid=pid
             )
-        assert control(state, "inspect", config_path)["active"] is None
         assert control(state, "revoke", config_path)["active"] is None
         with pytest.raises(ContextError, match="stale_epoch"):
             control(state, "refresh", config_path)
@@ -588,12 +628,76 @@ def test_real_worker_restart_denies_replay(tmp_path):
         assert control(state, "inspect", config_path)["active"] is None
         with pytest.raises(ContextError, match="stale_epoch"):
             control(state, "refresh", config_path)
+        peer = subprocess.Popen(
+            [sys.executable, "-c", "import sys; sys.stdin.read()"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=environment,
+        )
+        try:
+            config["epoch"] = 2
+            config["peer_pid"] = peer.pid
+            config["expires"] = time.time() + 60
+            config["manifest"] = preview(
+                root,
+                collection="project",
+                revision=revision,
+                epoch=2,
+                destination="context-local",
+                reviewed=reviewed,
+            ).sha256
+            config_path.write_text(json.dumps(config))
+            assert control(state, "refresh", config_path)["active"] == revision
+            descriptors_before = len(os.listdir(f"/proc/{pid}/fd"))
+            peer.stdin.close()
+            peer.wait(timeout=5)
+            for _ in range(60):
+                if control(state, "inspect", config_path)["active"] is None:
+                    break
+                time.sleep(0.05)
+            assert control(state, "inspect", config_path)["active"] is None
+            assert len(os.listdir(f"/proc/{pid}/fd")) < descriptors_before
+        finally:
+            if peer.poll() is None:
+                peer.terminate()
+                peer.wait(timeout=5)
+        config["epoch"] = 3
+        config["peer_pid"] = os.getpid()
+        config["expires"] = time.time() + 3
+        config["manifest"] = preview(
+            root,
+            collection="project",
+            revision=revision,
+            epoch=3,
+            destination="context-local",
+            reviewed=reviewed,
+        ).sha256
+        config_path.write_text(json.dumps(config))
+        assert control(state, "refresh", config_path)["active"] == revision
+        for _ in range(120):
+            if control(state, "inspect", config_path)["active"] is None:
+                break
+            time.sleep(0.05)
+        assert control(state, "inspect", config_path)["active"] is None
+        config["peer_pid"] = 2**40
+        config_path.write_text(json.dumps(config))
+        with pytest.raises(ContextError, match="invalid_config"):
+            control(state, "refresh", config_path)
+        assert control(state, "inspect", config_path)["active"] is None
+        config["peer_pid"] = os.getpid()
+        config_path.write_text(json.dumps(config))
         for name in ("staging-abcdefgh", "generation-999"):
             leftover = state / "generations" / name
             leftover.mkdir()
             with pytest.raises(ContextError, match="cleanup_pending"):
                 control(state, "cleanup", config_path)
             assert leftover.is_dir()
+            for _ in range(100):
+                if not os.path.exists(f"/proc/{pid}"):
+                    break
+                time.sleep(0.01)
+            assert not os.path.exists(f"/proc/{pid}")
             leftover.rmdir()
             pid = launch_worker(config_path, state)["pid"]
         (state / "generations" / "receipt.json").unlink()
@@ -738,3 +842,191 @@ def test_stopped_cleanup_rejects_unreclaimed_artifacts(tmp_path):
     (generations / "staging-abcdefgh").mkdir()
     with pytest.raises(ContextError, match="cleanup_pending"):
         cleanup_stopped(state)
+
+
+def test_handoff_checks_authority_after_serialization(monkeypatch):
+    import threading
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from anvil_serving.context import owner as module
+
+    grant = SimpleNamespace(caller="c", destination="d", collection="v", revision="r")
+    state = {"valid": True}
+
+    class Permit:
+        def __init__(self):
+            self.grant = grant
+
+        def check(self):
+            if not state["valid"]:
+                raise ContextError("denied")
+
+    class Generations:
+        _lock = threading.RLock()
+
+        @contextmanager
+        def bind(self, *args):
+            yield Permit()
+
+    class Result:
+        def wire(self):
+            state["valid"] = False
+            return b'{"records":["source"]}'
+
+    monkeypatch.setattr(module, "search", lambda *args, **kwargs: Result())
+    left, right = socket.socketpair()
+    with left, right:
+        with pytest.raises(ContextError, match="denied"):
+            module.ContextOwner(Generations(), grant).serve_lookup(
+                left, {"nonce": "a" * 32, "payload": {"query": "x"}}, time.monotonic() + 1
+            )
+        right.settimeout(0.01)
+        with pytest.raises(TimeoutError):
+            right.recv(1)
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "fork") or not hasattr(os, "pidfd_open") or not hasattr(socket, "SO_PEERCRED"),
+    reason="Linux process and peer APIs required",
+)
+def test_revoke_during_paused_refresh_does_not_publish(tmp_path):
+    import hashlib
+    import json
+    import select
+    import subprocess
+    import threading
+    from anvil_serving.context import owner
+    from anvil_serving.context.export import preview
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "Synthetic"], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "config", "user.email", "synthetic@example.test"], check=True
+    )
+    (repo / "pkg").mkdir()
+    (repo / "pkg" / "code.py").write_text("def example():\n    pass\n")
+    subprocess.run(["git", "-C", str(repo), "add", "pkg/code.py"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "fixture"], check=True)
+    revision = subprocess.check_output(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True
+    ).strip()
+    reviewed = {"pkg/code.py": hashlib.sha256((repo / "pkg" / "code.py").read_bytes()).hexdigest()}
+    snapshot = preview(
+        repo,
+        collection="project",
+        revision=revision,
+        epoch=1,
+        destination="context-local",
+        reviewed=reviewed,
+        scope="pkg",
+    )
+    config = {
+        "version": 1,
+        "package": "pkg",
+        "root": str(repo),
+        "ref": "HEAD",
+        "collection": "project",
+        "revision": revision,
+        "epoch": 1,
+        "destination": {
+            "alias": "alias",
+            "route_revision": "route",
+            "endpoint": "context-local",
+            "model_revision": "model",
+            "template": "template",
+            "tokenizer": "tokenizer",
+        },
+        "caller": {"principal": "owner", "client": "client"},
+        "reviewed": reviewed,
+        "manifest": snapshot.sha256,
+        "expires": time.time() + 60,
+        "peer_uid": os.getuid(),
+        "peer_pid": os.getpid(),
+    }
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    state = private / "state"
+    state.mkdir(mode=0o700)
+    path = private / "config.json"
+    path.write_text(json.dumps(config))
+    path.chmod(0o600)
+    parent_socket, child_socket = socket.socketpair()
+    ready_read, ready_write = os.pipe()
+    release_read, release_write = os.pipe()
+    child = os.fork()
+    if child == 0:
+        try:
+            parent_socket.close()
+            os.close(ready_read)
+            os.close(release_write)
+            original = owner.configured_view
+            count = [0]
+
+            def paused(value):
+                count[0] += 1
+                if count[0] == 2:
+                    os.write(ready_write, b"R")
+                    os.read(release_read, 1)
+                return original(value)
+
+            owner.configured_view = paused
+            owner._worker(str(path), str(state), child_socket.detach())
+            os._exit(0)
+        except BaseException:
+            os._exit(1)
+    child_socket.close()
+    os.close(ready_write)
+    os.close(release_read)
+    errors = []
+    thread = None
+    try:
+        parent_socket.settimeout(5)
+        assert parent_socket.recv(1) == b"R"
+        parent_socket.sendall(b"A")
+        assert owner.control(state, "refresh", path)["active"] == revision
+        config["epoch"] = 2
+        config["manifest"] = preview(
+            repo,
+            collection="project",
+            revision=revision,
+            epoch=2,
+            destination="context-local",
+            reviewed=reviewed,
+            scope="pkg",
+        ).sha256
+        path.write_text(json.dumps(config))
+
+        def refresh():
+            try:
+                owner.control(state, "refresh", path)
+            except ContextError as error:
+                errors.append(str(error))
+
+        thread = threading.Thread(target=refresh)
+        thread.start()
+        assert select.select([ready_read], [], [], 5)[0]
+        assert os.read(ready_read, 1) == b"R"
+        assert owner.control(state, "inspect", path)["building"] is True
+        assert owner.control(state, "revoke", path)["active"] is None
+        os.write(release_write, b"X")
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+        assert errors
+        assert owner.control(state, "inspect", path)["active"] is None
+        owner.control(state, "cleanup", path)
+    finally:
+        parent_socket.close()
+        os.close(ready_read)
+        os.close(release_write)
+        if thread is not None:
+            thread.join(timeout=5)
+        if (state / "custody.json").exists():
+            try:
+                owner.control(state, "cleanup", path)
+            except ContextError:
+                import signal
+
+                os.kill(child, signal.SIGKILL)
+        os.waitpid(child, 0)

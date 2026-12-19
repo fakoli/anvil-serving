@@ -37,7 +37,7 @@ class ContextOwner:
 
     def serve_lookup(self, connection, request, deadline, *, cancelled=lambda: False):
         """Run native search and hand off its result while its grant is pinned."""
-        from .transport import RESPONSE_LIMIT, send_frame
+        from .transport import RESPONSE_LIMIT, encode_frame, send_encoded_frame
 
         payload = request["payload"]
         if (
@@ -59,33 +59,24 @@ class ContextOwner:
                 if permit.grant != self.grant:
                     raise ContextError("denied")
                 result = search(permit, payload["query"], _deadline=deadline, cancelled=cancelled)
-                # Linearize the last authority check and bounded handoff against
-                # revocation. The send timeout cannot exceed the request deadline.
+                response = json.loads(result.wire())
+                response.pop("nonce", None)
+                while True:
+                    try:
+                        frame = encode_frame(
+                            {"version": 1, "nonce": request["nonce"], "payload": response},
+                            RESPONSE_LIMIT,
+                        )
+                        break
+                    except ContextError as error:
+                        if str(error) != "invalid_frame" or not response["records"]:
+                            raise
+                        response["records"].pop()
                 with self.generations._lock:
                     permit.check()
                     if cancelled() or time.monotonic() >= deadline:
                         raise ContextError("cancelled")
-                    response = json.loads(result.wire())
-                    response.pop("nonce", None)
-                    from .export import canonical
-
-                    while (
-                        len(
-                            canonical(
-                                {"version": 1, "nonce": request["nonce"], "payload": response}
-                            )
-                        )
-                        > RESPONSE_LIMIT
-                    ):
-                        if not response["records"]:
-                            raise ContextError("invalid_frame")
-                        response["records"].pop()
-                    send_frame(
-                        connection,
-                        {"version": 1, "nonce": request["nonce"], "payload": response},
-                        RESPONSE_LIMIT,
-                        deadline,
-                    )
+                    send_encoded_frame(connection, frame, deadline)
 
         return operation()
 
@@ -193,7 +184,11 @@ def configured_view(config):
         "peer_uid",
         "peer_pid",
     }
-    if set(config) != expected or type(config["version"]) is not int or config["version"] != 1:
+    if (
+        set(config) not in (expected, expected | {"package"})
+        or type(config["version"]) is not int
+        or config["version"] != 1
+    ):
         raise ContextError("invalid_config")
     if (
         not isinstance(config["root"], str)
@@ -205,8 +200,10 @@ def configured_view(config):
         != {"alias", "route_revision", "endpoint", "model_revision", "template", "tokenizer"}
         or type(config["peer_uid"]) is not int
         or config["peer_uid"] < 0
+        or any(not isinstance(value, str) or not value for value in config["caller"].values())
+        or any(not isinstance(value, str) or not value for value in config["destination"].values())
         or type(config["peer_pid"]) is not int
-        or config["peer_pid"] <= 0
+        or not 0 < config["peer_pid"] <= 2**31 - 1
     ):
         raise ContextError("invalid_config")
     try:
@@ -219,6 +216,7 @@ def configured_view(config):
             epoch=config["epoch"],
             destination=destination.endpoint,
             reviewed=config["reviewed"],
+            scope=config.get("package"),
         )
         grant = Grant(
             caller,
@@ -305,6 +303,9 @@ def launch_worker(config_path, directory):
         if not select.select([parent], [], [], 10)[0] or parent.recv(1) != b"R":
             raise ContextError("startup_failed")
         parent.sendall(b"A")
+        import threading
+
+        threading.Thread(target=process.wait, daemon=True).start()
         return {"pid": process.pid, "started": True, "applied": True}
     except (OSError, ContextError):
         if process is not None:
@@ -372,6 +373,11 @@ def _worker(config_path, directory, handshake_descriptor):
     reconcile_thread = None
     threads_lock = threading.Lock()
     slots = threading.BoundedSemaphore(2)
+    control_slots = threading.BoundedSemaphore(4)
+    refresh_slot = threading.Lock()
+    authority_lock = threading.RLock()
+    authority_version = [0]
+    verification_time = [None]
     closing = threading.Event()
     current_owner = [None]
     data_nonces = DataNonces()
@@ -529,15 +535,26 @@ def _worker(config_path, directory, handshake_descriptor):
                         raise ContextError("denied")
                     if action == "inspect":
                         response = generations.status()
+                        response["building"] = response["building"] or refresh_slot.locked()
+                        response["last_verification"] = verification_time[0]
+                        response["generation_age"] = (
+                            None
+                            if verification_time[0] is None
+                            else max(0, time.time() - verification_time[0])
+                        )
                     elif action == "refresh":
-                        disconnect = select.poll()
-                        disconnect.register(
-                            connection, select.POLLHUP | select.POLLERR | select.POLLNVAL
-                        )
-                        policy_guard.cancelled = lambda: (
-                            time.monotonic() >= deadline or bool(disconnect.poll(0))
-                        )
+                        with authority_lock:
+                            if not refresh_slot.acquire(blocking=False):
+                                raise ContextError("busy")
+                            refresh_version = authority_version[0]
                         try:
+                            disconnect = select.poll()
+                            disconnect.register(
+                                connection, select.POLLHUP | select.POLLERR | select.POLLNVAL
+                            )
+                            policy_guard.cancelled = lambda: (
+                                time.monotonic() >= deadline or bool(disconnect.poll(0))
+                            )
                             selected, content, expected = _read_protected_config(config_path)
                             if payload["config_sha256"] != hashlib.sha256(content).hexdigest():
                                 raise ContextError("denied")
@@ -554,12 +571,15 @@ def _worker(config_path, directory, handshake_descriptor):
                                     raise ContextError("denied")
                                 generations.hint()
                                 generations.tick()
-                                approval = generations.approve(
-                                    snapshot,
-                                    grant,
-                                    approved_sha256=selected["manifest"],
-                                    expected_policy=expected,
-                                )
+                                with authority_lock:
+                                    if authority_version[0] != refresh_version or closing.is_set():
+                                        raise ContextError("cancelled")
+                                    approval = generations.approve(
+                                        snapshot,
+                                        grant,
+                                        approved_sha256=selected["manifest"],
+                                        expected_policy=expected,
+                                    )
                                 generations.publish(
                                     snapshot,
                                     grant,
@@ -569,30 +589,42 @@ def _worker(config_path, directory, handshake_descriptor):
                                 if peer_poller.poll(0) or policy_guard.cancelled():
                                     generations.revoke()
                                     raise ContextError("denied")
-                                with threads_lock:
-                                    old = current_owner[0]
-                                    current_owner[0] = (
-                                        ContextOwner(generations, grant),
-                                        selected["peer_uid"],
-                                        selected["peer_pid"],
-                                        peer_descriptor,
-                                    )
-                                    peer_descriptor = None
-                                    if old is not None:
-                                        os.close(old[3])
+                                with authority_lock:
+                                    if (
+                                        authority_version[0] != refresh_version
+                                        or closing.is_set()
+                                        or policy_guard.cancelled()
+                                    ):
+                                        raise ContextError("cancelled")
+                                    with threads_lock:
+                                        old = current_owner[0]
+                                        current_owner[0] = (
+                                            ContextOwner(generations, grant),
+                                            selected["peer_uid"],
+                                            selected["peer_pid"],
+                                            peer_descriptor,
+                                        )
+                                        peer_descriptor = None
+                                        if old is not None:
+                                            os.close(old[3])
+                                    verification_time[0] = time.time()
                             finally:
                                 if peer_descriptor is not None:
                                     os.close(peer_descriptor)
                             response = generations.status()
                         finally:
-                            del policy_guard.cancelled
+                            if hasattr(policy_guard, "cancelled"):
+                                del policy_guard.cancelled
+                            refresh_slot.release()
                     elif action in {"revoke", "suspend", "cleanup"}:
-                        with threads_lock:
-                            old = current_owner[0]
-                            current_owner[0] = None
-                            if old is not None:
-                                os.close(old[3])
-                        generations.revoke()
+                        with authority_lock:
+                            authority_version[0] += 1
+                            generations.revoke()
+                            with threads_lock:
+                                old = current_owner[0]
+                                current_owner[0] = None
+                                if old is not None:
+                                    os.close(old[3])
                         response = generations.status()
                         if action in {"suspend", "cleanup"}:
                             if action == "suspend" and (
@@ -623,12 +655,31 @@ def _worker(config_path, directory, handshake_descriptor):
                 )
 
         def invalidate_owner():
-            generations.revoke()
-            with threads_lock:
-                old = current_owner[0]
-                current_owner[0] = None
-                if old is not None:
-                    os.close(old[3])
+            with authority_lock:
+                authority_version[0] += 1
+                generations.revoke()
+                with threads_lock:
+                    old = current_owner[0]
+                    current_owner[0] = None
+                    if old is not None:
+                        os.close(old[3])
+
+        def retire_inactive():
+            with generations._lock, threads_lock:
+                generations._current_policy()
+                generations._reclaim_retired()
+                active = current_owner[0]
+                generation = generations._active
+                if active is None:
+                    return
+                peer_poll = select.poll()
+                peer_poll.register(active[3], select.POLLIN | select.POLLHUP | select.POLLERR)
+                peer_gone = bool(peer_poll.poll(0))
+                if generation is None or generation.grant != active[0].grant or peer_gone:
+                    if generation is not None and generation.grant == active[0].grant and peer_gone:
+                        generations.revoke()
+                    current_owner[0] = None
+                    os.close(active[3])
 
         def reconcile():
             while not closing.wait(40):
@@ -645,14 +696,32 @@ def _worker(config_path, directory, handshake_descriptor):
                 generations.tick()
             except ContextError:
                 invalidate_owner()
+            try:
+                retire_inactive()
+            except ContextError:
+                invalidate_owner()
             readable, _, _ = select.select(listeners, [], [], 1)
             for listener in readable:
                 connection, _ = listener.accept()
                 if listener is listeners[0]:
-                    try:
-                        control_request(connection)
-                    except (ContextError, OSError):
+                    if not control_slots.acquire(blocking=False):
                         connection.close()
+                        continue
+
+                    def run_control(conn):
+                        try:
+                            control_request(conn)
+                        except (ContextError, OSError):
+                            conn.close()
+                        finally:
+                            control_slots.release()
+                            with threads_lock:
+                                threads.discard(threading.current_thread())
+
+                    thread = threading.Thread(target=run_control, args=(connection,))
+                    with threads_lock:
+                        threads.add(thread)
+                    thread.start()
                 elif not slots.acquire(blocking=False):
                     try:
                         deadline = time.monotonic() + 0.25
@@ -894,6 +963,7 @@ def dispatch(argv=None):
             output = {
                 "applied": False,
                 "revision": snapshot.revision,
+                "package": snapshot.scope,
                 "manifest": snapshot.sha256,
                 "destination": vars(grant.destination),
                 "labels": sorted(snapshot.files),

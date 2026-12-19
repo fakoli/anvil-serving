@@ -97,23 +97,32 @@ def receive_frame(connection, limit, deadline):
     return value
 
 
-def send_frame(connection, value, limit, deadline):
+def encode_frame(value, limit):
     try:
         data = canonical(value)
-        if not data or len(data) > limit:
-            raise ContextError("invalid_frame")
+    except (TypeError, ValueError, RecursionError):
+        raise ContextError("invalid_frame") from None
+    if not data or len(data) > limit:
+        raise ContextError("invalid_frame")
+    return struct.pack("!I", len(data)) + data
+
+
+def send_encoded_frame(connection, frame, deadline):
+    try:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise ContextError("timeout")
         connection.settimeout(remaining)
-        connection.sendall(struct.pack("!I", len(data)) + data)
+        connection.sendall(frame)
         connection.shutdown(socket.SHUT_WR)
-    except ContextError:
-        raise
     except TimeoutError:
         raise ContextError("timeout") from None
-    except (OSError, TypeError, ValueError, RecursionError):
+    except OSError:
         raise ContextError("disconnected") from None
+
+
+def send_frame(connection, value, limit, deadline):
+    send_encoded_frame(connection, encode_frame(value, limit), deadline)
 
 
 def exchange(path, payload, *, owner_uid, owner_pid):
