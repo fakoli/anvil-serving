@@ -876,6 +876,25 @@ def test_full_admission_real_patch_diagnosis_and_named_actions(tmp_path, isolate
             transaction_spec_sha256=spec_pin,
         )
 
+    from anvil_serving.benchmarking.context_inventory import ordinary_tool_contract
+
+    entries = [
+        replace(
+            entry,
+            tool_pins=(
+                *entry.tool_pins,
+                artifact(
+                    ordinary_tool_contract(
+                        "named-actions/v2"
+                        if entry.case.family == "tool"
+                        else materials[entry.case.task_id].submission_mode
+                    )
+                ),
+            ),
+        )
+        for entry in entries
+    ]
+
     def admit(candidates=entries, inputs=materials):
         bound = [
             replace(
@@ -900,6 +919,21 @@ def test_full_admission_real_patch_diagnosis_and_named_actions(tmp_path, isolate
     assert result["entries"] == 5
     assert result["control_outcomes"]["development"]["kind"] == "repository-executable"
     assert result["control_outcomes"]["negative"]["kind"] == "named-actions/v2"
+    assert result["control_outcomes"]["development"]["participant_tools"]["search_probes"] == 1
+    for pins in (
+        entries[0].tool_pins[:1],
+        (entries[0].tool_pins[0], entries[0].tool_pins[0]),
+        (*entries[0].tool_pins, artifact(b"extra capability")),
+    ):
+        with pytest.raises(BenchmarkJobError, match="independent verification failed"):
+            admit([replace(entries[0], tool_pins=pins), *entries[1:]])
+    with pytest.raises(BenchmarkJobError, match="independent verification failed"):
+        admit(
+            inputs={
+                **materials,
+                "decision": replace(materials["decision"], transaction_spec_sha256=""),
+            }
+        )
     # Deletion-derived bytes are allowed only in their own pre-patch target.
     leaked = b"prefix\ndef value(): return 11\n\nsuffix"
     bad_entry = replace(entries[1], case=replace(entries[1].case, prompt_sha256=artifact(leaked)))
@@ -948,3 +982,62 @@ def test_full_admission_real_patch_diagnosis_and_named_actions(tmp_path, isolate
             [entries[0], bad_entry, *entries[2:]],
             {**materials, "calibration": replace(materials["calibration"], prompt=spec_bytes)},
         )
+
+
+def test_ordinary_participant_tools_are_bounded_and_exact():
+    from anvil_serving.benchmarking.context_inventory import (
+        ordinary_source_operation,
+        ordinary_participant_submission,
+    )
+
+    files = {"a.py": b"alpha alpha", "b.py": b"alpha BETA"}
+    unicode_files = {"unicode.txt": "é x é".encode()}
+    assert (
+        ordinary_source_operation(
+            unicode_files, {"operation": "read", "path": "unicode.txt", "start": 0, "length": 2}
+        )["content"]
+        == "é".encode()
+    )
+    assert ordinary_source_operation(unicode_files, {"operation": "search", "query": "é"})[
+        "matches"
+    ] == [
+        {"path": "unicode.txt", "start": 0, "end": 2},
+        {"path": "unicode.txt", "start": 5, "end": 7},
+    ]
+    with pytest.raises(BenchmarkJobError):
+        ordinary_source_operation(unicode_files, {"operation": "search", "query": "é" * 65})
+    assert ordinary_source_operation(
+        files, {"operation": "read", "path": "a.py", "start": 6, "length": 5}
+    ) == {"path": "a.py", "start": 6, "end": 11, "file_size": 11, "content": b"alpha"}
+    assert ordinary_source_operation(files, {"operation": "search", "query": "alpha"}) == {
+        "matches": [
+            {"path": "a.py", "start": 0, "end": 5},
+            {"path": "a.py", "start": 6, "end": 11},
+            {"path": "b.py", "start": 0, "end": 5},
+        ],
+        "truncated": False,
+    }
+    assert (
+        ordinary_source_operation(files, {"operation": "search", "query": "ALPHA"})["matches"] == []
+    )
+    assert ordinary_source_operation({"a": b"x" * 65}, {"operation": "search", "query": "x"})[
+        "truncated"
+    ]
+    for request in (
+        {"operation": "read", "path": "../a.py", "start": 0, "length": 1},
+        {"operation": "read", "path": "a.py", "start": 0, "length": 4097},
+        {"operation": "search", "query": ""},
+        {"operation": "glob", "query": "*"},
+    ):
+        with pytest.raises(BenchmarkJobError):
+            ordinary_source_operation(files, request)
+    assert (
+        ordinary_participant_submission(("a.py",), "patch", {"a.py": "replacement"})
+        == b'{"a.py":"replacement"}'
+    )
+    for mode, payload in (
+        ("patch", {"b.py": "unapproved"}),
+        ("named-actions/v2", {"field": "target", "value": "desired"}),
+    ):
+        with pytest.raises(BenchmarkJobError):
+            ordinary_participant_submission(("a.py",), mode, payload)

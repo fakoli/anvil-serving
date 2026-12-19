@@ -148,3 +148,18 @@ related historical fixes and representativeness still require independent review
 `freeze_inventory` additionally applies the complete calibration and held-out
 study size and balance rules. Keep materials and review records private. These
 building blocks alone do not qualify a real corpus or establish pilot readiness.
+
+
+Projected historical cases additionally require a canonical
+`context-ordinary-tools/v1` participant contract, separately pinned from the
+scorer runtime or action ABI. It binds the implementation of literal,
+case-sensitive UTF-8 source search (128 query bytes, 64 ordered non-overlapping
+matches) and exact authorized-path reads (4 KiB per call), plus the applicable
+bounded patch, diagnosis or named-action proposal interface. The tools operate
+only on the approved byte map and never expand access to a checkout. Admission
+checks exact contract bytes, refuses extra capabilities, and probes actual read
+content and search results for every case. The outcome records the contract pin
+and probe counts. Projected tool tasks require named-actions/v2; the earlier
+synthetic adapters remain separate. Contract review is required in addition to
+scorer and source approval. These offline probes do not constitute a live
+harness integration or a model call.

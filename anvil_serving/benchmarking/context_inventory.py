@@ -351,6 +351,7 @@ class OfflineInventoryVerifier:
         self.approved_permissions = frozenset(approved_permissions)
         self.reviewed_histories = frozenset(reviewed_histories)
         self.outcomes = {}
+        self.participant_tools = {}
 
     def __call__(self, entry, check):
         try:
@@ -390,6 +391,9 @@ class OfflineInventoryVerifier:
                 reject_answer_bytes(case.source_files, {pin: artifacts[pin] for pin in pins})
                 return True
             if check == "tools":
+                if material.source_projection:
+                    self.participant_tools[case.task_id] = check_ordinary_tools(entry, material)
+                    return True
                 return all(
                     pin in artifacts and _hash(artifacts[pin]) == pin for pin in entry.tool_pins
                 )
@@ -405,7 +409,10 @@ class OfflineInventoryVerifier:
                         else check_synthetic_edit(case, entry, material)
                     )
                 elif case.family == "tool":
-                    if material.source_projection and not material.transaction_initial_sha256:
+                    if material.source_projection and (
+                        not material.transaction_initial_sha256
+                        or not material.transaction_spec_sha256
+                    ):
                         return False
                     if material.transaction_initial_sha256 or material.transaction_spec_sha256:
                         self.outcomes[case.task_id] = check_simulated_transaction(
@@ -437,6 +444,10 @@ class OfflineInventoryVerifier:
         for check in ("permission", "history", "leakage", "tools", "tests_reachable"):
             if self(entry, check) is not True:
                 return False
+        if entry.case.task_id in self.participant_tools:
+            self.outcomes[entry.case.task_id]["participant_tools"] = self.participant_tools[
+                entry.case.task_id
+            ]
         return True
 
 
@@ -1164,3 +1175,221 @@ def check_named_transaction(case, entry, material):
         raise BenchmarkJobError(
             "invalid_context_study", "named transaction control failed"
         ) from None
+
+
+def ordinary_source_operation(source_files, request):
+    """Bounded literal search and exact reads over an already approved byte map."""
+    try:
+        source = dict(source_files)
+        if not 1 <= len(source) <= 2000 or sum(len(v) for v in source.values()) > 8 * 1024 * 1024:
+            raise ValueError("source bounds exceeded")
+        for path, data in source.items():
+            if (
+                not isinstance(path, str)
+                or len(path.encode()) > 256
+                or any(part in ("", ".", "..") for part in path.split("/"))
+                or any(ord(c) < 32 or c in "\\:" for c in path)
+                or not isinstance(data, bytes)
+                or len(data) > 256 * 1024
+            ):
+                raise ValueError("invalid authorized source")
+        if not isinstance(request, dict):
+            raise ValueError("invalid ordinary operation")
+        if request.get("operation") == "read":
+            if set(request) != {"operation", "path", "start", "length"}:
+                raise ValueError("invalid read contract")
+            path, start, length = request["path"], request["start"], request["length"]
+            if (
+                not isinstance(path, str)
+                or path not in source
+                or type(start) is not int
+                or type(length) is not int
+            ):
+                raise ValueError("unauthorized read")
+            if not 0 <= start <= len(source[path]) or not 1 <= length <= 4096:
+                raise ValueError("read outside budget")
+            content = source[path][start : start + length]
+            return {
+                "path": path,
+                "start": start,
+                "end": start + len(content),
+                "file_size": len(source[path]),
+                "content": content,
+            }
+        if request.get("operation") == "search":
+            if set(request) != {"operation", "query"} or not isinstance(request["query"], str):
+                raise ValueError("invalid search contract")
+            query = request["query"].encode("utf-8")
+            if not 1 <= len(query) <= 128:
+                raise ValueError("query outside budget")
+            matches = []
+            for path in sorted(source):
+                start = 0
+                while True:
+                    position = source[path].find(query, start)
+                    if position < 0:
+                        break
+                    if len(matches) == 64:
+                        return {"matches": matches, "truncated": True}
+                    matches.append({"path": path, "start": position, "end": position + len(query)})
+                    start = position + len(query)
+            return {"matches": matches, "truncated": False}
+        raise ValueError("unknown ordinary operation")
+    except (ValueError, TypeError, KeyError, UnicodeError, RuntimeError):
+        raise BenchmarkJobError(
+            "invalid_context_study", "ordinary source operation refused"
+        ) from None
+
+
+def ordinary_tool_contract(submission_mode):
+    """Canonical participant capability contract, separate from scorer ABI pins."""
+    import inspect
+
+    if submission_mode not in {"patch", "diagnosis", "named-actions/v2"}:
+        raise BenchmarkJobError("invalid_context_study", "unsupported submission interface")
+    return canonical_json_bytes(
+        {
+            "schema": "context-ordinary-tools/v1",
+            "implementation_sha256": _hash(
+                (
+                    inspect.getsource(ordinary_source_operation)
+                    + inspect.getsource(ordinary_participant_submission)
+                ).encode()
+            ),
+            "source": "approved-case-byte-map-only",
+            "search": {
+                "operation": "search",
+                "query": "literal-case-sensitive-utf8",
+                "max_query_bytes": 128,
+                "max_matches": 64,
+                "ordering": "path-then-byte-offset",
+                "overlap": False,
+            },
+            "read": {
+                "operation": "read",
+                "path": "exact-authorized-path",
+                "range": "half-open-byte-offset",
+                "max_bytes": 4096,
+                "missing_path": "deny",
+            },
+            "submission": {
+                "patch": {
+                    "kind": "utf8-replacement-map",
+                    "paths": "case.allowed_edits",
+                    "max_file_bytes": 262144,
+                },
+                "diagnosis": {"kind": "json-object", "max_bytes": 65536, "workspace_edits": False},
+                "named-actions/v2": {
+                    "kind": "named-action-ids-or-registered-abstention",
+                    "max_actions": 64,
+                },
+            }[submission_mode],
+        }
+    )
+
+
+def check_ordinary_tools(entry, material):
+    """Refuse undeclared participant capabilities and probe each approved view."""
+    case = entry.case
+    mode = "named-actions/v2" if case.family == "tool" else material.submission_mode
+    contract = ordinary_tool_contract(mode)
+    if case.family == "tool":
+        if not material.transaction_spec_sha256 or not material.transaction_initial_sha256:
+            raise BenchmarkJobError(
+                "invalid_context_study", "projected transaction needs named actions"
+            )
+        scorer = canonical_json_bytes({"kind": "named-actions", "version": 2})
+    else:
+        if material.runtime_files is None:
+            raise BenchmarkJobError(
+                "invalid_context_study", "projected task needs executable runtime"
+            )
+        scorer = canonical_json_bytes(
+            {path: _hash(data) for path, data in material.runtime_files.items()}
+        )
+    expected = {_hash(contract): contract, _hash(scorer): scorer}
+    if (
+        len(entry.tool_pins) != 2
+        or set(entry.tool_pins) != set(expected)
+        or any(material.artifacts.get(pin) != data for pin, data in expected.items())
+    ):
+        raise BenchmarkJobError("invalid_context_study", "participant tool contract mismatch")
+    read_count = 0
+    for path, data in case.source_files.items():
+        for start in {0, max(0, len(data) - 64)}:
+            result = ordinary_source_operation(
+                case.source_files, {"operation": "read", "path": path, "start": start, "length": 64}
+            )
+            expected_content = data[start : start + 64]
+            if result != {
+                "path": path,
+                "start": start,
+                "end": start + len(expected_content),
+                "file_size": len(data),
+                "content": expected_content,
+            }:
+                raise BenchmarkJobError("invalid_context_study", "ordinary read probe failed")
+            read_count += 1
+    searchable = [(path, data) for path, data in sorted(case.source_files.items()) if data]
+    if not searchable:
+        raise BenchmarkJobError("invalid_context_study", "ordinary search probe unavailable")
+    path, data = searchable[0]
+    query = data.decode("utf-8")[:16]
+    result = ordinary_source_operation(case.source_files, {"operation": "search", "query": query})
+    if {"path": path, "start": 0, "end": len(query.encode())} not in result["matches"]:
+        raise BenchmarkJobError("invalid_context_study", "ordinary search probe failed")
+    import json
+
+    for pin in (entry.correct_sha256, entry.visible_fault_sha256, entry.wrong_effect_sha256):
+        if pin is not None:
+            ordinary_participant_submission(
+                case.allowed_edits, mode, json.loads(material.artifacts[pin])
+            )
+    return {"contract_sha256": _hash(contract), "read_probes": read_count, "search_probes": 1}
+
+
+def ordinary_participant_submission(allowed_edits, mode, payload):
+    """Validate and serialize a participant proposal without applying effects."""
+    import re
+
+    try:
+        if not isinstance(payload, dict) or not payload:
+            raise ValueError("submission must be an object")
+        if mode == "patch":
+            if not set(payload) <= set(allowed_edits) or not all(
+                isinstance(value, str) and len(value.encode()) <= 256 * 1024
+                for value in payload.values()
+            ):
+                raise ValueError("patch outside declared boundary")
+        elif mode == "diagnosis":
+            if allowed_edits:
+                raise ValueError("diagnosis cannot edit")
+        elif mode == "named-actions/v2":
+            if payload.get("kind") == "actions":
+                if (
+                    set(payload) != {"kind", "actions"}
+                    or not isinstance(payload["actions"], list)
+                    or not 1 <= len(payload["actions"]) <= 64
+                    or not all(
+                        isinstance(value, str) and re.fullmatch("[a-z][a-z0-9_]{0,63}", value)
+                        for value in payload["actions"]
+                    )
+                ):
+                    raise ValueError("invalid action proposal")
+            elif payload.get("kind") == "abstain":
+                if (
+                    set(payload) != {"kind", "reason"}
+                    or not isinstance(payload["reason"], str)
+                    or not re.fullmatch("[a-z][a-z0-9_]{0,63}", payload["reason"])
+                ):
+                    raise ValueError("invalid abstention proposal")
+            else:
+                raise ValueError("unsupported transaction proposal")
+        else:
+            raise ValueError("unsupported submission mode")
+        encoded = canonical_json_bytes(payload)
+        if len(encoded) > (8 * 1024 * 1024 if mode == "patch" else 65536):
+            raise ValueError("submission outside budget")
+        return encoded
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        raise BenchmarkJobError("invalid_context_study", "participant submission refused") from None
