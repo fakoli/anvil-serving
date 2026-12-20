@@ -458,7 +458,11 @@ during a tier pause. A whole-router stop closes ingress for every operation.
 Requests that never reach the router have no receipt.
 
 The private SQLite queue lives under `<admission_state_path>.retains/`.
-Reserve that directory exclusively. Managed memory deferral requires POSIX
+Reserve that directory exclusively. Keep the admission state path stable.
+With memory routes configured, startup refuses to bypass a preserved queue
+when the owner or primary alias disappears. Restore the original binding
+and reconcile outstanding receipts before retiring the volume.
+Managed memory deferral requires POSIX
 ownership and mode checks. Unsupported platforms refuse this configuration.
 Configure primary model identity checks or upstream metadata so that restored
 readiness can be proven. Without that proof, delivery remains paused.

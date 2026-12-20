@@ -227,3 +227,21 @@ auth_env = "TEST_HINDSIGHT"
     for _, raw in rows:
         terminal = json.loads(raw)
         assert terminal["dispatched"] is False and terminal["generation_outcome"] == "rejected"
+
+
+def test_preserved_outbox_requires_primary_before_taking_ownership(config):
+    from anvil_serving.router.config import ConfigError
+
+    state = load_server_config(config).admission_state_path
+    Path(state + ".retains").mkdir(mode=0o700)
+    config.write_text(config.read_text().replace("llm.primary =", "llm.other =") + '''
+[[router.memory_routes]]
+alias = "memory.fixture"
+principal = "phone_1"
+backend = "hindsight"
+bank = "fixture-bank"
+base_url = "http://127.0.0.1:4318"
+auth_env = "TEST_HINDSIGHT"
+''')
+    with pytest.raises(ConfigError, match="preserved memory outbox"):
+        build_server(str(config), host="127.0.0.1", port=0, env={"SYNTHETIC_AUTH": "synthetic"})

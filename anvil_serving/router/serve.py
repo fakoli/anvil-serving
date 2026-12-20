@@ -2506,10 +2506,20 @@ def build_server(
     """Load configured capability routes and build an un-started authenticated front door."""
     config, server_config, config_bytes = load_snapshot(config_path)
     outbox_path = None
-    if server_config.router_owner_id and config.memory_routes and config.route_tier("llm.primary"):
+    if config.memory_routes and server_config.admission_state_path:
         from .memory_outbox import private_outbox_path
 
-        outbox_path = private_outbox_path(server_config, config_path)
+        if server_config.router_owner_id and config.route_tier("llm.primary"):
+            outbox_path = private_outbox_path(server_config, config_path)
+        else:
+            # Removing an owner or the extraction alias cannot bypass preserved
+            # same-bank work. Check the directory even if the database is hidden.
+            try:
+                Path(server_config.admission_state_path + ".retains").lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                raise ConfigError("preserved memory outbox requires a managed owner and llm.primary")
     if server_config.route_state_path:
         with open(os.path.expanduser(config_path), "rb") as config_file:
             if config_file.read(len(config_bytes) + 1) != config_bytes:

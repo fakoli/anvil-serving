@@ -60,12 +60,20 @@ def private_outbox_path(server, config_path):
     return directory / "outbox.sqlite3"
 
 
+def _sync_directory(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def _private_directory(path: Path) -> None:
     if os.name != "posix":
         raise MemoryOutboxError("private POSIX storage is required")
     if not path.is_absolute():
         raise MemoryOutboxError("outbox path must be absolute")
-    path.mkdir(parents=True, mode=0o700, exist_ok=True)
+    path.mkdir(mode=0o700, exist_ok=True)
     try:
         metadata = path.lstat()
     except OSError as error:
@@ -122,6 +130,10 @@ class MemoryOutbox:
         if existing_only and not self.path.is_file():
             raise MemoryOutboxError("outbox database is unavailable")
         _private_directory(self.path.parent)
+        if not existing_only:
+            # The admission store already owns the parent. Persist the new
+            # directory entry even on a retry after a previous sync failed.
+            _sync_directory(self.path.parent.parent)
         if existing_only or self.path.exists() or self.path.is_symlink():
             _private_regular_file(self.path)
         else:
@@ -157,7 +169,8 @@ class MemoryOutbox:
             )
             self._db.execute("CREATE INDEX IF NOT EXISTS deferred_retains_next ON deferred_retains(state, bank, ordinal)")
             _private_regular_file(self.path)
-        except (sqlite3.Error, MemoryOutboxError) as error:
+            _sync_directory(self.path.parent)
+        except (OSError, sqlite3.Error, MemoryOutboxError) as error:
             try:
                 self._db.close()
             except AttributeError:

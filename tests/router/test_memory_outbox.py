@@ -223,3 +223,13 @@ def test_reserved_directory_never_overlaps_state(tmp_path):
         with pytest.raises(ConfigError, match="overlaps"):
             private_outbox_path(config, tmp_path / "router.toml")
     assert not (tmp_path / "state.retains").exists()
+
+
+def test_creation_syncs_directory_and_database_before_receipts(tmp_path, monkeypatch):
+    from anvil_serving.router import memory_outbox
+
+    path = outbox_path(tmp_path)
+    synced = []
+    monkeypatch.setattr(memory_outbox, "_sync_directory", synced.append)
+    with MemoryOutbox(path):
+        assert synced == [path.parent.parent, path.parent]
