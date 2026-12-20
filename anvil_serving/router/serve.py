@@ -2505,6 +2505,11 @@ def build_server(
 ) -> ThreadingHTTPServer:
     """Load configured capability routes and build an un-started authenticated front door."""
     config, server_config, config_bytes = load_snapshot(config_path)
+    outbox_path = None
+    if server_config.router_owner_id and config.memory_routes and config.route_tier("llm.primary"):
+        from .memory_outbox import private_outbox_path
+
+        outbox_path = private_outbox_path(server_config, config_path)
     if server_config.route_state_path:
         with open(os.path.expanduser(config_path), "rb") as config_file:
             if config_file.read(len(config_bytes) + 1) != config_bytes:
@@ -2869,14 +2874,13 @@ def build_server(
         httpd.anvil_purpose = purpose  # type: ignore[attr-defined]
         httpd.anvil_audio = audio  # type: ignore[attr-defined]
         httpd.anvil_memory = memory  # type: ignore[attr-defined]
-        if (memory is not None and server_config.router_owner_id
-                and config.route_tier("llm.primary") is not None):
+        if memory is not None and outbox_path is not None:
             from .memory_maintenance import MemoryMaintenance, current_writer
 
             # The exclusive managed owner holds the admission directory lock.
             # This private queue never enters the metadata-only decision log.
             writes = MemoryMaintenance(
-                Path(server_config.admission_state_path + ".retains") / "outbox.sqlite3",
+                outbox_path,
                 ready=routing.memory_inference_ready,
                 owner=router_owner,
                 writer=lambda intent: current_writer(httpd.anvil_memory_keys, server_config.tailscale,

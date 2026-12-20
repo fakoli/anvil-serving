@@ -147,7 +147,16 @@ def test_managed_owner_queues_http_retain_without_dispatch(config, monkeypatch):
     from anvil_serving.router.memory import MemoryRouter
 
     keys = KeyStore(load_server_config(config).api_keys_path)
-    metadata, secret = keys.create("device", ["memory.fixture"], ["/v1/memory"])
+    from anvil_serving.router.availability import AvailabilityResult
+
+    class Healthy:
+        def probe_now(self, tier):
+            return AvailabilityResult(True, "ready", "identity_passed", tier.model, tier.model)
+
+        check = probe_now
+
+    metadata, secret = keys.create("device", ["memory.fixture"], ["/v1/memory", "/v1/memory/mcp"])
+    config.write_text(config.read_text().replace('id = "primary-local"', 'id = "primary-local"\nmodel_identity = true', 1))
     with config.open("a") as stream:
         stream.write(f'''
 [[router.memory_routes]]
@@ -162,10 +171,15 @@ auth_env = "TEST_HINDSIGHT"
     monkeypatch.setattr(UsageInvocation, "dispatch", lambda self: dispatched.append(self))
     server = build_server(str(config), host="127.0.0.1", port=0,
                           backends={"primary-local": StaticBackend([]), "omni-local": StaticBackend([])},
+                          availability=Healthy(),
                           env={"SYNTHETIC_AUTH": "synthetic", "TEST_HINDSIGHT": "fixture"})
     owner = server.anvil_router_admission
     assert isinstance(server.anvil_memory, MemoryRouter)
-    server.anvil_memory._transport = lambda *_args, **_kwargs: dispatched.append("transport")
+    def send(*_args, **_kwargs):
+        dispatched.append(json.loads(_kwargs["data"])["items"][0]["content"])
+        return b'{"success":true,"bank_id":"fixture-bank","items_count":1,"async":false}'
+
+    server.anvil_memory._transport = send
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
     thread.start()
     conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
@@ -178,7 +192,25 @@ auth_env = "TEST_HINDSIGHT"
         receipt = json.loads(response.read())
         assert response.status == 200, receipt
         assert receipt["queued"] and not receipt["ok"] and receipt["receipt_id"]
-        assert not dispatched and owner.memory_maintenance.status()["pending"] == 1
+        conn.request("POST", "/v1/memory/mcp", json.dumps({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "memory_retain", "arguments": {"alias": "memory.fixture", "content": "second"}},
+        }), {"Authorization": "Bearer " + secret, "Content-Type": "application/json",
+             "MCP-Protocol-Version": "2025-11-25"})
+        response = conn.getresponse()
+        envelope = json.loads(response.read())
+        assert response.status == 200 and "result" in envelope, envelope
+        queued = json.loads(envelope["result"]["content"][0]["text"])
+        assert queued["queued"] and not queued["ok"] and queued["receipt_id"] != receipt["receipt_id"]
+        assert not dispatched and owner.memory_maintenance.status()["pending"] == 2
+        assert server.anvil_routing.readmit_tier("primary-local")["readmitted"]
+        owner.memory_maintenance._wake.set()
+        for _ in range(200):
+            if owner.memory_maintenance.status()["total"] == 0:
+                break
+            threading.Event().wait(0.01)
+        assert owner.memory_maintenance.status()["total"] == 0
+        assert dispatched == ["private note", "second"]
     finally:
         conn.close()
         server.shutdown()
@@ -186,5 +218,8 @@ auth_env = "TEST_HINDSIGHT"
         # This in-process fake has no remote terminal gap.
         monkeypatch.setitem(owner._observers, "memory", lambda: (0, False))
         token = owner.quiesce_router(confirm=True, dry_run=False)["barrier_token"]
+        # The socket can close before the handler records terminal usage.
+        drained = owner.drain_router(token, 5)
+        assert drained["drained"], (drained["counts"], drained["unknown"])
         owner.consume(token)
         server.server_close()

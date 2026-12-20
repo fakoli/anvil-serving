@@ -9,7 +9,9 @@ before it takes the inference model offline.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -39,7 +41,28 @@ class DeferredRetain:
     body: dict[str, Any]
 
 
+def private_outbox_path(server, config_path):
+    """Reserve a distinct directory before changing the managed owner state."""
+    from .config import ConfigError
+
+    if os.name != "posix":
+        raise ConfigError("managed memory deferral requires private POSIX storage")
+    directory = Path(server.admission_state_path + ".retains")
+    root = directory.resolve()
+    for path in (config_path, server.api_keys_path, server.route_state_path, server.decision_log_path,
+                 server.authorization_policy_path, server.admission_state_path):
+        if path:
+            target = Path(path).expanduser().resolve()
+            if target.is_relative_to(root) or root.is_relative_to(target):
+                raise ConfigError("memory outbox overlaps a configured router path")
+    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+        raise ConfigError("memory outbox requires a dedicated directory")
+    return directory / "outbox.sqlite3"
+
+
 def _private_directory(path: Path) -> None:
+    if os.name != "posix":
+        raise MemoryOutboxError("private POSIX storage is required")
     if not path.is_absolute():
         raise MemoryOutboxError("outbox path must be absolute")
     path.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -92,10 +115,12 @@ def _bank_name(bank: str) -> str:
 class MemoryOutbox:
     """A bounded local outbox whose claimed entries can never be replayed."""
 
-    def __init__(self, path: str | Path, *, max_entries: int = _MAX_ENTRIES) -> None:
+    def __init__(self, path: str | Path, *, max_entries: int = _MAX_ENTRIES, existing_only=False) -> None:
         self.path = Path(path)
         if type(max_entries) is not int or isinstance(max_entries, bool) or not 1 <= max_entries <= _MAX_ENTRIES:
             raise ValueError("invalid outbox entry limit")
+        if existing_only:
+            _private_regular_file(self.path)
         _private_directory(self.path.parent)
         if self.path.exists() or self.path.is_symlink():
             _private_regular_file(self.path)
@@ -115,6 +140,11 @@ class MemoryOutbox:
         self._max_entries = max_entries
         self._closed = False
         try:
+            if existing_only:
+                self._db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, isolation_level=None)
+                self._db.execute("PRAGMA secure_delete=ON")
+                self._db.execute("PRAGMA synchronous=FULL")
+                return
             self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
             self._db.execute("PRAGMA journal_mode=DELETE")
             self._db.execute("PRAGMA synchronous=FULL")
@@ -197,6 +227,33 @@ class MemoryOutbox:
                 raise MemoryOutboxError("outbox status is unavailable") from error
         return row is not None
 
+    @contextmanager
+    def delivery_lock(self):
+        """Exclude a local operator settlement during claim, send and ack."""
+        if os.name != "posix":
+            # The host settlement command is POSIX-only.
+            yield
+            return
+        import fcntl
+        self._ready()
+        fd = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
+        finally:
+            os.close(fd)
+
+    def uncertain_receipts(self):
+        """Metadata for the local owner, never a request payload."""
+        with self._lock:
+            self._ready()
+            rows = self._db.execute(
+                "SELECT entry_id,bank,body FROM deferred_retains WHERE state='sending' ORDER BY ordinal"
+            )
+            return [{"receipt": entry_id, "bank": bank,
+                     "intent_sha256": hashlib.sha256(body.encode()).hexdigest()}
+                    for entry_id, bank, body in rows]
+
     def claim_next(self) -> DeferredRetain | None:
         """Atomically mark the earliest pending request as non-replayable sending."""
         with self._lock:
@@ -264,11 +321,7 @@ class MemoryOutbox:
                 raise MemoryOutboxError("outbox retry is unavailable")
 
     def reject_before_send(self, entry_id: str) -> None:
-        """Terminally reject a claimed item when fresh local checks deny it.
-
-        Network or sender failures must never use this method.  Such outcomes
-        remain ``sending`` because their delivery is uncertain.
-        """
+        """Reject only after pre-send denial or a reviewed native no-effect proof."""
         if type(entry_id) is not str or not entry_id:
             raise MemoryOutboxError("invalid outbox receipt")
         with self._lock:

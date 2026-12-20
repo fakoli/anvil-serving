@@ -441,7 +441,7 @@ stopping new admissions, waiting for active work, and returning a tier to servic
 
 ### Memory writes during model maintenance
 
-On a managed router with Hindsight and an explicit `llm.primary` route,
+On a managed POSIX router with Hindsight and an explicit `llm.primary` route,
 the tier commands above also protect memory extraction. For model swaps and
 benchmarks, wait for successful quiescence **and** drain before unloading.
 If a retain is still running after two seconds, quiescence fails and leaves
@@ -456,6 +456,10 @@ during a tier pause. A whole-router stop closes ingress for every operation.
 Requests that never reach the router have no receipt.
 
 The private SQLite queue lives under `<admission_state_path>.retains/`.
+Reserve that directory exclusively. Managed memory deferral requires POSIX
+ownership and mode checks. Unsupported platforms refuse this configuration.
+Configure primary model identity checks or upstream metadata so that restored
+readiness can be proven. Without that proof, delivery remains paused.
 Protect it like the memory bank. It contains the supplied content and the
 original permission and destination bindings. It accepts up to 256 entries,
 each up to 128 KiB including metadata. An unavailable or full queue refuses
@@ -471,6 +475,9 @@ Its content is erased and its receipt is evicted when space is needed. A
 operator reconciliation and blocks later writes to that bank. Other banks
 can proceed. Preserve the queue across rollback. Check the native bank before
 treating a queued item as saved. Never replay an uncertain send.
+
+For a stranded receipt use the [owner's outbox commands](../HINDSIGHT.md#uncertain-router-receipts).
+Settlement requires independent evidence and never sends a request.
 
 ## Fleet status
 

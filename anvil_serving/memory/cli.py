@@ -15,7 +15,14 @@ class _Parser(argparse.ArgumentParser):
 
 def _parser(command):
     parser = _Parser(prog="anvil-serving memory " + command, add_help=False, allow_abbrev=False)
-    if command == "bank show":
+    if command in {"outbox show", "outbox settle"}:
+        parser.add_argument("--queue", required=True)
+        if command == "outbox settle":
+            parser.add_argument("--receipt", required=True)
+            parser.add_argument("--proof", required=True)
+            parser.add_argument("--proof-sha256")
+            parser.add_argument("--confirm", action="store_true")
+    elif command == "bank show":
         parser.add_argument("--bank")
         parser.add_argument("--receipt")
     elif command == "bank check":
@@ -122,8 +129,12 @@ def dispatch(argv=None):
         error = UsageError("Invalid memory command arguments; use focused help.", code="memory_invalid_arguments")
         return CommandResult(error=error, human_stderr=error.message + "\n")
     try:
-        from .owner import run as run_owner
-        data = run_owner(command, **options)
+        if command.startswith("outbox "):
+            from .outbox import inspect_or_settle
+            data = inspect_or_settle(command, **options)
+        else:
+            from .owner import run as run_owner
+            data = run_owner(command, **options)
         if type(data) is not dict:
             raise ValueError
         rendered = json.dumps(data, indent=2, sort_keys=True, allow_nan=False) + "\n"

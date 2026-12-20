@@ -2,6 +2,7 @@
 from .family import command_family
 from .spec import _handler, _node, _option
 
+_QUEUE = _option("--queue", summary="Absolute private router outbox database path.", value_name="PATH")
 _BANK = _option("--bank", summary="Exact bank identifier.", value_name="BANK")
 _PRINCIPAL = _option("--principal", summary="Exact principal identifier.", value_name="PRINCIPAL")
 _RECEIPT = _option("--receipt", summary="Exact operation receipt identifier.", value_name="ID")
@@ -21,6 +22,13 @@ def _leaf(group, action, summary, options, *, mutate=False):
 def commands():
     return _node("memory", "Inspect banks and manage scoped memory access.", docs_anchor="docs/HINDSIGHT.md#owner-commands",
         children=(
+            _node("outbox", "Inspect and reconcile uncertain router receipts on the owner.", children=(
+                _leaf("outbox", "show", "List unresolved send receipts without their content.", (_QUEUE,)),
+                _leaf("outbox", "settle", "Preview or confirm one reviewed outcome without sending.", (
+                    _QUEUE, _RECEIPT, _option("--proof", summary="Private native outcome attestation.", value_name="PATH"),
+                    _option("--proof-sha256", summary="Reviewed attestation digest from preview.", value_name="SHA256"),
+                    _CONFIRM), mutate=True),
+            )),
             _node("bank", "Inspect and create memory banks and inspect operation receipts.", children=(
                 _leaf("bank", "show", "Show bank status or an operation receipt.", (_BANK, _RECEIPT)),
                 _leaf("bank", "check", "Check a named set through a governed client.",

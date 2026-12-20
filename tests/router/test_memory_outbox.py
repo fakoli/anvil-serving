@@ -8,6 +8,9 @@ import pytest
 from anvil_serving.router.memory_outbox import MemoryOutbox, MemoryOutboxError
 
 
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="private outbox requires POSIX storage")
+
+
 def outbox_path(tmp_path):
     return tmp_path / "private" / "memory-outbox.sqlite3"
 
@@ -166,3 +169,58 @@ def test_predispatch_delay_respects_fifo_and_rejection_releases_capacity(tmp_pat
         fresh = outbox.enqueue("beta", {"n": 3})
         assert outbox.counts() == counts(3, 0)
         assert outbox.claim_next().entry_id == fresh
+
+
+@pytest.mark.parametrize("outcome", ["saved", "no_effect"])
+def test_owner_settles_stranded_receipt_only_with_bound_evidence(tmp_path, outcome):
+    import hashlib
+    import json
+    from anvil_serving.memory.cli import dispatch
+
+    path = tmp_path / "state.retains" / "outbox.sqlite3"
+    show = ["outbox", "show", "--queue", str(path)]
+    assert dispatch(show).error and not path.exists()
+    with MemoryOutbox(path) as outbox:
+        first = outbox.enqueue("alpha", {"content": "sensitive"})
+        second = outbox.enqueue("alpha", {"content": "next"})
+        with outbox.delivery_lock():
+            assert outbox.claim_next().entry_id == first
+            assert dispatch(show).error
+    row, = dispatch(show).data["unconfirmed"]
+    assert row["receipt"] == first and "sensitive" not in str(row)
+    native = tmp_path / "native"
+    native.write_bytes(b"independent operator evidence")
+    native.chmod(0o600)
+    proof = tmp_path / "receipt"
+    proof.write_text(json.dumps({**row, "schema": "memory-outbox-outcome/v1", "outcome": outcome,
+                                 "native_evidence": str(native),
+                                 "native_evidence_sha256": hashlib.sha256(native.read_bytes()).hexdigest()}))
+    proof.chmod(0o600)
+    preview = ["outbox", "settle", "--queue", str(path), "--receipt", first, "--proof", str(proof)]
+    result = dispatch(preview).data
+    assert not result["applied"]
+    confirm = [*preview, "--proof-sha256", result["proof_sha256"], "--confirm"]
+    assert dispatch([*preview, "--confirm"]).error
+    assert dispatch([*preview, "--confirm", "--proof-sha256", "0" * 64]).error
+    native.write_bytes(b"changed")
+    assert dispatch(confirm).error
+    native.write_bytes(b"independent operator evidence")
+    with MemoryOutbox(path) as outbox:
+        assert outbox.claim_next() is None
+        with outbox.delivery_lock():
+            assert dispatch(confirm).error
+        assert dispatch(confirm).data["applied"]
+        assert dispatch(confirm).error
+        assert outbox.claim_next().entry_id == second
+
+
+def test_reserved_directory_never_overlaps_state(tmp_path):
+    from anvil_serving.router.memory_outbox import private_outbox_path
+    from anvil_serving.router.config import ConfigError, ServerConfig
+
+    state = str(tmp_path / "state")
+    for other in (state + ".retains", state + ".retains/outbox.sqlite3"):
+        config = ServerConfig(admission_state_path=state, api_keys_path=other)
+        with pytest.raises(ConfigError, match="overlaps"):
+            private_outbox_path(config, tmp_path / "router.toml")
+    assert not (tmp_path / "state.retains").exists()

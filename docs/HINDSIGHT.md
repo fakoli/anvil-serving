@@ -521,6 +521,33 @@ Keep receipts private. They contain no key material.
 See the repository skill `anvil-serving-bot-memory`
 for client acceptance, revocation and rollback.
 
+## Uncertain router receipts
+
+On the POSIX router host, as the queue file owner, use the actual persistent
+volume path for `QUEUE` (ending in `.retains/outbox.sqlite3`). Keep the
+directory mode 0700, the database and evidence files mode 0600.
+
+```bash
+anvil-serving memory outbox show --queue "$QUEUE"
+anvil-serving memory outbox settle --queue "$QUEUE" --receipt "$ID" --proof "$PROOF"
+anvil-serving memory outbox settle --queue "$QUEUE" --receipt "$ID" --proof "$PROOF" --proof-sha256 "$DIGEST" --confirm
+```
+
+Show lists unconfirmed sends by receipt, bank and intent digest without memory
+content. Check the native outcome independently. Missing recall alone proves
+nothing. Preserve the native evidence file (up to 1 MiB) outside the outbox.
+If the result is conclusive, copy the three fields from that row into a private
+JSON attestation and add `schema` set to `memory-outbox-outcome/v1`, `outcome`
+set to `saved` or `no_effect`, the absolute `native_evidence` file path and
+its `native_evidence_sha256`. Use the absolute attestation path for `PROOF`.
+
+The operator is responsible for the interpretation of native evidence. The
+command verifies the file digest and receipt binding. Review the preview before
+using its `proof_sha256` to confirm. Active delivery excludes settlement.
+A confirmed saved receipt is removed and a proven no-effect receipt is
+rejected. Neither action submits or retries a write, nor does it release a native
+bank hold. Keep unresolved receipts in custody when evidence is inconclusive.
+
 ## Owner commands
 
 Start with the [owner journey catalog](journeys/anvil-memory.md) or the

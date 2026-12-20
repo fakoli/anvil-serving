@@ -9,6 +9,7 @@ import threading
 import time
 
 from .admission import RouterAdmissionClosed
+from .connect_keys import Denied
 from .memory import DeferredRejected, DeferredUnavailable
 from .memory_outbox import MemoryOutbox
 
@@ -62,6 +63,7 @@ class MemoryMaintenance:
         self._writer = writer
         self._deliver = deliver
         self._condition = threading.Condition()
+        self._admission_lock = threading.Lock()
         self._active = 0
         self._pauses = 0
         self._stop = threading.Event()
@@ -123,11 +125,13 @@ class MemoryMaintenance:
     def guard(self, intent):
         with self._reserve() as allowed:
             bank = intent["bank"]
-            if allowed and self._available() and not self.outbox.has_pending(bank):
-                yield None
-                return
-            receipt = self.outbox.enqueue(bank, intent)
-            self._wake.set()
+            # A readmission must not let a newer retain jump a pending enqueue.
+            # Never hold this lock across the Hindsight transport.
+            with self._admission_lock:
+                receipt = None
+                if not allowed or self.outbox.has_pending(bank) or not self._available():
+                    receipt = self.outbox.enqueue(bank, intent)
+                    self._wake.set()
             yield receipt
 
     def deliver_one(self):
@@ -137,7 +141,7 @@ class MemoryMaintenance:
                 return False
             permit = self._owner.acquire("memory")
             try:
-                with permit.bind():
+                with permit.bind(), self.outbox.delivery_lock():
                     entry = self.outbox.claim_next()
                     if entry is None:
                         return False
@@ -145,7 +149,7 @@ class MemoryMaintenance:
                         if entry.bank != entry.body["bank"]:
                             raise PermissionError
                         principal = self._writer(entry.body)
-                    except PermissionError:
+                    except (PermissionError, Denied):
                         self.outbox.reject_before_send(entry.entry_id)
                         return True
                     except Exception:

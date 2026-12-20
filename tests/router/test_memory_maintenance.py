@@ -1,6 +1,7 @@
 """Exercise the real transition and retain boundaries without live inference."""
 from contextlib import contextmanager
 import json
+import os
 import threading
 from types import SimpleNamespace
 
@@ -35,6 +36,8 @@ class Health:
 
 @pytest.fixture
 def system(tmp_path):
+    if os.name != "posix":
+        pytest.skip("private outbox requires POSIX storage")
     health = Health()
     tier = Tier(id="local", base_url="http://127.0.0.1:8001/v1", dialect="openai", context_limit=4096,
                 privacy="local", tool_support=True, auth_env="TEST", model="original",
@@ -228,3 +231,19 @@ def test_only_predispatch_failure_is_retried(system, monkeypatch, failure):
     monkeypatch.setattr(time, "time", lambda: later)
     assert writes.deliver_one()
     assert len(calls) == 1 and writes.status()["total"] == 0
+
+
+def test_deapproved_connect_account_does_not_retry(system):
+    from anvil_serving.router.connect_keys import Denied
+
+    routing, memory, writes, _, calls = system
+    routing.quiesce_tier("local")
+    assert memory.dispatch(REQUEST, principal=KEY)["queued"]
+    routing.readmit_tier("local")
+
+    def denied(_):
+        raise Denied("disabled")
+
+    writes._writer = denied
+    assert writes.deliver_one()
+    assert writes.status()["rejected"] == 1 and not calls
