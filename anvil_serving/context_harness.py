@@ -644,10 +644,9 @@ export default function (pi) {
     let size = 0;
     pi.on("session_start", () => pi.setActiveTools(tools.map(t => t.function.name)));
     pi.on("before_provider_request", async (event, ctx) => {
-        if (hasSelections) {
-            const {model, messages} = event.payload;
-            await ctx.ui.input("context-continuation", JSON.stringify({model, messages}));
-        }
+        const {model, messages} = event.payload;
+        const title = hasSelections ? "context-continuation" : "context-initial";
+        await ctx.ui.input(title, JSON.stringify({model, messages}));
         choices = [];
         size = 0;
         batch = undefined;
@@ -703,19 +702,25 @@ def pi_rpc_reply(client, event, *, model, require_selection=False):
         payload = json.loads(event["placeholder"], object_pairs_hook=_unique_object)
     except (KeyError, TypeError, ValueError, RecursionError):
         raise ContextError("invalid_selection") from None
-    if event.get("title") == "context-selection" and isinstance(payload, list):
-        reply = client.apply(streamed_selection(payload))
-    elif event.get("title") == "context-continuation" and isinstance(payload, dict):
+    title = event.get("title")
+    if not isinstance(model, str) or not model.strip():
+        raise ContextError("denied")
+    if title == "context-selection" and isinstance(payload, list):
+        reply = client.apply(streamed_selection(payload), model=model)
+    elif title in ("context-initial", "context-continuation") and isinstance(payload, dict):
         if payload.get("model") != model:
             raise ContextError("denied")
-        if type(require_selection) is not bool:
+        if type(require_selection) is not bool or payload.keys() != {"model", "messages"}:
             raise ContextError("invalid_result")
-        client.continuation(
-            messages=payload.get("messages") or [], require_selection=require_selection
-        )
+        if title == "context-initial":
+            client.bind_provider(model, payload["messages"])
+        else:
+            client.continuation(
+                model=model, messages=payload["messages"], require_selection=require_selection
+            )
         reply = True
     elif (
-        event.get("title") == "context-answer"
+        title == "context-answer"
         and isinstance(payload, dict)
         and payload.keys() == {"choices", "text"}
     ):

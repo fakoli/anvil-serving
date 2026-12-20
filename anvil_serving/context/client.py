@@ -181,6 +181,19 @@ def streamed_selection(choices):
     return message
 
 
+def _message_bytes(messages):
+    if (
+        not isinstance(messages, list)
+        or not messages
+        or not all(isinstance(message, dict) for message in messages)
+    ):
+        raise ContextError("invalid_result")
+    try:
+        return canonical(messages)
+    except (TypeError, ValueError, RecursionError):
+        raise ContextError("invalid_result") from None
+
+
 class ChatTools:
     """One trusted harness, one dedicated owner session. No model-facing connection options."""
 
@@ -188,6 +201,8 @@ class ChatTools:
         self._session_id = session_id
         self._path = path
         self._peer = dict(owner_uid=owner_uid, owner_pid=owner_pid)
+        self._provider_model = None
+        self._prefix_digest = None
         self._history = []
         self._ids = set()
         self._pending = False
@@ -204,12 +219,24 @@ class ChatTools:
             raise ContextError(code)
         return result
 
-    def apply(self, message):
+    def bind_provider(self, model, messages):
+        """Pin the isolated provider's first request before any tool lookup."""
+        with self._lock:
+            if self._provider_model is not None or self._pending or self._history:
+                raise ContextError("denied")
+            if not isinstance(model, str) or not model.strip():
+                raise ContextError("denied")
+            self._prefix_digest = digest(_message_bytes(messages))
+            self._provider_model = model
+
+    def apply(self, message, *, model=None):
         """Fail closed on a failed or outstanding batch. Never repair or replay."""
         with self._lock:
             if self._ready or self._pending:
                 raise ContextError("outstanding_calls")
             self._pending = True
+            if model != self._provider_model:
+                raise ContextError("denied")
         try:
             encoded = canonical(message)
         except (ValueError, TypeError, RecursionError):
@@ -238,17 +265,26 @@ class ChatTools:
             self._ready = True
         return json.loads(canonical(results))
 
-    def continuation(self, *, messages=None, require_selection=False):
+    def continuation(self, *, messages=None, model=None, require_selection=False):
         """Recheck exact history and authority once immediately before disclosure."""
         with self._lock:
             if not self._ready:
                 raise ContextError("outstanding_calls")
             self._ready = False
-        if messages is not None and (
-            not isinstance(messages, list) or messages[-len(self._history) :] != self._history
-        ):
-            raise ContextError("invalid_result")
         history = canonical(self._history)
+        if self._provider_model is None:
+            if messages is not None or model is not None:
+                raise ContextError("invalid_result")
+        else:
+            if model != self._provider_model:
+                raise ContextError("denied")
+            length = len(self._history)
+            if (
+                not isinstance(messages, list)
+                or digest(_message_bytes(messages[:-length])) != self._prefix_digest
+                or _message_bytes(messages[-length:]) != history
+            ):
+                raise ContextError("invalid_result")
         if self._exchange({"receipt": digest(history)}) is not True:
             raise ContextError("invalid_result")
         with self._lock:

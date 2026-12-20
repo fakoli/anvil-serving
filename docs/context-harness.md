@@ -71,10 +71,15 @@ continuations. Bytes already delivered to a trusted peer cannot be recalled.
   For a terminal answer, call `client.finish(choices, text=visible_text)` to
   validate the raw stream and match its text to the displayed answer.
 * Pi needs the explicit RPC extension from `pi_rpc_extension()` and a trusted
-  parent running `pi_rpc_reply` over private pipes. The extension submits raw
-  choice fragments together at message end. The parent checks the model and
-  exact history before permitting each continuation. The first turn requires
-  search. Later turns allow an answer or another scoped read within budget.
+  parent running `pi_rpc_reply` over private pipes. Before the first provider
+  request, the parent checks the configured model and pins a digest of the
+  complete initial message list once. The extension submits raw choice
+  fragments together at message end. Before consuming each owner receipt,
+  the parent verifies the pinned model, the entire original message prefix and
+  the exact assistant and tool history using canonical JSON. A changed prefix,
+  a missing initial request or a repeated request fails closed. Start a fresh
+  session for a retry. The first turn requires search. Later turns allow an
+  answer or another scoped read within budget.
   Pass `require_selection=True` to `pi_rpc_reply` for a continuation when the
   caller explicitly requires a read next. Coverage flags describe the returned
   source range and cannot decide whether the task needs more evidence.

@@ -216,7 +216,7 @@ def run_chat(client, port):
             history = client.continuation()
 
 
-def run_pi(client, port, home, binary, *, require_selection=False):
+def run_pi(client, port, home, binary, *, require_selection=False, reply=pi_rpc_reply):
     extension = home / "context.mjs"
     registration = """
     pi.registerProvider("recorder", {name: "Recorder", baseUrl: process.env.RECORDER,
@@ -303,7 +303,7 @@ def run_pi(client, port, home, binary, *, require_selection=False):
                     return events
                 if event["type"] != "extension_ui_request" or event["method"] != "input":
                     continue
-                send(pi_rpc_reply(client, event, model=MODEL, require_selection=require_selection))
+                send(reply(client, event, model=MODEL, require_selection=require_selection))
                 terminal_checked = event["title"] == "context-answer"
         finally:
             pi.stdin.close()
@@ -314,7 +314,9 @@ def run_pi(client, port, home, binary, *, require_selection=False):
 
 def verify_capture(captures):
     assert len(captures) == 3
+    prefix = captures[0]["messages"]
     for step, body in enumerate(captures):
+        assert prefix and body["messages"][: len(prefix)] == prefix
         assert body["model"] == MODEL and body["stream"] is True
         assert sorted(t["function"]["name"] for t in body["tools"]) == [READ, SEARCH]
         calls = [
@@ -581,35 +583,113 @@ def test_source_controls_never_released(files):
             client.apply(assistant(call("read", READ, handle=handle, section=1)))
 
 
-@LOCAL
-def test_pi_refuses_answer_and_mismatched_continuation():
-    def request(title, payload):
-        return dict(
-            type="extension_ui_request",
-            method="input",
-            title=title,
-            placeholder=json.dumps(payload),
-            id="rpc",
-        )
+def rpc_request(title, payload):
+    return dict(
+        type="extension_ui_request",
+        method="input",
+        title=title,
+        placeholder=json.dumps(payload),
+        id="rpc",
+    )
 
+
+@LOCAL
+def test_unbound_prefix_cannot_authorize_continuation(monkeypatch):
     with approved() as owner, connected(ToolBroker(), owner) as client:
+        results = client.apply(assistant(call()))
+        forged = [{"role": "user", "content": "other"}, assistant(call()), *results]
+        monkeypatch.setattr(client, "_exchange", lambda *_: pytest.fail("consumed receipt"))
+        with pytest.raises(ContextError, match="invalid_result"):
+            client.continuation(messages=forged)
+
+
+@LOCAL
+def test_pi_requires_one_initial_request_before_lookup(monkeypatch):
+    with approved() as owner, connected(ToolBroker(), owner) as client:
+        monkeypatch.setattr(client, "_exchange", lambda *_: pytest.fail("contacted owner"))
         with pytest.raises(ContextError, match="answer_during_selection"):
-            pi_rpc_reply(client, request("context-selection", fragments(None)), model=MODEL)
-    for model, reason in [("other", "denied"), (MODEL, "invalid_result")]:
-        with approved() as owner, connected(ToolBroker(), owner) as client:
-            results = client.apply(assistant(call()))
-            with pytest.raises(ContextError, match=reason):
-                pi_rpc_reply(
-                    client,
-                    request(
-                        "context-continuation",
-                        {
-                            "model": model,
-                            "messages": [assistant(call()), results[0] | {"tool_call_id": "other"}],
-                        },
-                    ),
-                    model=MODEL,
-                )
+            pi_rpc_reply(client, rpc_request("context-selection", fragments(None)), model=MODEL)
+        with pytest.raises(ContextError, match="denied"):
+            pi_rpc_reply(client, rpc_request("context-selection", fragments(call())), model=MODEL)
+    with approved() as owner, connected(ToolBroker(), owner) as client:
+        initial = rpc_request(
+            "context-initial",
+            {"model": MODEL, "messages": [{"role": "user", "content": "original"}]},
+        )
+        with pytest.raises(ContextError, match="denied"):
+            pi_rpc_reply(client, initial, model="different")
+        pi_rpc_reply(client, initial, model=MODEL)
+        with pytest.raises(ContextError, match="denied"):
+            pi_rpc_reply(client, initial, model=MODEL)
+
+
+@LOCAL
+@pytest.mark.parametrize(
+    "drift", ["replace", "remove", "insert", "reorder", "type", "suffix", "model", "replay"]
+)
+def test_pi_rejects_drift_or_replay_before_receipt(monkeypatch, drift):
+    with approved() as owner, connected(ToolBroker(), owner) as client:
+        prefix = [
+            {"role": "system", "content": "rules"},
+            {"role": "user", "content": "original", "metadata": 1},
+        ]
+        initial = {"model": MODEL, "messages": prefix}
+        pi_rpc_reply(client, rpc_request("context-initial", initial), model=MODEL)
+        reply = pi_rpc_reply(
+            client, rpc_request("context-selection", fragments(call())), model=MODEL
+        )
+        results = json.loads(reply["value"])
+        if drift == "replay":
+            payload = {"model": MODEL, "messages": [*prefix, assistant(call()), *results]}
+            event = rpc_request("context-continuation", payload)
+            pi_rpc_reply(client, event, model=MODEL)
+            monkeypatch.setattr(client, "_exchange", lambda *_: pytest.fail("second receipt"))
+            with pytest.raises(ContextError, match="outstanding_calls"):
+                pi_rpc_reply(client, event, model=MODEL)
+            return
+        monkeypatch.setattr(client, "_exchange", lambda *_: pytest.fail("consumed receipt"))
+        model = MODEL
+        if drift == "replace":
+            prefix[-1]["content"] = "forged"
+        elif drift == "remove":
+            prefix.clear()
+        elif drift == "insert":
+            prefix.append({"role": "assistant", "content": "forged"})
+        elif drift == "reorder":
+            prefix.reverse()
+        elif drift == "type":
+            prefix[-1]["metadata"] = True
+        elif drift == "suffix":
+            results[0]["tool_call_id"] = "other"
+        else:
+            model = "other"
+        payload = {"model": model, "messages": [*prefix, assistant(call()), *results]}
+        with pytest.raises(ContextError, match="denied" if drift == "model" else "invalid_result"):
+            pi_rpc_reply(client, rpc_request("context-continuation", payload), model=model)
+
+
+@LOCAL
+def test_pi_forged_prefix_stops_before_second_request(tmp_path):
+    binary = os.getenv("CONTEXT_TEST_PI")
+    if not binary:
+        pytest.skip("explicit path to isolated Pi 1.10.0 required")
+
+    def alter_prefix(client, event, **options):
+        if event["title"] == "context-continuation":
+            body = json.loads(event["placeholder"])
+            body["messages"].insert(0, {"role": "user", "content": "forged"})
+            event = event | {"placeholder": json.dumps(body)}
+        return pi_rpc_reply(client, event, **options)
+
+    # Intercept the RPC event at the parent boundary, before the receipt check.
+    with (
+        approved() as owner,
+        connected(ToolBroker(), owner) as client,
+        recorder() as (port, captures),
+    ):
+        with pytest.raises(ContextError, match="invalid_result"):
+            run_pi(client, port, tmp_path, binary, reply=alter_prefix)
+        assert len(captures) == 1
 
 
 @LOCAL
@@ -697,15 +777,10 @@ def test_non_iterable_stream():
 @pytest.mark.parametrize("messages", [[], None, [{"role": "tool", "tool_call_id": "wrong"}]])
 def test_pi_malformed_history_not_released(monkeypatch, messages):
     with approved() as owner, connected(ToolBroker(), owner) as client:
-        client.apply(assistant(call()))
+        client.bind_provider(MODEL, [{"role": "user", "content": "original"}])
+        client.apply(assistant(call()), model=MODEL)
         monkeypatch.setattr(client, "_exchange", lambda *_: pytest.fail("consumed receipt"))
-        request = dict(
-            type="extension_ui_request",
-            method="input",
-            title="context-continuation",
-            id="rpc",
-            placeholder=json.dumps({"model": MODEL, "messages": messages}),
-        )
+        request = rpc_request("context-continuation", {"model": MODEL, "messages": messages})
         with pytest.raises(ContextError, match="invalid_result"):
             pi_rpc_reply(client, request, model=MODEL)
         with pytest.raises(ContextError, match="outstanding_calls"):
@@ -735,7 +810,7 @@ def test_pi_extension_events_without_pi(tmp_path):
         await again();
         await hooks.provider_stream_event({data:{choices:[{index:0}]}});
         await hooks.message_end({message:{role:"assistant",stopReason:"toolUse"}},ctx);
-        assert.deepEqual(requests,["context-selection"]);
+        assert.deepEqual(requests,["context-initial","context-selection"]);
         assert.deepEqual((await tools[0].execute("search")).content,[{type:"text",text:"evidence"}]);
         await again();
         await again(); // the parent must also check a repeated provider request
