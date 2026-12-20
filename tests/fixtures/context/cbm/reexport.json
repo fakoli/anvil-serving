@@ -1,0 +1,34 @@
+{
+  "files": {
+    "alpha.py": "def choose(value):\n    return \"alpha\", value\n",
+    "beta.py": "def choose(value):\n    return \"beta\", value\n",
+    "facade.py": "from alpha import choose\n",
+    "invoke.py": "from facade import choose as indirect\n\ndef module_from(value):\n    return indirect(value)\n\nfrom alpha import choose as plain\n\ndef direct(value):\n    return plain(value)\n"
+  },
+  "fake_trace_path": [
+    {
+      "function": "direct",
+      "direction": "outbound",
+      "callees_total": 1,
+      "callees": {"groups": [{"qn_prefix": "fixture.alpha", "rows": [["choose", 1, false]]}]}
+    },
+    {
+      "function": "module_from",
+      "direction": "outbound",
+      "callees_total": 0,
+      "callees": {"groups": []}
+    },
+    {
+      "function": "fixture.alpha.choose",
+      "direction": "inbound",
+      "callers_total": 1,
+      "callers": {"groups": [{"qn_prefix": "fixture.invoke", "rows": [["direct", 1, false]]}]}
+    },
+    {
+      "function": "fixture.beta.choose",
+      "direction": "inbound",
+      "callers_total": 0,
+      "callers": {"groups": []}
+    }
+  ]
+}
