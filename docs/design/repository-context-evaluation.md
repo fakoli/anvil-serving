@@ -65,7 +65,7 @@ passing report automatically.
 1. Review the actual collection, grants, frozen fixtures, counters, grader and
    endpoint. Confirm a protected evidence location and an idle window.
 2. Start with six calibration tasks. Four arms and three attempts allow 72
-   requests per cache state, at most 1,179,648 input and 2,359,296 output
+   trajectories per cache state, at most 1,179,648 input and 2,359,296 output
    tokens. Stop on missing usage, identity or count drift, contention,
    budget violations or a safety incident. Investigate before resuming.
 3. Review calibration before the first decision set. Stop on a failed first
@@ -79,6 +79,70 @@ discordant tasks. Service bounds come from a separate paired-block analysis.
 A partial packet can show completed cells while holding the decision.
 Unknown incident counts remain unknown. Even the strongest result only
 qualifies for owner review.
+
+### Separate calibration and explicit tool review
+
+`context_study_runner.calibration_preview("calibration")` returns the complete
+ordered protocol for a controlled Chat Completions harness. Each slot indexes
+one frozen task. The order rotates arms as in the study driver and alternates
+which cache state goes first. Each family contributes two tasks. A trajectory
+may contain multiple model calls. U has zero reads. B receives the locked
+native v1 pack once, O receives owner evidence once, and both keep exactly A's
+ordinary tools and permissions.
+
+`calibration_preview("development")` is a separate proposal. Compare A with I
+on the same nine development tasks (three per family) in the Pi lab and the
+controlled chat harness. Only I adds indexed search and scoped reads. Neither
+arm gets an initial pack. Three repeats in each cache state are a planning
+assumption for this comparison. Obtain a distinct window and scope. Never
+pool the two experiments or feed exploratory results to the decision gate.
+
+| Window, both cache states | Attempts | Input limit | Generated limit | Usable reads | Serial attempt deadlines |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Calibration U/A/B/O | 144 | 2,359,296 | 4,718,592 | 648 | 24 hours |
+| Proposed development A/I | 216 | 3,538,944 | 7,077,888 | 1,296 | 36 hours |
+
+The preview multiplies the six-read allowance across all slots in
+`total.reads` (864 for calibration). `max_tool_reads` excludes U. Deadlines
+exclude preparation, restoration and evidence review. Obtain a supported
+wall, memory and protected storage forecast for the whole window.
+
+Use `context_decision.review_calibration(experiment, observations)` for a
+private, offline review. Missing inputs produce a hold. The complete synthetic
+example in `tests/test_context_calibration.py` defines the receipt fields.
+In a trusted coordinator, pass `reviewed_preflight_sha256` from independent
+review of the canonical observations. For completed attempts also pass
+`rows` and the separately reviewed `reviewed_results_sha256` over canonical
+`[preflight_digest, rows]`. These hashes detect drift. The coordinator must
+authenticate the independent sources outside this API. Never accept approval
+pins from a harness, model or manifest, or mint them from unreviewed inputs.
+
+Review the ordered registration pins, provider lock, common tools and spending
+controls, measured local binding, exact grants, independent black-box executable
+grader and control outcomes. The scope digest binds the window to that review.
+Use Unix seconds for the sample, validity lease and window boundaries. The
+preflight must still be valid when starting. Require a reconciled multi-turn
+native probe, attributed device and host cache traces and uninterrupted load
+monitoring. A quiet sample or matching template length cannot establish these.
+
+Only a separately authorized adapter may run the schedule. It must recheck
+live grants and binding before disclosure, enforce isolation and resource
+limits continuously, stop immediately on any hard incident or missing usage,
+preserve incomplete attempts, and restore and verify the original state.
+The offline review cannot enforce those actions. The earlier single-cache
+driver alone lacks the required receipts. Keep every counted body, terminal
+usage and independent outcome private. Each turn charges its full prompt and
+completion including reasoning and arguments. Reads count results introduced
+on that turn. Record absolute start milliseconds, elapsed milliseconds,
+tool availability, before/after recall, selection errors and control failures.
+
+Review reports per-client, cache and arm costs and majority solves. Latency
+uses nearest ranks only when the sample supports at least one observation in
+the upper tail. Linear scaling of measured calibration time and bytes to one
+decision set omits overhead and variation across tasks. Require an independent
+capacity review before any reservation. Missing results remain unknown.
+The reviewer sends zero requests, never grants eligibility to the gateway
+and cannot authorize a run or a subsequent study.
 
 
 ### Local harness contracts

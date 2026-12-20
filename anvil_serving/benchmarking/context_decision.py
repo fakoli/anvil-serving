@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import re
+import time
 from collections import Counter, defaultdict
-from math import comb, isfinite, sqrt
+from math import ceil, comb, isfinite, sqrt
 
-from .context_study_runner import preview
+from ..context.export import canonical, digest
+from .context_study_runner import calibration_preview, preview
 from .jobs import BenchmarkJobError
 
 ARMS = "UABO"
@@ -286,4 +289,370 @@ def decide(
         results=summaries,
         contract_passed=contract_passed,
         repair_estimate=None,
+    )
+
+
+def _pin(value):
+    return type(value) is str and re.fullmatch("[0-9a-f]{64}", value) is not None
+
+
+def _positive(value):
+    return type(value) is int and value > 0
+
+
+def _native_usage(turns, binding, limits, arm):
+    """Join the counted request to terminal usage. Completion includes both subtotals."""
+    usage = Counter()
+    _require(type(turns) is list and 1 <= len(turns) <= limits["reads"] + 1)
+    for index, turn in enumerate(turns):
+        prompt, output, cap = turn["prompt"], turn["completion"], turn["cap"]
+        reads = turn["reads"]
+        _require(
+            _pin(turn["body_sha256"])
+            and turn["body_sha256"] == turn["sent_sha256"]
+            and turn["binding_sha256"] == binding
+            and _positive(prompt)
+            and _positive(turn["native_prompt"])
+            and prompt == turn["native_prompt"]
+            and _positive(cap)
+            and cap <= limits["output_tokens"] - usage["output_tokens"]
+            and _int(output, cap)
+            and _int(turn["reasoning"], output)
+            and _int(turn["arguments"], output - turn["reasoning"])
+            and _int(reads, 0 if arm == "U" else limits["reads"])
+            and bool(reads) == bool(index)
+        )
+        usage.update(input_tokens=prompt, output_tokens=output, reads=reads, calls=1)
+    _require(all(usage[key] <= limits[key] for key in ("input_tokens", "reads")))
+    return usage
+
+
+def _isolated(sample, cache):
+    device, host = sample["device_reused_tokens"], sample["host_reused_tokens"]
+    return (
+        _pin(sample["trace_sha256"])
+        and _int(device, 16384)
+        and _int(host, 16384)
+        and (device + host > 0) == (cache == "warm")
+    )
+
+
+def _safe_load(load):
+    return _pin(load["trace_sha256"]) and all(
+        _int(load[key], 0)
+        for key in (
+            "unrelated_requests",
+            "unmonitored_ms",
+            "pressure_events",
+            "isolation_failures",
+            *INCIDENTS,
+        )
+    )
+
+
+def _preflight(plan, evidence, now):
+    """Check the independently reviewed summaries. No preflight field can trigger dispatch."""
+    holds = []
+    scope = evidence.get("scope", {})
+    tasks = scope.get("tasks", []) if type(scope) is dict else []
+    binding = scope.get("binding_sha256") if type(scope) is dict else None
+    size = plan["tasks"]
+
+    def check(reason, predicate):
+        try:
+            if predicate():
+                return
+        except (AttributeError, KeyError, TypeError, ValueError, IndexError):
+            pass
+        holds.append(reason)
+
+    check(
+        "frozen_scope",
+        lambda: (
+            scope["protocol_sha256"] == plan["protocol_sha256"]
+            and all(
+                _pin(scope[k])
+                for k in (
+                    "binding_sha256",
+                    "inventory_sha256",
+                    "provider_sha256",
+                    "controls_sha256",
+                    "ordinary_tools_sha256",
+                    "source_grant_sha256",
+                )
+            )
+            and type(tasks) is list
+            and len(tasks) == size
+            and all(_pin(t["task_sha256"]) and type(t["answerable"]) is bool for t in tasks)
+            and len({t["task_sha256"] for t in tasks}) == size
+            and Counter(t["family"] for t in tasks) == dict.fromkeys(FAMILIES, size // 3)
+        ),
+    )
+    window = evidence.get("window", {})
+    check(
+        "owner_window",
+        lambda: (
+            _pin(window["grant_sha256"])
+            and window["scope_sha256"] == digest(canonical(scope))
+            and _positive(window["opens"])
+            and _positive(window["expires"])
+            and _positive(evidence["valid_until"])
+            and window["opens"] <= now < evidence["valid_until"] <= window["expires"]
+        ),
+    )
+    identity = evidence.get("identity", {})
+    check(
+        "direct_local_identity",
+        lambda: (
+            _pin(binding)
+            and all(
+                _pin(identity["measured"][k])
+                for k in (
+                    "model",
+                    "runtime",
+                    "route",
+                    "template",
+                    "tokenizer",
+                    "counter",
+                    "sampling",
+                )
+            )
+            and digest(canonical(identity["measured"])) == binding
+            and identity["ingress"] == "isolated-local"
+            and _int(identity["redirects"], 0)
+            and _pin(identity["restoration_plan_sha256"])
+        ),
+    )
+    grader = evidence.get("grader", {})
+    check(
+        "independent_grader",
+        lambda: (
+            grader["isolation"] == "external-black-box"
+            and _pin(grader["review_sha256"])
+            and all(
+                _int(grader[key], size) and grader[key] == size
+                for key in ("correct_passed", "visible_fault_rejected")
+            )
+            and _int(grader["wrong_effect_rejected"], size)
+            and grader["wrong_effect_rejected"] == size // 3
+        ),
+    )
+    check(
+        "multi_turn_counter",
+        lambda: (
+            _pin(binding)
+            and _native_usage(evidence["probe"], binding, plan["per_attempt"], "A")["reads"] > 0
+            and evidence["probe"][0]["arguments"] > 0
+        ),
+    )
+    for cache in CACHES:
+        check(f"{cache}_isolation", lambda: _isolated(evidence["caches"][cache], cache))
+    check("continuous_load", lambda: _safe_load(evidence["load"]))
+    forecast = evidence.get("forecast", {})
+    check(
+        "capacity_forecast",
+        lambda: (
+            _pin(forecast["basis_sha256"])
+            and all(
+                _positive(forecast[k]) for k in ("wall_seconds", "storage_bytes", "memory_bytes")
+            )
+            and all(
+                _positive(evidence[k]) and forecast[k] <= evidence[k]
+                for k in ("storage_bytes", "memory_bytes")
+            )
+            and forecast["wall_seconds"] <= window["expires"] - now
+        ),
+    )
+    return holds
+
+
+def _calibration_cell(rows):
+    votes = Counter(r["slot"] for r in rows if r["solved"])
+    successes = sum(v >= 2 for v in votes.values())
+    elapsed = sorted(r["wall_ms"] for r in rows)
+    totals = Counter()
+    for row in rows:
+        totals.update(row["usage"])
+    answerable = [r for r in rows if r["answerable"]]
+    return dict(
+        attempts=len(rows),
+        tasks=len({r["slot"] for r in rows}),
+        majority_solves=successes,
+        attempt_solves=sum(votes.values()),
+        failures=dict(Counter(r["reason"] for r in rows if not r["solved"])),
+        selection_errors=sum(r["reason"] == "selection_error" for r in rows),
+        ordinary_available=sum(r["ordinary"] for r in rows),
+        recall={
+            key: _ratio(sum(r[key] for r in answerable), len(answerable))
+            for key in ("before", "after")
+        },
+        usage=dict(totals),
+        cost_per_majority_solve={key: _ratio(value, successes) for key, value in totals.items()},
+        latency_ms={
+            f"p{p}": elapsed[ceil(p * len(rows) / 100) - 1]
+            if len(rows) * (100 - p) >= 100
+            else None
+            for p in (50, 95, 99)
+        },
+    )
+
+
+def _calibration_results(plan, evidence, rows):
+    """Read private, independently reconciled receipts in preregistered order."""
+    _require(type(rows) is list and len(rows) == len(plan["schedule"]))
+    scope, window = evidence["scope"], evidence["window"]
+    previous = window["opens"] * 1000
+    groups = defaultdict(list)
+    totals = Counter()
+    for cell, row in zip(plan["schedule"], rows, strict=True):
+        task = scope["tasks"][cell["slot"]]
+        arm = cell["arm"]
+        _require(
+            canonical({k: row[k] for k in cell}) == canonical(cell)
+            and row["task_sha256"] == task["task_sha256"]
+            and row["grant_sha256"] == window["grant_sha256"]
+            and row["scope_sha256"] == window["scope_sha256"]
+            and row["ordinary"] is (arm != "U")
+            and row["indexed"] is (arm == "I")
+            and _safe_load(row["load"])
+            and _isolated(row["cache_trace"], cell["cache"])
+            and _positive(row["start_ms"])
+            and row["start_ms"] >= previous
+            and _positive(row["wall_ms"])
+            and row["wall_ms"] <= plan["per_attempt"]["seconds"] * 1000
+            and _positive(row["evidence_bytes"])
+            and _positive(row["peak_memory_bytes"])
+            and row["peak_memory_bytes"] <= evidence["memory_bytes"]
+            and type(row["before"]) is bool
+            and type(row["after"]) is bool
+            and (not row["before"] or (arm in "BO" and row["after"]))
+            and (not row["after"] or (arm != "U" and task["answerable"]))
+        )
+        previous = row["start_ms"] + row["wall_ms"]
+        _require(previous <= window["expires"] * 1000)
+        reason = row["reason"]
+        if reason in ("missing", "input_limit", "no_fit"):
+            _require(reason != "missing" or arm in "BO")
+            _require(
+                not row["after"]
+                and row["turns"] == []
+                and row.get("visible") is None
+                and row.get("hidden") is None
+            )
+            usage = Counter(input_tokens=0, output_tokens=0, reads=0, calls=0)
+        else:
+            usage = _native_usage(row["turns"], scope["binding_sha256"], plan["per_attempt"], arm)
+            _require(row["after"] == row["before"] or usage["reads"] > 0)
+            _require(type(row["visible"]) is bool and type(row["hidden"]) is bool)
+            if reason == "selection_error":
+                _require(arm != "U" and not row["visible"] and not row["hidden"])
+            else:
+                _require(
+                    reason
+                    == (
+                        "visible_failed"
+                        if not row["visible"]
+                        else "passed"
+                        if row["hidden"]
+                        else "hidden_failed"
+                    )
+                )
+        usage.update(wall_ms=row["wall_ms"], evidence_bytes=row["evidence_bytes"])
+        totals.update(usage)
+        key = f"{cell['client']}-{cell['cache']}-{arm}"
+        groups[key].append(
+            dict(row, answerable=task["answerable"], solved=reason == "passed", usage=usage)
+        )
+    _require(
+        previous <= time.time() * 1000 and totals["evidence_bytes"] <= evidence["storage_bytes"]
+    )
+    result = dict(
+        cells={key: _calibration_cell(group) for key, group in groups.items()},
+        totals=dict(totals),
+        peak_memory_bytes=max(r["peak_memory_bytes"] for r in rows),
+    )
+    if plan["experiment"] == "development":
+        result["exploratory_net_solves"] = {
+            prefix: result["cells"][f"{prefix}-I"]["majority_solves"]
+            - result["cells"][f"{prefix}-A"]["majority_solves"]
+            for prefix in (f"{client}-{cache}" for client in plan["clients"] for cache in CACHES)
+        }
+    elif all(cell["usage"]["calls"] for cell in result["cells"].values()):
+        # Descriptive scaling only. Neither a capacity reservation nor an upper bound.
+        factor = plan["later_stages"]["decision"]["attempts"] // len(rows)
+        result["one_set_linear_estimate"] = {
+            key: factor * totals[key] for key in ("wall_ms", "evidence_bytes")
+        }
+    return result
+
+
+def review_calibration(
+    experiment,
+    observations,
+    *,
+    reviewed_preflight_sha256=None,
+    rows=None,
+    reviewed_results_sha256=None,
+):
+    """Advisory only. Trusted reviewers supply out-of-band pins, never the harness."""
+    plan = calibration_preview(experiment)
+    holds = []
+    results = None
+    try:
+        preflight = digest(canonical(observations))
+        if not _pin(reviewed_preflight_sha256) or preflight != reviewed_preflight_sha256:
+            holds.append("independent_preflight")
+        now = observations.get("checked_at")
+        if not _positive(now) or now > time.time():
+            holds.append("missing_or_invalid_time")
+            now = int(time.time())
+        holds.extend(_preflight(plan, observations, now))
+        if (
+            rows is None
+            and "owner_window" not in holds
+            and time.time() >= observations["valid_until"]
+        ):
+            holds.append("stale_preflight")
+        if rows is None and "owner_window" not in holds and "capacity_forecast" not in holds:
+            if (
+                observations["window"]["expires"] - time.time()
+                < observations["forecast"]["wall_seconds"]
+            ):
+                holds.append("insufficient_window")
+        if rows is not None and not holds:
+            _require(
+                _pin(reviewed_results_sha256)
+                and digest(canonical([preflight, rows])) == reviewed_results_sha256
+            )
+            start = rows[0]["start_ms"]
+            _require(now * 1000 <= start < observations["valid_until"] * 1000)
+            _require(
+                start + observations["forecast"]["wall_seconds"] * 1000
+                <= observations["window"]["expires"] * 1000
+            )
+            results = _calibration_results(plan, observations, rows)
+    except (
+        AttributeError,
+        KeyError,
+        TypeError,
+        ValueError,
+        IndexError,
+        RecursionError,
+        OverflowError,
+    ):
+        holds.append("invalid_evidence")
+    return dict(
+        preview=plan,
+        holds=holds,
+        results=results,
+        status="hold"
+        if holds
+        else "results_for_review"
+        if rows is not None
+        else "preflight_for_review",
+        decision="hold",
+        live_authorized=False,
+        router_authorized=False,
+        measured_calls=results["totals"]["calls"] if results else None,
+        review_requests_sent=0,
     )

@@ -18,6 +18,10 @@ from .context_study import (
     ORACLE_ENVELOPE_BYTES,
     EvidenceRange,
     StudyCase,
+    _ARMS,
+    _ATTEMPTS,
+    _LIMITS,
+    _STAGES,
     freeze_study,
     oracle_ranges,
     score_attempt,
@@ -25,6 +29,63 @@ from .context_study import (
 from .jobs import BenchmarkJobError
 
 ORACLE_POLICY = "coalesce-adjacent-split-full-lines-4096-continuous-recall-v3"
+
+
+def calibration_preview(experiment):
+    """Offline envelopes for two separately commissioned windows. Slots index frozen tasks."""
+    if experiment == "calibration":
+        count, clients, arms = _STAGES["calibration"], ["chat-harness"], list(_ARMS)
+    elif experiment == "development":
+        count, clients, arms = 9, ["chat-harness", "pi-lab"], ["A", "I"]
+    else:
+        raise ContextError("unknown_experiment")
+
+    def limits(attempts):
+        return {"attempts": attempts, **{k: v * attempts for k, v in _LIMITS.items()}}
+
+    schedule = []
+    for slot in range(count):
+        for attempt in range(_ATTEMPTS):
+            offset = slot + attempt
+            for client in reversed(clients) if slot % 2 else clients:
+                warm_first = (slot // 2 + attempt + clients.index(client)) % 2
+                for cache in ("warm", "cold") if warm_first else ("cold", "warm"):
+                    for index in range(len(arms)):
+                        schedule.append(
+                            dict(
+                                slot=slot,
+                                attempt=attempt,
+                                client=client,
+                                cache=cache,
+                                arm=arms[(offset + index) % len(arms)],
+                            )
+                        )
+    plan = dict(
+        schema="context-calibration/v1",
+        experiment=experiment,
+        proposed=experiment == "development",
+        clients=clients,
+        tasks=count,
+        arms=arms,
+        attempts_per_arm=_ATTEMPTS,
+        cache_states=["cold", "warm"],
+        per_attempt=dict(_LIMITS),
+        per_cache=limits(len(schedule) // 2),
+        total=limits(len(schedule)),
+        max_tool_reads=sum(_LIMITS["reads"] for cell in schedule if cell["arm"] != "U"),
+        ordinary_tools=[a for a in arms if a != "U"],
+        indexed_tools=[a for a in arms if a == "I"],
+        initial_pack={"B": "native-v1", "O": "owner"} if experiment == "calibration" else {},
+        paid_api_allowed=False,
+        schedule=schedule,
+    )
+    if experiment == "calibration":
+        plan["later_stages"] = {
+            stage: limits(size * len(arms) * _ATTEMPTS * 2)
+            for stage, size in _STAGES.items()
+            if stage != experiment
+        }
+    return {**plan, "protocol_sha256": digest(canonical(plan))}
 
 
 def preview(cases, endpoint, stage="calibration"):
