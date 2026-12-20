@@ -118,6 +118,53 @@ def test_large_git_projection_keeps_literal_paths_in_bounded_batches(tmp_path, m
         context_inventory.check_git_snapshot(tmp_path, revision, files, projection=True)
 
 
+@pytest.mark.parametrize("kind", ["permission", "history"])
+def test_inventory_approvals_bind_grader_source(tmp_path, monkeypatch, kind):
+    from pathlib import Path
+
+    from anvil_serving.benchmarking import context_inventory as inventory
+    from tests.test_context_study import make_case
+
+    case = make_case(2, "development")
+    entry = InventoryEntry(
+        case,
+        "issue",
+        "",
+        "",
+        (pin("tool"),),
+        (pin("visible"),),
+        case.expected_state_sha256,
+        pin("faulty"),
+        pin("wrong"),
+    )
+    material = inventory.OfflineCaseMaterial(tmp_path, {}, entry.test_pins)
+    approval = inventory.inventory_approval_digest(entry, material, kind)
+    entry = replace(entry, source_permission_sha256=approval, history_review_sha256=approval)
+    verify = inventory.OfflineInventoryVerifier(
+        {case.task_id: material}, approved_permissions=[approval], reviewed_histories=[approval]
+    )
+    source = Path(inventory.__file__).read_bytes()
+    duplicate = tmp_path / "context_inventory.py"
+    duplicate.write_bytes(source)
+    monkeypatch.setattr(inventory, "__file__", str(duplicate))
+    assert inventory.inventory_approval_digest(entry, material, kind) == approval
+    monkeypatch.setattr(
+        inventory, "check_synthetic_ancestry", lambda *_: pytest.fail("stale approval reached Git")
+    )
+    for comparison in (b"first == second", b"len(result) != len(pairs)"):
+        assert comparison in source
+        duplicate.write_bytes(source.replace(comparison, b"False"))
+        assert inventory.inventory_approval_digest(entry, material, kind) != approval
+        assert not verify(entry, kind)
+    duplicate.unlink()
+    for invalid in (None, b"", b"\xff", b"#" * (1024 * 1024 + 1)):
+        if invalid is not None:
+            duplicate.write_bytes(invalid)
+        with pytest.raises(BenchmarkJobError, match="grader source"):
+            inventory.inventory_approval_digest(entry, material, kind)
+        assert not verify(entry, kind)
+
+
 def test_admission_uses_snapshot_and_executable_controls(tmp_path, monkeypatch):
     import json
     import subprocess

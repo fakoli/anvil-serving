@@ -19,6 +19,7 @@ _GIT_TIMEOUT_SECONDS = 5
 _GIT_OUTPUT_LIMIT = 1024 * 1024
 # Include any readers still waiting for a killed child to exit.
 _GIT_READER_SLOTS = threading.BoundedSemaphore(8)
+_MAX_GRADER_SOURCE_BYTES = 1024 * 1024
 
 
 def _hash(data: bytes) -> str:
@@ -404,6 +405,23 @@ class OfflineCaseMaterial:
     transaction_spec_sha256: str = ""
 
 
+def _grader_source_sha256() -> str:
+    """Pin all local graders and helpers from the trusted source installation."""
+    from pathlib import Path
+
+    try:
+        path = Path(globals().get("__file__"))
+        if path.suffix != ".py" or not path.is_file():
+            raise ValueError
+        with path.open("rb") as stream:
+            source = stream.read(_MAX_GRADER_SOURCE_BYTES + 1)
+        if len(source) > _MAX_GRADER_SOURCE_BYTES or not source.decode("utf-8").strip():
+            raise ValueError
+    except (OSError, TypeError, ValueError):
+        raise BenchmarkJobError("invalid_context_study", "invalid grader source") from None
+    return _hash(source)
+
+
 def inventory_approval_digest(entry, material: OfflineCaseMaterial, kind: str) -> str:
     """Bind an approval to exact source, local root, task and control identities."""
     from pathlib import Path
@@ -434,6 +452,7 @@ def inventory_approval_digest(entry, material: OfflineCaseMaterial, kind: str) -
         "runtime_files": _file_digests(material.runtime_files or {}),
         "sandbox_sha256": material.sandbox_sha256,
         "runtime_executable": material.runtime_executable,
+        "grader_source_sha256": _grader_source_sha256(),
         "sandbox_runner_sha256": _hash(_SANDBOX_RUNNER.encode()),
         "synthetic_checker_sha256": _hash(_SYNTHETIC_CHECKER.encode())
         if case.family in ("edit", "debug")

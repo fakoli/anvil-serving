@@ -174,8 +174,13 @@ file/evidence match still fails. Visible test pins must be disjoint from all
 protected hidden checks and control artifacts across the inventory. Missing
 runtime or transaction prerequisites fail closed without selecting an older
 adapter. Diagnosis submissions require an empty workspace edit boundary.
-Permission and history digests bind the projection,
-runtime, submission mode, simulator, tests and controls. Semantic leakage,
+Permission and history digests bind the projection, runtime, submission mode,
+simulator, tests, controls and the exact bytes of `context_inventory.py`,
+including all local graders and shared helpers. Use a trusted installation
+whose readable UTF-8 Python source (at most 1 MiB) matches the loaded module
+and stays immutable throughout preparation. Bytecode-only installs cannot
+issue or verify approvals. Any source change requires fresh permission and
+history approvals and a new inventory freeze. Semantic leakage,
 related historical fixes and representativeness still require independent review.
 `freeze_inventory` additionally applies the complete calibration and held-out
 study size and balance rules. Keep materials and review records private. These
