@@ -24,6 +24,8 @@ from .context_study import (
 )
 from .jobs import BenchmarkJobError
 
+ORACLE_POLICY = "coalesce-adjacent-split-full-lines-4096-continuous-recall-v3"
+
 
 def preview(cases, endpoint, stage="calibration"):
     plan = freeze_study(cases, controls_sha256=endpoint.controls_sha256)
@@ -35,6 +37,7 @@ def preview(cases, endpoint, stage="calibration"):
         retrieval="symbol-priority-v2",
         input_accounting="per-turn-v1",
         oracle_envelope_bytes=ORACLE_ENVELOPE_BYTES,
+        oracle_policy=ORACLE_POLICY,
         read_budget={"limit": READ_LIMIT, "display": "tool-description-v1"},
         stage=stage,
         order=[c.task_id for c in cases if c.split == stage],
@@ -171,6 +174,29 @@ def _validate_usage(usage, pack, counter, elapsed, arm):
         raise ContextError("deadline")
 
 
+def _evidence_coverage(records, labels):
+    """Recall needs gap-free coverage. Count each overlapping final snippet once."""
+    ordered = sorted(records, key=lambda record: record.start)
+
+    def covered(label):
+        cursor = label.start
+        for record in ordered:
+            if record.label == label.path and record.start <= cursor < record.end:
+                cursor = record.end
+                if cursor >= label.end:
+                    return True
+        return False
+
+    relevant = sum(
+        any(
+            record.label == label.path and record.start < label.end and label.start < record.end
+            for label in labels
+        )
+        for record in ordered
+    )
+    return bool(labels) and all(covered(label) for label in labels), relevant
+
+
 def _attempt(case, arm, harness, binding, grade, row):
     start = time.monotonic()
     permit, counter, chat = harness.prepare(case.task_id, repository_access=arm != "U")
@@ -201,15 +227,10 @@ def _attempt(case, arm, harness, binding, grade, row):
     if pack.final > 16384:
         raise ContextError("input_limit")
 
-    def covers(record, label):
-        return (
-            record.label == label.path and record.start <= label.start and label.end <= record.end
-        )
-
+    recalled, relevant = _evidence_coverage(pack.records, case.evidence)
     row.update(
-        recalled=bool(case.evidence)
-        and all(any(covers(r, label) for r in pack.records) for label in case.evidence),
-        relevant=sum(any(covers(r, label) for label in case.evidence) for r in pack.records),
+        recalled=recalled,
+        relevant=relevant,
         snippets=len(pack.records),
         body_sha256=pack.sha256,
     )

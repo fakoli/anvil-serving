@@ -281,9 +281,12 @@ def test_oracle_registration_checks_the_expanded_wire(study):
     merged = labelled("first line\n", range(8))
     assert oracle_ranges(merged) == [(path, 0, 11)]
     preview([merged, *cases[1:]], fake.binding)
+    consecutive = labelled("x\n" * 7, range(0, 14, 2))
+    assert oracle_ranges(consecutive) == [(path, 0, 14)]
+    preview([consecutive, *cases[1:]], fake.binding)
     for case in (
         labelled("x" * 4097, [0]),
-        labelled("x\n" * 7, range(0, 14, 2)),
+        labelled("x\ny\n" * 7, range(0, 28, 4)),
         labelled(("\t" * 4095 + "\n") * 6, range(0, 24576, 4096)),
     ):
         with pytest.raises(BenchmarkJobError, match="oracle"):
@@ -300,3 +303,92 @@ def test_oversized_grant_envelope_stops_before_dispatch(study, tmp_path, monkeyp
     with pytest.raises(ContextError):
         run(study, tmp_path / "evidence")
     assert not fake.sent
+
+
+def _multiline_case(case, text, offsets):
+    from anvil_serving.benchmarking.context_study import EvidenceRange
+
+    path = "src/clock.py"
+    data = text.encode()
+    labels = tuple(
+        EvidenceRange(path, start, end, digest(data[start:end].decode())) for start, end in offsets
+    )
+    return replace(case, source_files={path: data}, evidence=labels)
+
+
+def test_oracle_splits_coalesced_lines_without_losing_bytes(study):
+    from anvil_serving.benchmarking.context_study import oracle_ranges
+    from anvil_serving.benchmarking.jobs import BenchmarkJobError
+
+    cases, fake = study
+    path = "src/clock.py"
+    text = "é" * 1023 + "\r\n" + "b" * 2047 + "\n" + "c" * 2473
+    case = _multiline_case(cases[0], text, [(2048, 6568), (2, 3000)])
+    assert oracle_ranges(case) == [(path, 0, 4096), (path, 4096, 6569)]
+    preview([case, *cases[1:]], fake.binding)
+    line = "x" * 2999 + "\n"
+    six = _multiline_case(cases[0], line * 6, [(1, 17999)])
+    assert oracle_ranges(six) == [(path, i, i + 3000) for i in range(0, 18000, 3000)]
+    preview([six, *cases[1:]], fake.binding)
+    for text in (line * 7, "first\n" + "x" * 4096 + "\nlast", ("\t" * 4095 + "\n") * 6):
+        invalid = _multiline_case(cases[0], text, [(0, len(text))])
+        with pytest.raises(BenchmarkJobError, match="oracle"):
+            preview([invalid, *cases[1:]], fake.binding)
+
+
+@pytest.mark.parametrize(
+    ("records", "expected"),
+    [
+        ([("a", 5, 10), ("a", 0, 5)], (True, 2)),
+        ([("a", 0, 6), ("a", 4, 10)], (True, 2)),
+        ([("a", 0, 4), ("a", 5, 10)], (False, 2)),
+        ([("a", 0, 5), ("b", 5, 10)], (False, 1)),
+        ([("a", 0, 2), ("a", 8, 10)], (False, 0)),
+        ([("a", 0, 5)], (False, 1)),
+    ],
+)
+def test_recall_requires_continuous_same_path_coverage(records, expected):
+    from types import SimpleNamespace
+    from anvil_serving.benchmarking.context_study_runner import _evidence_coverage
+
+    snippets = [SimpleNamespace(label=path, start=start, end=end) for path, start, end in records]
+    label = SimpleNamespace(path="a", start=2, end=8)
+    assert _evidence_coverage(snippets, [label]) == expected
+    assert _evidence_coverage(snippets, []) == (False, 0)
+    missing = SimpleNamespace(path="elsewhere", start=0, end=1)
+    assert _evidence_coverage(snippets, [label, missing]) == (False, expected[1])
+
+
+def test_oracle_attempt_scores_only_final_packed_records(study, tmp_path, monkeypatch):
+    from anvil_serving.benchmarking import context_study_runner as runner
+
+    cases, _ = study
+    case = _multiline_case(cases[0], "x" * 4095 + "\n" + "y" * 2473, [(30, 6560)])
+    cases[0] = case
+    fake = Fake(tmp_path / "split", cases)
+    approval = preview(cases, fake.binding)["approval_sha256"]
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            runner, "ORACLE_POLICY", "coalesce-split-full-lines-4096-continuous-recall-v2"
+        )
+        assert preview(cases, fake.binding)["approval_sha256"] != approval
+
+    prepare, send = fake.prepare, fake.send
+
+    def prepare_case(*args, **kwargs):
+        permit, counter, chat = prepare(*args, **kwargs)
+        counter.count = lambda body: len(body) // divisor
+        return permit, counter, chat
+
+    def send_case(body, timeout):
+        reply = send(body, timeout)
+        count = len(body) // divisor
+        reply["usage"].update(input=count, input_by_turn=[count])
+        return reply
+
+    monkeypatch.setattr(fake, "prepare", prepare_case)
+    monkeypatch.setattr(fake, "send", send_case)
+    for divisor, expected in ((4, (True, 2, 2)), (3, (False, 1, 1))):
+        row = {}
+        runner._attempt(case, "O", fake, fake.binding, lambda *_: (True, {}), row)
+        assert (row["recalled"], row["relevant"], row["snippets"]) == expected
