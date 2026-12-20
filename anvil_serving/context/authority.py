@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import math
 import threading
 import time
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from .export import Collection, ContextError
+from .export import Collection, ContextError, _SCOPED_ACTIVATION
 from .index import LexicalIndex
 
 
@@ -48,20 +47,46 @@ class Authority:
         self._field_index = field_index
         self._owner = owner
         self._clock = clock
+        self._clock_high_water = 0
         self._lock = threading.RLock()
         self._permit = None
         self._index = None
         self._building = None
         self._builds = 0
         self._reuses = 0
+        self._sequence = 0
 
     @property
     def index_stats(self):
         with self._lock:
             return {"builds": self._builds, "reuses": self._reuses}
 
-    def replace(self, grant: Grant | None):
+    def activate(self, snapshot, grant: Grant, *, approved_sha256: str):
+        """Activate only after checking every owner-approved binding against the view."""
+        if not isinstance(grant, Grant) or approved_sha256 != grant.manifest:
+            raise ContextError("denied")
+        try:
+            self._check(grant, snapshot)
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            raise ContextError("denied") from None
         with self._lock:
+            sequence = self._sequence
+        version = self._owner.activate(
+            snapshot, approved_sha256=approved_sha256, _authorization=_SCOPED_ACTIVATION
+        )
+        try:
+            self.replace(grant, _expected=(sequence, snapshot))
+        except Exception:
+            self._owner.deactivate(expected=snapshot, expected_version=version)
+            raise
+
+    def replace(self, grant: Grant | None, *, _expected=None):
+        with self._lock, self._owner._lock:
+            if _expected is not None:
+                sequence, expected_snapshot = _expected
+                if sequence != self._sequence or self._owner._active is not expected_snapshot:
+                    raise ContextError("denied")
+            self._sequence += 1
             old_permit, old_index = self._permit, self._index
             self._permit = self._index = None
             if grant is not None and old_permit is not None and grant == old_permit.grant:
@@ -69,6 +94,7 @@ class Authority:
                     self._check(grant, snapshot)
                     self._index = old_index
                     self._permit = Permit(self, grant)
+                    self._owner._version += 1
                     self._reuses += 1
                     return
             if self._building is not None:
@@ -89,30 +115,39 @@ class Authority:
                     from .fields import FieldIndex
 
                     index.fields = FieldIndex(files, index, cancelled.is_set)
-                with self._lock, self._owner.read() as current:
+                with self._lock, self._owner._lock:
+                    current = self._owner._active
                     if cancelled.is_set() or current is not snapshot:
                         raise ContextError("denied")
                     self._check(grant, current)
                     self._index = index
                     self._builds += 1
                     self._permit = Permit(self, grant)
+                    self._owner._version += 1
         finally:
             with self._lock:
                 self._building = None
 
     def _check(self, grant, snapshot):
         now = self._clock()
+        if type(now) not in (int, float) or not 0 < now < float("inf"):
+            raise ContextError("denied")
+        # Once expiry has been observed, a clock correction must not undo it.
+        with self._lock:
+            self._clock_high_water = max(self._clock_high_water, now)
+            now = self._clock_high_water
         if not (
             grant.caller.scoped_context_read is True
             and grant.caller.principal
             and grant.caller.client
             and all(isinstance(v, str) and v for v in vars(grant.destination).values())
-            and math.isfinite(now)
-            and math.isfinite(grant.expires)
+            and type(grant.expires) in (int, float)
+            and grant.expires <= 253402300799
             and 0 < now < grant.expires
             and snapshot.destination == grant.destination.endpoint
             and snapshot.collection == grant.collection
             and snapshot.revision == grant.revision
+            and type(grant.epoch) is int
             and snapshot.epoch == grant.epoch
             and snapshot.sha256 == grant.manifest
             and isinstance(grant.labels, frozenset)

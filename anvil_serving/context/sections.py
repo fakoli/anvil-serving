@@ -1,6 +1,7 @@
 """Bounded section selection and one-hop references inside a checked grant."""
 
 import re
+from itertools import islice
 from posixpath import dirname, join, normpath
 
 from .fields import tokens
@@ -108,3 +109,36 @@ def select(ranked, files, query, check, expand):
             if links == 2:
                 break
     return list(dict.fromkeys(windows + extra))
+
+
+def ranges(label, data):
+    """Return ordered byte ranges, including a preamble and repeated headers."""
+    suffix = label.lower().rpartition(".")[2]
+    marker = {
+        "md": _HEADING,
+        "yaml": _YAML,
+        "yml": _YAML,
+        "toml": _TABLE,
+        "ini": _TABLE,
+        "cfg": _TABLE,
+    }.get(suffix)
+    matches = list(islice(marker.finditer(data), 129)) if marker else []
+    if len(matches) > 128:
+        from .export import ContextError
+
+        raise ContextError("section_overflow")
+    starts = [match.start() for match in matches]
+    if not starts or starts[0] != 0:
+        starts.insert(0, 0)
+    result = []
+    for index, start in enumerate(starts):
+        end = starts[index + 1] if index + 1 < len(starts) else len(data)
+        if start == end:
+            continue
+        title = (
+            "preamble"
+            if start == 0 and (not matches or matches[0].start() != 0)
+            else f"section {index + 1}"
+        )
+        result.append((title, start, end))
+    return tuple(result)

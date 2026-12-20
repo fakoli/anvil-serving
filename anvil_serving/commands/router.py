@@ -11,6 +11,24 @@ def commands() -> CommandNode:
         "router",
         "Manage the deployed router and its lifecycle.",
         children=(
+            _node("context-owner", "Manage one experimental local context owner (Linux only).",
+                children=tuple(_node(
+                    action, summary,
+                    handler=_handler("anvil_serving.context.owner", attribute="dispatch", argv_prefix=(action,),
+                                     forward_confirm_flag=action not in {"preview", "inspect"}),
+                    mutation_class="read" if action in {"preview", "inspect"} else "mutate",
+                    execution_policy="offline",
+                    options=(_option("--config", summary="Protected reviewed owner declaration.", value_name="PATH"),
+                             _option("--directory", summary="Private owner service directory.", value_name="PATH"))
+                    + (() if action in {"preview", "inspect"} else
+                       (_option("--confirm", summary="Apply the owner operation.", requires_confirmation=True),)),
+                    docs_anchor="docs/context-lab.md#managed-context-owner",
+                ) for action, summary in (("preview", "Preview the reviewed view."),
+                    ("start", "Start the local owner."), ("inspect", "Inspect owner state."),
+                    ("refresh", "Approve and publish the declared view."),
+                    ("suspend", "Suspend the owner."), ("revoke", "Revoke the active view."),
+                    ("cleanup", "Stop and reclaim owner resources."))),
+            ),
             _node("context-local", "Prepare or test owner-local scoped context retrieval (POSIX only).",
                 handler=_handler("anvil_serving.context_harness", attribute="main", argv_prefix=()),
                 mutation_class="read", execution_policy="offline", output_policy="foreground",

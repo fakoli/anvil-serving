@@ -9,6 +9,7 @@ import re
 import sys
 import tempfile
 import time
+from collections.abc import Mapping
 from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
@@ -29,7 +30,7 @@ from anvil_serving.router.context_lab import _unique_object
 _TOOL_NAME = "search_repository"
 
 
-def prepare_candidate(root, *, collection, revision, epoch, paths):
+def prepare_candidate(root, *, collection, revision, epoch, paths, package=None):
     """Produce content pins for human review from an exact local Git commit."""
     if not isinstance(root, (str, Path)) or not Path(root).is_absolute():
         raise ContextError("invalid_root")
@@ -40,8 +41,14 @@ def prepare_candidate(root, *, collection, revision, epoch, paths):
         epoch=epoch,
         destination="context-local",
         paths=paths,
+        scope=package,
     )
     return {
+        "package": package,
+        "destination": "context-local",
+        "file_count": len(snapshot.files),
+        "byte_count": sum(map(len, snapshot.files.values())),
+        "exclusion_reasons": [],
         "revision": revision,
         "epoch": epoch,
         "reviewed": {name: digest(data) for name, data in snapshot.files.items()},
@@ -53,12 +60,48 @@ class LocalContextTool:
     """Short-lived owner-local retrieval; no network, generation, or persistent grant."""
 
     def __init__(
-        self, root, *, collection, revision, epoch, reviewed, approved_manifest, strategy="v1"
+        self,
+        root,
+        *,
+        collection,
+        revision,
+        epoch,
+        reviewed,
+        approved_manifest,
+        strategy="v1",
+        grant=None,
+        package=None,
     ):
         if strategy not in ("v1", "v3", "v4"):
             raise ContextError("invalid_strategy")
         if not isinstance(root, (str, Path)) or not Path(root).is_absolute():
             raise ContextError("invalid_root")
+        expected_caller = Caller("owner-local", "explicit-tool", True)
+        expected_destination = Destination(
+            "local", "local", "context-local", "local", "local", "local"
+        )
+        if package is not None and grant is None:
+            raise ContextError("denied")
+        if grant is not None and (
+            not isinstance(grant, Grant)
+            or not isinstance(grant.caller, Caller)
+            or grant.caller.scoped_context_read is not True
+            or grant.caller != expected_caller
+            or grant.destination != expected_destination
+            or grant.collection != collection
+            or grant.revision != revision
+            or type(grant.epoch) is not int
+            or type(epoch) is not int
+            or grant.epoch != epoch
+            or grant.manifest != approved_manifest
+            or not isinstance(grant.labels, frozenset)
+            or not grant.labels
+            or not isinstance(reviewed, Mapping)
+            or not grant.labels <= reviewed.keys()
+            or type(grant.expires) not in (int, float)
+            or not time.time() < grant.expires <= 253402300799
+        ):
+            raise ContextError("denied")
         snapshot = preview(
             Path(root),
             collection=collection,
@@ -66,6 +109,7 @@ class LocalContextTool:
             epoch=epoch,
             destination="context-local",
             reviewed=reviewed,
+            scope=package,
         )
         if snapshot.sha256 != approved_manifest:
             raise ContextError("approval_mismatch")
@@ -73,17 +117,14 @@ class LocalContextTool:
             directory = cleanup.enter_context(tempfile.TemporaryDirectory(prefix="context-lab-"))
             self._owner = Collection(Path(directory), collection)
             cleanup.callback(self._owner.deactivate)
-            self._owner.activate(snapshot, approved_sha256=approved_manifest)
-            self._caller = Caller("owner-local", "explicit-tool", True)
-            self._destination = Destination(
-                "local", "local", "context-local", "local", "local", "local"
-            )
+            self._caller = expected_caller
+            self._destination = expected_destination
             self._authority = Authority(
-                self._owner, clock=time.monotonic, field_index=strategy in ("v3", "v4")
+                self._owner, clock=time.time, field_index=strategy in ("v3", "v4")
             )
-            cleanup.callback(self._authority.replace, None)
-            self._authority.replace(
-                Grant(
+            if grant is None:
+                # Preserve the established owner-local experiment behavior.
+                grant = Grant(
                     self._caller,
                     self._destination,
                     collection,
@@ -91,9 +132,10 @@ class LocalContextTool:
                     approved_manifest,
                     epoch,
                     frozenset(snapshot.files),
-                    time.monotonic() + 300,
+                    time.time() + 300,
                 )
-            )
+            cleanup.callback(self._authority.replace, None)
+            self._authority.activate(snapshot, grant, approved_sha256=approved_manifest)
             self._cleanup = cleanup.pop_all()
         self._collection = collection
         self._strategy = strategy
@@ -208,20 +250,91 @@ def _run(args):
     if not isinstance(spec, dict):
         raise ContextError("invalid_export")
     if args.question is None:
-        if set(spec) != {"root", "collection", "revision", "epoch", "paths"}:
+        if set(spec) not in (
+            {"root", "collection", "revision", "epoch", "paths"},
+            {"root", "collection", "revision", "epoch", "paths", "package"},
+        ):
             raise ContextError("invalid_export")
-        result = prepare_candidate(**spec)
+        try:
+            if "package" in spec and spec["package"] is None:
+                raise ContextError("invalid_export")
+            result = prepare_candidate(**spec)
+        except ContextError as exc:
+            if "package" not in spec:
+                raise
+            print(
+                json.dumps(
+                    {"approved": False, "candidate": None, "exclusion_reasons": [str(exc)]},
+                    sort_keys=True,
+                )
+            )
+            return 1
         print(json.dumps({"approved": False, "candidate": result}, sort_keys=True))
     else:
-        if set(spec) != {
-            "root",
-            "collection",
-            "revision",
-            "epoch",
-            "reviewed",
-            "approved_manifest",
-        }:
+        if set(spec) not in (
+            {
+                "root",
+                "collection",
+                "revision",
+                "epoch",
+                "reviewed",
+                "approved_manifest",
+            },
+            {
+                "root",
+                "collection",
+                "revision",
+                "epoch",
+                "reviewed",
+                "approved_manifest",
+                "approval",
+                "package",
+            },
+        ):
             raise ContextError("invalid_export")
+        has_approval = "approval" in spec
+        approval = spec.pop("approval", None)
+        if has_approval:
+            try:
+                package = spec["package"]
+                if (
+                    not isinstance(package, str)
+                    or not package
+                    or any(not part or part.startswith(".") for part in package.split("/"))
+                    or not isinstance(spec["reviewed"], dict)
+                    or not spec["reviewed"]
+                    or any(not label.startswith(package + "/") for label in spec["reviewed"])
+                ):
+                    raise ValueError
+                if set(approval) != {
+                    "principal",
+                    "client",
+                    "destination",
+                    "collection",
+                    "revision",
+                    "manifest",
+                    "epoch",
+                    "labels",
+                    "expires",
+                }:
+                    raise ValueError
+                if approval["destination"] != "context-local" or not isinstance(
+                    approval["labels"], list
+                ):
+                    raise ValueError
+                grant = Grant(
+                    Caller(approval["principal"], approval["client"], True),
+                    Destination("local", "local", "context-local", "local", "local", "local"),
+                    approval["collection"],
+                    approval["revision"],
+                    approval["manifest"],
+                    approval["epoch"],
+                    frozenset(approval["labels"]),
+                    approval["expires"],
+                )
+            except (TypeError, ValueError, KeyError):
+                raise ContextError("denied") from None
+            spec["grant"] = grant
         question = sys.stdin.buffer.read(8193).decode() if args.question == "-" else args.question
         with LocalContextTool(**spec, strategy=args.strategy) as tool:
             print(tool.invoke(tool_call_id="local_test", question=question)["content"])

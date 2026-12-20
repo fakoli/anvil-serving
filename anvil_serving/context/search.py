@@ -132,10 +132,67 @@ def _query_terms(question, hints):
     return terms
 
 
+def _rank_candidates(files, index, terms, question, strategy, check):
+    use_v2 = strategy == "v2" and all(label.endswith((".py", ".pyi")) for label in files)
+    if strategy in ("v3", "v4"):
+        if not hasattr(index, "fields"):
+            raise ContextError("field_index_unavailable")
+        query = b" ".join(sorted(terms))
+        candidates = index.fields.rank(index, query, check)
+    elif use_v2:
+        signals = ranking.code_signals(question, terms)
+        candidates = ranking.rank(files, index, terms, signals, check)
+    else:
+        candidates = index.rank(terms, check)
+    total = 0
+
+    def metadata():
+        nonlocal total
+        for candidate in candidates:
+            total += 1
+            yield candidate
+
+    ranked = heapq.nsmallest(256, metadata())
+    check()
+    return ranked, total > 256, use_v2, signals if use_v2 else None
+
+
+def _validate_query(question, hints, strategy):
+    if not isinstance(question, str) or len(question) > 8192:
+        raise ContextError("invalid_query")
+    try:
+        size = len(question.encode())
+    except UnicodeEncodeError:
+        raise ContextError("invalid_query") from None
+    if (
+        size > 8192
+        or not isinstance(hints, (list, tuple))
+        or len(hints) > 8
+        or any(
+            not isinstance(hint, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,63}", hint)
+            for hint in hints
+        )
+    ):
+        raise ContextError("invalid_query")
+    if strategy not in ("v1", "v2", "v3", "v4"):
+        raise ContextError("invalid_strategy")
+    terms = _query_terms(question, hints)
+    return terms
+
+
 def search(
-    permit: Permit, question: str, *, hints=(), strategy="v1", timeout=0.25, cancelled=lambda: False
+    permit: Permit,
+    question: str,
+    *,
+    hints=(),
+    strategy="v1",
+    timeout=0.25,
+    cancelled=lambda: False,
+    _deadline=None,
 ):
     deadline = time.monotonic() + min(0.25, timeout)
+    if _deadline is not None:
+        deadline = min(deadline, _deadline)
 
     def check():
         if cancelled():
@@ -144,40 +201,14 @@ def search(
             raise ContextError("deadline")
 
     check()
-    if (
-        len(question) > 8192
-        or len(question.encode()) > 8192
-        or len(hints) > 8
-        or any(not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,63}", hint) for hint in hints)
-    ):
-        raise ContextError("invalid_query")
-    if strategy not in ("v1", "v2", "v3", "v4"):
-        raise ContextError("invalid_strategy")
-    terms = _query_terms(question, hints)
+    terms = _validate_query(question, hints, strategy)
 
     def select(files, index):
-        use_v2 = strategy == "v2" and all(label.endswith((".py", ".pyi")) for label in files)
-        if strategy in ("v3", "v4"):
-            if not hasattr(index, "fields"):
-                raise ContextError("field_index_unavailable")
-            query = b" ".join(sorted(terms))
-            candidates = index.fields.rank(index, query, check)
-        elif use_v2:
-            signals = ranking.code_signals(question, terms)
-            candidates = ranking.rank(files, index, terms, signals, check)
-        else:
-            candidates = index.rank(terms, check)
-        total = 0
-
-        def metadata():
-            nonlocal total
-            for candidate in candidates:
-                total += 1
-                yield candidate
-
-        ranked = heapq.nsmallest(256, metadata())
-        check()
-        result = Result(permit, (), len(ranked), total > 256)
+        ranked, saturated, use_v2, signals = _rank_candidates(
+            files, index, terms, question, strategy, check
+        )
+        query = b" ".join(sorted(terms))
+        result = Result(permit, (), len(ranked), saturated)
         windows = (
             sections.select(ranked, files, query, check, _windows)
             if strategy == "v4"
@@ -188,7 +219,7 @@ def search(
         for label, start, end in windows:
             check()
             record = excerpt(permit, label, files[label], start, end)
-            trial = Result(permit, (*result.records, record), len(ranked), total > 256)
+            trial = Result(permit, (*result.records, record), len(ranked), saturated)
             if len(trial.wire()) <= 32768:
                 result = trial
                 if len(result.records) == 6:
