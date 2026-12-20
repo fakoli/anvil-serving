@@ -408,6 +408,37 @@ def test_whole_selection_rejected_before_owner(message, reason, monkeypatch):
         client.apply(assistant(call()))
 
 
+def selection_at_size(session_id, size):
+    def framed_size(message):
+        payload = {"session": session_id, "selection": message}
+        return len(canonical({"version": 1, "nonce": "a" * 32, "payload": payload}))
+
+    question = "needle "
+    remaining = size - framed_size(assistant(call(question=question)))
+    message = assistant(call(question=question + "x" * remaining))
+    assert framed_size(message) == size
+    return message
+
+
+@LOCAL
+def test_exact_8_kib_selection_reaches_owner():
+    with approved() as owner, connected(ToolBroker(), owner) as client:
+        message = selection_at_size(client._session_id, 8192)
+        results = client.apply(message)
+        assert json.loads(results[0]["content"])["status"] == "matched"
+        assert client.continuation() == [message, *results]
+
+
+def test_one_byte_over_frame_limit_stops_before_exchange(monkeypatch):
+    session_id = "a" * 32
+    client = ChatTools("unused", owner_pid=1, owner_uid=0, session_id=session_id)
+    message = selection_at_size(session_id, 8193)
+    assert len(canonical(message)) < 8192
+    monkeypatch.setattr(client, "_exchange", lambda *_: pytest.fail("contacted owner"))
+    with pytest.raises(ContextError, match="overflow"):
+        client.apply(message)
+
+
 def test_stream_correlation_and_finality():
     first, second = call(), call("second", question="another")
     chunks = fragments(first)

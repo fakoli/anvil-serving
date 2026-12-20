@@ -6,7 +6,7 @@ import threading
 
 from .export import ContextError, canonical, digest
 from .packing import _MARKERS
-from .transport import REQUEST_LIMIT, _pairs, exchange
+from .transport import REQUEST_LIMIT, _pairs, exchange, request_envelope
 
 SEARCH = "search_repository"
 READ = "read_repository"
@@ -211,7 +211,7 @@ class ChatTools:
         self._lock = threading.Lock()
 
     def _exchange(self, payload):
-        result = exchange(self._path, {"session": self._session_id, **payload}, **self._peer)
+        result = exchange(self._path, payload, **self._peer)
         if isinstance(result, dict) and "error" in result:
             code = result["error"]
             if not isinstance(code, str) or not re.fullmatch(r"[a-z_]{1,48}", code):
@@ -247,7 +247,11 @@ class ChatTools:
         calls = selection(original)
         if any(call_id in self._ids for call_id, _, _ in calls):
             raise ContextError("duplicate_call")
-        results = self._exchange({"selection": original})
+        payload = {"session": self._session_id, "selection": original}
+        # Only exchange generates the nonce. Every 128-bit hex nonce costs 32 bytes.
+        if len(canonical(request_envelope(payload, "0" * 32))) > REQUEST_LIMIT:
+            raise ContextError("overflow")
+        results = self._exchange(payload)
         if not isinstance(results, list) or len(results) != len(calls):
             raise ContextError("missing_results")
         for (call_id, _, _), result in zip(calls, results):
@@ -285,7 +289,7 @@ class ChatTools:
                 or _message_bytes(messages[-length:]) != history
             ):
                 raise ContextError("invalid_result")
-        if self._exchange({"receipt": digest(history)}) is not True:
+        if self._exchange({"session": self._session_id, "receipt": digest(history)}) is not True:
             raise ContextError("invalid_result")
         with self._lock:
             self._selection_required = require_selection

@@ -127,6 +127,11 @@ def send_frame(connection, value, limit, deadline):
     send_encoded_frame(connection, encode_frame(value, limit), deadline)
 
 
+def request_envelope(payload, nonce):
+    """The v1 request limit covers this entire canonical JSON object."""
+    return {"version": 1, "nonce": nonce, "payload": payload}
+
+
 def exchange(path, payload, *, owner_uid, owner_pid):
     """Perform one correlated request; callers cannot provide the nonce."""
     if type(owner_pid) is not int or owner_pid <= 0:
@@ -163,12 +168,7 @@ def exchange(path, payload, *, owner_uid, owner_pid):
             require_peer(connection, uid=owner_uid, pid=owner_pid)
             if socket_identity() != identity:
                 raise ContextError("denied")
-            send_frame(
-                connection,
-                {"version": 1, "nonce": nonce, "payload": payload},
-                REQUEST_LIMIT,
-                deadline,
-            )
+            send_frame(connection, request_envelope(payload, nonce), REQUEST_LIMIT, deadline)
             response = receive_frame(connection, RESPONSE_LIMIT, deadline)
         except TimeoutError:
             raise ContextError("timeout") from None
