@@ -952,8 +952,11 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                     self._json(200, result, extra_headers={"Cache-Control": "no-store"})
                 return
             try:
-                self._json(200, memory.dispatch(body, principal=self._anvil_device),
-                           extra_headers={"Cache-Control": "no-store"})
+                result = memory.dispatch(body, principal=self._anvil_device)
+                if self._anvil_usage is not None and result.get("queued") is True:
+                    # The HTTP receipt succeeded, but no native retain was dispatched.
+                    self._anvil_usage.capture(None, "rejected")
+                self._json(200, result, extra_headers={"Cache-Control": "no-store"})
             except MemoryError as exc:
                 self._error(exc.status, exc.code, exc.message)
 

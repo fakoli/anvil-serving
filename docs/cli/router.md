@@ -451,7 +451,9 @@ Readmit that tier and check `router transition-status --json` again.
 
 While the extraction tier is paused or cannot prove its identity, authenticated
 REST and MCP retains get `queued: true`, `ok: false` and a receipt ID after
-local persistence. Do not retry a queued request. Recall remains available
+local persistence. Usage records the synchronous attempt as undispatched
+and rejected for both protocols. The receipt confirms local custody only.
+Do not retry a queued request. Recall remains available
 during a tier pause. A whole-router stop closes ingress for every operation.
 Requests that never reach the router have no receipt.
 

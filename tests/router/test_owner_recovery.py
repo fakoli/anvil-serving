@@ -143,7 +143,6 @@ def test_supported_native_restart_recovers_and_readmits_new_generation(config, m
 
 def test_managed_owner_queues_http_retain_without_dispatch(config, monkeypatch):
     from http.client import HTTPConnection
-    from anvil_serving.router.internal import UsageInvocation
     from anvil_serving.router.memory import MemoryRouter
 
     keys = KeyStore(load_server_config(config).api_keys_path)
@@ -168,7 +167,6 @@ base_url = "http://127.0.0.1:4318"
 auth_env = "TEST_HINDSIGHT"
 ''')
     dispatched = []
-    monkeypatch.setattr(UsageInvocation, "dispatch", lambda self: dispatched.append(self))
     server = build_server(str(config), host="127.0.0.1", port=0,
                           backends={"primary-local": StaticBackend([]), "omni-local": StaticBackend([])},
                           availability=Healthy(),
@@ -223,3 +221,9 @@ auth_env = "TEST_HINDSIGHT"
         assert drained["drained"], (drained["counts"], drained["unknown"])
         owner.consume(token)
         server.server_close()
+    with keys._connect() as db:
+        rows = db.execute("SELECT outcome,terminal_payload FROM usage_details").fetchall()
+    assert [outcome for outcome, _ in rows] == ["rejected", "rejected"]
+    for _, raw in rows:
+        terminal = json.loads(raw)
+        assert terminal["dispatched"] is False and terminal["generation_outcome"] == "rejected"

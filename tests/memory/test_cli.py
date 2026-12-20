@@ -27,6 +27,7 @@ def test_memory_family_has_bounded_owner_leaves():
     assert family.id == "anvil-memory" and family.commands == ("memory",)
     root = next(node for node in COMMAND_TREE.nodes if node.name == "memory")
     assert {group.name: {leaf.name for leaf in group.children} for group in root.children} == {
+        "outbox": {"show", "settle"},
         "bank": {"show", "check", "create"}, "access": {"show", "grant", "revoke", "extend"}, "notes": {"publish", "transfer"}}
     assert all(leaf.docs_anchor == "docs/HINDSIGHT.md#owner-commands"
                for group in root.children for leaf in group.children)
