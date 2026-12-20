@@ -329,8 +329,8 @@ class TurnLedger:
     send(bytes) must hand off those bytes directly and return the native reply
     with explicit served model and terminal usage, including for streams.
     The transport owns timeout and cancellation of in-flight I/O.
-    The ledger gates handoff and result release,
-    never retries, and records an unverified receipt on ambiguous consumption.
+    The ledger gates handoff and result release and never retries. Valid
+    usage is charged even when the served identity cannot be verified.
     Use one trusted ChatTools session for this grant throughout the attempt.
     The caller validates streamed selections and passes the resulting message
     to continuation. No arbitrary history is accepted on subsequent turns.
@@ -465,7 +465,11 @@ class TurnLedger:
         return turn
 
     def prepare(self, chat, *, lookup=None, user_index=None):
-        """Snapshot a complete initial Chat request. Only the declared last user may be augmented."""
+        """Only augment the declared last user in trusted initial history.
+
+        The marker guards against accidentally packing the same history twice.
+        It cannot authenticate edited prose. Controls do not request packing.
+        """
         self._begin("initial")
         doc = _snapshot(chat)
         if lookup is not None:
@@ -475,9 +479,12 @@ class TurnLedger:
                 or not messages
                 or type(user_index) is not int
                 or user_index != len(messages) - 1
-                or not isinstance(messages[-1], dict)
-                or not isinstance(messages[-1].get("content"), str)
-                or messages[-1]["content"].startswith(_PREFIX)
+                or any(
+                    not isinstance(message, dict)
+                    or not isinstance(message.get("content"), str)
+                    or _PREFIX in message["content"]
+                    for message in messages
+                )
             ):
                 raise ContextError("invalid_boundary")
         return self._prepare(doc, lookup)
@@ -585,7 +592,12 @@ class TurnLedger:
             self._remaining.output - completion,
             self._remaining.reads,
         )
-        return replace(receipt, completion=completion, reasoning=reasoning, verified=True)
+        return replace(
+            receipt,
+            completion=completion,
+            reasoning=reasoning,
+            verified=reply.get("model") == self._model,
+        )
 
     def dispatch(self, turn, send):
         """Revalidate after any waits. Charge once even on a late cancellation."""
@@ -608,11 +620,13 @@ class TurnLedger:
             self._check()
 
         def handoff(body):
+            # The final permit and counter admission may both have waited.
+            self._check()
             receipt = TurnReceipt(self._packed.sha256, self._packed.final, self._cap, self._reads)
             try:
                 reply = send(body)
                 receipt = self._reconcile(receipt, reply)
-                if reply.get("model") != self._model:
+                if not receipt.verified:
                     raise ContextError("binding_changed")
             finally:
                 self._receipts += (receipt,)

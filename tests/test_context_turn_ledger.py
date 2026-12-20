@@ -413,8 +413,10 @@ def test_response_identity_drift_counts_without_releasing(tmp_path, model):
         response["model"] = model
     with pytest.raises(ContextError, match="binding_changed"):
         ledger.dispatch(turn, lambda _: response)
-    assert ledger.remaining.output == 32760
-    assert len(ledger.receipts) == 1
+    assert ledger.remaining == TurnBudget(16384 - turn.final, 32760, 6)
+    (receipt,) = ledger.receipts
+    assert receipt.prompt == turn.final and receipt.completion == 8
+    assert receipt.reasoning == 2 and not receipt.verified
     with pytest.raises(ContextError, match="already_used"):
         ledger.dispatch(turn, lambda _: pytest.fail("replayed"))
 
@@ -510,3 +512,54 @@ def test_null_details_mean_unknown_but_other_non_objects_are_invalid(tmp_path, d
         with pytest.raises(ContextError, match="invalid_usage"):
             ledger.dispatch(turn, lambda _: response)
         assert not ledger.receipts[0].verified
+
+
+@pytest.mark.parametrize("variant", ["history", "whitespace", "embedded", "nested"])
+def test_fresh_ledger_never_repacks_prior_evidence(tmp_path, variant):
+    _, permit, _, _ = authorized(tmp_path)
+    counter = adapter(permit)
+    first = session(permit, counter).prepare(
+        request(), user_index=3, lookup=lambda q: search(permit, q)
+    )
+    replay = request()
+    messages = replay["messages"] = json.loads(first.body)["messages"]
+    packed = messages[-1]["content"]
+    if variant == "history":
+        messages.extend(
+            [{"role": "assistant", "content": "OK"}, {"role": "user", "content": "clock?"}]
+        )
+    elif variant == "whitespace":
+        messages[-1]["content"] = " \n\t" + packed
+    elif variant == "embedded":
+        messages[0]["content"] += "\n" + packed
+        messages[-1]["content"] = "clock?"
+    else:
+        messages[1]["content"] = [{"type": "text", "text": packed}]
+        messages[-1]["content"] = "clock?"
+
+    with pytest.raises(ContextError, match="invalid_boundary"):
+        session(permit, counter).prepare(
+            replay, user_index=len(messages) - 1, lookup=lambda _: pytest.fail("repeated lookup")
+        )
+    if variant != "nested":
+        control = session(permit, counter).prepare(replay)
+        assert json.loads(control.body)["messages"] == messages
+
+
+def test_counter_binding_is_rechecked_after_waiting_for_admission(tmp_path):
+    _, permit, _, _ = authorized(tmp_path)
+    counter = adapter(permit)
+    ledger = session(permit, counter)
+    turn = ledger.prepare(request())
+    admit = counter.dispatch
+
+    def changed_while_waiting(body, send):
+        counter.count = lambda _: 1
+        return admit(body, send)
+
+    counter.dispatch = changed_while_waiting
+    with pytest.raises(ContextError, match="binding_changed"):
+        ledger.dispatch(turn, lambda _: pytest.fail("sent with stale counter"))
+    assert not ledger.receipts
+    with pytest.raises(ContextError, match="already_used"):
+        ledger.dispatch(turn, lambda _: pytest.fail("replayed"))
