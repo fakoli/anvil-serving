@@ -220,7 +220,7 @@ def _lookup(permit, question, contender, deadline, trace):
                     w = sections.expand_code_section(
                         item.label, files[item.label], item.start, item.end, cache=ast_cache
                     )
-                    if w in seen_sec:
+                    if w is None or w in seen_sec:
                         continue
                     seen_sec.add(w)
                     rank += 1

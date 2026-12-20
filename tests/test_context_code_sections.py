@@ -332,3 +332,64 @@ def test_local_context_tool_accepts_opt_in_v5(tmp_path):
     ) as tool:
         msg = tool.invoke(tool_call_id="c1", question="compute_total")
     assert "return running" in msg["content"]
+
+
+def test_single_line_over_4096_returns_none_and_is_skipped_in_v5(tmp_path):
+    # ASCII > 4096 B single line and multibyte UTF-8 straddling byte 4096.
+    ascii_blob = b"needle_ascii " + (b"x" * 4200) + b"\n"
+    assert sections.expand_code_section("big.py", ascii_blob, 0, 12) is None
+    utf8_blob = b"needle_utf8 " + (b"a" * 4083) + ("é" * 20).encode("utf-8") + b"\n"
+    assert sections.expand_code_section("utf8.py", utf8_blob, 0, 11) is None
+
+    good_fn = (
+        b"def helper_target():\n"
+        b"    needle_ascii = 1\n"
+        b"    return needle_ascii\n"
+    )
+    valid_source = b"# pad\n" * 180 + good_fn
+    result, _ = _lookup_v5(
+        tmp_path,
+        {"big.py": ascii_blob, "utf8.py": utf8_blob, "good.py": valid_source},
+        "needle_ascii needle_utf8",
+    )
+    assert result.records
+    for record in result.records:
+        assert record.label != "big.py"
+        assert record.label != "utf8.py"
+        assert len(record.text.encode("utf-8")) <= 4096
+    assert any("return needle_ascii" in r.text for r in result.records)
+
+
+def test_rust_lifetimes_do_not_swallow_braces():
+    padding = b"// pad line for file size\n" * 50
+    fn = (
+        b"pub fn borrow_key<'a>(map: &'a Map) -> &'a str {\n"
+        b"    let found = map.get_key();\n"
+        b"    let ch = 'k';\n"
+        b"    let _ = ch;\n"
+        b"    found\n"
+        b"}\n"
+    )
+    data = padding + fn
+    hit_start = len(padding) + fn.index(b"found =")
+    _, left, right = sections.expand_code_section(
+        "store.rs", data, hit_start, hit_start + 5
+    )
+    _assert_line_invariants(data, left, right)
+    assert data[left:right] == fn
+
+
+def test_tool_broker_session_validates_strategy_eagerly():
+    from anvil_serving.context_harness import ToolBroker
+
+    broker = ToolBroker()
+    with pytest.raises(ContextError, match="invalid_strategy"):
+        with broker.session(
+            object(),
+            object(),
+            peer_uid=0,
+            peer_pid=0,
+            count=lambda _: 0,
+            strategy="bogus",
+        ):
+            pass

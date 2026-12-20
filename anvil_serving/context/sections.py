@@ -224,8 +224,8 @@ def _complete_line_window(data, offsets, start, end, bound_left=0, bound_right=N
     b_hi = max(hi, bisect_right(offsets, bound_right) - 1)
     b_hi = min(last_idx, b_hi)
     if offsets[hi] - offsets[lo] > limit:
-        # Single-line overflow fallback: preserve start-to-end clamped to limit on line boundary.
-        return offsets[lo], min(offsets[hi], offsets[lo] + limit)
+        # Single-line overflow cannot satisfy both <= limit and newline boundaries.
+        return None
     # Expand symmetrically from the hit line until hitting bounds or byte limit.
     while True:
         grew = False
@@ -331,7 +331,7 @@ def _indent_enclosing_scope(data, offsets, start, end, limit=_CODE_LIMIT):
     return _complete_line_window(data, offsets, start, end, b_left, b_right, limit)
 
 
-def _brace_enclosing_scope(data, offsets, start, end, limit=_CODE_LIMIT):
+def _brace_enclosing_scope(data, offsets, start, end, limit=_CODE_LIMIT, *, is_rust=False):
     """Best-effort enclosing { ... } block finder for brace-delimited code files."""
     size = len(data)
     scan_from = max(0, start - limit * 2)
@@ -375,6 +375,14 @@ def _brace_enclosing_scope(data, offsets, start, end, limit=_CODE_LIMIT):
             elif ch == 47 and nxt == 42:
                 in_block_comment = True
                 j += 1
+            elif is_rust and ch == 39:
+                # Only skip genuine Rust char literals ('x' or '\...'); ignore lifetimes like 'a.
+                if j + 2 < size and nxt != 92 and nxt != 10 and data[j + 2] == 39:
+                    j += 2
+                elif nxt == 92:
+                    close_q = data.find(b"'", j + 2, min(size, j + 8))
+                    if close_q != -1 and b"\n" not in data[j + 2 : close_q]:
+                        j = close_q
             elif ch in (34, 39, 96):
                 in_quote = ch
             elif ch == 123:
@@ -461,16 +469,36 @@ def expand_code_section(label, data, start, end, *, cache=None, limit=_CODE_LIMI
             if cache is not None:
                 cache[label] = entry
         offsets, scopes = entry
-        left, right = _python_enclosing_scope(data, offsets, scopes, start, end, limit)
+        bounds = _python_enclosing_scope(data, offsets, scopes, start, end, limit)
     elif suffix in _CODE_BRACE:
         offsets = _line_offsets(data)
-        left, right = _brace_enclosing_scope(data, offsets, start, end, limit)
+        bounds = _brace_enclosing_scope(
+            data, offsets, start, end, limit, is_rust=(suffix == "rs")
+        )
     else:
         offsets = _line_offsets(data)
-        left, right = _indent_enclosing_scope(data, offsets, start, end, limit)
-    if not (0 <= left < right <= size and right - left <= limit):
-        offsets = _line_offsets(data)
-        left, right = _complete_line_window(data, offsets, start, end, limit=limit)
+        bounds = _indent_enclosing_scope(data, offsets, start, end, limit)
+    if bounds is not None:
+        left, right = bounds
+        if (
+            0 <= left < right <= size
+            and right - left <= limit
+            and (left == 0 or data[left - 1] == 10)
+            and (right == size or data[right - 1] == 10)
+        ):
+            return label, left, right
+    offsets = _line_offsets(data)
+    fallback = _complete_line_window(data, offsets, start, end, limit=limit)
+    if fallback is None:
+        return None
+    left, right = fallback
+    if not (
+        0 <= left < right <= size
+        and right - left <= limit
+        and (left == 0 or data[left - 1] == 10)
+        and (right == size or data[right - 1] == 10)
+    ):
+        return None
     return label, left, right
 
 
@@ -494,6 +522,8 @@ def select_v5(ranked, files, query, check, expand):
         check()
         score, label, start, end = row[0], row[-3], row[-2], row[-1]
         window = expand_code_section(label, files[label], start, end, cache=ast_cache)
+        if window is None:
+            continue
         adjusted = score * (0.25 if noncurrent(label, window[1]) else 1)
         prev = best_score.get(window)
         if prev is None or adjusted < prev:

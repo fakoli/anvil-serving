@@ -367,9 +367,10 @@ def test_tool_broker_forwards_strategy(monkeypatch):
         client.apply(assistant(call()))
     assert seen == ["v5"]
     monkeypatch.undo()
-    with approved() as owner, connected(ToolBroker(), owner, strategy="unknown") as client:
-        with pytest.raises(ContextError, match="denied"):
-            client.apply(assistant(call()))
+    with approved() as owner:
+        with pytest.raises(ContextError, match="invalid_strategy"):
+            with connected(ToolBroker(), owner, strategy="unknown"):
+                pass
 
 
 @LOCAL
