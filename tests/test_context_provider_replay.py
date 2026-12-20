@@ -61,6 +61,7 @@ def test_native_lexical_ablation_and_trim(development):
         )
         assert rows[0]["status"] == "packed"
         assert rows[1]["status"] == "missing"
+        assert replay._check_row(rows[1], "two", {}, contender)
         results[contender] = rows[0]
     assert results["rrf"]["trace"]["depths"] == {"v1": 1, "v4": 1}
     assert results["rrf-hop"]["trace"]["novel"] == 1
@@ -72,6 +73,26 @@ def test_native_lexical_ablation_and_trim(development):
     _, rows = replay._sweep(large, {"one": "anchor"}, "v1", 1)
     assert len(rows[0]["before"]) == 2 and rows[0]["packed"] == 1
     assert 0 < rows[0]["final_bytes"] - rows[0]["base_bytes"] <= 2048
+
+
+@needs_accounting
+def test_hop_keeps_at_most_three_novel_targets_even_with_one_seed(development):
+    snapshot, *_ = development
+    files = {
+        "use.py": b"anchor = zulu + zulu + yankee + xray + whiskey + alpha\n",
+        **{
+            f"{word}.py": f"def {word}(): pass\n".encode()
+            for word in ("zulu", "yankee", "xray", "whiskey", "alpha")
+        },
+    }
+    _, (row,) = replay._sweep(replace(snapshot, files=files), {"one": "anchor"}, "rrf-hop", 1)
+    assert row["trace"]["edges"] == 4
+    assert row["trace"]["novel"] == 3
+    assert row["candidates"] == row["packed"] == 4
+    assert [item[0] for item in row["before"]] == ["use.py", "alpha.py", "whiskey.py", "xray.py"]
+    row["trace"]["novel"] = 4
+    with pytest.raises(ContextError):
+        replay._check_row(row, "one", {name: len(data) for name, data in files.items()}, "rrf-hop")
 
 
 def test_continuous_coverage_precision_and_duplication():
@@ -130,6 +151,7 @@ def test_reject_incomplete_telemetry_deadline_and_wrong_view(development, baseli
     rejected(lambda run: run["initial"]["build"].pop("max_rss_bytes"))
     rejected(lambda run: run["warm"].pop())
     rejected(lambda run: run["warm"][1].update(status="refused"))
+    rejected(lambda run: run["warm"][1].update(wire_bytes=0))
     rejected(lambda run: run["transitions"][3].update(stale_denied=False))
     rejected(lambda run: run["transitions"][0]["result"].update(body_sha256="a" * 64))
     rejected(lambda run: run["transitions"].pop())

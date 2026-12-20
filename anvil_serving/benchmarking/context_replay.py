@@ -27,6 +27,7 @@ _UNAVAILABLE = {
 _CALLER = Caller("development", "owner-replay", True)
 _DESTINATION = Destination("replay", "1", "offline-replay", "none", "canonical-json", "bytes")
 _CYCLES = 112
+_HOP_INSERT_LIMIT = 3
 _TRANSITIONS = ("edit", "add", "rename", "delete", "burst", "reset", "missed", "edit")
 _HARD_NS = 250_000_000
 
@@ -92,6 +93,7 @@ def replay_plan(snapshot, queries, *, labels_sha256, source_sha256):
             "rrf_depth": fusion.LIST_DEPTH,
             "rrf_k": fusion.RANK_CONSTANT,
             "hop": [fusion.MAX_SEEDS, fusion.FANOUT, fusion.MAX_EDGES],
+            "hop_insert_limit": _HOP_INSERT_LIMIT,
             "lookup_ns": {"hard": _HARD_NS, "p95": 100_000_000},
             "refresh_ns_p95": 5_000_000_000,
             "missed_observation_seconds": 60,
@@ -186,8 +188,8 @@ def _lookup(permit, question, contender, deadline, trace):
     if contender == "rrf-hop":
         edges = _lexical_edges(permit, fused, remaining)
         hopped = fusion.expand_neighbors(permit, fused, edges, timeout=remaining())
-        added = hopped.ranking[len(ranking) :]
-        ranking = ranking[:3] + added[:3] + ranking[3:] + added[3:]
+        added = hopped.ranking[len(ranking) : len(ranking) + _HOP_INSERT_LIMIT]
+        ranking = ranking[:3] + added + ranking[3:]
         trace.update(edges=len(edges), novel=len(added))
     ids = [item.evidence.span_id for item in ranking]
     trace["disagreements"] = {
@@ -518,7 +520,12 @@ def _check_row(row, task, files, contender):
                 0 <= trace["disagreements"][name] <= trace["depths"][name] <= fusion.LIST_DEPTH
             )
         if contender == "rrf-hop":
-            _require(0 <= trace["novel"] <= trace["edges"] <= fusion.MAX_EDGES)
+            _require(
+                type(trace["novel"]) is int
+                and type(trace["edges"]) is int
+                and 0 <= trace["novel"] <= trace["edges"] <= fusion.MAX_EDGES
+                and trace["novel"] <= _HOP_INSERT_LIMIT
+            )
     _require(type(row["packed"]) is int and (row["status"] == "missing") == (not spans))
     if row["status"] == "packed":
         _require(

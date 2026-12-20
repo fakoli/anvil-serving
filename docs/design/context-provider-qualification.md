@@ -194,10 +194,11 @@ takes up to 64 per list, deduplicates by exact span and adds 1/(60 + one-based
 rank), breaking ties by path and byte offsets. Compare each original list
 against the final ranking at the same positions. The hop uses only unique
 definition postings in the current authorized lexical index. From each of the
-first 16 fused lines take up to four identifiers in byte order with a unique
-target, at most 64 edges total. Validate through the existing one-hop expander,
-keep the first three fused candidates, insert up to three novel targets and
-then continue in the original order. This lexical heuristic cannot establish
+first 16 fused lines take up to four distinct identifiers with unique targets
+in lexicographic order of the identifier bytes, at most 64 edges total.
+Validate through the existing one-hop expander, keep the first three fused
+candidates, insert at most three novel targets and discard any additional
+targets. Resume the original fused ranking. This lexical heuristic cannot establish
 call-graph accuracy. Neither fusion candidate uses CBM.
 
 All contenders use the same owner-bound view, 8 KiB question limit, six
