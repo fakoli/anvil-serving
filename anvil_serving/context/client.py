@@ -90,11 +90,16 @@ def streamed_selection(choices):
     calls = []
     finished = False
     size = 0
-    for choice in choices:
+    try:
+        iterator = iter(choices)
+    except TypeError:
+        raise ContextError("invalid_stream") from None
+    for choice in iterator:
         if (
             finished
             or not isinstance(choice, dict)
-            or choice.keys() != {"index", "delta", "finish_reason"}
+            or choice.keys() - {"logprobs"} != {"index", "delta", "finish_reason"}
+            or not isinstance(choice.get("logprobs"), (dict, type(None)))
             or type(choice["index"]) is not int
             or choice["index"] != 0
         ):
@@ -108,7 +113,9 @@ def streamed_selection(choices):
         delta = choice["delta"]
         if (
             not isinstance(delta, dict)
-            or delta.keys() - {"role", "tool_calls", "content"}
+            or delta.keys() - {"role", "tool_calls", "content", "reasoning_content", "refusal"}
+            or delta.get("refusal") is not None
+            or not isinstance(delta.get("reasoning_content"), (str, type(None)))
             or delta.get("role", "assistant") != "assistant"
             or not isinstance(delta.get("tool_calls", []), list)
         ):
@@ -212,12 +219,16 @@ class ChatTools:
             self._ready = True
         return json.loads(canonical(results))
 
-    def continuation(self):
+    def continuation(self, *, messages=None):
         """Recheck exact history and authority once immediately before disclosure."""
         with self._lock:
             if not self._ready:
                 raise ContextError("outstanding_calls")
             self._ready = False
+        if messages is not None and (
+            not isinstance(messages, list) or messages[-len(self._history) :] != self._history
+        ):
+            raise ContextError("invalid_result")
         history = canonical(self._history)
         if self._exchange({"receipt": digest(history)}) is not True:
             raise ContextError("invalid_result")

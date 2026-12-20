@@ -18,8 +18,10 @@ client too, point `CONTEXT_TEST_PI` at a trusted Pi 1.10.0 executable for this r
 CONTEXT_TEST_PI=/path/to/pi python3 -m pytest tests/test_context_two_clients.py -q
 ```
 
-The opt-in test starts Pi in a fresh temporary RPC profile, disables discovery,
-MCP, session persistence and built-in tools, and explicitly enables only the two
+When Node.js is available, an offline hook test exercises the generated
+extension with simulated events. The opt-in test starts Pi in a fresh temporary
+RPC profile, disables discovery, MCP, session persistence and built-in tools,
+and explicitly enables only the two
 repository functions. A separate Python Chat Completions client and Pi each talk
 to a loopback recorder. The recorder returns a split search call, then a read of
 the missing section using the returned handle. A final request shows the complete
@@ -53,17 +55,28 @@ continuations. Bytes already delivered to a trusted peer cannot be recalled.
   returned handle and either a zero-based section or complete-line byte offsets
   in the half-open interval `[start, end)`. Search and follow-ups share six
   operations by default. Each result distinguishes file and section coverage.
+  Search trims lower-ranked excerpts when needed to fit the enriched response
+  and reports `truncated`. It refuses the batch if one record per matched
+  search cannot fit. Reads always return the full requested range or fail.
 * For Chat Completions, use `streamed_selection` on the single choice from
-  each chunk through the terminal tool finish. Pass the complete assistant
-  message to `ChatTools.apply`. It validates the batch before lookup and returns
+  each chunk through the terminal tool finish. Optional `logprobs` and
+  `reasoning_content` are bounded and excluded from tool arguments and
+  continuation history. A null `refusal` is allowed. Any actual refusal stops
+  selection. Pass the complete assistant message to `ChatTools.apply`.
+  It validates the batch before lookup and returns
   ordered tool messages to the trusted harness. Immediately before sending,
   call `continuation()` once to verify the complete history with the owner.
   Append that history to the original prefix. It already includes earlier rounds.
 * Pi needs the explicit RPC extension from `pi_rpc_extension()` and a trusted
   parent running `pi_rpc_reply` over private pipes. The extension submits raw
   choice fragments together at message end. The parent checks the model and
-  exact history before permitting each continuation. Stop the disposable child
-  on refusal without sending a reply. Keep RPC prompts and results out of logs.
+  exact history before permitting each continuation. The first turn requires
+  search. Later turns allow an answer or another scoped read within budget.
+  Pass `require_selection=True` to `pi_rpc_reply` for a continuation when the
+  caller explicitly requires a read next. Coverage flags describe the returned
+  source range and cannot decide whether the task needs more evidence.
+  Stop the disposable child on refusal without sending a reply. Keep RPC
+  prompts and results out of logs.
 
 A bare answer during selection fails with `answer_during_selection`. Invalid
 batches, missing results, wrong IDs, exhausted budgets and template controls end

@@ -5,6 +5,7 @@ import json
 import os
 import secrets
 import selectors
+import shutil
 import socket
 import subprocess
 import threading
@@ -134,7 +135,7 @@ def fragments(tool):
 
 
 @contextmanager
-def recorder():
+def recorder(*, selections=2):
     captures = []
 
     class Recorder(BaseHTTPRequestHandler):
@@ -144,20 +145,32 @@ def recorder():
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             captures.append(body)
-            if self.path != "/v1/chat/completions" or len(captures) > 3 or body["model"] != MODEL:
+            if (
+                self.path != "/v1/chat/completions"
+                or len(captures) > selections + 1
+                or body["model"] != MODEL
+            ):
                 self.send_error(400)
                 return
             results = [m for m in body["messages"] if m["role"] == "tool"]
             tool = None
-            if not results:
+            if not results and selections:
                 tool = call()
-            elif len(results) == 1:
+            elif len(results) < selections:
                 item = json.loads(results[0]["content"])["records"][0]
-                tool = call("read", READ, handle=item["handle"], section=1)
+                tool = call(
+                    "read" if len(results) == 1 else "again",
+                    READ,
+                    handle=item["handle"],
+                    section=1 if len(results) == 1 else 2,
+                )
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
             for choice in fragments(tool):
+                if tool is not None:
+                    choice["logprobs"] = None
+                    choice["delta"]["refusal"] = None
                 chunk = {
                     "id": "fixture",
                     "object": "chat.completion.chunk",
@@ -203,7 +216,7 @@ def run_chat(client, port):
             history = client.continuation()
 
 
-def run_pi(client, port, home, binary):
+def run_pi(client, port, home, binary, *, require_selection=False):
     extension = home / "context.mjs"
     registration = """
     pi.registerProvider("recorder", {name: "Recorder", baseUrl: process.env.RECORDER,
@@ -288,7 +301,7 @@ def run_pi(client, port, home, binary):
                     return events
                 if event["type"] != "extension_ui_request" or event["method"] != "input":
                     continue
-                send(pi_rpc_reply(client, event, model=MODEL))
+                send(pi_rpc_reply(client, event, model=MODEL, require_selection=require_selection))
         finally:
             pi.stdin.close()
             if pi.poll() is None:
@@ -635,3 +648,153 @@ def test_concurrent_attempts_cannot_spend_a_batch_twice():
             unblock.set()
             worker.join(timeout=1)
         assert client.continuation() == [assistant(call()), *results]
+
+
+@LOCAL
+@pytest.mark.parametrize(
+    ("selections", "required"), [(0, False), (1, False), (1, True), (3, False)]
+)
+def test_pi_selection_length(tmp_path, selections, required):
+    binary = os.getenv("CONTEXT_TEST_PI")
+    if not binary:
+        pytest.skip("explicit path to isolated Pi 1.10.0 required")
+    data = (
+        b"needle limit=42\n"
+        if selections == 1
+        else DATA.replace(b"42", b"see next section\n# Next\n42")
+    )
+    with (
+        approved({"guide.md": data}) as owner,
+        connected(ToolBroker(), owner) as client,
+        recorder(selections=selections) as (port, captures),
+    ):
+        if selections == 0 or required:
+            with pytest.raises(ContextError, match="answer_during_selection"):
+                run_pi(client, port, tmp_path, binary, require_selection=required)
+            assert len(captures) == selections + 1
+            return
+        events = run_pi(client, port, tmp_path, binary)
+        assert events.count("tool_execution_end") == selections
+        assert len(captures) == selections + 1
+        records = [
+            json.loads(m["content"])["records"][0]
+            for m in captures[-1]["messages"]
+            if m["role"] == "tool"
+        ]
+        assert len(records) == selections and "42" in records[-1]["text"]
+        assert records[0]["complete"] is (selections == 1)
+
+
+def test_non_iterable_stream():
+    with pytest.raises(ContextError, match="invalid_stream"):
+        streamed_selection(None)
+
+
+@LOCAL
+@pytest.mark.parametrize("messages", [[], None, [{"role": "tool", "tool_call_id": "wrong"}]])
+def test_pi_malformed_history_not_released(monkeypatch, messages):
+    with approved() as owner, connected(ToolBroker(), owner) as client:
+        client.apply(assistant(call()))
+        monkeypatch.setattr(client, "_exchange", lambda *_: pytest.fail("consumed receipt"))
+        request = dict(
+            type="extension_ui_request",
+            method="input",
+            title="context-continuation",
+            id="rpc",
+            placeholder=json.dumps({"model": MODEL, "messages": messages}),
+        )
+        with pytest.raises(ContextError, match="invalid_result"):
+            pi_rpc_reply(client, request, model=MODEL)
+        with pytest.raises(ContextError, match="outstanding_calls"):
+            client.continuation()
+        with pytest.raises(ContextError, match="outstanding_calls"):
+            client.apply(assistant(call("retry")))
+
+
+def test_pi_extension_events_without_pi(tmp_path):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is optional for the offline Pi extension check")
+    (tmp_path / "tools.mjs").write_text(pi_rpc_extension())
+    script = """
+        import register from "./tools.mjs";
+        import assert from "node:assert/strict";
+        const hooks = {}, tools = [], requests = [];
+        register({on: (name, fn) => hooks[name] = fn, registerTool: t => tools.push(t)});
+        let required = false;
+        const ctx = {ui:{async input(name, body) {
+            requests.push(name);
+            if (name === "context-continuation") return JSON.stringify({require_selection:required});
+            return JSON.stringify([{tool_call_id:"search",content:"evidence"}]);
+        }}};
+        const end = () => hooks.message_end({message:{role:"assistant",
+            stopReason:"stop", content:[{type:"text", text:"42"}]}},ctx);
+        const again = () => hooks.before_provider_request({payload:{model:"demo",messages:[]}},ctx);
+        await again();
+        await hooks.provider_stream_event({data:{choices:[{index:0}]}});
+        await hooks.message_end({message:{role:"assistant",stopReason:"toolUse"}},ctx);
+        assert.deepEqual(requests,["context-selection"]);
+        assert.deepEqual((await tools[0].execute("search")).content,[{type:"text",text:"evidence"}]);
+        await again();
+        await end(); // optional follow-up, accept the answer
+        assert.deepEqual(requests,["context-selection","context-continuation"]);
+        await again(); // the parent must also check a repeated provider request
+        assert.deepEqual(requests.slice(-2),["context-continuation","context-continuation"]);
+        await hooks.message_end({message:{role:"assistant",stopReason:"toolUse"}},ctx);
+        required = true;
+        await again();
+        await end(); // explicit read requested, pass the answer to the refusal path
+        assert.deepEqual(requests.slice(-3),["context-selection","context-continuation","context-selection"]);
+    """
+    subprocess.run(
+        [node, "--input-type=module", "-"],
+        cwd=tmp_path,
+        env={"HOME": str(tmp_path)},
+        input=script,
+        text=True,
+        timeout=4,
+        check=True,
+    )
+
+
+def test_selection_accepts_optional_chat_metadata():
+    chunks = fragments(call())
+    chunks[0]["logprobs"] = None
+    chunks[0]["delta"].update(reasoning_content="analysis", refusal=None)
+    chunks[1]["logprobs"] = {"content": []}
+    chunks[1]["delta"]["reasoning_content"] = None
+    assert streamed_selection(chunks) == assistant(call())
+    for field, value in [("reasoning_content", {"answer": "wrong"}), ("refusal", "declined")]:
+        invalid = fragments(call())
+        invalid[0]["delta"][field] = value
+        with pytest.raises(ContextError, match="invalid_stream"):
+            streamed_selection(invalid)
+    chunks[0]["logprobs"] = "wrong"
+    with pytest.raises(ContextError, match="invalid_stream"):
+        streamed_selection(chunks)
+
+
+@LOCAL
+@pytest.mark.parametrize("queries", [1, 2])
+def test_search_trims_enriched_records_and_preserves_every_call(queries):
+    data = b"# needle " + b"x" * 4086 + b"\n" + b"# More\n" * 127
+    files = {f"guide{i}.md": data for i in range(6)}
+    with (
+        approved(files, tuple(files)) as owner,
+        connected(
+            ToolBroker(), owner, count=len if queries == 1 else lambda s: max(1, len(s) // 8)
+        ) as client,
+    ):
+        requests = [call(), call("other", question="needle")][:queries]
+        results = client.apply(assistant(*requests))
+        assert [r["tool_call_id"] for r in results] == [r["id"] for r in requests]
+        payloads = [json.loads(r["content"]) for r in results]
+        sizes = [len(payload["records"]) for payload in payloads]
+        assert min(sizes) >= 1 and sum(sizes) < 6
+        assert all(entry["truncated"] for entry in payloads)
+        assert client.continuation()[1:] == results
+        if queries == 1:
+            return  # Repeated history can exhaust the remaining character budget.
+        handle = payloads[-1]["records"][0]["handle"]
+        client.apply(assistant(call("more", READ, handle=handle, section=127)))
+        assert json.loads(client.continuation()[-1]["content"])["records"][0]["text"] == "# More\n"

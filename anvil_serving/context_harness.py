@@ -356,7 +356,7 @@ class _ToolSession:
             )
 
         try:
-            frame = encode(self.process(request["payload"], deadline))
+            frame = self.process(request["payload"], deadline, encode)
         except ContextError as exc:
             self.close()
             reason = "overflow" if str(exc) == "invalid_frame" else str(exc)
@@ -411,7 +411,7 @@ class _ToolSession:
 
         self._permit.evaluate(validate)
 
-    def process(self, payload, deadline):
+    def process(self, payload, deadline, encode):
         if self._closed:
             raise ContextError("denied")
         self._permit.check()
@@ -419,7 +419,7 @@ class _ToolSession:
             if not self._pending or payload["receipt"] != digest(canonical(self._history)):
                 raise ContextError("invalid_result")
             self._pending = False
-            return True
+            return encode(True)
         if self._pending:
             raise ContextError("outstanding_calls")
         if payload.keys() != {"selection"}:
@@ -435,7 +435,7 @@ class _ToolSession:
         elif any(name != SEARCH for _, name, _ in calls):
             raise ContextError("invalid_selection")
 
-        results = []
+        batches = {}
         if self._tokens <= 0:
             raise ContextError("budget_exceeded")
         self._remaining -= len(calls)
@@ -450,8 +450,10 @@ class _ToolSession:
                 limit = 6 - len(self._handles) - (len(calls) - index - 1)
                 items = [self._reader.describe(e) for e in matches.evidence[:limit]]
                 self._handles.update((item.handle, item) for item in items)
+                truncated = matches.saturated or len(matches.evidence) > limit
             else:
                 items = [self._reader.read(**args)]
+                truncated = False
             records = []
             for item in items:
                 record = asdict(item)
@@ -460,26 +462,51 @@ class _ToolSession:
                 # ReadSession meters raw follow-ups. Report the tighter batch budget.
                 del record["remaining_tokens"], record["remaining_reads"]
                 records.append(record)
-            content = canonical(
-                {
-                    "untrusted_repository_data": True,
-                    "revision": self._permit.grant.revision,
-                    "epoch": self._permit.grant.epoch,
-                    "status": "matched" if items else "missing",
-                    "remaining_calls": self._remaining,
-                    "records": records,
-                }
-            ).decode()
-            results.append({"role": "tool", "tool_call_id": call_id, "content": content})
+            batches[call_id] = {
+                "untrusted_repository_data": True,
+                "revision": self._permit.grant.revision,
+                "epoch": self._permit.grant.epoch,
+                "status": "matched" if items else "missing",
+                "remaining_calls": self._remaining,
+                "records": records,
+                "truncated": truncated,
+            }
+
+        frame, results, cost = self._fit_results(batches, message, encode, deadline)
         self._history.extend([message, *results])
-        cost = self._count(canonical(self._history).decode())
-        if type(cost) is not int or not 0 < cost <= self._tokens:
-            raise ContextError("budget_exceeded")
         self._permit.check()
         self._tokens -= cost
-        self._ids.update(call_id for call_id, _, _ in calls)
+        self._ids.update(batches)
         self._pending = True
-        return results
+        return frame
+
+    def _fit_results(self, batches, message, encode, deadline):
+        """Preserve call coverage and ranked prefixes. Only search may drop tail records."""
+        while True:
+            if time.monotonic() >= deadline:
+                raise ContextError("deadline")
+            results = [
+                {"role": "tool", "tool_call_id": call_id, "content": canonical(batch).decode()}
+                for call_id, batch in batches.items()
+            ]
+            try:
+                frame = encode(results)
+            except ContextError as exc:
+                if str(exc) != "invalid_frame":
+                    raise
+                reason = "overflow"
+            else:
+                cost = self._count(canonical([*self._history, message, *results]).decode())
+                if type(cost) is not int or cost <= 0:
+                    raise ContextError("budget_exceeded")
+                if cost <= self._tokens:
+                    return frame, results, cost
+                reason = "budget_exceeded"
+            largest = max(batches.values(), key=lambda batch: len(batch["records"]))
+            if len(largest["records"]) <= 1:
+                raise ContextError(reason)
+            del self._handles[largest["records"].pop()["handle"]]
+            largest["truncated"] = True
 
 
 def _read_spec(path):
@@ -613,13 +640,15 @@ def pi_rpc_extension():
 export default function (pi) {
     let choices = [];
     let batch;
-    let selections = 0;
+    let hasSelections = false;
+    let selectionRequired = true;
     let size = 0;
     pi.on("session_start", () => pi.setActiveTools(tools.map(t => t.function.name)));
     pi.on("before_provider_request", async (event, ctx) => {
-        if (selections) {
+        if (hasSelections) {
             const {model, messages} = event.payload;
-            await ctx.ui.input("context-continuation", JSON.stringify({model, messages}));
+            const policy = await ctx.ui.input("context-continuation", JSON.stringify({model, messages}));
+            selectionRequired = JSON.parse(policy).require_selection !== false;
         }
         choices = [];
         size = 0;
@@ -634,10 +663,11 @@ export default function (pi) {
     });
     pi.on("message_end", async (event, ctx) => {
         if (event.message.role !== "assistant") return;
-        if (selections === 2 && event.message.stopReason === "stop"
+        if (!selectionRequired && event.message.stopReason === "stop"
             && event.message.content.every(part => part.type === "text")) return;
         batch = JSON.parse(await ctx.ui.input("context-selection", JSON.stringify(choices)));
-        selections++;
+        hasSelections = true;
+        selectionRequired = true;
     });
     for (const {function: tool} of tools) {
         pi.registerTool({
@@ -654,7 +684,7 @@ export default function (pi) {
     )
 
 
-def pi_rpc_reply(client, event, *, model):
+def pi_rpc_reply(client, event, *, model, require_selection=False):
     """Only for the two-tool RPC profile. Stop the child on refusal without replying."""
     if (
         not isinstance(event, dict)
@@ -673,11 +703,10 @@ def pi_rpc_reply(client, event, *, model):
     elif event.get("title") == "context-continuation" and isinstance(payload, dict):
         if payload.get("model") != model:
             raise ContextError("denied")
-        history = client.continuation()
-        messages = payload.get("messages")
-        if not isinstance(messages, list) or messages[-len(history) :] != history:
+        if type(require_selection) is not bool:
             raise ContextError("invalid_result")
-        reply = True
+        client.continuation(messages=payload.get("messages") or [])
+        reply = {"require_selection": require_selection}
     else:
         raise ContextError("invalid_selection")
     return {"type": "extension_ui_response", "id": event["id"], "value": json.dumps(reply)}
