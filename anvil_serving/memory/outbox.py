@@ -6,7 +6,29 @@ import os
 from pathlib import Path
 import re
 
-from ..router.memory_outbox import MemoryOutbox, _private_regular_file
+from ..router.memory_outbox import MemoryOutbox, private_file_identity
+
+
+def _read_private(path, limit):
+    """Read only the validated regular file, without following any symlink."""
+    expected = private_file_identity(path.lstat())
+    flags = os.O_RDONLY | os.O_NOFOLLOW
+    directory = os.open(path.anchor, flags | os.O_DIRECTORY)
+    try:
+        for part in path.parts[1:-1]:
+            child = os.open(part, flags | os.O_DIRECTORY, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        descriptor = os.open(path.name, flags | os.O_NONBLOCK, dir_fd=directory)
+    finally:
+        os.close(directory)
+    try:
+        if private_file_identity(os.fstat(descriptor)) != expected:
+            raise ValueError("reviewed evidence changed")
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            return stream.read(limit + 1)
+    finally:
+        os.close(descriptor)
 
 
 def _unique(pairs):
@@ -39,9 +61,7 @@ def settle_outbox(*, queue, receipt, proof, proof_sha256=None, confirm=False):
         source = Path(proof)
         if entry is None or not source.is_absolute() or source.resolve(strict=True) != source:
             raise ValueError("unknown receipt or proof")
-        _private_regular_file(source)
-        with source.open("rb") as stream:
-            raw = stream.read(4097)
+        raw = _read_private(source, 4096)
         if len(raw) > 4096:
             raise ValueError("oversized proof")
         attestation = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
@@ -51,9 +71,7 @@ def settle_outbox(*, queue, receipt, proof, proof_sha256=None, confirm=False):
         if (not native.is_absolute() or native.resolve(strict=True) != native
                 or native in (path, source)):
             raise ValueError("expected independent native evidence")
-        _private_regular_file(native)
-        with native.open("rb") as stream:
-            observed = stream.read(1024 * 1024 + 1)
+        observed = _read_private(native, 1024 * 1024)
         if (not 0 < len(observed) <= 1024 * 1024 or hashlib.sha256(observed).hexdigest() != evidence
                 or attestation != {**entry, "schema": "memory-outbox-outcome/v1", "outcome": outcome,
                             "native_evidence": str(native),

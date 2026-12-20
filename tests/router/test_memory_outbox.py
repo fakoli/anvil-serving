@@ -259,3 +259,30 @@ def test_symlink_ancestor_refused_before_creating_directory(tmp_path):
     with pytest.raises(MemoryOutboxError, match="canonical"):
         MemoryOutbox(outbox_path(link))
     assert not (target / "private").exists()
+
+
+@pytest.mark.parametrize("replacement", ["symlink", "fifo", "regular"])
+def test_review_reads_only_the_checked_file(tmp_path, monkeypatch, replacement):
+    from anvil_serving.memory.outbox import _read_private
+
+    path = tmp_path / "proof"
+    path.write_bytes(b"reviewed")
+    path.chmod(0o600)
+    original = os.open
+
+    def replace_before_open(name, flags, **kwargs):
+        if name == path.name:
+            saved = path.rename(tmp_path / "prior")
+            if replacement == "symlink":
+                path.symlink_to(saved)
+            elif replacement == "fifo":
+                assert flags & os.O_NONBLOCK
+                os.mkfifo(path, 0o600)
+            else:
+                path.write_bytes(b"other")
+                path.chmod(0o600)
+        return original(name, flags, **kwargs)
+
+    monkeypatch.setattr(os, "open", replace_before_open)
+    with pytest.raises((ValueError, OSError, MemoryOutboxError)):
+        _read_private(path, 4096)

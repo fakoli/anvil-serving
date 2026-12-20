@@ -245,3 +245,16 @@ auth_env = "TEST_HINDSIGHT"
 ''')
     with pytest.raises(ConfigError, match="preserved memory outbox"):
         build_server(str(config), host="127.0.0.1", port=0, env={"SYNTHETIC_AUTH": "synthetic"})
+
+
+def test_removing_final_memory_route_cannot_orphan_receipts(config):
+    from anvil_serving.router.config import ConfigError
+    from anvil_serving.router.memory_outbox import MemoryOutbox
+
+    state = load_server_config(config).admission_state_path
+    path = Path(state + ".retains") / "outbox.sqlite3"
+    with MemoryOutbox(path) as outbox:
+        outbox.enqueue("fixture", {"n": 1})
+        with pytest.raises(ConfigError, match="preserved memory outbox"):
+            build_server(str(config), host="127.0.0.1", port=0, env={"SYNTHETIC_AUTH": "synthetic"})
+        assert outbox.counts()["pending"] == 1

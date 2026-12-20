@@ -459,8 +459,8 @@ Requests that never reach the router have no receipt.
 
 The private SQLite queue lives under `<admission_state_path>.retains/`.
 Reserve that directory exclusively. Keep the admission state path stable.
-With memory routes configured, startup refuses to bypass a preserved queue
-when the owner or primary alias disappears. Restore the original binding
+Startup refuses to bypass a preserved queue when the last memory route,
+managed owner or primary alias disappears. Restore the original binding
 and reconcile outstanding receipts before retiring the volume.
 Managed memory deferral requires POSIX
 ownership and mode checks. Unsupported platforms refuse this configuration.

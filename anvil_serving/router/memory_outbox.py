@@ -95,6 +95,10 @@ def _private_regular_file(path: Path) -> tuple[int, int]:
         metadata = path.lstat()
     except OSError as error:
         raise MemoryOutboxError("outbox database is unavailable") from error
+    return private_file_identity(metadata)
+
+
+def private_file_identity(metadata: os.stat_result) -> tuple[int, int]:
     if (not stat.S_ISREG(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode)
             or getattr(metadata, "st_file_attributes", 0) & 0x400):
         raise MemoryOutboxError("outbox database must be a regular file")
