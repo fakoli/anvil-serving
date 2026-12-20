@@ -711,6 +711,7 @@ class RouterAdmission:
         self._observers = {}
         self._threads = set()
         self._on_readmit = []
+        self.memory_maintenance = None
         self._assembling = False
         self._closed = restored is not None
         self._token = restored.get("barrier_token") if restored else None
@@ -807,9 +808,15 @@ class RouterAdmission:
         _reason_code(reason)
         if type(dry_run) is not bool or type(confirm) is not bool:
             raise ValueError("confirmation_must_be_boolean")
+        if dry_run or not confirm:
+            return {"applied":False, "dry_run":True, **self.status()}
+        if self.memory_maintenance is not None:
+            with self.memory_maintenance.transition():
+                return self._close_router()
+        return self._close_router()
+
+    def _close_router(self):
         with self._condition:
-            if dry_run or not confirm:
-                return {"applied":False, "dry_run":True, **self.status()}
             if self._closed:
                 self._check(self._token)
                 return {"applied":True, **self.status(), "barrier_token":self._token}

@@ -429,6 +429,9 @@ required operands, choices, and defaults.
 | `agent run` | Run the loopback Anvil Agent service in the foreground. | `process` / `foreground` | `--config` |
 | `agent validate` | Check the Anvil Agent config and its references offline. | `read` / `bounded` | `--config` |
 | `memory` | Inspect banks and manage scoped memory access. | `read` / `bounded` | - |
+| `memory outbox` | Inspect and reconcile uncertain router receipts on the owner. | `read` / `bounded` | - |
+| `memory outbox show` | List unresolved send receipts without their content. | `read` / `bounded` | `--queue` |
+| `memory outbox settle` | Preview or confirm one reviewed outcome without sending. | `mutate` / `bounded` | `--queue`<br>`--receipt`<br>`--proof`<br>`--proof-sha256`<br>`--confirm` |
 | `memory bank` | Inspect and create memory banks and inspect operation receipts. | `read` / `bounded` | - |
 | `memory bank show` | Show bank status or an operation receipt. | `read` / `bounded` | `--bank`<br>`--receipt` |
 | `memory bank check` | Check a named set through a governed client. | `read` / `bounded` | `--set` |

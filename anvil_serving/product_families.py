@@ -427,6 +427,10 @@ PRODUCT_FAMILIES = (
         journey=(
             JourneyStep("inspect", "Inspect banks and recovery state.", "sudo anvil-serving memory bank show",
                         "The owner receives bounded bank and receipt metadata."),
+            JourneyStep("outbox", "Inspect uncertain sends as the queue owner.", "sudo anvil-serving memory outbox show --queue <PATH>",
+                        "Only the receipt, bank and intent digest are displayed."),
+            JourneyStep("settle", "Review one uncertain send.", "sudo anvil-serving memory outbox settle --queue <PATH> --receipt <ID> --proof <PATH>",
+                        "The owner checks the native evidence and confirms the exact digest without replay."),
             JourneyStep("publish", "Review a scoped recipe.", "sudo anvil-serving memory notes publish --recipe <ID>",
                         "The owner can enable or suspend a publication. Connect approval remains separate."),
             JourneyStep("check", "Check a named set through its governed client.", "sudo anvil-serving memory bank check --set <ID>",

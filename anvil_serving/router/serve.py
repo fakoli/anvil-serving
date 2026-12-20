@@ -1017,11 +1017,42 @@ class RoutingBackend:
         if isinstance(binding, RouteBinding):
             binding.terminal_lease.close()
 
+    def _memory_transition(self, tier_ids=(), aliases=()):
+        guard = self._router_admission.memory_maintenance
+        if guard is not None:
+            primary = self.active_route_snapshot().config.route_tier("llm.primary")
+            if "llm.primary" in aliases or (primary and primary.id in tier_ids):
+                return guard.transition()
+        return nullcontext()
+
+    def memory_inference_ready(self) -> bool:
+        """Check the declared extraction route, without redirect or substitution."""
+        with self._route_lock:
+            snapshot = self._active_route_runtime
+            tier = snapshot.config.route_tier("llm.primary")
+            if tier is None or self._held_route("llm.primary", tier.id):
+                return False
+        if not self._source_admitting(tier.id):
+            return False
+        if tier.replicas:
+            return any(
+                member.state == "admitting" and replica_identity_passed(
+                    tier, self._availability.probe_member_now(tier, member.member_id))
+                for member in self._admission.snapshot(tier.id).members
+            )
+        result = self._availability.probe_now(tier)
+        if not result.available:
+            return False
+        if tier.metadata_source == METADATA_UPSTREAM:
+            return resolve_runtime_tier(tier, result) is not None
+        return bool(tier.model_identity and tier.model and result.expected_model == tier.model
+                    and result.observed_model == tier.model)
+
     def begin_route_update_hold(self, *, update_id: str, expected_revision: int,
                                 tier_ids: Sequence[str] = (), aliases: Sequence[str] = ()) -> RouteUpdateHold:
         if type(update_id) is not str or not update_id:
             raise ValueError("route update id is required")
-        with self._route_lock:
+        with self._memory_transition(tier_ids, aliases), self._route_lock:
             if expected_revision != self._active_route_runtime.route_revision:
                 raise ValueError("stale route revision")
             hold = RouteUpdateHold(update_id, expected_revision, tuple(sorted(set(tier_ids))), tuple(sorted(set(aliases))))
@@ -2025,16 +2056,20 @@ class RoutingBackend:
             admission = self._admission.snapshot(tid).as_dict()
             readiness = self._availability_for(tier)
             rows.append(self._transition_row(tier, admission, readiness))
-        return {"tiers": rows}
+        result = {"tiers": rows}
+        if self._router_admission.memory_maintenance is not None:
+            result["memory_writes"] = self._router_admission.memory_maintenance.status()
+        return result
 
     def quiesce_tier(
         self, tier_id: str, reason: str = "promotion", *, member_id: Optional[str] = None,
     ) -> dict:
         self.validate_transition_target(tier_id, member_id)
-        snapshot = (
-            self._admission.quiesce_member(tier_id, member_id, reason)
-            if member_id is not None else self._admission.quiesce(tier_id, reason)
-        )
+        with self._memory_transition((tier_id,)):
+            snapshot = (
+                self._admission.quiesce_member(tier_id, member_id, reason)
+                if member_id is not None else self._admission.quiesce(tier_id, reason)
+            )
         invalidate = getattr(self._availability, "invalidate", None)
         if callable(invalidate):
             invalidate(tier_id)
@@ -2470,6 +2505,20 @@ def build_server(
 ) -> ThreadingHTTPServer:
     """Load configured capability routes and build an un-started authenticated front door."""
     config, server_config, config_bytes = load_snapshot(config_path)
+    outbox_path = None
+    if server_config.admission_state_path:
+        from .memory_outbox import private_outbox_path
+
+        if config.memory_routes and server_config.router_owner_id and config.route_tier("llm.primary"):
+            outbox_path = private_outbox_path(server_config, config_path)
+        else:
+            # Even removal of the last route cannot silently orphan receipts.
+            try:
+                Path(server_config.admission_state_path + ".retains").lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                raise ConfigError("preserved memory outbox requires memory routes, a managed owner and llm.primary")
     if server_config.route_state_path:
         with open(os.path.expanduser(config_path), "rb") as config_file:
             if config_file.read(len(config_bytes) + 1) != config_bytes:
@@ -2834,6 +2883,23 @@ def build_server(
         httpd.anvil_purpose = purpose  # type: ignore[attr-defined]
         httpd.anvil_audio = audio  # type: ignore[attr-defined]
         httpd.anvil_memory = memory  # type: ignore[attr-defined]
+        if memory is not None and outbox_path is not None:
+            from .memory_maintenance import MemoryMaintenance, current_writer
+
+            # The exclusive managed owner holds the admission directory lock.
+            # This private queue never enters the metadata-only decision log.
+            writes = MemoryMaintenance(
+                outbox_path,
+                ready=routing.memory_inference_ready,
+                owner=router_owner,
+                writer=lambda intent: current_writer(httpd.anvil_memory_keys, server_config.tailscale,
+                                                     intent, policy_reader),
+                deliver=memory.redeliver_deferred,
+            )
+            cleanup.callback(writes.close)
+            memory.retain_guard = writes.guard
+            router_owner.memory_maintenance = writes
+            writes.start()
         httpd.anvil_gateway = gateway  # type: ignore[attr-defined]
         httpd.anvil_media_worker = media_worker  # type: ignore[attr-defined]
         original_server_close = httpd.server_close
@@ -2851,6 +2917,8 @@ def build_server(
                     return
                 closed = True
             try:
+                if router_owner.memory_maintenance is not None:
+                    router_owner.memory_maintenance.close()
                 if media_worker is not None:
                     media_worker.stop()
             finally:

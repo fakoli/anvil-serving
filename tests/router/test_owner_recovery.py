@@ -139,3 +139,122 @@ def test_supported_native_restart_recovers_and_readmits_new_generation(config, m
         server.server_close()
         thread.join(3)
         assert not thread.is_alive()
+
+
+def test_managed_owner_queues_http_retain_without_dispatch(config, monkeypatch):
+    from http.client import HTTPConnection
+    from anvil_serving.router.memory import MemoryRouter
+
+    keys = KeyStore(load_server_config(config).api_keys_path)
+    from anvil_serving.router.availability import AvailabilityResult
+
+    class Healthy:
+        def probe_now(self, tier):
+            return AvailabilityResult(True, "ready", "identity_passed", tier.model, tier.model)
+
+        check = probe_now
+
+    metadata, secret = keys.create("device", ["memory.fixture"], ["/v1/memory", "/v1/memory/mcp"])
+    config.write_text(config.read_text().replace('id = "primary-local"', 'id = "primary-local"\nmodel_identity = true', 1))
+    with config.open("a") as stream:
+        stream.write(f'''
+[[router.memory_routes]]
+alias = "memory.fixture"
+principal = "{metadata['key_id']}"
+backend = "hindsight"
+bank = "fixture-bank"
+base_url = "http://127.0.0.1:4318"
+auth_env = "TEST_HINDSIGHT"
+''')
+    dispatched = []
+    server = build_server(str(config), host="127.0.0.1", port=0,
+                          backends={"primary-local": StaticBackend([]), "omni-local": StaticBackend([])},
+                          availability=Healthy(),
+                          env={"SYNTHETIC_AUTH": "synthetic", "TEST_HINDSIGHT": "fixture"})
+    owner = server.anvil_router_admission
+    assert isinstance(server.anvil_memory, MemoryRouter)
+    def send(*_args, **_kwargs):
+        dispatched.append(json.loads(_kwargs["data"])["items"][0]["content"])
+        return b'{"success":true,"bank_id":"fixture-bank","items_count":1,"async":false}'
+
+    server.anvil_memory._transport = send
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+    thread.start()
+    conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+    try:
+        server.anvil_routing.quiesce_tier("primary-local")
+        conn.request("POST", "/v1/memory", json.dumps({"alias": "memory.fixture", "operation": "retain",
+                     "arguments": {"content": "private note"}}),
+                     {"Authorization": "Bearer " + secret, "Content-Type": "application/json"})
+        response = conn.getresponse()
+        receipt = json.loads(response.read())
+        assert response.status == 200, receipt
+        assert receipt["queued"] and not receipt["ok"] and receipt["receipt_id"]
+        conn.request("POST", "/v1/memory/mcp", json.dumps({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "memory_retain", "arguments": {"alias": "memory.fixture", "content": "second"}},
+        }), {"Authorization": "Bearer " + secret, "Content-Type": "application/json",
+             "MCP-Protocol-Version": "2025-11-25"})
+        response = conn.getresponse()
+        envelope = json.loads(response.read())
+        assert response.status == 200 and "result" in envelope, envelope
+        queued = json.loads(envelope["result"]["content"][0]["text"])
+        assert queued["queued"] and not queued["ok"] and queued["receipt_id"] != receipt["receipt_id"]
+        assert not dispatched and owner.memory_maintenance.status()["pending"] == 2
+        assert server.anvil_routing.readmit_tier("primary-local")["readmitted"]
+        owner.memory_maintenance._wake.set()
+        for _ in range(200):
+            if owner.memory_maintenance.status()["total"] == 0:
+                break
+            threading.Event().wait(0.01)
+        assert owner.memory_maintenance.status()["total"] == 0
+        assert dispatched == ["private note", "second"]
+    finally:
+        conn.close()
+        server.shutdown()
+        thread.join(3)
+        # This in-process fake has no remote terminal gap.
+        monkeypatch.setitem(owner._observers, "memory", lambda: (0, False))
+        token = owner.quiesce_router(confirm=True, dry_run=False)["barrier_token"]
+        # The socket can close before the handler records terminal usage.
+        drained = owner.drain_router(token, 5)
+        assert drained["drained"], (drained["counts"], drained["unknown"])
+        owner.consume(token)
+        server.server_close()
+    with keys._connect() as db:
+        rows = db.execute("SELECT outcome,terminal_payload FROM usage_details").fetchall()
+    assert [outcome for outcome, _ in rows] == ["rejected", "rejected"]
+    for _, raw in rows:
+        terminal = json.loads(raw)
+        assert terminal["dispatched"] is False and terminal["generation_outcome"] == "rejected"
+
+
+def test_preserved_outbox_requires_primary_before_taking_ownership(config):
+    from anvil_serving.router.config import ConfigError
+
+    state = load_server_config(config).admission_state_path
+    Path(state + ".retains").mkdir(mode=0o700)
+    config.write_text(config.read_text().replace("llm.primary =", "llm.other =") + '''
+[[router.memory_routes]]
+alias = "memory.fixture"
+principal = "phone_1"
+backend = "hindsight"
+bank = "fixture-bank"
+base_url = "http://127.0.0.1:4318"
+auth_env = "TEST_HINDSIGHT"
+''')
+    with pytest.raises(ConfigError, match="preserved memory outbox"):
+        build_server(str(config), host="127.0.0.1", port=0, env={"SYNTHETIC_AUTH": "synthetic"})
+
+
+def test_removing_final_memory_route_cannot_orphan_receipts(config):
+    from anvil_serving.router.config import ConfigError
+    from anvil_serving.router.memory_outbox import MemoryOutbox
+
+    state = load_server_config(config).admission_state_path
+    path = Path(state + ".retains") / "outbox.sqlite3"
+    with MemoryOutbox(path) as outbox:
+        outbox.enqueue("fixture", {"n": 1})
+        with pytest.raises(ConfigError, match="preserved memory outbox"):
+            build_server(str(config), host="127.0.0.1", port=0, env={"SYNTHETIC_AUTH": "synthetic"})
+        assert outbox.counts()["pending"] == 1

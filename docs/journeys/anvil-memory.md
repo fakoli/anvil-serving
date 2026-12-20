@@ -122,3 +122,11 @@ and curated import path intact. Before cutover, compare effective rights and
 prove current-version recovery of acknowledged writes. Verify a known fact
 and fresh marker with the unchanged client before and after cutover and a
 rollback rehearsal. Check that no override can select a different bank.
+
+## Resolve an uncertain send
+
+The queue file owner uses `memory outbox show` to identify an uncertain
+receipt and `memory outbox settle` to review independent native evidence.
+Confirm the exact preview only for a proven outcome. See the
+[owner procedure](../HINDSIGHT.md#uncertain-router-receipts). Neither operation
+replays a write or releases a native bank hold.

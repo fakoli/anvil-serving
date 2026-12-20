@@ -439,6 +439,52 @@ anvil-serving router readmit --tier primary-local --confirm
 Use `transition-status` between steps. The commands preserve the distinction between
 stopping new admissions, waiting for active work, and returning a tier to service.
 
+### Memory writes during model maintenance
+
+On a managed POSIX router with Hindsight and an explicit `llm.primary` route,
+the tier commands above also protect memory extraction. For model swaps and
+benchmarks, wait for successful quiescence **and** drain before unloading.
+If a retain is still running after two seconds, quiescence fails and leaves
+admissions unchanged. Let the write finish before trying again. Keep the
+original tier closed until its restored model passes direct preflight.
+Readmit that tier and check `router transition-status --json` again.
+
+While the extraction tier is paused or cannot prove its identity, authenticated
+REST and MCP retains get `queued: true`, `ok: false` and a receipt ID after
+local persistence. Usage records the synchronous attempt as undispatched
+and rejected for both protocols. The receipt confirms local custody only.
+Do not retry a queued request. Recall remains available
+during a tier pause. A whole-router stop closes ingress for every operation.
+Requests that never reach the router have no receipt.
+
+The private SQLite queue lives under `<admission_state_path>.retains/`.
+Reserve that directory exclusively. Keep the admission state path stable.
+Startup refuses to bypass a preserved queue when the last memory route,
+managed owner or primary alias disappears. Restore the original binding
+and reconcile outstanding receipts before retiring the volume.
+Managed memory deferral requires POSIX
+ownership and mode checks. Unsupported platforms refuse this configuration.
+Configure primary model identity checks or upstream metadata so that restored
+readiness can be proven. Without that proof, delivery remains paused.
+Protect it like the memory bank. It contains the supplied content and the
+original permission and destination bindings. It accepts up to 256 entries,
+each up to 128 KiB including metadata. An unavailable or full queue refuses
+new deferred writes. Delivery resumes automatically after readmission and a
+fresh identity check. It rechecks the original key, account or device, route
+and bank authorization. There is no alternate inference tier.
+
+Tier status without a member selector includes aggregate `memory_writes`
+counts. Whole-router and individual member status omit those counts. Watch `pending` drain. Temporary failures before transport delay
+that bank's queue for five seconds. A revoked binding becomes `rejected`.
+Its content is erased and its receipt is evicted when space is needed. A
+`sending` row that survives a crash or an uncertain acknowledgement needs
+operator reconciliation and blocks later writes to that bank. Other banks
+can proceed. Preserve the queue across rollback. Check the native bank before
+treating a queued item as saved. Never replay an uncertain send.
+
+For a stranded receipt use the [owner's outbox commands](../HINDSIGHT.md#uncertain-router-receipts).
+Settlement requires independent evidence and never sends a request.
+
 ## Fleet status
 
 `router fleet-status` answers one question: **is every installed capability
