@@ -231,10 +231,10 @@ def _lookup(permit, question, contender, deadline, trace):
                 label, start, end = w
                 if sections._overlaps_heavily(chosen, label, start, end):
                     continue
-                chosen.append(w)
                 record = excerpt(permit, label, files[label], start, end)
                 trial = Result(permit, (*result.records, record), len(ranking), saturated)
                 if len(trial.wire()) <= 32768:
+                    chosen.append(w)
                     result = trial
                     if len(result.records) == 6:
                         break
@@ -514,6 +514,10 @@ def pack_4b_proxy(snapshot, question, result, *, max_tokens=2048):
     Leaves the legacy 1-byte/token replay contract untouched. Returns packed count,
     status, base/final proxy tokens, and added UTF-8 bytes.
     """
+    if max_tokens != PACK_POLICY["max_added_tokens"]:
+        raise ValueError(
+            f"max_tokens must match PACK_POLICY['max_added_tokens'] ({PACK_POLICY['max_added_tokens']})"
+        )
     with _owner(lambda: snapshot.revision, "v5") as owner:
         _require(owner.tick() == snapshot.revision)
         _publish(owner, snapshot)

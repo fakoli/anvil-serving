@@ -4,6 +4,7 @@ import ast
 import hashlib
 import math
 import re
+import threading
 import warnings
 from bisect import bisect_left, bisect_right
 from collections import OrderedDict
@@ -202,6 +203,7 @@ _HOP_COMMON_NAMES = frozenset(
     }
 )
 _SCOPE_CACHE_MAX = 128
+_scope_cache_lock = threading.Lock()
 _scope_cache: OrderedDict[tuple[int, bytes], tuple] = OrderedDict()
 _CONFIG_MARKERS = {
     "md": _HEADING,
@@ -327,10 +329,11 @@ def _docstring_range(node, offsets, last_idx):
 def _python_ast_info_for(data):
     """Parse Python AST into content-addressed, bounded scope/doc/call metadata."""
     key = (len(data), hashlib.blake2b(data, digest_size=16).digest())
-    cached = _scope_cache.get(key)
-    if cached is not None:
-        _scope_cache.move_to_end(key)
-        return cached
+    with _scope_cache_lock:
+        cached = _scope_cache.get(key)
+        if cached is not None:
+            _scope_cache.move_to_end(key)
+            return cached
     offsets = tuple(_line_offsets(data))
     last_idx = len(offsets) - 1
     scopes = []
@@ -432,9 +435,10 @@ def _python_ast_info_for(data):
         scope_calls,
         is_reexport,
     )
-    _scope_cache[key] = entry
-    while len(_scope_cache) > _SCOPE_CACHE_MAX:
-        _scope_cache.popitem(last=False)
+    with _scope_cache_lock:
+        _scope_cache[key] = entry
+        while len(_scope_cache) > _SCOPE_CACHE_MAX:
+            _scope_cache.popitem(last=False)
     return entry
 
 
@@ -547,7 +551,7 @@ def _brace_enclosing_scope(data, offsets, start, end, limit=_CODE_LIMIT, *, is_r
                 if j + 2 < size and nxt != 92 and nxt != 10 and data[j + 2] == 39:
                     j += 2
                 elif nxt == 92:
-                    close_q = data.find(b"'", j + 2, min(size, j + 8))
+                    close_q = data.find(b"'", j + 2, min(size, j + 14))
                     if close_q != -1 and b"\n" not in data[j + 2 : close_q]:
                         j = close_q
             elif ch in (34, 39, 96):

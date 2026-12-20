@@ -288,7 +288,7 @@ class ToolBroker:
         worktree=None,
         strategy="v1",
     ):
-        if strategy not in ("v1", "v2", "v3", "v4", "v5"):
+        if strategy not in ("v1", "v4", "v5"):
             raise ContextError("invalid_strategy")
         generations = owner.generations
         with session_view(

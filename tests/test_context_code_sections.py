@@ -518,3 +518,72 @@ def test_v5_overlap_dedup_and_4b_proxy_packing(tmp_path):
     assert packed4["packed"] >= 1
     assert packed4["added_tokens_4b"] <= 2048
     assert replay.CONTENDERS == ("v1", "v4", "rrf", "rrf-hop")
+
+
+def test_tool_broker_session_rejects_unwired_strategies():
+    from anvil_serving.context_harness import ToolBroker
+
+    broker = ToolBroker()
+    for strat in ("v2", "v3"):
+        with pytest.raises(ContextError, match="invalid_strategy"):
+            with broker.session(
+                object(),
+                object(),
+                peer_uid=0,
+                peer_pid=0,
+                count=lambda raw: len(raw),
+                strategy=strat,
+            ):
+                pass
+
+
+def test_scope_cache_concurrent_threads():
+    from concurrent.futures import ThreadPoolExecutor
+
+    blobs = [
+        b"# filler padding line for non-trivial file\n" * 40
+        + f"def compute_{i}(val):\n    marker_{i} = val + {i}\n    return marker_{i}\n".encode()
+        for i in range(6)
+    ]
+    with sections._scope_cache_lock:
+        sections._scope_cache.clear()
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futs = [pool.submit(sections._python_ast_info_for, blobs[i % 6]) for i in range(64)]
+        results = [f.result() for f in futs]
+    assert all(res[1] for res in results)
+    assert all(results[i] == results[i % 6] for i in range(64))
+
+
+def test_rust_unicode_escape_char_literal_in_brace_scope():
+    src = (
+        b"// header comment padding so file exceeds 1024 bytes threshold\n" * 20
+        + b"pub fn decode_max<'a>(s: &'a str) -> char {\n"
+        + b"    let ch = '\\u{10FFFF}';\n"
+        + b"    let _unused = s;\n"
+        + b"    ch\n"
+        + b"}\n"
+        + b"pub fn trailing_helper() -> u32 {\n    42\n}\n"
+    )
+    needle = b"let ch = '\\u{10FFFF}';"
+    pos = src.index(needle)
+    span = sections.expand_code_section("lib.rs", src, pos, pos + len(needle))
+    assert span is not None
+    _, start, end = span
+    snippet = src[start:end]
+    assert b"pub fn decode_max" in snippet
+    assert b"trailing_helper" not in snippet
+
+
+def test_pack_4b_proxy_rejects_mismatched_max_tokens():
+    from anvil_serving.context.search import Result
+
+    snap = Snapshot("development", "d" * 40, 1, "offline-replay", {"a.py": b"def f():\n    return 1\n"})
+    with replay._owner(lambda: snap.revision, "v5") as owner:
+        owner.tick()
+        replay._publish(owner, snap)
+        with owner.bind(
+            replay._CALLER, replay._DESTINATION, snap.collection, snap.revision
+        ) as permit:
+            empty = Result(permit, (), 0, False)
+    with pytest.raises(ValueError, match="PACK_POLICY"):
+        replay.pack_4b_proxy(snap, "f", empty, max_tokens=1024)
