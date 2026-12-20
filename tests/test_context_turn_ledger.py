@@ -510,3 +510,35 @@ def test_null_details_mean_unknown_but_other_non_objects_are_invalid(tmp_path, d
         with pytest.raises(ContextError, match="invalid_usage"):
             ledger.dispatch(turn, lambda _: response)
         assert not ledger.receipts[0].verified
+
+
+@pytest.mark.parametrize("variant", ["history", "whitespace", "embedded", "nested"])
+def test_fresh_ledger_never_repacks_prior_evidence(tmp_path, variant):
+    _, permit, _, _ = authorized(tmp_path)
+    counter = adapter(permit)
+    first = session(permit, counter).prepare(
+        request(), user_index=3, lookup=lambda q: search(permit, q)
+    )
+    replay = request()
+    messages = replay["messages"] = json.loads(first.body)["messages"]
+    packed = messages[-1]["content"]
+    if variant == "history":
+        messages.extend(
+            [{"role": "assistant", "content": "OK"}, {"role": "user", "content": "clock?"}]
+        )
+    elif variant == "whitespace":
+        messages[-1]["content"] = " \n\t" + packed
+    elif variant == "embedded":
+        messages[0]["content"] += "\n" + packed
+        messages[-1]["content"] = "clock?"
+    else:
+        messages[1]["content"] = [{"type": "text", "text": packed}]
+        messages[-1]["content"] = "clock?"
+
+    with pytest.raises(ContextError, match="invalid_boundary"):
+        session(permit, counter).prepare(
+            replay, user_index=len(messages) - 1, lookup=lambda _: pytest.fail("repeated lookup")
+        )
+    if variant != "nested":
+        control = session(permit, counter).prepare(replay)
+        assert json.loads(control.body)["messages"] == messages

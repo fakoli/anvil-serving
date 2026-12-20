@@ -435,9 +435,12 @@ class TurnLedger:
                 or not messages
                 or type(user_index) is not int
                 or user_index != len(messages) - 1
-                or not isinstance(messages[-1], dict)
-                or not isinstance(messages[-1].get("content"), str)
-                or messages[-1]["content"].startswith(_PREFIX)
+                or any(
+                    not isinstance(message, dict)
+                    or not isinstance(message.get("content"), str)
+                    or _PREFIX in message["content"]
+                    for message in messages
+                )
             ):
                 raise ContextError("invalid_boundary")
         return self._prepare(doc, lookup)
