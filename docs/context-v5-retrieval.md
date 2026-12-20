@@ -101,9 +101,38 @@ Across six private calibration tasks with independent executable grading (`C=4`,
 
 The winning `B` pattern attaches the `v5` pack **once on turn 1** (leaving the prompt, system prompt, and ordinary coding tools untouched):
 
-- **Turn-1-only hook:** Injecting once at session start (for example Pi's `before_agent_start` event) keeps the prompt prefix byte-stable across tool continuations so the serving engine reuses GPU KV cache across turns. Reinjecting on every turn mutates the prefix and forces repeated prefill.
-- **Disabled by default and fail-open:** Clients require an explicit approved spec file and cap lookup latency (for example `1,500 ms`). Timeout, missing spec, or invalid JSON skips injection cleanly and continues as ordinary chat.
+- **Turn-1-only hook:** Injecting once at session start (Pi/OMP `before_agent_start` event, Hermes `pre_llm_call` on `is_first_turn`) keeps the prompt prefix byte-stable across tool continuations so the serving engine reuses GPU KV cache across turns. Reinjecting on every turn mutates the prefix and forces repeated prefill.
+- **Spill-safe Hermes sizing:** The Hermes plugin caps its formatted payload at `9,500` characters (under Hermes's `10,000`-character hook output spill cap) so the pack replays verbatim across tool continuations instead of spilling to disk.
+- **Disabled by default and fail-open:** Clients ship with `"enabled": false`, require an explicit mode-`0600` approved spec file, and cap lookup latency at `1,500 ms`. Timeout, missing spec, or invalid JSON skips injection cleanly and continues as ordinary chat.
 - **Untrusted-data fencing:** Excerpts are JSON-serialized inside `<untrusted_repo_context>` with `<` escaped as `\u003c` so repository text cannot close the fence tag or masquerade as instructions.
+
+### Install for Pi, OMP, and Hermes
+
+Use `anvil-serving harness context-pack` to prepare a commit-pinned spec and install the default-off extension/plugin (dry-run by default; add `--confirm` to write):
+
+```bash
+# 1. Create a mode-0600 commit-pinned spec for a repository
+anvil-serving harness context-pack spec \
+  --repo /path/to/repo \
+  --prefix src \
+  --out /path/to/approved-spec.json \
+  --confirm
+
+# 2. Install (default-off) for Pi, OMP (Oh My Pi), and Hermes
+anvil-serving harness context-pack install --harness pi --confirm
+anvil-serving harness context-pack install --harness omp --confirm
+anvil-serving harness context-pack install --harness hermes --confirm
+
+# For Hermes, also register the plugin entry once (config.json stays enabled: false)
+hermes plugins enable anvil-context-pack
+
+# 3. Inspect or toggle persistently
+anvil-serving harness context-pack status --harness all
+anvil-serving harness context-pack enable --harness hermes --spec /path/to/approved-spec.json --confirm
+anvil-serving harness context-pack disable --harness hermes --confirm
+```
+
+Inside any of the three harnesses, `/context-pack status`, `/context-pack on /path/to/approved-spec.json`, and `/context-pack off` toggle context packing for the current session. Set `ANVIL_CONTEXT_PACK_OFF=1` as an immediate shell kill switch or `ANVIL_CONTEXT_PACK_SPEC=/path/to/approved-spec.json` for a single-run opt-in.
 
 ## Security boundaries and parked gateway scope
 

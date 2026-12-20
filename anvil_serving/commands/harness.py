@@ -26,6 +26,103 @@ def commands() -> CommandNode:
                 mutation_class="mutate",
             ),
             _node(
+                "context-pack",
+                "Prepare specs and manage opt-in turn-1 repository context packs for Pi, OMP, and Hermes.",
+                children=(
+                    _node(
+                        "spec",
+                        "Preview or create a mode-0600 commit-pinned spec JSON.",
+                        handler=_handler(
+                            "anvil_serving.context_pack_install",
+                            attribute="dispatch",
+                            argv_prefix=("spec",),
+                            forward_confirm_flag=True,
+                        ),
+                        options=(
+                            _option("--repo", summary="Path to the Git repository.", value_name="PATH"),
+                            _option("--out", summary="Destination path for the mode-0600 spec JSON.", value_name="PATH"),
+                            _option("--collection", summary="Collection slug.", value_name="NAME"),
+                            _option("--revision", summary="Git commit or ref (defaults to HEAD).", value_name="REV"),
+                            _option("--prefix", summary="Tracked path prefix to include (repeatable).", value_name="PATH"),
+                            _option("--epoch", summary="Permission epoch integer.", value_name="N"),
+                            _option("--max-files", summary="Maximum tracked files.", value_name="N"),
+                            _option("--confirm", summary="Write the spec file.", requires_confirmation=True),
+                        ),
+                        mutation_class="mutate",
+                    ),
+                    _node(
+                        "install",
+                        "Preview or install the context-pack extension/plugin for Pi, OMP, and/or Hermes.",
+                        handler=_handler(
+                            "anvil_serving.context_pack_install",
+                            attribute="dispatch",
+                            argv_prefix=("install",),
+                            forward_confirm_flag=True,
+                        ),
+                        options=(
+                            _option("--harness", summary="pi, omp, hermes, comma-separated list, or all.", value_name="NAME"),
+                            _option("--spec", summary="Absolute path to an approved spec JSON.", value_name="PATH"),
+                            _option("--enable", summary="Set enabled=true in config.json (requires --spec)."),
+                            _option("--strategy", summary="Retrieval strategy (v1, v3, v4, v5).", value_name="STRATEGY"),
+                            _option("--python", summary="Python interpreter path.", value_name="PATH"),
+                            _option("--pythonpath", summary="PYTHONPATH containing anvil_serving.", value_name="PATH"),
+                            _option("--timeout-ms", summary="Lookup timeout in ms (max 1500).", value_name="MS"),
+                            _option("--target-dir", summary="Override install directory (single --harness only).", value_name="PATH"),
+                            _option("--confirm", summary="Write extension/plugin files.", requires_confirmation=True),
+                        ),
+                        mutation_class="mutate",
+                    ),
+                    _node(
+                        "enable",
+                        "Enable context-pack in installed harness config(s).",
+                        handler=_handler(
+                            "anvil_serving.context_pack_install",
+                            attribute="dispatch",
+                            argv_prefix=("enable",),
+                            forward_confirm_flag=True,
+                        ),
+                        options=(
+                            _option("--harness", summary="pi, omp, hermes, comma-separated list, or all.", value_name="NAME"),
+                            _option("--spec", summary="Spec JSON path (required if unset in config.json).", value_name="PATH"),
+                            _option("--target-dir", summary="Override install directory (single --harness only).", value_name="PATH"),
+                            _option("--confirm", summary="Write config.json.", requires_confirmation=True),
+                        ),
+                        mutation_class="mutate",
+                    ),
+                    _node(
+                        "disable",
+                        "Disable context-pack in installed harness config(s).",
+                        handler=_handler(
+                            "anvil_serving.context_pack_install",
+                            attribute="dispatch",
+                            argv_prefix=("disable",),
+                            forward_confirm_flag=True,
+                        ),
+                        options=(
+                            _option("--harness", summary="pi, omp, hermes, comma-separated list, or all.", value_name="NAME"),
+                            _option("--spec", summary="Optional spec JSON path to retain.", value_name="PATH"),
+                            _option("--target-dir", summary="Override install directory (single --harness only).", value_name="PATH"),
+                            _option("--confirm", summary="Write config.json.", requires_confirmation=True),
+                        ),
+                        mutation_class="mutate",
+                    ),
+                    _node(
+                        "status",
+                        "Show read-only context-pack status for Pi, OMP, and/or Hermes.",
+                        handler=_handler(
+                            "anvil_serving.context_pack_install",
+                            attribute="dispatch",
+                            argv_prefix=("status",),
+                        ),
+                        options=(
+                            _option("--harness", summary="pi, omp, hermes, comma-separated list, or all.", value_name="NAME"),
+                            _option("--target-dir", summary="Override install directory (single --harness only).", value_name="PATH"),
+                        ),
+                        mutation_class="read",
+                    ),
+                ),
+            ),
+            _node(
                 "sync",
                 "Synchronize harness configuration",
                 children=(
