@@ -1,5 +1,34 @@
 """Opt-in, request-local budget guidance for multi-turn conversations."""
 
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class TurnBudget:
+    """Remaining aggregate allowances, including previously sent history on every turn."""
+
+    input: int = 16384
+    output: int = 32768
+    reads: int = 6
+
+    def __post_init__(self):
+        for value, limit in ((self.input, 16384), (self.output, 32768), (self.reads, 6)):
+            if type(value) is not int or not 0 <= value <= limit:
+                raise ValueError("invalid turn budget")
+
+
+@dataclass(frozen=True)
+class TurnReceipt:
+    """Private dispatch record. Completion already includes reasoning and tool arguments."""
+
+    sha256: str
+    prompt: int
+    cap: int
+    reads: int
+    completion: int | None = None
+    reasoning: int | None = None
+    verified: bool = False
+
 
 def finalize_turn(
     messages: list[dict], remaining_output: int, remaining_calls: int, *, reserve: int = 1024

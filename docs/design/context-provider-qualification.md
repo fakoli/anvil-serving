@@ -144,3 +144,107 @@ grammars with MIT, CC0, Apache-2.0 and ISC terms, SQLite, allocator,
 compression, hashing, parser and PDF tables, and static Apache-2.0
 nomic-embed-code token vectors. No semantic query or model service ran.
 Redistribution would need its own component and notice review.
+
+## Development-only owner replay
+
+Run `python3 -m pytest tests/test_context_provider_replay.py -q` for synthetic
+controls. The in-process API in `benchmarking.context_replay` is for a trusted
+offline lab. It never opens a checkout, resolves a ref on disk, launches a
+worker, contacts a model or changes serving configuration. The fixture owner
+must enforce the development split, scope, export policy and approvals before
+calling it. Keep inputs, labels, byte offsets, identifiers, results and locks
+private. No decision or replication tasks belong in this sweep.
+
+### Freeze before measuring
+
+1. In a protected record pin the reviewed product distribution, harness,
+   approved development projection, fixed questions, scorer-only labels,
+   platform, CPU, OS, Python version and run order. Use one immutable
+   `Snapshot` named `development`, epoch 1, destination `offline-replay`, and a
+   map of nine distinct task IDs to distinct questions. The approved view has
+   at most 2,000 files, 256 KiB per file and 8 MiB total.
+2. Call `replay_plan(snapshot, queries, labels_sha256=..., source_sha256=...)`.
+   The source pin denotes the product distribution. The snapshot manifest
+   separately binds the project revision, paths and blob identities. Hash the
+   canonical JSON task map of sorted, unique `[path, start, end]` byte ranges
+   in the isolated scorer. Give the replay only this label digest. Independently
+   approve the exact plan digest and verify the code and input pins for each
+   run. Digests by themselves confer no access or approval.
+3. Run `run_replay(snapshot, queries, plan=plan, contender=name)` once per
+   contender in a separate fresh Linux or macOS process with no other workload.
+   Use the following fixed order. Retain every raw row and its sealed run.
+   Recheck plan and run pins against the protected record before scoring.
+4. In the scorer alone call `score_replay(plan, runs, labels)`, with runs keyed
+   by contender name. Freeze the returned provider, attribution and lock digest
+   before any decision tasks. A change in inputs, implementation or policy
+   requires a new development replay.
+
+| Contender | Fixed operation |
+| --- | --- |
+| v1 | Existing lexical owner search, native window selection |
+| v4 | Existing field-aware owner search, native section selection |
+| rrf | Reciprocal-rank fusion of v1 and v4 native line candidates |
+| rrf-hop | Same fusion plus one lexical reference hop |
+| cbm | Rejected for the re-export failure documented above |
+| rrf-cbm, cbm-hop | Unavailable because their structural dependency failed |
+
+Native ranking examines up to 256 returned line candidates per branch. Fusion
+takes up to 64 per list, deduplicates by exact span and adds 1/(60 + one-based
+rank), breaking ties by path and byte offsets. Compare each original list
+against the final ranking at the same positions. The hop uses only unique
+definition postings in the current authorized lexical index. From each of the
+first 16 fused lines take up to four distinct identifiers with unique targets
+in lexicographic order of the identifier bytes, at most 64 edges total.
+Validate through the existing one-hop expander, keep the first three fused
+candidates, insert at most three novel targets and discard any additional
+targets. Resume the original fused ranking. This lexical heuristic cannot establish
+call-graph accuracy. Neither fusion candidate uses CBM.
+
+All contenders use the same owner-bound view, 8 KiB question limit, six
+complete-line excerpts of at most 4 KiB each, 32 KiB serialized result cap,
+real packer and checked local digest recorder. The deterministic offline
+counter charges one unit per UTF-8 byte of the canonical chat body, including
+framing. Set a 65,536-unit window, 32,768 output reservation and 128 safety
+margin. Keep the existing 2,048-unit addition and 16 KiB prefix limits.
+**Byte results cannot establish model token fit.** Bind and reconcile a native
+template and tokenizer independently before any live use.
+
+### Denominators, timing and selection
+
+The first sweep visits nine sorted task IDs. Only its first lookup is cold to
+the new index. Keep OS cache state separate. Compare all outcomes to a clean
+rebuild, then report the warm sample of 112 cycles of those same nine questions.
+The 1,008 lookups measure latency. Quality has only nine paired observations.
+Report required file hits, continuous same-file range coverage, missing ranges,
+complete queries, relevant snippets over all snippets, and overlapping bytes
+before and after packing. A missing result or a pack with no fit contributes
+zero final hits. A zero snippet denominator leaves precision undefined.
+
+Measure owner binding through verified result release with a monotonic clock.
+Report nearest-rank p50/p95/p99, maximum and all failures. Also retain full
+elapsed time through packing and the local handoff, CPU time, process high-water
+RSS and block I/O counts. Process peak RSS includes the harness and collected
+rows. Block counts exclude cached I/O. Approval measures the local grant step
+only. Report any human review wait separately. Index construction and refresh
+use full in-memory owner rebuilds. No persistent disk index is measured.
+
+For each contender use 100 additional controlled synthetic ref transitions.
+Exercise edits, adds, renames, deletes, coalesced bursts, resets and missed
+events on a small independent view. Time observation through first query,
+including approval and publication. Compare the active bytes, manifest and
+deterministic result with a clean rebuild and require stale revision refusal.
+The missed-event control advances the observer clock to 59 and 60 seconds.
+This tests the reconciliation schedule without measuring real scheduler delay.
+These small controls do not establish refresh cost on the development project.
+
+Reject incomplete telemetry, stale or inconsistent results, binding failures,
+any observed isolation incident, any owner lookup over 250 ms, warm p95 over
+100 ms, single-file refresh p95 over five seconds or a missed-event observation
+beyond 60 seconds. Retain v1 by default. An alternative must pass the engineering
+gates, improve complete packed queries with a two-sided exact paired sign test
+below 0.05 and lose no aggregate required-range hits against v1 and each
+contributing input. Compare RRF with both native rankings and compare the hop
+with all three earlier contenders. Keep v1 on incomplete comparisons or failed
+baseline evidence. Report discordant counts and uncertainty. The development
+lock always holds model use and promotion. It cannot establish task success,
+generalization to other repositories or the value of gateway placement.

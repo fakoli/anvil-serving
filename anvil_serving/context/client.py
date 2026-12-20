@@ -3,9 +3,12 @@
 import json
 import re
 import threading
+import time
+from dataclasses import dataclass, replace
 
+from ..benchmarking.turn_budget import TurnBudget, TurnReceipt
 from .export import ContextError, canonical, digest
-from .packing import _MARKERS
+from .packing import Counter, _MARKERS, _PREFIX, _pack, _snapshot
 from .transport import REQUEST_LIMIT, _pairs, exchange, request_envelope
 
 SEARCH = "search_repository"
@@ -306,3 +309,333 @@ class ChatTools:
                 raise ContextError("answer_during_selection")
         if streamed_answer(choices) != text:
             raise ContextError("invalid_answer")
+
+
+@dataclass(frozen=True, repr=False)
+class CountedTurn:
+    """Opaque to the caller except for inspection. Only its originating ledger can send it."""
+
+    body: bytes
+    sha256: str
+    base: int
+    final: int
+
+
+class TurnLedger:
+    """Single trusted client attempt, with one initial user boundary and no retries.
+
+    resolve() reads the current destination. render() optionally runs the real
+    same-dialect transform on a private copy and returns final wire bytes.
+    send(bytes) must hand off those bytes directly and return the native reply
+    with explicit served model and terminal usage, including for streams.
+    The transport owns timeout and cancellation of in-flight I/O.
+    The ledger gates handoff and result release and never retries. Valid
+    usage is charged even when the served identity cannot be verified.
+    Use one trusted ChatTools session for this grant throughout the attempt.
+    The caller validates streamed selections and passes the resulting message
+    to continuation. No arbitrary history is accepted on subsequent turns.
+    """
+
+    def __init__(
+        self,
+        permit,
+        counter,
+        *,
+        resolve,
+        served_model,
+        render=None,
+        budget=TurnBudget(),
+        cancelled=lambda: False,
+        clock=time.monotonic,
+    ):
+        if (
+            not isinstance(served_model, str)
+            or not served_model.strip()
+            or type(budget) is not TurnBudget
+        ):
+            raise ContextError("invalid_binding")
+        if not isinstance(counter, Counter):
+            raise ContextError("unsupported_counter")
+        self._permit = permit
+        self._grant = permit.grant
+        self._counter = counter
+        self._version = counter.version
+        self._count = counter.count
+        self._limit = counter.limit
+        self._markers = counter.control_tokens
+        self._resolve = resolve
+        self._model = served_model
+        self._render = render
+        self._cancelled = cancelled
+        self._clock = clock
+        self._deadline = clock() + 600
+        self._remaining = budget
+        self._receipts = ()
+        self._lock = threading.Lock()
+        self._state = "initial"
+        self._reads = 0
+        self._tools = None
+
+    @property
+    def remaining(self):
+        return self._remaining
+
+    @property
+    def receipts(self):
+        return self._receipts
+
+    def _begin(self, expected):
+        # Claim a single transition. Never hold the lock over callbacks or I/O.
+        with self._lock:
+            if self._state != expected:
+                raise ContextError("already_used")
+            self._state = "closed"
+        self._check()
+
+    def _check(self):
+        destination = self._resolve()
+        self._permit.check()
+        if self._cancelled():
+            raise ContextError("cancelled")
+        if not self._clock() < self._deadline:
+            raise ContextError("deadline")
+        counter = self._counter
+        if (
+            self._permit.grant != self._grant
+            or destination != self._grant.destination
+            or counter.destination != destination
+            or counter.version != self._version
+            or counter.count is not self._count
+            or counter.limit != self._limit
+            or counter.control_tokens != self._markers
+        ):
+            raise ContextError("binding_changed")
+        if counter.quarantined:
+            raise ContextError("unsupported_counter")
+
+    def _encode(self, doc):
+        self._check()
+        expected = {**doc, "model": self._model}
+        expected.setdefault("stream", False)
+        if type(expected["stream"]) is not bool:
+            raise ContextError("unsupported_chat")
+        if expected["stream"]:
+            expected["stream_options"] = {"include_usage": True}
+        if self._render is None:
+            return canonical(expected)
+        wire = self._render(json.loads(canonical(doc)))
+        if type(wire) is not bytes:
+            raise ContextError("controls_changed")
+        # _pack rejects oversized bases and trims oversized candidates before
+        # counting. Only parse renderings that can actually fit.
+        if len(wire) <= 262144:
+            try:
+                rendered = json.loads(wire.decode(), object_pairs_hook=_pairs)
+                if canonical(rendered) != canonical(expected):
+                    raise ValueError
+            except (TypeError, ValueError, RecursionError):
+                raise ContextError("controls_changed") from None
+        self._check()
+        return wire
+
+    def _prepare(self, chat, lookup=None, *, continuation=False):
+        cap = chat.get("max_tokens")
+        if type(cap) is not int or not 0 < cap <= self._remaining.output:
+            raise ContextError("budget_exceeded")
+        packed = _pack(
+            chat,
+            self._permit,
+            self._counter,
+            lookup,
+            self._encode,
+            continuation=continuation,
+            check=self._check,
+            input_limit=self._remaining.input,
+        )
+        self._check()
+        if packed.final > self._remaining.input:
+            raise ContextError("budget_exceeded")
+        if not continuation:
+            self._prefix_length = len(chat["messages"])
+        self._packed = packed
+        self._cap = cap
+        turn = CountedTurn(packed.body, packed.sha256, packed.base, packed.final)
+        self._turn = turn
+        with self._lock:
+            self._state = "prepared"
+        return turn
+
+    def prepare(self, chat, *, lookup=None, user_index=None):
+        """Only augment the declared last user in trusted initial history.
+
+        The marker guards against accidentally packing the same history twice.
+        It cannot authenticate edited prose. Controls do not request packing.
+        """
+        self._begin("initial")
+        doc = _snapshot(chat)
+        if lookup is not None:
+            messages = doc.get("messages")
+            if (
+                not isinstance(messages, list)
+                or not messages
+                or type(user_index) is not int
+                or user_index != len(messages) - 1
+                or any(
+                    not isinstance(message, dict)
+                    or not isinstance(message.get("content"), str)
+                    or _PREFIX in message["content"]
+                    for message in messages
+                )
+            ):
+                raise ContextError("invalid_boundary")
+        return self._prepare(doc, lookup)
+
+    def continuation(self, message, tools, *, max_tokens):
+        """Accept a completed selection and obtain its ordered, reauthorized results."""
+        self._begin("answered")
+        if (
+            type(max_tokens) is not int
+            or not 0 < max_tokens <= self._remaining.output
+            or not self._remaining.input
+        ):
+            raise ContextError("budget_exceeded")
+        if not isinstance(tools, ChatTools) or self._tools is not None and tools is not self._tools:
+            raise ContextError("binding_changed")
+        self._tools = tools
+        try:
+            message = json.loads(canonical(message))
+        except (ValueError, TypeError, RecursionError):
+            raise ContextError("invalid_selection") from None
+        calls = selection(message)
+        doc = json.loads(self._packed.body)
+        declared = {t["function"]["name"] for t in doc.get("tools", [])}
+        if any(name not in declared for _, name, _ in calls):
+            raise ContextError("unknown_function")
+        choice = doc.get("tool_choice", "auto")
+        if choice not in ("auto", "required") and not all(
+            choice == {"type": "function", "function": {"name": name}} for _, name, _ in calls
+        ):
+            raise ContextError("invalid_selection")
+        if len(calls) > self._remaining.reads:
+            raise ContextError("budget_exceeded")
+        self._reads = len(calls)
+        self._remaining = replace(self._remaining, reads=self._remaining.reads - self._reads)
+        results = tools.apply(message)
+        self._check()
+        self._permit.evaluate(lambda files: self._verify_results(results, files))
+        doc["messages"].extend([message, *results])
+        doc.update(model=self._grant.destination.alias, max_tokens=max_tokens)
+        doc.pop("stream_options", None)
+        return self._prepare(doc, continuation=True)
+
+    def _verify_results(self, results, files):
+        """Two legitimate tool clients may share a revision but have disjoint grants."""
+        try:
+            for result in results:
+                batch = json.loads(result["content"], object_pairs_hook=_pairs)
+                if (
+                    batch["untrusted_repository_data"] is not True
+                    or type(batch["remaining_calls"]) is not int
+                    or batch["remaining_calls"] != self._remaining.reads
+                    or batch["revision"] != self._grant.revision
+                    or type(batch["epoch"]) is not int
+                    or batch["epoch"] != self._grant.epoch
+                    or batch.get("edit_revision") != getattr(self._permit, "edit_revision", None)
+                    or not isinstance(batch["records"], list)
+                ):
+                    raise ValueError
+                for record in batch["records"]:
+                    data = files[record["label"]]
+                    if any(
+                        mark in record["text"] or mark in record["label"]
+                        for mark in (*_MARKERS, *self._markers)
+                    ):
+                        raise ValueError
+                    left, right = record["start"], record["end"]
+                    if not (
+                        type(left) is int
+                        and type(right) is int
+                        and 0 <= left < right <= len(data)
+                        and right - left <= 4096
+                        and record["text"].encode() == data[left:right]
+                    ):
+                        raise ValueError
+        except (KeyError, TypeError, AttributeError, ValueError, RecursionError):
+            raise ContextError("invalid_result") from None
+
+    def _reconcile(self, receipt, reply):
+        model_ok = isinstance(reply, dict) and reply.get("model") == self._model
+        failure = "invalid_usage" if model_ok else "binding_changed"
+        usage = reply.get("usage") if isinstance(reply, dict) else None
+        if not isinstance(usage, dict):
+            raise ContextError(failure)
+        prompt = usage.get("prompt_tokens")
+        if type(prompt) is not int or prompt <= 0:
+            raise ContextError(failure)
+        if model_ok and prompt != receipt.prompt:
+            self._counter.quarantined = True
+            raise ContextError("count_drift")
+        completion = usage.get("completion_tokens")
+        details = usage.get("completion_tokens_details")
+        if details is None:
+            details = {}
+        if (
+            prompt > self._remaining.input
+            or type(completion) is not int
+            or not 0 <= completion <= receipt.cap
+            or not isinstance(details, dict)
+        ):
+            raise ContextError(failure)
+        total = usage.get("total_tokens", prompt + completion)
+        if type(total) is not int or total != prompt + completion:
+            raise ContextError(failure)
+        reasoning = details.get("reasoning_tokens", usage.get("reasoning_tokens"))
+        if reasoning is not None and (
+            type(reasoning) is not int or not 0 <= reasoning <= completion
+        ):
+            raise ContextError(failure)
+        self._remaining = TurnBudget(
+            self._remaining.input - prompt,
+            self._remaining.output - completion,
+            self._remaining.reads,
+        )
+        return replace(
+            receipt, prompt=prompt, completion=completion, reasoning=reasoning, verified=model_ok
+        )
+
+    def dispatch(self, turn, send):
+        """Revalidate after any waits. Charge once even on a late cancellation."""
+        self._begin("prepared")
+        if (
+            turn is not self._turn
+            or turn.body != self._packed.body
+            or turn.sha256 != self._packed.sha256
+            or turn.base != self._packed.base
+            or turn.final != self._packed.final
+        ):
+            raise ContextError("binding_changed")
+        if self._tools is not None:
+            # The ledger owns the frozen prefix. The broker attests every
+            # message after it, including the latest selection and results.
+            history = self._tools.continuation()
+            expected = json.loads(self._packed.body)["messages"][self._prefix_length :]
+            if canonical(history) != canonical(expected):
+                raise ContextError("invalid_result")
+            self._check()
+
+        def handoff(body):
+            receipt = TurnReceipt(self._packed.sha256, self._packed.final, self._cap, self._reads)
+            try:
+                reply = send(body)
+                receipt = self._reconcile(receipt, reply)
+                if not receipt.verified:
+                    raise ContextError("binding_changed")
+            finally:
+                self._receipts += (receipt,)
+            self._check()
+            return reply
+
+        reply = self._packed.dispatch(self._grant.destination, handoff, check=self._check)
+        with self._lock:
+            self._state = "answered"
+        return reply
