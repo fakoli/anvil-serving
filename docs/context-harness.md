@@ -4,7 +4,7 @@
 
 For a candidate preview, supply `--spec` with an object containing `root` (absolute Git worktree path), `collection` (slug), `revision` (full commit hash), `epoch` (positive integer), and `paths` (explicit list of tracked file paths). The command prints a candidate mapping of content hashes and a manifest digest. These hashes are **not approval**: review the exact pinned contents for secrets, generated material, and disclosure before use. Git's working tree changes are not included.
 
-For an owner-local test, create a separate protected spec with `root`, `collection`, `revision`, `epoch`, `reviewed` (the reviewed path-to-SHA-256 mapping), and `approved_manifest` (the reviewed manifest digest). Run `anvil-serving router context-local --spec /path/to/approved.json --question 'symbol or question'`. Use `--question -` to read a bounded UTF-8 question from standard input when it should stay out of process arguments. Add `--strategy v3` or `--strategy v4` for the field index; the default is `v1`. Local manifests are bound to `context-local` and cannot be used for the HTTP lab. The command prints source excerpts and their path and digest, so protect the terminal and any redirected output. It does not write a persistent grant.
+For an owner-local test, create a separate protected spec with `root`, `collection`, `revision`, `epoch`, `reviewed` (the reviewed path-to-SHA-256 mapping), and `approved_manifest` (the reviewed manifest digest). Run `anvil-serving router context-local --spec /path/to/approved.json --question 'symbol or question'`. Use `--question -` to read a bounded UTF-8 question from standard input when it should stay out of process arguments. Add `--strategy v3` or `--strategy v4` for the field index, or opt into `--strategy v5` for stdlib code-aware section expansion (Python `ast` enclosing functions/classes and brace-block fallback within the 4,096-byte snippet cap); the default remains `v1` for contract compatibility. Local manifests are bound to `context-local` and cannot be used for the HTTP lab. The command prints source excerpts and their path and digest, so protect the terminal and any redirected output. It does not write a persistent grant.
 
 Harnesses can instantiate `anvil_serving.context_harness.LocalContextTool` with that approved declaration and call `invoke(tool_call_id=..., question=...)`. It returns a correlated tool message containing untrusted source excerpts; the harness must present them as data, not instructions, and control where they are sent. It does not inspect, rewrite, or forward existing tool messages. Close the tool or use it as a context manager. Its in-process grant expires after five minutes. This API is owner-local, not an authentication boundary for untrusted code in the same process. Approval is specific to the exact commit, path set, content hashes, manifest and epoch. A changed input requires a new review.
 
@@ -40,7 +40,9 @@ the session, grant, path, worktree, revision, model or destination.
 The broker is an in-process lab adapter. The managed owner's existing data
 socket continues to accept queries only. To embed the adapter in an isolated
 test, open one `ToolBroker.session` per trusted peer with its expected Linux UID
-and PID, a counting function and budgets. Use the returned handler on a dedicated
+and PID, a counting function, budgets, and an optional `strategy` (defaults to
+`"v1"` and forwards to `providers.native_search`; pass `"v5"` to opt into
+code-aware section expansion for client-side packing or local tools). Use the returned handler on a dedicated
 private Unix socket. Pass its session ID privately to `ChatTools` alongside
 the socket path and expected owner UID and PID. The two lookup slots, peer
 checks, single-use nonces, 8 KiB requests, 32 KiB replies and 250 ms exchange

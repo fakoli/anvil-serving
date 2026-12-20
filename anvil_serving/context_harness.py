@@ -91,7 +91,7 @@ class LocalContextTool:
         grant=None,
         package=None,
     ):
-        if strategy not in ("v1", "v3", "v4"):
+        if strategy not in ("v1", "v3", "v4", "v5"):
             raise ContextError("invalid_strategy")
         if not isinstance(root, (str, Path)) or not Path(root).is_absolute():
             raise ContextError("invalid_root")
@@ -139,7 +139,7 @@ class LocalContextTool:
             self._caller = expected_caller
             self._destination = expected_destination
             self._authority = Authority(
-                self._owner, clock=time.time, field_index=strategy in ("v3", "v4")
+                self._owner, clock=time.time, field_index=strategy in ("v3", "v4", "v5")
             )
             if grant is None:
                 # Preserve the established owner-local experiment behavior.
@@ -286,12 +286,15 @@ class ToolBroker:
         tokens=16384,
         overlay=None,
         worktree=None,
+        strategy="v1",
     ):
+        if strategy not in ("v1", "v4", "v5"):
+            raise ContextError("invalid_strategy")
         generations = owner.generations
         with session_view(
             owner, grant, peer_uid=peer_uid, peer_pid=peer_pid, overlay=overlay, worktree=worktree
         ) as permit:
-            session = _ToolSession(permit, reads, tokens, count)
+            session = _ToolSession(permit, reads, tokens, count, strategy=strategy)
             lock = threading.Lock()
             session_id = permit.session_id
 
@@ -328,12 +331,13 @@ class ToolBroker:
 class _ToolSession:
     """One search batch, then bounded follow-ups. A failed batch ends the attempt."""
 
-    def __init__(self, permit, reads, tokens, count):
+    def __init__(self, permit, reads, tokens, count, *, strategy="v1"):
         self._permit = permit
         self._reader = ReadSession(permit, reads=reads, tokens=tokens, count=count)
         self._count = count
         self._tokens = tokens
         self._remaining = reads
+        self._strategy = strategy
         self._handles = {}
         self._history = []
         self._ids = set()
@@ -442,7 +446,10 @@ class _ToolSession:
                 raise ContextError("deadline")
             if name == SEARCH:
                 matches = native_search(
-                    self._permit, args["question"], cancelled=lambda: time.monotonic() >= deadline
+                    self._permit,
+                    args["question"],
+                    strategy=self._strategy,
+                    cancelled=lambda: time.monotonic() >= deadline,
                 )
                 # Reserve at least one handle for each remaining search.
                 limit = 6 - len(self._handles) - (len(calls) - index - 1)
@@ -525,7 +532,7 @@ def main(argv=None):
     )
     parser.add_argument("--spec", required=True, help="Protected JSON declaration")
     parser.add_argument("--question", help="Run local retrieval against an approved declaration")
-    parser.add_argument("--strategy", choices=("v1", "v3", "v4"), default="v1")
+    parser.add_argument("--strategy", choices=("v1", "v3", "v4", "v5"), default="v1")
     args = parser.parse_args(argv)
     try:
         return _run(args)
