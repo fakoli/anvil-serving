@@ -365,3 +365,118 @@ def test_failed_selections_and_missing_packs_remain_in_denominators():
     assert cells["chat-harness-cold-A"]["selection_errors"] == 1
     assert cells["chat-harness-cold-B"]["attempts"] == 18
     assert cells["chat-harness-cold-B"]["failures"] == {"missing": 1}
+
+
+def test_zero_pins_hold_even_when_resealed():
+    evidence, rows = records()
+    zero = "0" * 64
+    evidence["scope"]["provider_sha256"] = zero
+    evidence["window"].update(grant_sha256=zero, scope_sha256=pin(evidence["scope"]))
+    evidence["grader"]["review_sha256"] = zero
+    evidence["identity"]["restoration_plan_sha256"] = zero
+    evidence["forecast"]["basis_sha256"] = zero
+    evidence["load"]["trace_sha256"] = zero
+    evidence["caches"]["cold"]["trace_sha256"] = zero
+    assert set(review(evidence)["holds"]) == {
+        "frozen_scope",
+        "owner_window",
+        "independent_grader",
+        "direct_local_identity",
+        "capacity_forecast",
+        "continuous_load",
+        "cold_isolation",
+    }
+    evidence, rows = records()
+    rows[0]["turns"][0].update(body_sha256=zero, sent_sha256=zero)
+    assert review(evidence, rows)["status"] == "hold"
+
+
+def test_zero_read_continuations_still_charge_every_call():
+    evidence, rows = records()
+    rows[0]["turns"] = [turn() for _ in range(8)]
+    rows[1]["turns"].append(turn())
+    report = review(evidence, rows)
+    assert report["status"] == "results_for_review"
+    assert report["measured_calls"] == sum(len(r["turns"]) for r in rows)
+    rows[0]["turns"][-1]["reads"] = 1
+    assert review(evidence, rows)["status"] == "hold"
+    rows[0]["turns"][-1].update(reads=0, prompt=15685, native_prompt=15685)
+    assert review(evidence, rows)["status"] == "hold"
+    evidence, rows = records("development")
+    indexed = next(r for r in rows if r["client"] == "pi-lab" and r["arm"] == "I")
+    indexed["turns"].append(turn())
+    assert review(evidence, rows, "development")["status"] == "results_for_review"
+
+
+@pytest.mark.parametrize("reason", ["missing", "input_limit", "no_fit"])
+def test_warm_no_call_failure_keeps_denominator_without_claiming_reuse(reason):
+    evidence, rows = records()
+    row = next(r for r in rows if r["cache"] == "warm" and r["arm"] == "B")
+    row.update(reason=reason, before=False, after=False, turns=[], visible=None, hidden=None)
+    assert review(evidence, rows)["status"] == "hold"
+    row["cache_trace"]["host_reused_tokens"] = 0
+    report = review(evidence, rows)
+    assert report["status"] == "results_for_review"
+    cell = report["results"]["cells"]["chat-harness-warm-B"]
+    assert cell["attempts"] == 18 and cell["failures"] == {reason: 1}
+    assert cell["cache_observations"] == 17 and cell["reused_tokens"] == 17
+    row["load"]["isolation_failures"] = 1
+    assert review(evidence, rows)["status"] == "hold"
+
+
+def test_no_call_requires_a_trace_and_denial_stops_even_with_a_clean_trace():
+    evidence, rows = records()
+    row = rows[2]
+    row.update(reason="denied", before=False, after=False, turns=[], visible=None, hidden=None)
+    assert review(evidence, rows)["status"] == "hold"
+    row["reason"] = "missing"
+    row["cache_trace"]["trace_sha256"] = "0" * 64
+    assert review(evidence, rows)["status"] == "hold"
+    del row["cache_trace"]
+    assert review(evidence, rows)["status"] == "hold"
+
+
+def test_reuse_is_bounded_by_actual_prompt_tokens_across_both_tiers():
+    evidence, rows = records()
+    row = next(r for r in rows if r["cache"] == "warm" and r["arm"] == "U")
+    row["cache_trace"]["device_reused_tokens"] = 99
+    assert review(evidence, rows)["status"] == "results_for_review"
+    row["cache_trace"]["device_reused_tokens"] = 100
+    assert review(evidence, rows)["status"] == "hold"
+
+
+def test_all_missing_packs_have_unknown_cache_reuse_and_no_time_projection():
+    evidence, rows = records()
+    missing = [row for row in rows if row["cache"] == "warm" and row["arm"] == "O"]
+    for row in missing:
+        row.update(reason="missing", before=False, after=False, turns=[], visible=None, hidden=None)
+        row["cache_trace"]["host_reused_tokens"] = 0
+    report = review(evidence, rows)
+    assert report["status"] == "results_for_review"
+    cell = report["results"]["cells"]["chat-harness-warm-O"]
+    assert cell["attempts"] == 18 and cell["failures"] == {"missing": 18}
+    assert cell["cache_observations"] == 0 and cell["reused_tokens"] is None
+    assert "one_set_linear_estimate" not in report["results"]
+    missing[0]["grant_sha256"] = pin("changed")
+    assert review(evidence, rows)["status"] == "hold"
+
+
+def test_inclusive_attempt_limits_and_no_hidden_extra_read():
+    evidence, rows = records()
+    # Make room for one 600-second attempt, keeping every timestamp historical.
+    evidence["checked_at"] -= 600
+    evidence["window"]["opens"] -= 600
+    rows[0]["start_ms"] -= 600000
+    rows[1]["start_ms"] -= 600000
+    rows[1]["wall_ms"] = 600000
+    first, last = rows[1]["turns"]
+    first.update(cap=32768, completion=50)
+    last.update(prompt=16284, native_prompt=16284, cap=32718, completion=32718, reads=6)
+    assert review(evidence, rows)["status"] == "results_for_review"
+    rows[1]["wall_ms"] += 1
+    assert review(evidence, rows)["status"] == "hold"
+    rows[1]["wall_ms"] -= 1
+    last.update(reads=7)
+    assert review(evidence, rows)["status"] == "hold"
+    last.update(reads=6, cap=32719)
+    assert review(evidence, rows)["status"] == "hold"

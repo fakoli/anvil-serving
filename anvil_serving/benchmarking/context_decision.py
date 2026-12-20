@@ -293,7 +293,9 @@ def decide(
 
 
 def _pin(value):
-    return type(value) is str and re.fullmatch("[0-9a-f]{64}", value) is not None
+    return (
+        type(value) is str and value != "0" * 64 and re.fullmatch("[0-9a-f]{64}", value) is not None
+    )
 
 
 def _positive(value):
@@ -303,7 +305,8 @@ def _positive(value):
 def _native_usage(turns, binding, limits, arm):
     """Join the counted request to terminal usage. Completion includes both subtotals."""
     usage = Counter()
-    _require(type(turns) is list and 1 <= len(turns) <= limits["reads"] + 1)
+    # Each call charges at least one prompt token, but need not introduce a read.
+    _require(type(turns) is list and 1 <= len(turns) <= limits["input_tokens"])
     for index, turn in enumerate(turns):
         prompt, output, cap = turn["prompt"], turn["completion"], turn["cap"]
         reads = turn["reads"]
@@ -320,20 +323,20 @@ def _native_usage(turns, binding, limits, arm):
             and _int(turn["reasoning"], output)
             and _int(turn["arguments"], output - turn["reasoning"])
             and _int(reads, 0 if arm == "U" else limits["reads"])
-            and bool(reads) == bool(index)
+            and (index > 0 or reads == 0)
         )
         usage.update(input_tokens=prompt, output_tokens=output, reads=reads, calls=1)
     _require(all(usage[key] <= limits[key] for key in ("input_tokens", "reads")))
     return usage
 
 
-def _isolated(sample, cache):
+def _isolated(sample, cache, input_tokens):
     device, host = sample["device_reused_tokens"], sample["host_reused_tokens"]
     return (
         _pin(sample["trace_sha256"])
-        and _int(device, 16384)
-        and _int(host, 16384)
-        and (device + host > 0) == (cache == "warm")
+        and _int(device, input_tokens)
+        and _int(host, input_tokens - device)
+        and (device + host > 0) == (input_tokens > 0 and cache == "warm")
     )
 
 
@@ -446,7 +449,12 @@ def _preflight(plan, evidence, now):
         ),
     )
     for cache in CACHES:
-        check(f"{cache}_isolation", lambda: _isolated(evidence["caches"][cache], cache))
+        check(
+            f"{cache}_isolation",
+            lambda: _isolated(
+                evidence["caches"][cache], cache, plan["per_attempt"]["input_tokens"]
+            ),
+        )
     check("continuous_load", lambda: _safe_load(evidence["load"]))
     forecast = evidence.get("forecast", {})
     check(
@@ -474,8 +482,13 @@ def _calibration_cell(rows):
     for row in rows:
         totals.update(row["usage"])
     answerable = [r for r in rows if r["answerable"]]
+    traces = [r["cache_trace"] for r in rows if r["turns"]]
     return dict(
         attempts=len(rows),
+        cache_observations=len(traces),
+        reused_tokens=sum(t["device_reused_tokens"] + t["host_reused_tokens"] for t in traces)
+        if traces
+        else None,
         tasks=len({r["slot"] for r in rows}),
         majority_solves=successes,
         attempt_solves=sum(votes.values()),
@@ -515,7 +528,6 @@ def _calibration_results(plan, evidence, rows):
             and row["ordinary"] is (arm != "U")
             and row["indexed"] is (arm == "I")
             and _safe_load(row["load"])
-            and _isolated(row["cache_trace"], cell["cache"])
             and _positive(row["start_ms"])
             and row["start_ms"] >= previous
             and _positive(row["wall_ms"])
@@ -557,6 +569,7 @@ def _calibration_results(plan, evidence, rows):
                         else "hidden_failed"
                     )
                 )
+        _require(_isolated(row["cache_trace"], cell["cache"], usage["input_tokens"]))
         usage.update(wall_ms=row["wall_ms"], evidence_bytes=row["evidence_bytes"])
         totals.update(usage)
         key = f"{cell['client']}-{cell['cache']}-{arm}"

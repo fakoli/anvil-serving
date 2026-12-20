@@ -133,8 +133,19 @@ The offline review cannot enforce those actions. The earlier single-cache
 driver alone lacks the required receipts. Keep every counted body, terminal
 usage and independent outcome private. Each turn charges its full prompt and
 completion including reasoning and arguments. Reads count results introduced
-on that turn. Record absolute start milliseconds, elapsed milliseconds,
+on that turn. The first call and every U call have zero reads. A continuation
+can also introduce zero reads. Record absolute start milliseconds, elapsed milliseconds,
 tool availability, before/after recall, selection errors and control failures.
+
+Keep preflight cache conditioning separate from attempt traces. For attempts
+that reached inference, report disjoint device and host reused tokens within
+the aggregate prompt count. Require zero reuse for cold and positive reuse for
+warm. A missing B/O pack, input limit or no-fit refusal before dispatch
+counts as a failed attempt. Require an empty turn list and a pinned trace
+with zero reused tokens in both cache states. Count only attempts that
+reached inference in `cache_observations`. With no such attempts,
+`reused_tokens` is unknown. Denial, revocation, identity change or an
+isolation incident stops the run and holds the report.
 
 Review reports per-client, cache and arm costs and majority solves. Latency
 uses nearest ranks only when the sample supports at least one observation in
