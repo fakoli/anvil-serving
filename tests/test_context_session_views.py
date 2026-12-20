@@ -222,6 +222,26 @@ def test_reject_unreviewable_or_excess_source(changes):
         private(owner, changes)
 
 
+def test_caller_clear_during_size_check_cannot_seal_an_empty_overlay(monkeypatch):
+    from anvil_serving.context import session
+
+    changes = {"guide.md": EDIT}
+
+    def clear_after_size(value):
+        size = len(value)
+        if isinstance(value, dict) and value == changes:
+            changes.clear()  # Simulate a writer immediately after observing the size.
+        return size
+
+    with approved() as owner:
+        with monkeypatch.context() as patch:
+            patch.setattr(session, "len", clear_after_size, raising=False)
+            options, _ = private(owner, changes)
+        assert not changes
+        with session_view(owner, owner.grant, **PEER, **options) as scoped:
+            assert scoped.evaluate(dict) == {"guide.md": EDIT}
+
+
 def test_total_quota_includes_unchanged_files():
     files = {f"{number}.md": b" " * 262144 for number in range(32)}
     files["guide.md"] = b""

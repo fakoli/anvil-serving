@@ -66,9 +66,11 @@ class SyntheticOverlay:
             return self._revision
 
     def _review(self, files, changes):
-        if type(changes) is not dict or not 0 < len(changes) <= len(files):
+        if type(changes) is not dict:
             raise ContextError("denied")
         changes = changes.copy()
+        if not 0 < len(changes) <= len(files):
+            raise ContextError("denied")
         pins = {}
         size = sum(len(data) for label, data in files.items() if label not in changes)
         for label, data in changes.items():
