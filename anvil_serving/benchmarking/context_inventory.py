@@ -8,6 +8,7 @@ Independent review must establish that the expected state models the real task.
 from __future__ import annotations
 
 import hashlib
+import threading
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Mapping
@@ -16,6 +17,8 @@ from .jobs import BenchmarkJobError, canonical_json_bytes
 
 _GIT_TIMEOUT_SECONDS = 5
 _GIT_OUTPUT_LIMIT = 1024 * 1024
+# Include any readers still waiting for a killed child to exit.
+_GIT_READER_SLOTS = threading.BoundedSemaphore(8)
 
 
 def _hash(data: bytes) -> str:
@@ -57,15 +60,17 @@ def _run_git(repository, *args, deadline=None):
     import os
     import shutil
     import subprocess
-    import threading
     import time
-    from contextlib import suppress
+    from contextlib import closing, suppress
 
     if deadline is None:
         deadline = time.monotonic() + _GIT_TIMEOUT_SECONDS
 
-    def remaining():
-        return max(0, deadline - time.monotonic())
+    # Reserve up to 50 ms inside this command or shared snapshot deadline.
+    work_deadline = deadline - min(0.05, max(0, deadline - time.monotonic()) / 10)
+
+    def remaining(limit):
+        return max(0, limit - time.monotonic())
 
     executable = shutil.which("git")
     if executable is None:
@@ -80,60 +85,70 @@ def _run_git(repository, *args, deadline=None):
     }
     if "SystemRoot" in os.environ:
         environment["SystemRoot"] = os.environ["SystemRoot"]
-    process = subprocess.Popen(
-        [executable, "-C", str(repository), *args],
-        env=environment,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
+    process = None
     output = bytearray()
+    spawned = threading.Event()
     completed = threading.Event()
+    finished = threading.Event()
     failed = []
 
     def read_output():
         try:
-            while True:
-                chunk = process.stdout.read(65536)
-                if not chunk:
-                    break
-                if len(output) + len(chunk) > _GIT_OUTPUT_LIMIT:
-                    failed.append("oversized Git output")
-                    break
-                output.extend(chunk)
-        except OSError:
-            failed.append("Git output read failed")
-        finally:
+            spawned.wait()
+            if process is None:
+                return
             try:
-                process.stdout.close()
-            finally:
-                completed.set()
+                with closing(process.stdout):
+                    while True:
+                        chunk = process.stdout.read(65536)
+                        if not chunk:
+                            break
+                        if len(output) + len(chunk) > _GIT_OUTPUT_LIMIT:
+                            failed.append("oversized Git output")
+                            break
+                        output.extend(chunk)
+            except OSError:
+                failed.append("Git output read failed")
+            completed.set()
+            # Keep ownership even when stdout closes before the child exits.
+            finished.wait()
+            while process.poll() is None:
+                time.sleep(0.05)
+        finally:
+            _GIT_READER_SLOTS.release()
 
-    started = False
+    if not _GIT_READER_SLOTS.acquire(blocking=False):
+        raise OSError("Git output readers busy")
     try:
-        try:
-            reader = threading.Thread(target=read_output, daemon=True)
-            reader.start()
-        except RuntimeError as exc:
-            raise OSError("Git output reader unavailable") from exc
-        started = True
-        if not completed.wait(remaining()):
+        reader = threading.Thread(target=read_output, daemon=True)
+        reader.start()
+    except (RuntimeError, OSError) as exc:
+        _GIT_READER_SLOTS.release()
+        raise OSError("Git output reader unavailable") from exc
+    try:
+        process = subprocess.Popen(
+            [executable, "-C", str(repository), *args],
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        spawned.set()
+        if not completed.wait(remaining(work_deadline)):
             raise subprocess.TimeoutExpired(args, _GIT_TIMEOUT_SECONDS)
         if failed:
             raise ValueError(failed[0])
-        returncode = process.wait(timeout=remaining())
+        returncode = process.wait(timeout=remaining(work_deadline))
         return returncode, bytes(output)
     finally:
         # Cleanup must neither reset the deadline nor mask the original refusal.
+        spawned.set()
         with suppress(OSError, subprocess.TimeoutExpired):
-            if process.poll() is None:
+            if process is not None and process.poll() is None:
                 process.kill()
-                process.wait(timeout=remaining())
-        if started:
-            reader.join(timeout=remaining())
-        else:
-            with suppress(OSError):
-                process.stdout.close()
+                process.wait(timeout=remaining(deadline))
+        finished.set()
+        reader.join(timeout=remaining(deadline))
 
 
 @dataclass(frozen=True)

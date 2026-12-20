@@ -568,7 +568,10 @@ def test_git_reader_stops_timed_out_process(monkeypatch, tmp_path):
     assert stopped.is_set()
 
 
-def test_git_timeout_does_not_grant_more_cleanup_time(monkeypatch, tmp_path):
+@pytest.mark.parametrize("early_eof", [False, True])
+def test_git_timeout_reaps_delayed_child_without_extending_deadline(
+    monkeypatch, tmp_path, early_eof
+):
     import shutil
     import subprocess
     import threading
@@ -577,36 +580,58 @@ def test_git_timeout_does_not_grant_more_cleanup_time(monkeypatch, tmp_path):
 
     from anvil_serving.benchmarking import context_inventory
 
-    release, closed = threading.Event(), threading.Event()
+    release, closed, reaped = threading.Event(), threading.Event(), threading.Event()
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(context_inventory, "_GIT_READER_SLOTS", slots)
+    original_join = threading.Thread.join
+
+    def checked_join(thread, timeout=None):
+        assert timeout is not None and 0 <= timeout <= 0.1
+        original_join(thread, timeout)
+
+    monkeypatch.setattr(threading.Thread, "join", checked_join)
 
     def blocked_read(size):
-        release.wait(2)
+        if not early_eof:
+            release.wait(2)
         return b""
+
+    def poll():
+        if release.is_set():
+            reaped.set()
+            return -1
+        return None
+
+    def wait(timeout=None):
+        assert timeout is not None and 0 <= timeout <= 0.1
+        if process.kill.called:
+            raise subprocess.TimeoutExpired("cleanup", timeout)
+        raise subprocess.TimeoutExpired("original", timeout)
 
     process = Mock()
     process.stdout.read.side_effect = blocked_read
     process.stdout.close.side_effect = closed.set
-    process.poll.return_value = None
-    process.wait.side_effect = subprocess.TimeoutExpired("cleanup", 0)
-    join = Mock()
-
+    process.poll.side_effect = poll
+    process.wait.side_effect = wait
+    popen = Mock(return_value=process)
     monkeypatch.setattr(shutil, "which", lambda name: "/approved/git")
-    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: process)
-    monkeypatch.setattr(threading.Thread, "join", join)
+    monkeypatch.setattr(subprocess, "Popen", popen)
     try:
         with pytest.raises(subprocess.TimeoutExpired) as timed_out:
-            context_inventory._run_git(tmp_path, "ls-tree", deadline=time.monotonic() + 0.01)
-        assert timed_out.value.cmd == ("ls-tree",)
+            context_inventory._run_git(tmp_path, "ls-tree", deadline=time.monotonic() + 0.1)
+        assert timed_out.value.cmd == ("original" if early_eof else ("ls-tree",))
         process.kill.assert_called_once_with()
-        process.wait.assert_called_once_with(timeout=0)
-        join.assert_called_once_with(timeout=0)
+        with pytest.raises(OSError, match="reader"):
+            context_inventory._run_git(tmp_path, "ls-tree")
+        popen.assert_called_once()
     finally:
         release.set()
-        assert closed.wait(2)
+    assert closed.wait(2) and reaped.wait(2)
+    assert slots.acquire(timeout=2)
 
 
-def test_git_reader_start_failure_closes_stdout_and_reaps_child(monkeypatch, tmp_path):
-    import io
+@pytest.mark.parametrize("reader_fails", [False, True])
+def test_git_startup_failure_releases_reader_slot(monkeypatch, tmp_path, reader_fails):
     import shutil
     import subprocess
     import threading
@@ -614,17 +639,19 @@ def test_git_reader_start_failure_closes_stdout_and_reaps_child(monkeypatch, tmp
 
     from anvil_serving.benchmarking import context_inventory
 
-    process = Mock(stdout=io.BytesIO())
-    process.poll.return_value = None
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(context_inventory, "_GIT_READER_SLOTS", slots)
+    popen = Mock(side_effect=OSError("spawn failed"))
     monkeypatch.setattr(shutil, "which", lambda name: "/approved/git")
-    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: process)
-    monkeypatch.setattr(threading.Thread, "start", Mock(side_effect=RuntimeError("reader failed")))
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    if reader_fails:
+        monkeypatch.setattr(
+            threading.Thread, "start", Mock(side_effect=RuntimeError("reader failed"))
+        )
     with pytest.raises(BenchmarkJobError, match="snapshot verification failed"):
         context_inventory.check_git_snapshot(tmp_path, "1" * 40, {})
-    process.kill.assert_called_once_with()
-    process.wait.assert_called_once()
-    assert 0 <= process.wait.call_args.kwargs["timeout"] <= context_inventory._GIT_TIMEOUT_SECONDS
-    assert process.stdout.closed
+    assert popen.call_count == (0 if reader_fails else 1)
+    assert slots.acquire(blocking=False)
 
 
 @pytest.fixture(scope="module")
