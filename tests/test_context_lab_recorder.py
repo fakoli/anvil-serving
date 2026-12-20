@@ -23,7 +23,7 @@ from anvil_serving.context.search import search
 from anvil_serving.context.transport import exchange
 from anvil_serving.context_harness import ToolBroker, repository_tools
 from anvil_serving.router.backends.relay import RelayBackend, RelayBackendError
-from anvil_serving.router.context_gateway import prepare_recording_request, render_recording_chat
+from anvil_serving.router.context_lab import _MAX_BODY, _invalid_constant, _unique_object
 from anvil_serving.router.dialects.openai import OpenAIDialect
 from tests.router.helpers import make_tier
 from tests.router.test_context_gateway import (
@@ -48,6 +48,9 @@ from tests.test_context_two_clients import (
     run_pi,
 )
 
+RECORDING_TIER = replace(
+    make_tier("openai"), base_url="http://127.0.0.1:1/v1", model=MODEL, context_limit=65536
+)
 WIRE = (Path(__file__).parent / "router/fixtures/context_contract.json").read_bytes()
 A = "1" * 40
 B = "2" * 40
@@ -86,7 +89,67 @@ def generation(endpoint="context-recorder"):
 
 
 def counter(permit, count=len):
-    return Counter(permit.grant.destination, "bytes-v1", 65536, count, ("<fixture>",))
+    return Counter(
+        permit.grant.destination, "bytes-v1", RECORDING_TIER.context_limit, count, ("<fixture>",)
+    )
+
+
+def render_recording_chat(chat, *, served_model):
+    """Dry-render the synthetic streaming tier without opening a transport."""
+    if chat.get("stream") is not True:
+        raise ContextError("unsupported_chat")
+    tier = replace(RECORDING_TIER, model=served_model)
+    body = RelayBackend(tier, env={})._build_body(OpenAIDialect().parse_request(chat))
+    body.update(stream=True, stream_options={"include_usage": True})
+    return json.dumps(body, allow_nan=False).encode()
+
+
+def prepare_recording_request(raw, permit, counter, *, resolve, cancelled=lambda: False):
+    """Offline comparison only. No listener, admission, dispatch or tool execution."""
+    if type(raw) is not bytes or len(raw) > _MAX_BODY:
+        raise ContextError("invalid_request")
+    try:
+        doc = json.loads(
+            raw.decode(), object_pairs_hook=_unique_object, parse_constant=_invalid_constant
+        )
+    except (ValueError, RecursionError):
+        raise ContextError("invalid_request") from None
+    if (
+        not isinstance(doc, dict)
+        or set(doc) != {"version", "collection", "revision", "hints", "chat"}
+        or type(doc["version"]) is not int
+        or doc["version"] != 1
+        or not isinstance(doc["chat"], dict)
+        or not isinstance(doc["chat"].get("messages"), list)
+        or not isinstance(doc["hints"], list)
+    ):
+        raise ContextError("invalid_request")
+    permit.check()
+    grant = permit.grant
+    destination = grant.destination
+    chat = doc["chat"]
+    if (
+        destination.endpoint != "context-recorder"
+        or not grant.caller.scoped_context_read
+        or doc["collection"] != grant.collection
+        or doc["revision"] != grant.revision
+        or chat.get("model") != destination.alias
+    ):
+        raise ContextError("denied")
+    ledger = TurnLedger(
+        permit,
+        counter,
+        resolve=resolve,
+        served_model=destination.model_revision,
+        cancelled=cancelled,
+        render=lambda chat: render_recording_chat(chat, served_model=destination.model_revision),
+    )
+    turn = ledger.prepare(
+        chat,
+        user_index=len(chat["messages"]) - 1,
+        lookup=lambda question: search(permit, question, hints=doc["hints"], cancelled=cancelled),
+    )
+    return ledger, turn
 
 
 def arm(placement, permit, *, resolve=None, cancelled=lambda: False):
@@ -211,7 +274,7 @@ class RecordingUpstream:
             return response
 
         backend = RelayBackend(
-            replace(make_tier("openai"), model=MODEL),
+            RECORDING_TIER,
             env={},
             stream_transport=record,
             transport=lambda *a, **kw: pytest.fail("buffered"),

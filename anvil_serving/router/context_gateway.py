@@ -14,15 +14,11 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from anvil_serving.context.authority import Authority, Caller, Destination, Grant
-from anvil_serving.context.client import TurnLedger
 from anvil_serving.context.export import Collection, ContextError, canonical, digest, preview
 from anvil_serving.context.packing import Counter, prepare
 from anvil_serving.context.search import search
 
-from .backends.relay import RelayBackend
-from .config import Tier
-from .context_lab import _MAX_BODY, _invalid_constant, _unique_object, create_server
-from .dialects.openai import OpenAIDialect
+from .context_lab import _unique_object, create_server
 
 _JSON = {"Content-Type": "application/json"}
 _CALLER = Caller("local-lab", "experiment", True)
@@ -119,73 +115,6 @@ def _chat_valid(chat, alias):
         )
         and messages[-1]["role"] == "user"
     )
-
-
-def render_recording_chat(chat, *, served_model):
-    """Dry-render the synthetic streaming tier without opening a transport."""
-    if chat.get("stream") is not True:
-        raise ContextError("unsupported_chat")
-    tier = Tier(
-        id="recorder",
-        base_url="http://127.0.0.1:1/v1",
-        dialect="openai",
-        context_limit=65536,
-        privacy="local",
-        tool_support=True,
-        auth_env="",
-        model=served_model,
-    )
-    body = RelayBackend(tier, env={})._build_body(OpenAIDialect().parse_request(chat))
-    body.update(stream=True, stream_options={"include_usage": True})
-    return json.dumps(body, allow_nan=False).encode()
-
-
-def prepare_recording_request(raw, permit, counter, *, resolve, cancelled=lambda: False):
-    """Offline comparison only. No listener, admission, dispatch or tool execution."""
-    if type(raw) is not bytes or len(raw) > _MAX_BODY:
-        raise ContextError("invalid_request")
-    try:
-        doc = json.loads(
-            raw.decode(), object_pairs_hook=_unique_object, parse_constant=_invalid_constant
-        )
-    except (ValueError, RecursionError):
-        raise ContextError("invalid_request") from None
-    if (
-        not isinstance(doc, dict)
-        or set(doc) != {"version", "collection", "revision", "hints", "chat"}
-        or type(doc["version"]) is not int
-        or doc["version"] != 1
-        or not isinstance(doc["chat"], dict)
-        or not isinstance(doc["chat"].get("messages"), list)
-        or not isinstance(doc["hints"], list)
-    ):
-        raise ContextError("invalid_request")
-    permit.check()
-    grant = permit.grant
-    destination = grant.destination
-    chat = doc["chat"]
-    if (
-        destination.endpoint != "context-recorder"
-        or not grant.caller.scoped_context_read
-        or doc["collection"] != grant.collection
-        or doc["revision"] != grant.revision
-        or chat.get("model") != destination.alias
-    ):
-        raise ContextError("denied")
-    ledger = TurnLedger(
-        permit,
-        counter,
-        resolve=resolve,
-        served_model=destination.model_revision,
-        cancelled=cancelled,
-        render=lambda chat: render_recording_chat(chat, served_model=destination.model_revision),
-    )
-    turn = ledger.prepare(
-        chat,
-        user_index=len(chat["messages"]) - 1,
-        lookup=lambda question: search(permit, question, hints=doc["hints"], cancelled=cancelled),
-    )
-    return ledger, turn
 
 
 class Gateway:

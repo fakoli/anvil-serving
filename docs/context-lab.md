@@ -60,8 +60,8 @@ extension. Without that executable, the controlled Chat Completions client and
 a second broker client still exercise the same owner. Check the skip count
 before claiming Pi coverage.
 
-The comparison uses [the synthetic request](../tests/router/fixtures/context_contract.json)
-and separate approvals for client packing and offline gateway packing. Both
+The test loads `tests/router/fixtures/context_contract.json` from the checkout
+and uses separate approvals for client packing and offline gateway packing. Both
 select the same native ranges. The harness alone runs search and read tools.
 Only this parity case fixes the synthetic evidence handle to keep tool history
 byte-identical. Session identities and transport nonces remain fresh.
@@ -72,12 +72,6 @@ tool IDs, usage and ordered stream events. Only generated response IDs and
 timestamps are excluded. The printed JSON includes full SHA-256 receipts.
 The expected synthetic counts use one unit per request byte and one per
 argument or answer byte plus two reasoning units per completion.
-
-| Turn | Prompt | Completion | Request SHA-256 prefix |
-| --- | ---: | ---: | --- |
-| Initial pack | 1297 | 23 | `bed4ad618f9a` |
-| After `search` | 2111 | 70 | `eb3953d14e24` |
-| After `read` | 2950 | 4 | `43ad997b925c` |
 
 An open failure releases no stream prelude. A later upstream failure ends
 with one native error and no success marker. A simulated downstream
