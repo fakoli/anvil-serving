@@ -43,6 +43,53 @@ Use synthetic collections only. A single lab credential can access every collect
 
 The lab records all approved epochs together once every index is built, the upstream checks pass and the listener binds. A failure before this point leaves the previous approvals intact. After activation, prepare a higher epoch and matching manifest for each collection before restarting. Keep a separate protected directory for each experiment. The ordinary path still uses the existing router's authentication, readiness and admission controls. No automatic retrieval is performed on ordinary chat. An error from an explicit context request does not cause a second request.
 
+## Replay the synthetic recorder
+
+Run from the source checkout with the test dependencies on Linux. This command
+needs Git, Unix peer credentials, pidfds and procfs. It creates a temporary
+repository, owner worker, private sockets and a loopback fixture. It requires
+no operator files, gateway process, model or provider credentials.
+
+```sh
+python3 -m pytest tests/test_context_lab_recorder.py -q -s
+```
+
+The optional Pi case runs only when `CONTEXT_TEST_PI` points to an isolated
+Pi 1.10.0 executable. It uses a temporary offline profile with only the lab
+extension. Without that executable, the controlled Chat Completions client and
+a second broker client still exercise the same owner. Check the skip count
+before claiming Pi coverage.
+
+The test loads `tests/router/fixtures/context_contract.json` from the checkout
+and uses separate approvals for client packing and offline gateway packing. Both
+select the same native ranges. The harness alone runs search and read tools.
+Only this parity case fixes the synthetic evidence handle to keep tool history
+byte-identical. Session identities and transport nonces remain fresh.
+
+The relay's in-memory transport checks the actual bytes against each counted
+turn. The test compares all three bodies, the served model `context-recorder`,
+tool IDs, usage and ordered stream events. Only generated response IDs and
+timestamps are excluded. The printed JSON includes full SHA-256 receipts.
+The expected synthetic counts use one unit per request byte and one per
+argument or answer byte plus two reasoning units per completion.
+
+An open failure releases no stream prelude. A later upstream failure ends
+with one native error and no success marker. A simulated downstream
+disconnect closes the stream without replay. Revocation, cancellation and
+route drift before dispatch allow no send. Ordinary chat returns the same
+response with owner access disabled, and the foreground listener still
+rejects tools and streaming.
+
+The shared owner test pins one reader on A while an approved B deletes a
+file. A fresh B session cannot read that file or reuse the first handle.
+A separate worker test repeats the change on Git commits, restarts with
+no active grant and restores A only with a fresh epoch and manifest.
+
+This is an offline placement check. Scripted responses and byte counts cannot
+establish model quality, tokenizer accuracy, throughput, admission safety or
+a reason to share a gateway. A pass permits further study only. It adds no
+route and authorizes no live traffic.
+
 ## Compare context strategies
 
 With the lab already running, preview a comparison and then explicitly run it:
