@@ -16,11 +16,10 @@ freshness and resource checks on a newly pinned candidate.
 
 ### Reproducer and oracle
 
-Run `python3 -m pytest tests/test_context_cbm_adapter.py -q` for the offline
-controls. The fixture at `tests/fixtures/context/cbm/reexport.json`
-contains synthetic source and simplified **fake** worker replies. CI checks
-the discrepancy and explicit refusals without launching an external binary.
-The measurements below come from a separate local sandbox run.
+Run `python3 -m pytest tests/test_context_cbm_adapter.py -q` to check
+that both native entry points reject the unqualified provider. CI runs
+without the external worker. The separate sandbox measurements below use
+the synthetic source in `tests/fixtures/context/cbm/reexport.json`.
 
 1. Materialize only the four UTF-8 files in the fixture's `files` object.
    A contains 283 bytes. B changes only `facade.py` to
