@@ -206,3 +206,15 @@ the contract pin and probe counts. Projected tool tasks require named-actions/v2
 synthetic adapters remain separate. Contract review is required in addition to
 scorer and source approval. These offline probes do not constitute a live
 harness integration or a model call.
+
+## Closure record (20 December 2026)
+
+`PRD-context-integration-lab` closed on **Option 2 (client-only)** under
+[ADR-0052](../adr/0052-opt-in-repository-context.md) after the bounded `C=4`
+warm `v5` screen (`18` attempts across `A`/`I`/`B` plus `36`-attempt 3-rep
+`A` vs `B` confirmation on a local DeepSeek V4.1 Flash serving endpoint with
+Flare `v0.7.7`). The full `144`-attempt calibration (`T015`) and held-out
+`3,024`-trajectory decision study (`T016`) were waived by operator decision as
+directional engineering evidence sufficed for a default-off opt-in client
+integration. The shared router gateway decision (`T017`) is recorded as
+**`HOLD`**, leaving `T018`–`T020` (`G1`–`G6`) unstarted.
