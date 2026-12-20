@@ -91,7 +91,7 @@ class LocalContextTool:
         grant=None,
         package=None,
     ):
-        if strategy not in ("v1", "v3", "v4"):
+        if strategy not in ("v1", "v3", "v4", "v5"):
             raise ContextError("invalid_strategy")
         if not isinstance(root, (str, Path)) or not Path(root).is_absolute():
             raise ContextError("invalid_root")
@@ -139,7 +139,7 @@ class LocalContextTool:
             self._caller = expected_caller
             self._destination = expected_destination
             self._authority = Authority(
-                self._owner, clock=time.time, field_index=strategy in ("v3", "v4")
+                self._owner, clock=time.time, field_index=strategy in ("v3", "v4", "v5")
             )
             if grant is None:
                 # Preserve the established owner-local experiment behavior.
@@ -530,7 +530,7 @@ def main(argv=None):
     )
     parser.add_argument("--spec", required=True, help="Protected JSON declaration")
     parser.add_argument("--question", help="Run local retrieval against an approved declaration")
-    parser.add_argument("--strategy", choices=("v1", "v3", "v4"), default="v1")
+    parser.add_argument("--strategy", choices=("v1", "v3", "v4", "v5"), default="v1")
     args = parser.parse_args(argv)
     try:
         return _run(args)

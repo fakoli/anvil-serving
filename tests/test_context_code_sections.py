@@ -293,3 +293,42 @@ def test_replay_supports_v5_and_rrf_v5_without_changing_contenders():
         assert any(
             source[sp[0]][sp[1] : sp[2]] == fn for sp in rows[0]["before"]
         )
+
+
+def test_local_context_tool_accepts_opt_in_v5(tmp_path):
+    import subprocess
+
+    from anvil_serving.context_harness import LocalContextTool, prepare_candidate
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "t@example.test"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
+    py_file = repo / "mod.py"
+    py_file.write_text(
+        "# header filler\n" * 80
+        + "def compute_total(items):\n"
+        + "    running = 0\n"
+        + "    for item in items:\n"
+        + "        running += item\n"
+        + "    return running\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "mod.py"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+    rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    candidate = prepare_candidate(
+        str(repo), collection="demo", revision=rev, epoch=1, paths=["mod.py"]
+    )
+    with LocalContextTool(
+        str(repo),
+        collection="demo",
+        revision=rev,
+        epoch=1,
+        reviewed=candidate["reviewed"],
+        approved_manifest=candidate["manifest"],
+        strategy="v5",
+    ) as tool:
+        msg = tool.invoke(tool_call_id="c1", question="compute_total")
+    assert "return running" in msg["content"]
