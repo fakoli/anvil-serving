@@ -91,8 +91,8 @@
       "files": [
         {
           "path": "raw/v077-standard.json",
-          "sha256": "d8f5dfa0e423d7bc3cdf8affed6fe2bd80e3194848b72fa3c5816b8e83048d1c",
-          "bytes": 139094
+          "sha256": "a60ebce0690d481c96648d9b4f4ce9c2b2cabb89c86a6c955fe51aa3b095d2e7",
+          "bytes": 138922
         },
         {
           "path": "raw/v077-cache-patch-smoke.json",

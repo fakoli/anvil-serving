@@ -21,13 +21,6 @@
       "reason": "no startup collective tuning in the log: the package fixed its collectives at export",
       "status": "not reported"
     },
-    "container": {
-      "network_mode": "bridge",
-      "restarts": 0,
-      "started": "2026-12-20T12:31:08.616668402Z",
-      "tty": false,
-      "user": "flare"
-    },
     "gpus": {
       "count": 2,
       "source": "NVML processes"
