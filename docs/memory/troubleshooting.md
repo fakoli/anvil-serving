@@ -21,7 +21,7 @@ sudo anvil-serving memory access show --principal bot:assistant --bank reader
 | Subject unavailable | Verify the exact subject in inventory. A bot name in ChatGPT does not enroll it. Check withdrawal and account recovery history. |
 | Preview expired | Check current access, then obtain a fresh preview. Never combine confirmation with new scope flags. |
 | Bank exists but enrollment is on hold | Ask the backend owner to verify the creation journal, ownership, effective protection and key state. Preserve the original receipt. |
-| Grant denied for fleet | Verify a separate bot home, an initial term of 24 hours or less and only recall or retain. Check the active ID before extending. |
+| Grant denied for fleet | Verify a separate bot home, only recall or retain, and either an initial term of 24 hours or less or explicitly selected `--permanent` access. Check the active ID before extending a temporary grant. |
 | Many grants fail together | Compare policy generation, witness, read-only mounts and reader group. Keep access closed while recovering a missing or stale witness. |
 
 ## A device cannot use its home bank

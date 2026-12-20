@@ -559,6 +559,18 @@ covers facts from the entire bank. For a smaller scope, use a curated bank.
 Add each operation explicitly with `--operation` when more permissions are
 needed. Choose `--permanent` only for deliberately ongoing access.
 
+For `fleet-imported`, only an enrolled bot with a separate home bank can
+receive borrowed access, limited to `recall` and `retain`. New temporary
+grants allow at most 24 hours. For ongoing access, explicitly select
+`--permanent` instead of `--for`; the grant has no expiry but remains
+revocable. This does not change the fixed fleet service grant or the bot's
+home access. An expired grant remains in history; create and confirm a new
+permanent grant, then refresh the client's catalog to use its new grant ID.
+
+```sh
+sudo anvil-serving memory access grant --bank fleet-imported --principal bot:reader --permanent --operation recall --operation retain
+```
+
 Confirm the preview within five minutes using its receipt. Hand the grantee
 the grant ID, keeping the management receipt private. Revocation uses a
 separate preview and receipt.

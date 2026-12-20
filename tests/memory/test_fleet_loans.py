@@ -1,4 +1,4 @@
-"""Narrow temporary bot loans for the protected imported fleet bank."""
+"""Explicit bot grants for the protected imported fleet bank."""
 from datetime import timedelta
 
 import pytest
@@ -54,7 +54,8 @@ def test_enrolled_bot_can_borrow_imported_fleet_bank_for_exactly_one_day(environ
 
 @pytest.mark.parametrize("options", [
     {"principal": test_owner.RAW, "duration": "24h", "operations": ["recall"]},
-    {"principal": BOT, "permanent": True, "operations": ["recall"]},
+    {"principal": test_owner.RAW, "permanent": True, "operations": ["recall"]},
+    {"principal": BOT, "permanent": True, "operations": ["reflect"]},
     {"principal": BOT, "duration": "25h", "operations": ["recall"]},
     {"principal": BOT, "duration": "24h", "operations": ["reflect"]},
     {"principal": BOT, "duration": "24h", "operations": ["recall", "publish"]},
@@ -66,10 +67,11 @@ def test_imported_fleet_loan_refuses_unapproved_principals_duration_and_operatio
         owner.run("access grant", bank="fleet-imported", **options)
 
 
-def test_imported_fleet_loan_can_be_revoked_without_touching_fixed_service_grant(environment):
+@pytest.mark.parametrize("lifetime", [{"duration": "24h"}, {"permanent": True}])
+def test_imported_fleet_loan_can_be_revoked_without_touching_fixed_service_grant(environment, lifetime):
     store = enrolled_bot(environment)
-    preview = owner.run("access grant", bank="fleet-imported", principal=BOT, duration="24h",
-                        operations=["recall", "retain"])
+    preview = owner.run("access grant", bank="fleet-imported", principal=BOT,
+                        operations=["recall", "retain"], **lifetime)
     loan = owner.run("access grant", confirm=True, receipt=preview["receipt"])
 
     with pytest.raises(StoreError, match="protected"):
@@ -80,3 +82,27 @@ def test_imported_fleet_loan_can_be_revoked_without_touching_fixed_service_grant
     grants = {item.grant_id: item for item in store.snapshot().grants}
     assert grants[loan["grant_id"]].revoked is True
     assert grants["fixed-fleet"].revoked is False
+
+
+def test_explicit_permanent_bot_grant_requires_confirmation_and_remains_scoped(environment):
+    store = enrolled_bot(environment)
+    actor = Principal(BOT, "bot", True, BINDING.key_id, BINDING.login, BINDING.device_id,
+                      BINDING.capability, True)
+    preview = owner.run("access grant", bank="fleet-imported", principal=BOT, permanent=True,
+                        operations=["recall", "retain"])
+    assert preview["expires_at"] is None
+    assert not decide(store.snapshot(), actor, "fleet-imported", "recall", now=NOW,
+                      grant_id=preview["grant_id"])["allowed"]
+    owner.run("access grant", confirm=True, receipt=preview["receipt"])
+    snapshot = store.snapshot()
+    grant = next(item for item in snapshot.grants if item.grant_id == preview["grant_id"])
+    assert grant.permanent and grant.expires_at is None
+    future = NOW + timedelta(days=366)
+    for operation in ("recall", "retain"):
+        assert decide(snapshot, actor, "fleet-imported", operation, now=future,
+                      grant_id=grant.grant_id)["allowed"]
+    assert not decide(snapshot, actor, "fleet-imported", "reflect", now=future,
+                      grant_id=grant.grant_id)["allowed"]
+    assert not decide(snapshot, actor, "fleet-imported", "recall", now=future)["allowed"]
+    assert not decide(snapshot, actor, "shared", "recall", now=future,
+                      grant_id=grant.grant_id)["allowed"]

@@ -85,6 +85,13 @@ Use `memory access revoke --grant GRANT_ID` to preview early revocation.
 The fixed fleet grants and the bot's home route stay in place.
 Expiry ends access. Research already saved stays in the shared bank.
 
+For deliberately ongoing access, replace `--for 24h` with `--permanent`.
+The owner still reviews and confirms the receipt. This grant has no expiration
+and can be revoked through the same command. If an earlier temporary grant
+expired, leave its history intact and use the new permanent grant ID. Refresh
+the client's tool catalog and remove any earlier local cutoff through its
+supported configuration.
+
 For an active temporary grant, run `memory access extend` in an owner terminal
 to choose a later absolute deadline. Select **Extend** to confirm, or use
 the default **Cancel** to leave access unchanged. The deadline can be up to
