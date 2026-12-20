@@ -233,3 +233,29 @@ def test_creation_syncs_directory_and_database_before_receipts(tmp_path, monkeyp
     monkeypatch.setattr(memory_outbox, "_sync_directory", synced.append)
     with MemoryOutbox(path):
         assert synced == [path.parent.parent, path.parent]
+
+@pytest.mark.parametrize("replace_directory", [False, True])
+def test_same_mode_replacement_cannot_detach_receipts(tmp_path, replace_directory):
+    path = outbox_path(tmp_path)
+    with MemoryOutbox(path) as outbox:
+        if replace_directory:
+            path.parent.rename(tmp_path / "old")
+            with pytest.raises(MemoryOutboxError):
+                outbox.counts()
+            assert not path.parent.exists()
+        else:
+            path.rename(path.with_suffix(".old"))
+        with MemoryOutbox(path) as replacement:
+            with pytest.raises(MemoryOutboxError, match="replaced"):
+                outbox.enqueue("first", {"n": 1})
+            assert replacement.counts() == counts(0, 0)
+
+
+def test_symlink_ancestor_refused_before_creating_directory(tmp_path):
+    target = tmp_path / "target"
+    target.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(target, target_is_directory=True)
+    with pytest.raises(MemoryOutboxError, match="canonical"):
+        MemoryOutbox(outbox_path(link))
+    assert not (target / "private").exists()

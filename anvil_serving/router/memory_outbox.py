@@ -68,13 +68,16 @@ def _sync_directory(path: Path) -> None:
         os.close(descriptor)
 
 
-def _private_directory(path: Path) -> None:
+def _private_directory(path: Path, *, create=False) -> tuple[int, int]:
     if os.name != "posix":
         raise MemoryOutboxError("private POSIX storage is required")
     if not path.is_absolute():
         raise MemoryOutboxError("outbox path must be absolute")
-    path.mkdir(mode=0o700, exist_ok=True)
     try:
+        if path.resolve() != path:
+            raise MemoryOutboxError("outbox directory must be canonical")
+        if create:
+            path.mkdir(mode=0o700, exist_ok=True)
         metadata = path.lstat()
     except OSError as error:
         raise MemoryOutboxError("outbox directory is unavailable") from error
@@ -84,9 +87,10 @@ def _private_directory(path: Path) -> None:
     if os.name == "posix":
         if metadata.st_uid != os.geteuid() or stat.S_IMODE(metadata.st_mode) != 0o700:
             raise MemoryOutboxError("outbox directory must be owner-only")
+    return metadata.st_dev, metadata.st_ino
 
 
-def _private_regular_file(path: Path) -> None:
+def _private_regular_file(path: Path) -> tuple[int, int]:
     try:
         metadata = path.lstat()
     except OSError as error:
@@ -97,6 +101,7 @@ def _private_regular_file(path: Path) -> None:
     if os.name == "posix":
         if metadata.st_uid != os.geteuid() or stat.S_IMODE(metadata.st_mode) != 0o600 or metadata.st_nlink != 1:
             raise MemoryOutboxError("outbox database must be owner-only")
+    return metadata.st_dev, metadata.st_ino
 
 
 def _canonical_body(body: Mapping[str, Any]) -> str:
@@ -129,14 +134,12 @@ class MemoryOutbox:
             raise ValueError("invalid outbox entry limit")
         if existing_only and not self.path.is_file():
             raise MemoryOutboxError("outbox database is unavailable")
-        _private_directory(self.path.parent)
+        self._directory_identity = _private_directory(self.path.parent, create=not existing_only)
         if not existing_only:
             # The admission store already owns the parent. Persist the new
             # directory entry even on a retry after a previous sync failed.
             _sync_directory(self.path.parent.parent)
-        if existing_only or self.path.exists() or self.path.is_symlink():
-            _private_regular_file(self.path)
-        else:
+        if not existing_only and not self.path.exists() and not self.path.is_symlink():
             flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
             try:
                 descriptor = os.open(self.path, flags, 0o600)
@@ -146,17 +149,18 @@ class MemoryOutbox:
                 os.fchmod(descriptor, 0o600)
             finally:
                 os.close(descriptor)
-            _private_regular_file(self.path)
+        self._database_identity = _private_regular_file(self.path)
         self._lock = threading.RLock()
         self._max_entries = max_entries
         self._closed = False
         try:
+            self._db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True,
+                                       check_same_thread=False, isolation_level=None)
+            self._ready()
             if existing_only:
-                self._db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, isolation_level=None)
                 self._db.execute("PRAGMA secure_delete=ON")
                 self._db.execute("PRAGMA synchronous=FULL")
                 return
-            self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
             self._db.execute("PRAGMA journal_mode=DELETE")
             self._db.execute("PRAGMA synchronous=FULL")
             self._db.execute("PRAGMA secure_delete=ON")
@@ -168,7 +172,7 @@ class MemoryOutbox:
                 "CHECK(state IN ('pending','sending','rejected')))"
             )
             self._db.execute("CREATE INDEX IF NOT EXISTS deferred_retains_next ON deferred_retains(state, bank, ordinal)")
-            _private_regular_file(self.path)
+            self._ready()
             _sync_directory(self.path.parent)
         except (OSError, sqlite3.Error, MemoryOutboxError) as error:
             try:
@@ -192,8 +196,9 @@ class MemoryOutbox:
     def _ready(self) -> None:
         if self._closed:
             raise MemoryOutboxError("outbox is closed")
-        _private_directory(self.path.parent)
-        _private_regular_file(self.path)
+        if (_private_directory(self.path.parent) != self._directory_identity
+                or _private_regular_file(self.path) != self._database_identity):
+            raise MemoryOutboxError("outbox storage was replaced")
 
     def enqueue(self, bank: str, body: Mapping[str, Any]) -> str:
         """Persist one request before maintenance, returning an opaque receipt id."""
@@ -223,6 +228,7 @@ class MemoryOutbox:
                 except sqlite3.Error:
                     pass
                 raise MemoryOutboxError("outbox persistence failed") from error
+            self._ready()
         return entry_id
 
     def has_pending(self, bank: str) -> bool:
