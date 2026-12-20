@@ -568,6 +568,65 @@ def test_git_reader_stops_timed_out_process(monkeypatch, tmp_path):
     assert stopped.is_set()
 
 
+def test_git_timeout_does_not_grant_more_cleanup_time(monkeypatch, tmp_path):
+    import shutil
+    import subprocess
+    import threading
+    import time
+    from unittest.mock import Mock
+
+    from anvil_serving.benchmarking import context_inventory
+
+    release, closed = threading.Event(), threading.Event()
+
+    def blocked_read(size):
+        release.wait(2)
+        return b""
+
+    process = Mock()
+    process.stdout.read.side_effect = blocked_read
+    process.stdout.close.side_effect = closed.set
+    process.poll.return_value = None
+    process.wait.side_effect = subprocess.TimeoutExpired("cleanup", 0)
+    join = Mock()
+
+    monkeypatch.setattr(shutil, "which", lambda name: "/approved/git")
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: process)
+    monkeypatch.setattr(threading.Thread, "join", join)
+    try:
+        with pytest.raises(subprocess.TimeoutExpired) as timed_out:
+            context_inventory._run_git(tmp_path, "ls-tree", deadline=time.monotonic() + 0.01)
+        assert timed_out.value.cmd == ("ls-tree",)
+        process.kill.assert_called_once_with()
+        process.wait.assert_called_once_with(timeout=0)
+        join.assert_called_once_with(timeout=0)
+    finally:
+        release.set()
+        assert closed.wait(2)
+
+
+def test_git_reader_start_failure_closes_stdout_and_reaps_child(monkeypatch, tmp_path):
+    import io
+    import shutil
+    import subprocess
+    import threading
+    from unittest.mock import Mock
+
+    from anvil_serving.benchmarking import context_inventory
+
+    process = Mock(stdout=io.BytesIO())
+    process.poll.return_value = None
+    monkeypatch.setattr(shutil, "which", lambda name: "/approved/git")
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: process)
+    monkeypatch.setattr(threading.Thread, "start", Mock(side_effect=RuntimeError("reader failed")))
+    with pytest.raises(BenchmarkJobError, match="snapshot verification failed"):
+        context_inventory.check_git_snapshot(tmp_path, "1" * 40, {})
+    process.kill.assert_called_once_with()
+    process.wait.assert_called_once()
+    assert 0 <= process.wait.call_args.kwargs["timeout"] <= context_inventory._GIT_TIMEOUT_SECONDS
+    assert process.stdout.closed
+
+
 @pytest.fixture(scope="module")
 def isolated_runtime():
     """Copy only system interpreter, stdlib Python and loader dependencies."""

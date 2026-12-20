@@ -59,6 +59,13 @@ def _run_git(repository, *args, deadline=None):
     import subprocess
     import threading
     import time
+    from contextlib import suppress
+
+    if deadline is None:
+        deadline = time.monotonic() + _GIT_TIMEOUT_SECONDS
+
+    def remaining():
+        return max(0, deadline - time.monotonic())
 
     executable = shutil.which("git")
     if executable is None:
@@ -102,22 +109,31 @@ def _run_git(repository, *args, deadline=None):
             finally:
                 completed.set()
 
-    reader = threading.Thread(target=read_output, daemon=True)
-    if deadline is None:
-        deadline = time.monotonic() + _GIT_TIMEOUT_SECONDS
-    reader.start()
+    started = False
     try:
-        if not completed.wait(max(0, deadline - time.monotonic())):
+        try:
+            reader = threading.Thread(target=read_output, daemon=True)
+            reader.start()
+        except RuntimeError as exc:
+            raise OSError("Git output reader unavailable") from exc
+        started = True
+        if not completed.wait(remaining()):
             raise subprocess.TimeoutExpired(args, _GIT_TIMEOUT_SECONDS)
         if failed:
             raise ValueError(failed[0])
-        returncode = process.wait(timeout=max(0, deadline - time.monotonic()))
+        returncode = process.wait(timeout=remaining())
         return returncode, bytes(output)
     finally:
-        if process.poll() is None:
-            process.kill()
-        process.wait()
-        reader.join(timeout=1)
+        # Cleanup must neither reset the deadline nor mask the original refusal.
+        with suppress(OSError, subprocess.TimeoutExpired):
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=remaining())
+        if started:
+            reader.join(timeout=remaining())
+        else:
+            with suppress(OSError):
+                process.stdout.close()
 
 
 @dataclass(frozen=True)
