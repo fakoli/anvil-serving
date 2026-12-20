@@ -8,19 +8,90 @@ For an owner-local test, create a separate protected spec with `root`, `collecti
 
 Harnesses can instantiate `anvil_serving.context_harness.LocalContextTool` with that approved declaration and call `invoke(tool_call_id=..., question=...)`. It returns a correlated tool message containing untrusted source excerpts; the harness must present them as data, not instructions, and control where they are sent. It does not inspect, rewrite, or forward existing tool messages. Close the tool or use it as a context manager. Its in-process grant expires after five minutes. This API is owner-local, not an authentication boundary for untrusted code in the same process. Approval is specific to the exact commit, path set, content hashes, manifest and epoch. A changed input requires a new review.
 
-## Chat Completions harnesses
+## Explicit search and read lab
 
-The harness can register a single read-only function. Keep the approved declaration in the harness. The model supplies only a question. With an open tool and a complete assistant message, the integration looks like this.
+Run the synthetic Chat Completions test on Linux with
+`python3 -m pytest tests/test_context_two_clients.py -q`. To exercise the second
+client too, point `CONTEXT_TEST_PI` at a trusted Pi 1.10.0 executable for this run.
 
-~~~python
-with LocalContextTool(**approved, strategy="v4") as tool:
-    tools = [tool.function_tool()]
-    # Send the tools with the request using an authorized local client.
-    # Once the assistant message has arrived, handle each matching call.
-    calls = assistant_message.get("tool_calls") or []
-    if len(calls) > remaining_calls or len({c["id"] for c in calls}) != len(calls):
-        raise ValueError("Invalid tool batch")
-    results = [tool.invoke_call(call) for call in calls]
-~~~
+```bash
+CONTEXT_TEST_PI=/path/to/pi python3 -m pytest tests/test_context_two_clients.py -q
+```
 
-This example offers one tool. Reject the whole turn on an unknown function, invalid call or over-budget result. If there are other tools, dispatch every call to its own handler. Append the original assistant message followed by all correlated tool results before continuing. The harness owns the destination, authorization to disclose excerpts, token limits and turn count. Assemble any streamed fragments before calling the adapter. It rejects malformed arguments, duplicate keys and attempts to set repository options. Ordinary chat clients do not gain retrieval automatically.
+When Node.js is available, an offline hook test exercises the generated
+extension with simulated events. The opt-in test starts Pi in a fresh temporary
+RPC profile, disables discovery, MCP, session persistence and built-in tools,
+and explicitly enables only the two
+repository functions. A separate Python Chat Completions client and Pi each talk
+to a loopback recorder. The recorder returns a split search call, then a read of
+the missing section using the returned handle. A final request shows the complete
+tool history. The fixed answer checks protocol delivery only. No model runs and
+no normal profile or provider settings change.
+
+### What the owner controls
+
+A trusted operator supplies a `ContextOwner` with an already approved
+`context-local` generation and the exact grant. One `ToolBroker` serves both
+clients in the test. Their trusted host holds the same service grant and opens
+two independent sessions against the same index. Different permission sets
+require separately published owner views before search. The model cannot choose
+the session, grant, path, worktree, revision, model or destination.
+
+The broker is an in-process lab adapter. The managed owner's existing data
+socket continues to accept queries only. To embed the adapter in an isolated
+test, open one `ToolBroker.session` per trusted peer with its expected Linux UID
+and PID, a counting function and budgets. Use the returned handler on a dedicated
+private Unix socket. Pass its session ID privately to `ChatTools` alongside
+the socket path and expected owner UID and PID. The two lookup slots, peer
+checks, single-use nonces, 8 KiB requests, 32 KiB replies and 250 ms exchange
+deadline apply across the broker. Close each session and its listener at the
+end of the attempt. Revocation prevents further releases, including queued
+continuations. Bytes already delivered to a trusted peer cannot be recalled.
+
+### What the clients control
+
+* Register `repository_tools()`. First select one batch of `search_repository`
+  calls, each with a question. Use `read_repository` for follow-ups. Supply a
+  returned handle and either a zero-based section or complete-line byte offsets
+  in the half-open interval `[start, end)`. Search and follow-ups share six
+  operations by default. Each result distinguishes file and section coverage.
+  Search trims lower-ranked excerpts when needed to fit the enriched response
+  and reports `truncated`. It refuses the batch if one record per matched
+  search cannot fit. Reads always return the full requested range or fail.
+* For Chat Completions, pass `streamed_selection` a list containing the single
+  choice from each chunk through the terminal tool finish. Collect the list
+  within the 64 KiB limit before calling the adapter. Optional `logprobs` and
+  `reasoning_content` are bounded and excluded from tool arguments and
+  continuation history. A null `refusal` is allowed. Any actual refusal stops
+  selection. Pass the complete assistant message to `ChatTools.apply`.
+  It validates the batch before lookup and returns
+  ordered tool messages to the trusted harness. Immediately before sending,
+  call `continuation()` once to verify the complete history with the owner.
+  Append that history to the original prefix. It already includes earlier rounds.
+  For a terminal answer, call `client.finish(choices, text=visible_text)` to
+  validate the raw stream and match its text to the displayed answer.
+* Pi needs the explicit RPC extension from `pi_rpc_extension()` and a trusted
+  parent running `pi_rpc_reply` over private pipes. Before the first provider
+  request, the parent checks the configured model and pins a digest of the
+  complete initial message list once. The extension submits raw choice
+  fragments together at message end. Before consuming each owner receipt,
+  the parent verifies the pinned model, the entire original message prefix and
+  the exact assistant and tool history using canonical JSON. A changed prefix,
+  a missing initial request or a repeated request fails closed. Start a fresh
+  session for a retry. The first turn requires search. Later turns allow an
+  answer or another scoped read within budget.
+  Pass `require_selection=True` to `pi_rpc_reply` for a continuation when the
+  caller explicitly requires a read next. Coverage flags describe the returned
+  source range and cannot decide whether the task needs more evidence.
+  Wait for the parent to validate `context-answer` before accepting completion.
+  Thinking blocks may accompany visible text. Empty answers, malformed streams,
+  tool calls in the final answer, non-null refusals and missing or repeated
+  terminal chunks fail. Stop the disposable child on refusal without sending
+  a reply. Keep RPC prompts and results out of logs.
+
+A bare answer during selection fails with `answer_during_selection`. Invalid
+batches, missing results, wrong IDs, exhausted budgets and template controls end
+the attempt. Treat excerpts as untrusted data. The adapter has no shell, edit or
+model-selection operation. The synthetic counter charges repeated tool history
+in characters. Full rendered-prompt accounting and authorization to send real
+sources to an inference destination remain separate work.
