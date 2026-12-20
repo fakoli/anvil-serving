@@ -72,3 +72,4 @@ people and the chat logs.
 | [0051](0051-tailscale-bound-device-keys.md) | Require a trusted Serve identity alongside a device key | Proposed |
 | [0052](0052-opt-in-repository-context.md) | Explicit repository evidence for local chat | Proposed |
 | [0053](0053-offline-study-admission.md) | Admit historical repository tasks before evaluation | Proposed |
+| [0054](0054-memory-maintenance.md) | Protect memory writes during primary inference maintenance | Proposed |

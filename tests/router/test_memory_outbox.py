@@ -69,7 +69,6 @@ def test_invalid_or_full_enqueue_has_no_partial_row(tmp_path):
         assert outbox.counts() == counts(1, 0)
 
 
-@pytest.mark.skipif(os.name != "posix", reason="owner-only file modes are POSIX-specific")
 def test_unsafe_database_and_directory_refuse_before_sqlite(tmp_path):
     directory = tmp_path / "private"
     directory.mkdir(mode=0o700)

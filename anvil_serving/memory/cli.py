@@ -129,9 +129,12 @@ def dispatch(argv=None):
         error = UsageError("Invalid memory command arguments; use focused help.", code="memory_invalid_arguments")
         return CommandResult(error=error, human_stderr=error.message + "\n")
     try:
-        if command.startswith("outbox "):
-            from .outbox import inspect_or_settle
-            data = inspect_or_settle(command, **options)
+        if command == "outbox show":
+            from .outbox import show_outbox
+            data = show_outbox(**options)
+        elif command == "outbox settle":
+            from .outbox import settle_outbox
+            data = settle_outbox(**options)
         else:
             from .owner import run as run_owner
             data = run_owner(command, **options)

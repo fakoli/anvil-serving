@@ -230,10 +230,6 @@ class MemoryOutbox:
     @contextmanager
     def delivery_lock(self):
         """Exclude a local operator settlement during claim, send and ack."""
-        if os.name != "posix":
-            # The host settlement command is POSIX-only.
-            yield
-            return
         import fcntl
         self._ready()
         fd = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)

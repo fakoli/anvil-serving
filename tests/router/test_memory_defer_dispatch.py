@@ -34,7 +34,7 @@ def test_guarded_retain_is_explicitly_queued_and_never_exposes_token():
 
     def transport(*args, **kwargs):
         calls.append((args, kwargs))
-        return b'{"success":true,"bank_id":"fixture-bank"}'
+        return b'{"success":true,"bank_id":"fixture-bank","async":false,"items_count":1}'
 
     @contextmanager
     def guard(intent):
@@ -61,7 +61,7 @@ def test_redelivery_bypasses_queue_only_for_the_exact_revalidated_binding():
 
     def transport(_url, **kwargs):
         calls.append(kwargs)
-        return b'{"success":true,"bank_id":"fixture-bank"}'
+        return b'{"success":true,"bank_id":"fixture-bank","async":false,"items_count":1}'
 
     @contextmanager
     def guard(intent):
@@ -74,7 +74,7 @@ def test_redelivery_bypasses_queue_only_for_the_exact_revalidated_binding():
     assert queued["queued"] is True
 
     delivered = router.redeliver_deferred(observed[0], "fixture")
-    assert delivered["result"] == {"success": True, "bank_id": "fixture-bank"}
+    assert delivered["result"] == {"success": True, "bank_id": "fixture-bank", "async": False, "items_count": 1}
     assert len(calls) == 1
 
     changed = dict(observed[0])

@@ -274,6 +274,18 @@ class MemoryRouter:
                 raise ValueError("invalid deferred retain receipt")
             yield receipt_id
 
+    def _native_response(self, raw, retain_intent):
+        result = json.loads(raw.decode("utf-8"))
+        if not isinstance(result, dict):
+            raise ValueError("response is not an object")
+        if retain_intent is not None and (self.retain_guard is not None
+                                          or getattr(self._deferred_retain, "transport_started", False)):
+            if (result.get("success") is not True or result.get("bank_id") != retain_intent["bank"]
+                    or result.get("async") is not False or type(result.get("items_count")) is not int
+                    or result["items_count"] != 1):
+                raise ValueError("incomplete synchronous retain acknowledgement")
+        return result
+
     def redeliver_deferred(self, intent: Mapping[str, Any], principal: str | Principal) -> dict:
         """Redeliver one exact queued retain after fresh authority validation.
 
@@ -328,8 +340,6 @@ class MemoryRouter:
         try:
             with self.request_path(stable["path"]):
                 result = self.dispatch(request, principal=principal)
-            if result.get("queued") is True:
-                raise MemoryError(503, "memory_unavailable", "deferred memory write could not be redelivered")
             response = result.get("result")
             if stable["kind"] == "grant":
                 acknowledged = response == {"accepted": True}
@@ -535,9 +545,7 @@ class MemoryRouter:
                     max_bytes=_MAX_RESPONSE_BYTES,
                     **({"method": native_method} if native_method else {}),
                 )
-            result = json.loads(raw.decode("utf-8"))
-            if not isinstance(result, dict):
-                raise ValueError("response is not an object")
+                result = self._native_response(raw, retain_intent)
             if bot_imported:
                 self._check_bot_identity(principal)
             if governed and operation != "banks":
@@ -795,9 +803,7 @@ class MemoryRouter:
                                       data=json.dumps(payload, separators=(",", ":")).encode(),
                                       headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
                                       timeout=route.timeout, max_bytes=_MAX_RESPONSE_BYTES)
-            result = json.loads(raw.decode("utf-8"))
-            if not isinstance(result, dict):
-                raise ValueError("invalid response")
+                result = self._native_response(raw, retain_intent)
             if self._grant(principal, grant_id, operation) != (bank, bot_home):
                 raise PermissionError()
             if operation == "recall":
@@ -811,10 +817,6 @@ class MemoryRouter:
                 result = {"text": raw_text[:_MAX_RECALL_BYTES].decode("utf-8", errors="ignore"),
                           "truncated": len(raw_text) > _MAX_RECALL_BYTES}
             else:
-                if (getattr(self._deferred_retain, "transport_started", False)
-                        and (result.get("async") is not False or type(result.get("items_count")) is not int
-                             or result.get("items_count") != 1)):
-                    raise ValueError("incomplete retain acknowledgement")
                 if result.get("success") is not True or result.get("bank_id") != bank:
                     raise ValueError("retain acknowledgement unavailable")
                 result = {"accepted": True}

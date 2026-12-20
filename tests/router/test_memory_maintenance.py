@@ -247,3 +247,20 @@ def test_deapproved_connect_account_does_not_retry(system):
     writes._writer = denied
     assert writes.deliver_one()
     assert writes.status()["rejected"] == 1 and not calls
+
+
+@pytest.mark.parametrize("ack", [{"async": True}, {"items_count": True}, {"items_count": 0},
+                                  {"bank_id": "other"}, {"success": False}])
+def test_live_maintenance_waits_for_synchronous_ack_validation(system, ack):
+    _, memory, writes, _, _ = system
+
+    class Reply(bytes):
+        def decode(self, *args):
+            assert writes.status()["active"] == 1
+            return super().decode(*args)
+
+    result = {"success": True, "items_count": 1, "async": False, "bank_id": BANK, **ack}
+    memory._transport = lambda *args, **kwargs: Reply(json.dumps(result).encode())
+    with pytest.raises(MemoryError):
+        memory.dispatch(REQUEST, principal=KEY)
+    assert writes.status()["active"] == 0

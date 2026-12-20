@@ -15,18 +15,26 @@ def _unique(pairs):
     return dict(pairs)
 
 
-def inspect_or_settle(command, *, queue, receipt=None, proof=None, proof_sha256=None, confirm=False):
-    """An operator attests a separately inspected native outcome for one intent."""
+def _existing(queue):
     path = Path(queue)
     if (os.name != "posix" or not path.is_absolute() or path.resolve(strict=True) != path
             or path.name != "outbox.sqlite3" or not path.parent.name.endswith(".retains")):
         raise ValueError("expected the owner outbox")
-    with MemoryOutbox(path, existing_only=True) as outbox, outbox.delivery_lock():
+    return MemoryOutbox(path, existing_only=True)
+
+
+def show_outbox(*, queue):
+    with _existing(queue) as outbox, outbox.delivery_lock():
+        return {"unconfirmed": outbox.uncertain_receipts(), "applied": False}
+
+
+def settle_outbox(*, queue, receipt, proof, proof_sha256=None, confirm=False):
+    """An operator attests a separately inspected native outcome for one intent."""
+    if type(confirm) is not bool:
+        raise ValueError("invalid confirmation")
+    with _existing(queue) as outbox, outbox.delivery_lock():
+        path = outbox.path
         rows = outbox.uncertain_receipts()
-        if command == "outbox show":
-            return {"unconfirmed": rows, "applied": False}
-        if command != "outbox settle" or type(confirm) is not bool:
-            raise ValueError("unsupported operation")
         entry = next((item for item in rows if item["receipt"] == receipt), None)
         source = Path(proof)
         if entry is None or not source.is_absolute() or source.resolve(strict=True) != source:
