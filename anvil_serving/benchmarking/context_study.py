@@ -302,7 +302,12 @@ def _snapshot_inventory(entries, verify):
     """Capture all nested caller-owned input before any validation or digesting."""
     from pathlib import Path
     from types import MappingProxyType
-    from .context_inventory import OfflineCaseMaterial, OfflineInventoryVerifier, _FrozenFiles
+    from .context_inventory import (
+        OfflineCaseMaterial,
+        OfflineInventoryVerifier,
+        _FrozenFiles,
+        _projection_flag,
+    )
 
     _require(type(verify) is OfflineInventoryVerifier, "unsupported inventory verifier")
     try:
@@ -350,7 +355,7 @@ def _snapshot_inventory(entries, verify):
                 ),
                 sandbox_sha256=material.sandbox_sha256,
                 runtime_executable=material.runtime_executable,
-                source_projection=material.source_projection,
+                source_projection=_projection_flag(material.source_projection),
                 submission_mode=material.submission_mode,
                 transaction_initial_sha256=material.transaction_initial_sha256,
                 transaction_spec_sha256=material.transaction_spec_sha256,
@@ -457,7 +462,7 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
         if entry.wrong_effect_sha256:
             protected.add(entry.wrong_effect_sha256)
     _require(input_revisions.keys().isdisjoint(fix_revisions), "solution revision in inputs")
-    from .context_inventory import ProtectedArtifactScanner
+    from .context_inventory import ProtectedArtifactScanner, _strict_json
 
     private_artifacts: dict[str, bytes] = {}
     patch_artifacts: dict[str, bytes] = {}
@@ -465,12 +470,10 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
     for entry in entries:
         try:
             artifacts = verify.materials[entry.case.task_id].artifacts
-            for pin in (
-                *entry.case.hidden_checks,
-                *entry.case.solution_blobs,
-                entry.correct_sha256,
-                entry.visible_fault_sha256,
-            ):
+            proposals = (entry.correct_sha256, entry.visible_fault_sha256)
+            if entry.wrong_effect_sha256 is not None:
+                proposals += (entry.wrong_effect_sha256,)
+            for pin in (*entry.case.hidden_checks, *entry.case.solution_blobs, *proposals):
                 data = artifacts[pin]
                 _require(
                     isinstance(data, bytes) and hashlib.sha256(data).hexdigest() == pin,
@@ -487,11 +490,16 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
                 private_artifacts[material.transaction_spec_sha256] = specification
                 protected.add(material.transaction_spec_sha256)
             if material.runtime_files is not None and material.submission_mode == "patch":
-                import json
-
-                for pin in (entry.correct_sha256, entry.visible_fault_sha256):
-                    _require(len(artifacts[pin]) <= 8 * 1024 * 1024, "oversized patch control")
-                    replacements = json.loads(artifacts[pin])
+                for pin in proposals:
+                    _require(
+                        len(private_artifacts[pin]) <= 8 * 1024 * 1024, "oversized patch control"
+                    )
+                    try:
+                        replacements = _strict_json(private_artifacts[pin])
+                    except (ValueError, RecursionError):
+                        raise BenchmarkJobError(
+                            "invalid_context_study", "invalid patch controls"
+                        ) from None
                     _require(isinstance(replacements, dict), "invalid patch controls")
                     for path, text in replacements.items():
                         _require(isinstance(text, str), "invalid patch control bytes")
@@ -504,14 +512,6 @@ def _validate_inventory_snapshot(entries: Sequence[InventoryEntry], *, verify) -
                                 deletion_targets.setdefault(replacement_pin, set()).add(
                                     (entry.case.task_id, path)
                                 )
-            if entry.wrong_effect_sha256:
-                data = artifacts[entry.wrong_effect_sha256]
-                _require(
-                    isinstance(data, bytes)
-                    and hashlib.sha256(data).hexdigest() == entry.wrong_effect_sha256,
-                    "altered private artifact",
-                )
-                private_artifacts[entry.wrong_effect_sha256] = data
         except (KeyError, AttributeError, TypeError, ValueError, RecursionError):
             raise BenchmarkJobError("invalid_context_study", "missing private artifact") from None
     private_scanner = ProtectedArtifactScanner(private_artifacts)

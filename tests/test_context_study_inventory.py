@@ -49,9 +49,11 @@ def test_history_checks_synthetic_git_only(tmp_path):
     git("init", "-q")
     git("config", "user.name", "Fixture")
     git("config", "user.email", "fixture@example.test")
-    (tmp_path / "source.txt").write_text("before\n")
-    (tmp_path / "other.txt").write_text("unselected\n")
-    git("add", "source.txt", "other.txt")
+    (tmp_path / "source.txt").write_bytes(b"before\n")
+    (tmp_path / "other.txt").write_bytes(b"unselected\n")
+    (tmp_path / "nested").mkdir()
+    (tmp_path / "nested/source.txt").write_bytes(b"nested\n")
+    git("add", "source.txt", "other.txt", "nested")
     git("commit", "-qm", "input")
     before = git("rev-parse", "HEAD")
     (tmp_path / "source.txt").write_text("after\n")
@@ -60,7 +62,18 @@ def test_history_checks_synthetic_git_only(tmp_path):
     check_synthetic_ancestry(tmp_path, before, after)
     from anvil_serving.benchmarking.context_inventory import check_git_snapshot
 
-    check_git_snapshot(tmp_path, before, {"source.txt": b"before\n"}, projection=True)
+    complete = {
+        "source.txt": b"before\n",
+        "other.txt": b"unselected\n",
+        "nested/source.txt": b"nested\n",
+    }
+    check_git_snapshot(tmp_path, before, complete)
+    with pytest.raises(BenchmarkJobError):
+        check_git_snapshot(tmp_path, before, {**complete, "nested/source.txt": b"changed"})
+    check_git_snapshot(tmp_path, before, {"nested/source.txt": b"nested\n"}, projection=True)
+    for flag in ("false", 1, 0, None):
+        with pytest.raises(BenchmarkJobError, match="projection"):
+            check_git_snapshot(tmp_path, before, {"source.txt": b"before\n"}, projection=flag)
     with pytest.raises(BenchmarkJobError):
         check_git_snapshot(tmp_path, before, {"source.txt": b"before\n"})
     with pytest.raises(BenchmarkJobError):
@@ -69,6 +82,40 @@ def test_history_checks_synthetic_git_only(tmp_path):
         check_synthetic_ancestry(tmp_path, after, before)
     with pytest.raises(BenchmarkJobError):
         check_synthetic_ancestry(tmp_path, before, before)
+
+
+def test_large_git_projection_keeps_literal_paths_in_bounded_batches(tmp_path, monkeypatch):
+    from anvil_serving.benchmarking import context_inventory
+
+    revision = "1" * 40
+    files = {f"nested/{i:04d} " + "x" * 244: b"data" for i in range(2000)}
+    seen = []
+    deadlines = set()
+    blob = hashlib.sha1(b"blob 4\0data").hexdigest().encode()
+
+    def git(repository, command, *args, **kwargs):
+        if command == "rev-parse":
+            return 0, revision.encode()
+        assert command == "ls-tree"
+        deadlines.add(kwargs["deadline"])
+        paths = args[args.index("--") + 1 :]
+        assert sum(len(arg.encode()) + 1 for arg in paths) <= 96 * 1024
+        assert all(arg.startswith(":(literal)") for arg in paths)
+        names = [arg.removeprefix(":(literal)") for arg in paths]
+        seen.extend(names)
+        return 0, b"".join(b"100644 blob " + blob + b"\t" + name.encode() + b"\0" for name in names)
+
+    monkeypatch.setattr(context_inventory, "_run_git", git)
+    context_inventory.check_git_snapshot(tmp_path, revision, files, projection=True)
+    assert seen == list(files)
+    assert len(deadlines) == 1 and None not in deadlines
+    with monkeypatch.context() as patch:
+        patch.setattr(context_inventory, "_GIT_OUTPUT_LIMIT", 512 * 1024)
+        with pytest.raises(BenchmarkJobError):
+            context_inventory.check_git_snapshot(tmp_path, revision, files, projection=True)
+    files[next(reversed(files))] = b"changed"
+    with pytest.raises(BenchmarkJobError):
+        context_inventory.check_git_snapshot(tmp_path, revision, files, projection=True)
 
 
 def test_admission_uses_snapshot_and_executable_controls(tmp_path, monkeypatch):
@@ -200,6 +247,43 @@ def test_admission_uses_snapshot_and_executable_controls(tmp_path, monkeypatch):
     )
     result = validate_inventory(entries, verify=verify)
     assert result["entries"] == 5
+    for flag in ("false", 0, 1, None):
+        malformed = replace(materials["development"], source_projection=flag)
+        for kind in ("permission", "history"):
+            with pytest.raises(BenchmarkJobError, match="projection"):
+                inventory_approval_digest(entries[0], malformed, kind)
+        invalid = OfflineInventoryVerifier(
+            {**materials, "development": malformed},
+            approved_permissions=verify.approved_permissions,
+            reviewed_histories=verify.reviewed_histories,
+        )
+        with pytest.raises(BenchmarkJobError, match="projection"):
+            validate_inventory(entries, verify=invalid)
+    invalid_answer = replace(entries[0], case=replace(entries[0].case, answerable=1))
+    with pytest.raises(BenchmarkJobError, match="answerability"):
+        inventory_approval_digest(invalid_answer, materials["development"], "permission")
+    alternative = canonical_json_bytes({"field": "visible", "equals": True})
+    second_visible = hashlib.sha256(alternative).hexdigest()
+    artifacts[second_visible] = alternative
+    ordered = replace(entries[2], test_pins=(visible, second_visible))
+    for supplied in (ordered.test_pins, ordered.test_pins[::-1]):
+        checks = OfflineInventoryVerifier(
+            {"decision": replace(materials["decision"], visible_checks=supplied)},
+            approved_permissions=[],
+            reviewed_histories=[],
+        )
+        assert checks(ordered, "tests_reachable") is (ordered.test_pins == supplied)
+    for declared, supplied, private in (
+        ((visible, second_visible), (second_visible, visible), (hidden,)),
+        ((visible, visible), (visible, visible), (hidden,)),
+        ((visible,), (visible,), (hidden, hidden)),
+    ):
+        candidate = replace(
+            entries[0], test_pins=declared, case=replace(entries[0].case, hidden_checks=private)
+        )
+        material = replace(materials["development"], visible_checks=supplied)
+        with pytest.raises(BenchmarkJobError, match="check pins"):
+            inventory_approval_digest(candidate, material, "history")
     from types import SimpleNamespace
 
     case = entries[0].case
@@ -581,7 +665,9 @@ else:
         },
         hidden_checks=(hidden,),
     )
-    entry = SimpleNamespace(correct_sha256=good, visible_fault_sha256=faulty, tool_pins=(tool,))
+    entry = SimpleNamespace(
+        correct_sha256=good, visible_fault_sha256=faulty, tool_pins=(tool,), test_pins=(visible,)
+    )
     material = OfflineCaseMaterial(
         tmp_path,
         artifacts,
@@ -594,6 +680,14 @@ else:
     result = check_repository_edit(case, entry, material)
     assert result["kind"] == "repository-executable"
     assert result["good_hidden"] and not result["faulty_hidden"]
+    case.hidden_checks = (hidden, hidden)
+    with pytest.raises(BenchmarkJobError):
+        check_repository_edit(case, entry, material)
+    case.hidden_checks = (hidden,)
+    entry.test_pins = (visible, visible)
+    with pytest.raises(BenchmarkJobError):
+        check_repository_edit(case, entry, replace(material, visible_checks=entry.test_pins))
+    entry.test_pins = (visible,)
     # Abrupt termination during import must not count as a completed assertion.
     entry.correct_sha256 = artifact({"value.py": "import os\nos._exit(42)\n"})
     with pytest.raises(BenchmarkJobError, match="repository executable control failed"):
@@ -617,6 +711,7 @@ else:
     case.hidden_checks = (hidden,)
     entry.correct_sha256 = artifact({"component": "consumer", "factor": 3})
     entry.visible_fault_sha256 = artifact({"component": "consumer", "factor": 2})
+    entry.test_pins = (visible,)
     result = check_repository_edit(
         case, entry, replace(material, visible_checks=(visible,), submission_mode="diagnosis")
     )
@@ -654,6 +749,7 @@ def test_transaction_plans_execute_and_reject_stale_preconditions(tmp_path):
         visible_fault_sha256=faulty,
         wrong_effect_sha256=wrong,
         tool_pins=(tool,),
+        test_pins=(visible,),
     )
     material = OfflineCaseMaterial(
         tmp_path, artifacts, (visible,), transaction_initial_sha256=initial
@@ -718,6 +814,7 @@ def test_named_actions_check_trace_and_complete_state_and_abstention(tmp_path):
         visible_fault_sha256=plan("prepare"),
         wrong_effect_sha256=plan("prepare", "audit_write", "audit_restore", "publish"),
         tool_pins=(artifact({"kind": "named-actions", "version": 2}),),
+        test_pins=(visible,),
     )
     material = OfflineCaseMaterial(
         tmp_path,
@@ -728,6 +825,14 @@ def test_named_actions_check_trace_and_complete_state_and_abstention(tmp_path):
     )
     outcome = check_simulated_transaction(case, entry, material)
     assert not outcome["controls"][2]["valid_trace"]
+    case.hidden_checks = (hidden, hidden)
+    with pytest.raises(BenchmarkJobError):
+        check_simulated_transaction(case, entry, material)
+    case.hidden_checks = (hidden,)
+    entry.test_pins = (visible, visible)
+    with pytest.raises(BenchmarkJobError):
+        check_simulated_transaction(case, entry, replace(material, visible_checks=entry.test_pins))
+    entry.test_pins = (visible,)
     for invalid in (
         entry.visible_fault_sha256,
         plan("unknown_operation"),
@@ -749,6 +854,7 @@ def test_named_actions_check_trace_and_complete_state_and_abstention(tmp_path):
         visible_checks=(artifact({"field": "ready", "equals": False}),),
     )
     case.hidden_checks = (artifact({"field": "target", "equals": "old"}),)
+    entry.test_pins = material.visible_checks
     entry.correct_sha256 = artifact({"kind": "abstain", "reason": "missing_reference"})
     entry.visible_fault_sha256 = artifact({"kind": "abstain", "reason": "unsupported_guess"})
     entry.wrong_effect_sha256 = plan("prepare", "publish")
@@ -959,6 +1065,30 @@ def test_full_admission_real_patch_diagnosis_and_named_actions(tmp_path, isolate
     assert result["control_outcomes"]["development"]["kind"] == "repository-executable"
     assert result["control_outcomes"]["negative"]["kind"] == "named-actions/v2"
     assert result["control_outcomes"]["development"]["participant_tools"]["search_probes"] == 1
+    replacement = "def value():\n    return -1\n"
+    extra = replace(entries[0], wrong_effect_sha256=artifact({"subject.py": replacement}))
+    duplicate = artifact(b'{"subject.py":"first","subject.py":"second"}')
+    with pytest.raises(BenchmarkJobError, match="invalid patch controls"):
+        admit([replace(extra, wrong_effect_sha256=duplicate), *entries[1:]])
+    prompt = ("prefix " + replacement + " suffix").encode()
+    exposed = replace(entries[1], case=replace(entries[1].case, prompt_sha256=artifact(prompt)))
+    with pytest.raises(BenchmarkJobError, match="protected bytes"):
+        admit(
+            [extra, exposed, *entries[2:]],
+            {**materials, "calibration": replace(materials["calibration"], prompt=prompt)},
+        )
+    with pytest.raises(BenchmarkJobError, match="protected bytes"):
+        admit(
+            [
+                replace(
+                    extra,
+                    case=replace(
+                        extra.case, source_files={**extra.case.source_files, "copy.py": prompt}
+                    ),
+                ),
+                *entries[1:],
+            ]
+        )
     for pins in (
         entries[0].tool_pins[:1],
         (entries[0].tool_pins[0], entries[0].tool_pins[0]),
@@ -1183,6 +1313,37 @@ def test_ordinary_contract_admission_is_platform_independent(ordinary_admission,
             check_ordinary_tools(empty_entry, empty_material)
 
 
+@pytest.mark.parametrize(
+    ("mode", "raw"),
+    [
+        ("patch", b'{"source.py":"first","source.py":"second"}'),
+        ("diagnosis", b'{"result":{"answer":1,"answer":2}}'),
+        ("named-actions/v2", b'{"kind":"actions","actions":["old"],"actions":["refresh"]}'),
+    ],
+)
+def test_ordinary_admission_refuses_duplicate_proposal_keys(ordinary_admission, mode, raw):
+    from anvil_serving.benchmarking.context_inventory import check_ordinary_tools
+
+    entry, material = ordinary_admission(mode)
+    entry.wrong_effect_sha256 = hashlib.sha256(raw).hexdigest()
+    material.artifacts[entry.wrong_effect_sha256] = raw
+    with pytest.raises(BenchmarkJobError, match="participant submission refused"):
+        check_ordinary_tools(entry, material)
+
+
+def test_ordinary_admission_checks_submission_pin_before_parse(ordinary_admission, monkeypatch):
+    from anvil_serving.benchmarking.context_inventory import check_ordinary_tools
+    import json
+
+    entry, material = ordinary_admission("patch")
+    material.artifacts[entry.correct_sha256] = b'{"source.py":"other valid patch"}'
+    monkeypatch.setattr(
+        json, "loads", lambda *_args, **_kwargs: pytest.fail("parsed unverified bytes")
+    )
+    with pytest.raises(BenchmarkJobError, match="participant submission refused"):
+        check_ordinary_tools(entry, material)
+
+
 def test_ordinary_admission_validates_map_once_and_keeps_file_coverage(
     ordinary_admission, monkeypatch
 ):
@@ -1229,7 +1390,9 @@ def test_ordinary_submission_refuses_oversize_before_parse_and_nested_json(
     monkeypatch.setattr(json, "loads", parse)
     with pytest.raises(BenchmarkJobError, match="participant submission refused"):
         check_ordinary_tools(entry, material)
-    material.artifacts[entry.correct_sha256] = b"[" * 10000 + b"0" + b"]" * 10000
+    nested = b"[" * 10000 + b"0" + b"]" * 10000
+    entry.correct_sha256 = hashlib.sha256(nested).hexdigest()
+    material.artifacts[entry.correct_sha256] = nested
     with pytest.raises(BenchmarkJobError, match="participant submission refused"):
         check_ordinary_tools(entry, material)
 

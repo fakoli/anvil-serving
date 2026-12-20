@@ -15,6 +15,7 @@ from typing import Mapping
 from .jobs import BenchmarkJobError, canonical_json_bytes
 
 _GIT_TIMEOUT_SECONDS = 5
+_GIT_OUTPUT_LIMIT = 1024 * 1024
 
 
 def _hash(data: bytes) -> str:
@@ -51,7 +52,7 @@ def _file_digests(files):
     return {name: _hash(data) for name, data in files.items()}
 
 
-def _run_git(repository, *args):
+def _run_git(repository, *args, deadline=None):
     """Run read-only Git with bounded output and a portable deadline."""
     import os
     import shutil
@@ -89,7 +90,7 @@ def _run_git(repository, *args):
                 chunk = process.stdout.read(65536)
                 if not chunk:
                     break
-                if len(output) + len(chunk) > 1024 * 1024:
+                if len(output) + len(chunk) > _GIT_OUTPUT_LIMIT:
                     failed.append("oversized Git output")
                     break
                 output.extend(chunk)
@@ -102,7 +103,8 @@ def _run_git(repository, *args):
                 completed.set()
 
     reader = threading.Thread(target=read_output, daemon=True)
-    deadline = time.monotonic() + _GIT_TIMEOUT_SECONDS
+    if deadline is None:
+        deadline = time.monotonic() + _GIT_TIMEOUT_SECONDS
     reader.start()
     try:
         if not completed.wait(max(0, deadline - time.monotonic())):
@@ -180,6 +182,34 @@ def check_synthetic_ancestry(repository, input_revision: str, fix_revision: str)
         raise BenchmarkJobError("invalid_context_study", "history verification failed") from None
 
 
+def _strict_json(data):
+    import json
+
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate JSON key")
+        return result
+
+    return json.loads(data, object_pairs_hook=unique)
+
+
+def _pinned_json(artifacts, pin, limit=65536):
+    data = artifacts[pin]
+    if not isinstance(data, bytes) or len(data) > limit or _hash(data) != pin:
+        raise ValueError("invalid pinned JSON")
+    return _strict_json(data)
+
+
+def _check_test_pins(case, entry, material):
+    if (
+        tuple(entry.test_pins) != tuple(material.visible_checks)
+        or len(set(entry.test_pins)) != len(entry.test_pins)
+        or len(set(case.hidden_checks)) != len(case.hidden_checks)
+    ):
+        raise BenchmarkJobError("invalid_context_study", "duplicate or mismatched check pins")
+
+
 def check_declarative_grader(
     *,
     artifacts: Mapping[str, bytes],
@@ -194,25 +224,12 @@ def check_declarative_grader(
     This restricted grader supports flat JSON objects only. Checks are JSON
     objects with exactly `field` and `equals`; unsupported checks fail closed.
     """
-    import json
-
-    def unique(pairs):
-        output = dict(pairs)
-        if len(output) != len(pairs):
-            raise ValueError("duplicate JSON key")
-        return output
-
-    def load(pin):
-        data = artifacts[pin]
-        if not isinstance(data, bytes) or len(data) > 65536 or _hash(data) != pin:
-            raise ValueError("artifact mismatch")
-        return json.loads(data, object_pairs_hook=unique)
 
     def scalar(value):
         return value is None or type(value) in (str, int, bool)
 
     def state(pin):
-        data = load(pin)
+        data = _pinned_json(artifacts, pin)
         if (
             not isinstance(data, dict)
             or not data
@@ -226,7 +243,7 @@ def check_declarative_grader(
             raise ValueError("missing checks")
         result = []
         for pin in pins:
-            item = load(pin)
+            item = _pinned_json(artifacts, pin)
             if (
                 not isinstance(item, dict)
                 or set(item) != {"field", "equals"}
@@ -262,31 +279,54 @@ def check_declarative_grader(
         raise BenchmarkJobError("invalid_context_study", "declarative grader failed") from None
 
 
+def _projection_flag(value: bool) -> bool:
+    if type(value) is not bool:
+        raise BenchmarkJobError("invalid_context_study", "invalid source projection")
+    return value
+
+
 def check_git_snapshot(
     repository, revision: str, source_files: Mapping[str, bytes], *, projection=False
 ) -> None:
-    """Compare the complete regular-file tree at a full commit ID to registered bytes."""
+    """Compare all regular files, or an approved literal projection, at a commit."""
+    import os
     import re
     import subprocess
+    import time
 
+    _projection_flag(projection)
     if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision):
         raise BenchmarkJobError("invalid_context_study", "invalid revision")
+    deadline = time.monotonic() + _GIT_TIMEOUT_SECONDS
     try:
 
         def git(*args):
-            status, output = _run_git(repository, *args)
+            if time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired(args, _GIT_TIMEOUT_SECONDS)
+            status, output = _run_git(repository, *args, deadline=deadline)
             if status:
                 raise ValueError("git failed")
             return output
 
         if git("rev-parse", "--verify", revision + "^{commit}").strip().decode("ascii") != revision:
             raise ValueError("invalid commit")
-        arguments = ["ls-tree", "-rz", "--full-tree", revision]
+        arguments = ["ls-tree", "-r", "-z", "--full-tree", revision]
         if projection:
-            if not source_files or len(source_files) > 2000:
+            if not 1 <= len(source_files) <= 2000 or any(
+                not isinstance(name, str) or len(name.encode()) > 256 for name in source_files
+            ):
                 raise ValueError("invalid projection")
-            arguments.extend(["--", *(":(literal)" + name for name in source_files)])
-        records = git(*arguments).split(b"\0")
+            # Leave room for quoting, the repository path and the reduced environment.
+            batch_size = 48 if os.name == "nt" else 256
+            literal = [":(literal)" + name for name in source_files]
+            output = bytearray()
+            for start in range(0, len(literal), batch_size):
+                output.extend(git(*arguments, "--", *literal[start : start + batch_size]))
+                if len(output) > _GIT_OUTPUT_LIMIT:
+                    raise ValueError("oversized Git output")
+            records = bytes(output).split(b"\0")
+        else:
+            records = git(*arguments).split(b"\0")
         paths = set()
         for record in records:
             if not record:
@@ -340,6 +380,9 @@ def inventory_approval_digest(entry, material: OfflineCaseMaterial, kind: str) -
     if kind not in {"permission", "history"}:
         raise ValueError("unsupported approval kind")
     case = entry.case
+    if type(case.answerable) is not bool:
+        raise BenchmarkJobError("invalid_context_study", "invalid answerability")
+    _check_test_pins(case, entry, material)
     record = {
         "kind": kind,
         "task": case.task_id,
@@ -350,7 +393,7 @@ def inventory_approval_digest(entry, material: OfflineCaseMaterial, kind: str) -
         "change_id": case.change_id,
         "prompt_sha256": case.prompt_sha256,
         "synthetic_tool_sha256": material.synthetic_tool_sha256,
-        "source_projection": material.source_projection,
+        "source_projection": _projection_flag(material.source_projection),
         "submission_mode": material.submission_mode,
         "transaction_initial_sha256": material.transaction_initial_sha256,
         "transaction_spec_sha256": material.transaction_spec_sha256,
@@ -443,15 +486,14 @@ class OfflineInventoryVerifier:
                 reject_answer_bytes(case.source_files, {pin: artifacts[pin] for pin in pins})
                 return True
             if check == "tools":
-                if material.source_projection:
+                if _projection_flag(material.source_projection):
                     self.participant_tools[case.task_id] = check_ordinary_tools(entry, material)
                     return True
                 return all(
                     pin in artifacts and _hash(artifacts[pin]) == pin for pin in entry.tool_pins
                 )
             if check in {"tests_reachable", "correct", "visible_fault", "wrong_effect"}:
-                if set(entry.test_pins) != set(material.visible_checks):
-                    return False
+                _check_test_pins(case, entry, material)
                 if case.family in ("edit", "debug"):
                     if material.runtime_files is None and material.submission_mode != "patch":
                         return False
@@ -461,7 +503,7 @@ class OfflineInventoryVerifier:
                         else check_synthetic_edit(case, entry, material)
                     )
                 elif case.family == "tool":
-                    if material.source_projection and (
+                    if _projection_flag(material.source_projection) and (
                         not material.transaction_initial_sha256
                         or not material.transaction_spec_sha256
                     ):
@@ -526,7 +568,6 @@ def check_synthetic_edit(case, entry, material):
     This is deliberately limited to one pre-existing JSON source file and a
     pinned local Python executable. Neither source nor test artifacts are code.
     """
-    import json
     import os
     import subprocess
     import sys
@@ -535,6 +576,7 @@ def check_synthetic_edit(case, entry, material):
 
     artifacts = material.artifacts
     try:
+        _check_test_pins(case, entry, material)
         if material.submission_mode != "patch":
             raise ValueError("unsupported synthetic mode")
         if len(case.allowed_edits) != 1 or not case.allowed_edits[0].endswith(".json"):
@@ -595,8 +637,8 @@ def check_synthetic_edit(case, entry, material):
             visible_fault=entry.visible_fault_sha256,
             wrong_effect=None,
         )
-        visible = [json.loads(artifacts[pin]) for pin in material.visible_checks]
-        hidden = [json.loads(artifacts[pin]) for pin in case.hidden_checks]
+        visible = [_pinned_json(artifacts, pin) for pin in material.visible_checks]
+        hidden = [_pinned_json(artifacts, pin) for pin in case.hidden_checks]
         if len(canonical_json_bytes(visible)) > 65536 or len(canonical_json_bytes(hidden)) > 65536:
             raise ValueError("checks too large")
         environment = {"SystemRoot": os.environ["SystemRoot"]} if "SystemRoot" in os.environ else {}
@@ -701,7 +743,6 @@ def check_repository_edit(case, entry, material):
     Only AssertionError is a failed assertion; import/crash/timeout is unreachable.
     No fallback runs fixture code on the host when isolation is unavailable.
     """
-    import json
     import sys
     import os
     import shutil
@@ -717,12 +758,6 @@ def check_repository_edit(case, entry, material):
             and not any(ord(c) < 32 or c in "\\:" for c in name)
         )
 
-    def unique(pairs):
-        result = dict(pairs)
-        if len(result) != len(pairs):
-            raise ValueError("duplicate key")
-        return result
-
     def artifact(pin):
         data = material.artifacts[pin]
         if (
@@ -735,7 +770,7 @@ def check_repository_edit(case, entry, material):
         return data
 
     def patch(pin):
-        values = json.loads(artifact(pin), object_pairs_hook=unique)
+        values = _strict_json(artifact(pin))
         if not isinstance(values, dict) or not values or not set(values) <= set(case.allowed_edits):
             raise ValueError("invalid patch paths")
         if not all(
@@ -748,6 +783,7 @@ def check_repository_edit(case, entry, material):
     try:
         if sys.platform != "linux" or os.geteuid() == 0:
             raise ValueError("unsupported isolation platform")
+        _check_test_pins(case, entry, material)
         if not set(material.visible_checks).isdisjoint(case.hidden_checks):
             raise ValueError("visible and hidden checks overlap")
         sandbox = shutil.which("bwrap")
@@ -797,9 +833,7 @@ def check_repository_edit(case, entry, material):
         if diagnosis:
             good, faulty = artifact(entry.correct_sha256), artifact(entry.visible_fault_sha256)
             for data in (good, faulty):
-                if len(data) > 65536 or not isinstance(
-                    json.loads(data, object_pairs_hook=unique), dict
-                ):
+                if len(data) > 65536 or not isinstance(_strict_json(data), dict):
                     raise ValueError("invalid diagnosis")
         else:
             good, faulty = patch(entry.correct_sha256), patch(entry.visible_fault_sha256)
@@ -924,38 +958,25 @@ def check_repository_edit(case, entry, material):
 
 def check_simulated_transaction(case, entry, material):
     """Execute bounded compare-and-set plans against independent copies of state."""
-    import json
-
-    if material.source_projection and not material.transaction_spec_sha256:
+    if _projection_flag(material.source_projection) and not material.transaction_spec_sha256:
         raise BenchmarkJobError(
             "invalid_context_study", "projected transaction needs named actions"
         )
     if material.transaction_spec_sha256:
         return check_named_transaction(case, entry, material)
 
-    def unique(pairs):
-        value = dict(pairs)
-        if len(value) != len(pairs):
-            raise ValueError("duplicate key")
-        return value
-
-    def load(pin):
-        data = material.artifacts[pin]
-        if not isinstance(data, bytes) or len(data) > 65536 or _hash(data) != pin:
-            raise ValueError("invalid transaction artifact")
-        return json.loads(data, object_pairs_hook=unique)
-
     def scalar(value):
         return value is None or type(value) in (str, int, bool)
 
     try:
+        _check_test_pins(case, entry, material)
         simulator = canonical_json_bytes({"kind": "compare-and-set", "version": 1})
         if (
             _hash(simulator) not in entry.tool_pins
             or material.artifacts.get(_hash(simulator)) != simulator
         ):
             raise ValueError("unpinned simulator")
-        initial = load(material.transaction_initial_sha256)
+        initial = _pinned_json(material.artifacts, material.transaction_initial_sha256)
         if (
             not isinstance(initial, dict)
             or not initial
@@ -967,7 +988,7 @@ def check_simulated_transaction(case, entry, material):
         results = []
         for pin in (entry.correct_sha256, entry.visible_fault_sha256, entry.wrong_effect_sha256):
             state = dict(initial)
-            operations = load(pin)
+            operations = _pinned_json(material.artifacts, pin)
             if not isinstance(operations, list) or not 1 <= len(operations) <= 64:
                 raise ValueError("invalid transaction plan")
             for operation in operations:
@@ -1021,20 +1042,10 @@ def check_named_transaction(case, entry, material):
     Action semantics are independently reviewed fixture inputs. Plans select IDs;
     they cannot select targets, values, preconditions or grant themselves rights.
     """
-    import json
     import re
 
-    def unique(pairs):
-        result = dict(pairs)
-        if len(result) != len(pairs):
-            raise ValueError("duplicate key")
-        return result
-
     def load(pin):
-        data = material.artifacts[pin]
-        if not isinstance(data, bytes) or len(data) > 65536 or _hash(data) != pin:
-            raise ValueError("invalid named action artifact")
-        return json.loads(data, object_pairs_hook=unique)
+        return _pinned_json(material.artifacts, pin)
 
     def scalar(value):
         return value is None or type(value) in (str, int, bool)
@@ -1046,6 +1057,7 @@ def check_named_transaction(case, entry, material):
         return isinstance(value, str) and re.fullmatch("[a-z][a-z0-9_]{0,63}", value)
 
     try:
+        _check_test_pins(case, entry, material)
         if not set(material.visible_checks).isdisjoint(case.hidden_checks):
             raise ValueError("visible and hidden checks overlap")
         tool = canonical_json_bytes({"kind": "named-actions", "version": 2})
@@ -1436,17 +1448,11 @@ def check_ordinary_tools(entry, material):
     result = _ordinary_source_operation(source, {"operation": "search", "query": query})
     if {"path": path, "start": 0, "end": len(query.encode())} not in result["matches"]:
         raise BenchmarkJobError("invalid_context_study", "ordinary search probe failed")
-    import json
-
+    limit = 8 * 1024 * 1024 if mode == "patch" else 65536
     for pin in (entry.correct_sha256, entry.visible_fault_sha256, entry.wrong_effect_sha256):
         if pin is not None:
             try:
-                data = material.artifacts[pin]
-                if not isinstance(data, bytes) or len(data) > (
-                    8 * 1024 * 1024 if mode == "patch" else 65536
-                ):
-                    raise ValueError("submission outside budget")
-                payload = json.loads(data)
+                payload = _pinned_json(material.artifacts, pin, limit)
             except (KeyError, ValueError, TypeError, UnicodeError, RecursionError):
                 raise BenchmarkJobError(
                     "invalid_context_study", "participant submission refused"
