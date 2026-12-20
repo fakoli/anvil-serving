@@ -424,16 +424,17 @@ class TurnLedger:
         if self._render is None:
             return canonical(expected)
         wire = self._render(json.loads(canonical(doc)))
-        try:
-            if (
-                type(wire) is not bytes
-                or len(wire) > 262144
-                or canonical(json.loads(wire.decode(), object_pairs_hook=_pairs))
-                != canonical(expected)
-            ):
-                raise ValueError
-        except (TypeError, ValueError, RecursionError):
-            raise ContextError("controls_changed") from None
+        if type(wire) is not bytes:
+            raise ContextError("controls_changed")
+        # _pack rejects oversized bases and trims oversized candidates before
+        # counting. Only parse renderings that can actually fit.
+        if len(wire) <= 262144:
+            try:
+                rendered = json.loads(wire.decode(), object_pairs_hook=_pairs)
+                if canonical(rendered) != canonical(expected):
+                    raise ValueError
+            except (TypeError, ValueError, RecursionError):
+                raise ContextError("controls_changed") from None
         self._check()
         return wire
 
@@ -546,7 +547,8 @@ class TurnLedger:
                 for record in batch["records"]:
                     data = files[record["label"]]
                     if any(
-                        mark in record["text"] or mark in record["label"] for mark in self._markers
+                        mark in record["text"] or mark in record["label"]
+                        for mark in (*_MARKERS, *self._markers)
                     ):
                         raise ValueError
                     left, right = record["start"], record["end"]
@@ -562,11 +564,15 @@ class TurnLedger:
             raise ContextError("invalid_result") from None
 
     def _reconcile(self, receipt, reply):
+        model_ok = isinstance(reply, dict) and reply.get("model") == self._model
+        failure = "invalid_usage" if model_ok else "binding_changed"
         usage = reply.get("usage") if isinstance(reply, dict) else None
         if not isinstance(usage, dict):
-            raise ContextError("invalid_usage")
+            raise ContextError(failure)
         prompt = usage.get("prompt_tokens")
-        if type(prompt) is not int or prompt != receipt.prompt:
+        if type(prompt) is not int or prompt <= 0:
+            raise ContextError(failure)
+        if model_ok and prompt != receipt.prompt:
             self._counter.quarantined = True
             raise ContextError("count_drift")
         completion = usage.get("completion_tokens")
@@ -574,29 +580,27 @@ class TurnLedger:
         if details is None:
             details = {}
         if (
-            type(completion) is not int
+            prompt > self._remaining.input
+            or type(completion) is not int
             or not 0 <= completion <= receipt.cap
             or not isinstance(details, dict)
         ):
-            raise ContextError("invalid_usage")
+            raise ContextError(failure)
         total = usage.get("total_tokens", prompt + completion)
         if type(total) is not int or total != prompt + completion:
-            raise ContextError("invalid_usage")
+            raise ContextError(failure)
         reasoning = details.get("reasoning_tokens", usage.get("reasoning_tokens"))
         if reasoning is not None and (
             type(reasoning) is not int or not 0 <= reasoning <= completion
         ):
-            raise ContextError("invalid_usage")
+            raise ContextError(failure)
         self._remaining = TurnBudget(
             self._remaining.input - prompt,
             self._remaining.output - completion,
             self._remaining.reads,
         )
         return replace(
-            receipt,
-            completion=completion,
-            reasoning=reasoning,
-            verified=reply.get("model") == self._model,
+            receipt, prompt=prompt, completion=completion, reasoning=reasoning, verified=model_ok
         )
 
     def dispatch(self, turn, send):
@@ -620,8 +624,6 @@ class TurnLedger:
             self._check()
 
         def handoff(body):
-            # The final permit and counter admission may both have waited.
-            self._check()
             receipt = TurnReceipt(self._packed.sha256, self._packed.final, self._cap, self._reads)
             try:
                 reply = send(body)
@@ -633,7 +635,7 @@ class TurnLedger:
             self._check()
             return reply
 
-        reply = self._packed.dispatch(self._grant.destination, handoff)
+        reply = self._packed.dispatch(self._grant.destination, handoff, check=self._check)
         with self._lock:
             self._state = "answered"
         return reply

@@ -44,7 +44,7 @@ def request():
     return doc
 
 
-def broker(permit, *, reads=5):
+def broker(permit, *, reads=5, records=()):
     tools = ChatTools("unused", owner_uid=1, owner_pid=1, session_id="private")
     history = []
 
@@ -62,7 +62,7 @@ def broker(permit, *, reads=5):
                         remaining_calls=reads,
                         revision=permit.grant.revision,
                         epoch=permit.grant.epoch,
-                        records=[],
+                        records=records,
                     )
                 ).decode(),
             }
@@ -220,11 +220,12 @@ def test_lost_or_inconsistent_usage_never_replays(tmp_path, error):
             12 if error == "reasoning" else 1,
         )
 
-    with pytest.raises((ContextError, OSError)):
+    with pytest.raises((ContextError, OSError)) as failed:
         ledger.dispatch(turn, send)
-    assert len(ledger.receipts) == 1 and not ledger.receipts[0].verified
     if error == "drift":
-        assert counter.quarantined
+        assert str(failed.value) == "count_drift"
+    assert len(ledger.receipts) == counter.admitted == 1 and not ledger.receipts[0].verified
+    assert counter.quarantined == (error == "drift")
     with pytest.raises(ContextError):
         ledger.dispatch(turn, lambda _: pytest.fail("replayed"))
 
@@ -553,13 +554,96 @@ def test_counter_binding_is_rechecked_after_waiting_for_admission(tmp_path):
     turn = ledger.prepare(request())
     admit = counter.dispatch
 
-    def changed_while_waiting(body, send):
+    def changed_while_waiting(body, send, **kwargs):
         counter.count = lambda _: 1
-        return admit(body, send)
+        return admit(body, send, **kwargs)
 
     counter.dispatch = changed_while_waiting
     with pytest.raises(ContextError, match="binding_changed"):
         ledger.dispatch(turn, lambda _: pytest.fail("sent with stale counter"))
-    assert not ledger.receipts
+    assert not ledger.receipts and counter.admitted == 0
     with pytest.raises(ContextError, match="already_used"):
         ledger.dispatch(turn, lambda _: pytest.fail("replayed"))
+
+
+@pytest.mark.parametrize("prompt", [None, True, 1.5, "10", -1])
+def test_invalid_prompt_usage_does_not_quarantine_a_healthy_counter(tmp_path, prompt):
+    _, permit, _, _ = authorized(tmp_path)
+    counter = adapter(permit)
+    ledger = session(permit, counter)
+    turn = ledger.prepare(request())
+    usage = {} if prompt is None else {"prompt_tokens": prompt}
+    with pytest.raises(ContextError, match="invalid_usage"):
+        ledger.dispatch(turn, lambda _: {"model": "pinned", "usage": usage})
+    assert not counter.quarantined and not ledger.receipts[0].verified
+    assert ledger.remaining == TurnBudget()
+
+
+@pytest.mark.parametrize("usage", ["bounded", "missing", "malformed", "over_budget"])
+def test_other_model_usage_never_quarantines_pinned_counter(tmp_path, usage):
+    _, permit, _, _ = authorized(tmp_path)
+    counter = adapter(permit)
+    ledger = session(permit, counter)
+    turn = ledger.prepare(request())
+    response = reply(turn.final + 1)
+    response["model"] = "other"
+    if usage == "missing":
+        del response["usage"]
+    elif usage == "malformed":
+        response["usage"]["completion_tokens"] = True
+    elif usage == "over_budget":
+        response["usage"] = reply(16385)["usage"]
+    with pytest.raises(ContextError, match="binding_changed"):
+        ledger.dispatch(turn, lambda _: response)
+    (receipt,) = ledger.receipts
+    assert not receipt.verified and not counter.quarantined
+    if usage == "bounded":
+        assert ledger.remaining == TurnBudget(16384 - turn.final - 1, 32760, 6)
+        assert receipt.prompt == turn.final + 1 and receipt.completion == 8
+    else:
+        assert ledger.remaining == TurnBudget() and receipt.completion is None
+
+
+@pytest.mark.parametrize(
+    "label,text", [("a", "<|im_start|>"), ("[INST]", "clock"), ("a", "<custom>")]
+)
+def test_ledger_rechecks_default_and_counter_markers_in_tool_records(tmp_path, label, text):
+    _, permit, _, _ = authorized(tmp_path, {label: text.encode()})
+    ledger = session(permit, adapter(permit))
+    ledger.dispatch(ledger.prepare(request()), lambda b: reply(len(b)))
+    record = dict(label=label, text=text, start=0, end=len(text))
+    with pytest.raises(ContextError, match="invalid_result"):
+        ledger.continuation(assistant(call()), broker(permit, records=[record]), max_tokens=8)
+    assert len(ledger.receipts) == 1
+
+
+def test_custom_renderer_trims_oversized_prefix_before_counting(tmp_path):
+    files = {label: b"clock " + b"x" * 800 + b"\n" for label in ("a", "b")}
+    _, permit, _, _ = authorized(tmp_path, files)
+    counted = []
+
+    def render(doc):
+        return (
+            canonical({**doc, "model": "pinned", "stream_options": {"include_usage": True}}) + b" "
+        )
+
+    def count(body):
+        assert len(body) <= 262144
+        counted.append(body)
+        return 100
+
+    doc = request()
+    doc["messages"][0]["content"] += "x" * (262144 - len(render(doc)) - 1200)
+    ledger = session(permit, adapter(permit, count), render=render)
+    turn = ledger.prepare(doc, user_index=3, lookup=lambda q: search(permit, q))
+    assert counted == [render(doc), turn.body]
+    assert turn.body.endswith(b" ") and turn.body.count(b"clock x") == 1
+
+
+def test_custom_renderer_rejects_oversized_base_before_counting(tmp_path):
+    _, permit, _, _ = authorized(tmp_path)
+    ledger = session(
+        permit, adapter(permit, lambda _: pytest.fail("counted")), render=lambda _: b" " * 262145
+    )
+    with pytest.raises(ContextError, match="overflow"):
+        ledger.prepare(request())
