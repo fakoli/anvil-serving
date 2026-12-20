@@ -81,3 +81,16 @@ def test_discard_after_open(tmp_path, change):
     with pytest.raises(ContextError, match="^denied$"):
         p.evaluate(read)
     assert not auth._owner._readers
+
+
+def test_backwards_clock_does_not_revive_expired_grant(tmp_path):
+    authority, permit, now, _ = authorized(tmp_path)
+    grant = permit.grant
+    now[0] = grant.expires
+    with pytest.raises(ContextError, match="^denied$"):
+        permit.check()
+    now[0] -= 1
+    with pytest.raises(ContextError, match="^denied$"):
+        authority.bind(grant.caller, grant.destination, grant.collection)
+    with pytest.raises(ContextError, match="^denied$"):
+        authority.replace(grant)

@@ -3,10 +3,12 @@
 from dataclasses import dataclass
 from fractions import Fraction
 import re
+import threading
 import time
+from weakref import WeakValueDictionary
 
 from .export import ContextError, canonical, digest
-from .providers import Candidate, CandidateBatch, Evidence, _source_id, hydrate, native_candidates
+from .providers import Candidate, CandidateBatch, _source_id, hydrate, native_candidates
 
 # The experiment intentionally fixes its work budget and ranking convention.
 MAX_LISTS = 4
@@ -17,7 +19,7 @@ FANOUT = 4
 RANK_CONSTANT = 60
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Contribution:
     source: str
     rank: int
@@ -25,19 +27,25 @@ class Contribution:
     provenance: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class FusedEvidence:
     evidence: object
     score: Fraction
     contributions: tuple[Contribution, ...]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True, weakref_slot=True)
 class FusionResult:
     ranking: tuple[FusedEvidence, ...]
     list_order: tuple[tuple[str, tuple[str, ...]], ...]
     list_saturated: tuple[tuple[str, bool], ...] = ()
     added_edges: tuple[tuple[str, str, str], ...] = ()
+
+
+# Provider provenance and saturation cannot be reconstructed from span IDs.
+# Keep identity only for the lifetime of the original, immutable in-process result.
+_original_results = WeakValueDictionary()
+_results_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -134,7 +142,10 @@ def fuse(permit, baseline, lists, *, enabled=False, timeout=0.25, cancelled=lamb
     )
     _remaining(deadline, cancelled)
     permit.check()
-    return FusionResult(ranking, tuple(orders), tuple(saturation))
+    fused = FusionResult(ranking, tuple(orders), tuple(saturation))
+    with _results_lock:
+        _original_results[id(fused)] = fused
+    return fused
 
 
 def native_list(permit, question, *, strategy="v1", hints=()):
@@ -181,6 +192,7 @@ def native_list(permit, question, *, strategy="v1", hints=()):
 def expand_neighbors(permit, result, edges, *, timeout=0.25, cancelled=lambda: False):
     """Add validated direct edges from the first fixed set of original results.
 
+    Pass the original result of fuse() in this process, not a reconstructed copy.
     Edges carry exact candidates, never names to resolve against ambient files.
     Ambiguous source/symbol pairs fail; fanout is selected in stable byte order.
     Added nodes are not visited, so cycles cannot trigger a second hop.
@@ -200,20 +212,11 @@ def expand_neighbors(permit, result, edges, *, timeout=0.25, cancelled=lambda: F
         for edge in edges
     ):
         raise ContextError("invalid_edges")
-    if (
-        result.added_edges
-        or len(result.ranking) > MAX_LISTS * LIST_DEPTH
-        or any(
-            not isinstance(row, FusedEvidence)
-            or not isinstance(row.evidence, Evidence)
-            or not row.contributions
-            for row in result.ranking
-        )
-    ):
-        raise ContextError("invalid_edges")
+    with _results_lock:
+        if _original_results.get(id(result)) is not result:
+            raise ContextError("invalid_edges")
 
-    # A caller can construct dataclasses itself. Rehydrate every existing row so
-    # forged source rows cannot bypass the owner boundary or escape in output.
+    # Recheck the original spans against the current permit even for empty edges.
     def validate_sources(catalog, revision, generation, check):
         sources = {item.file_id: item for item in catalog}
         candidates = []
@@ -247,7 +250,7 @@ def expand_neighbors(permit, result, edges, *, timeout=0.25, cancelled=lambda: F
         cancelled=cancelled,
         _deadline=deadline,
     )
-    if any(row.evidence != item for row, item in zip(result.ranking, checked.evidence)):
+    if tuple(row.evidence for row in result.ranking) != checked.evidence:
         raise ContextError("invalid_edges")
     seeds = {row.evidence.span_id for row in result.ranking[:MAX_SEEDS]}
     if any(edge.source not in seeds for edge in edges):

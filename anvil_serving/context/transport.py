@@ -25,7 +25,9 @@ def peer_credentials(connection):
     if not hasattr(socket, "SO_PEERCRED"):
         raise ContextError("peer_unavailable")
     try:
-        return struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        return struct.unpack(
+            "iII", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+        )
     except (OSError, struct.error):
         raise ContextError("peer_unavailable") from None
 

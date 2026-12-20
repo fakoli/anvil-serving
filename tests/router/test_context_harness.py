@@ -225,3 +225,33 @@ def test_malformed_spec_fails_closed(tmp_path, capsys):
     assert main(["--spec", str(spec)]) == 1
     captured = capsys.readouterr()
     assert captured.out == "" and captured.err == "Context lookup failed (invalid_export)\n"
+
+
+def test_failed_local_tool_index_releases_snapshot_and_epoch(tmp_path, monkeypatch):
+    from anvil_serving.context import authority
+
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "config", "user.email", "example@example.test")
+    git(tmp_path, "config", "user.name", "Example")
+    (tmp_path / "source.txt").write_text("approved source")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-qm", "fixture")
+    scope = dict(
+        root=tmp_path, collection="example", revision=git(tmp_path, "rev-parse", "HEAD"), epoch=1
+    )
+    candidate = prepare_candidate(**scope, paths=["source.txt"])
+
+    def fail_index(*args):
+        raise RuntimeError("index failed")
+
+    monkeypatch.setattr(authority, "LexicalIndex", fail_index)
+    # Keep the failed instance alive so garbage collection cannot hide a leak.
+    tool = LocalContextTool.__new__(LocalContextTool)
+    with pytest.raises(RuntimeError, match="index failed"):
+        tool.__init__(
+            **scope, reviewed=candidate["reviewed"], approved_manifest=candidate["manifest"]
+        )
+    assert tool._authority._permit is tool._authority._index is None
+    with pytest.raises(ContextError, match="inactive"), tool._owner.read():
+        pytest.fail("failed startup retained an active snapshot")
+    assert not tool._owner._path.parent.exists()

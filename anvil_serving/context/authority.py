@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import threading
 import time
 from dataclasses import dataclass
@@ -48,6 +47,7 @@ class Authority:
         self._field_index = field_index
         self._owner = owner
         self._clock = clock
+        self._clock_high_water = 0
         self._lock = threading.RLock()
         self._permit = None
         self._index = None
@@ -130,12 +130,17 @@ class Authority:
 
     def _check(self, grant, snapshot):
         now = self._clock()
+        if type(now) not in (int, float) or not 0 < now < float("inf"):
+            raise ContextError("denied")
+        # Once expiry has been observed, a clock correction must not undo it.
+        with self._lock:
+            self._clock_high_water = max(self._clock_high_water, now)
+            now = self._clock_high_water
         if not (
             grant.caller.scoped_context_read is True
             and grant.caller.principal
             and grant.caller.client
             and all(isinstance(v, str) and v for v in vars(grant.destination).values())
-            and math.isfinite(now)
             and type(grant.expires) in (int, float)
             and grant.expires <= 253402300799
             and 0 < now < grant.expires

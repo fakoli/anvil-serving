@@ -104,11 +104,11 @@ def finish_publication(
             if generation is None or generation.grant != grant:
                 raise ContextError("cancelled")
             generations._validator._check(grant, generation.snapshot)
-            if not valid():
-                raise ContextError("cancelled")
             verified_at = time.time()
             response = generations.status()
             with threads_lock:
+                if not valid():
+                    raise ContextError("cancelled")
                 old = current_owner[0]
                 current_owner[0] = owner_entry
                 if old is not None:
@@ -236,6 +236,7 @@ def configured_view(config):
     }
     if (
         set(config) not in (expected, expected | {"package"})
+        or ("package" in config and not isinstance(config["package"], str))
         or type(config["version"]) is not int
         or config["version"] != 1
     ):
@@ -251,7 +252,7 @@ def configured_view(config):
         or set(config["destination"])
         != {"alias", "route_revision", "endpoint", "model_revision", "template", "tokenizer"}
         or type(config["peer_uid"]) is not int
-        or config["peer_uid"] < 0
+        or not 0 <= config["peer_uid"] < 2**32 - 1
         or any(not isinstance(value, str) or not value for value in config["caller"].values())
         or any(not isinstance(value, str) or not value for value in config["destination"].values())
         or type(config["peer_pid"]) is not int
@@ -316,10 +317,10 @@ def launch_worker(config_path, directory):
     The child exits if its launcher disappears before accepting custody.
     """
     import os
-    import select
     import socket
     import subprocess
     import sys
+    import threading
 
     directory = _private_directory(directory)
     read_protected_config(config_path)
@@ -352,23 +353,27 @@ def launch_worker(config_path, directory):
             start_new_session=True,
         )
         child.close()
-        if not select.select([parent], [], [], 10)[0] or parent.recv(1) != b"R":
+        parent.settimeout(10)
+        if parent.recv(1) != b"R":
             raise ContextError("startup_failed")
-        parent.sendall(b"A")
-        import threading
-
         threading.Thread(target=process.wait, daemon=True).start()
+        parent.sendall(b"A")
         return {"pid": process.pid, "started": True, "applied": True}
-    except (OSError, ContextError):
+    except BaseException as error:
+        # EOF releases an unacknowledged worker through its owned-path cleanup.
+        parent.close()
         if process is not None:
-            if process.poll() is None:
-                process.terminate()
             try:
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 process.kill()
-                process.wait()
-        raise ContextError("startup_failed") from None
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    raise ContextError("shutdown_pending") from None
+        if isinstance(error, (OSError, ContextError, RuntimeError)):
+            raise ContextError("startup_failed") from None
+        raise
     finally:
         parent.close()
         child.close()
@@ -402,12 +407,7 @@ def _worker(config_path, directory, handshake_descriptor):
         raise ContextError("invalid_config")
     observer = git_ref_observer(Path(initial_root), initial_ref)
 
-    policy_guard = threading.local()
-
     def policy():
-        cancelled = getattr(policy_guard, "cancelled", None)
-        if cancelled is not None and cancelled():
-            raise ContextError("cancelled")
         current, _, fingerprint = _read_protected_config(config_path)
         if current.get("root") != initial_root or current.get("ref") != initial_ref:
             raise ContextError("invalid_config")
@@ -631,9 +631,6 @@ def _worker(config_path, directory, handshake_descriptor):
                             disconnect.register(
                                 connection, select.POLLHUP | select.POLLERR | select.POLLNVAL
                             )
-                            policy_guard.cancelled = lambda: (
-                                time.monotonic() >= deadline or bool(disconnect.poll(0))
-                            )
                             selected, content, expected = _read_protected_config(config_path)
                             if payload["config_sha256"] != hashlib.sha256(content).hexdigest():
                                 raise ContextError("denied")
@@ -648,10 +645,20 @@ def _worker(config_path, directory, handshake_descriptor):
                                 )
                                 if peer_poller.poll(0):
                                     raise ContextError("denied")
+
+                                def refresh_cancelled():
+                                    return (
+                                        closing.is_set()
+                                        or authority_version[0] != refresh_version
+                                        or time.monotonic() >= deadline
+                                        or bool(disconnect.poll(0))
+                                        or bool(peer_poller.poll(0))
+                                    )
+
                                 generations.hint()
                                 generations.tick()
                                 with authority_lock:
-                                    if authority_version[0] != refresh_version or closing.is_set():
+                                    if refresh_cancelled():
                                         raise ContextError("cancelled")
                                     approval = generations.approve(
                                         snapshot,
@@ -664,6 +671,7 @@ def _worker(config_path, directory, handshake_descriptor):
                                     grant,
                                     approved_sha256=selected["manifest"],
                                     approval=approval,
+                                    cancelled=refresh_cancelled,
                                 )
                                 response = finish_publication(
                                     generations,
@@ -677,12 +685,7 @@ def _worker(config_path, directory, handshake_descriptor):
                                     ),
                                     authority_lock,
                                     threads_lock,
-                                    lambda: (
-                                        authority_version[0] == refresh_version
-                                        and not closing.is_set()
-                                        and not policy_guard.cancelled()
-                                        and not peer_poller.poll(0)
-                                    ),
+                                    lambda: not refresh_cancelled(),
                                     verification_time,
                                 )
                                 peer_descriptor = None
@@ -690,8 +693,6 @@ def _worker(config_path, directory, handshake_descriptor):
                                 if peer_descriptor is not None:
                                     os.close(peer_descriptor)
                         finally:
-                            if hasattr(policy_guard, "cancelled"):
-                                del policy_guard.cancelled
                             refresh_slot.release()
                     elif action in {"revoke", "suspend", "cleanup"}:
                         with authority_lock:

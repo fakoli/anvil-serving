@@ -1669,3 +1669,68 @@ def test_high_water_ignores_monotonic_and_invalid_samples():
     publish(owner, fresh_view, fresh_grant, approved_sha256=fresh_view.sha256)
     assert owner._wall_clock_high_water == 2
     owner.close()
+
+
+@POSIX_STORAGE
+@pytest.mark.parametrize("boundary", [1, 2, 3, 4])
+def test_request_cancellation_at_publication_fences(tmp_path, monkeypatch, boundary):
+    directory = tmp_path / "state"
+    revision = "a" * 40
+    owner = Generations(lambda: revision, clock=lambda: 1, directory=directory)
+    owner.tick()
+    first, grant = view(revision, 1, b"old")
+    publish(owner, first, grant, approved_sha256=first.sha256)
+    second, candidate = view(revision, 2, b"new")
+    approval = owner.approve(second, candidate, approved_sha256=second.sha256, expected_policy=None)
+    validate = owner._validate_publication
+    visits = 0
+
+    def count(*args, **kwargs):
+        nonlocal visits
+        visits += 1
+        validate(*args, **kwargs)
+
+    monkeypatch.setattr(owner, "_validate_publication", count)
+    with pytest.raises(ContextError, match="^cancelled$"):
+        owner.publish(
+            second,
+            candidate,
+            approved_sha256=second.sha256,
+            approval=approval,
+            cancelled=lambda: visits == boundary,
+        )
+    assert visits == boundary
+    assert owner.status()["epoch"] == (1 if boundary == 1 else 2)
+    assert not owner.status()["building"]
+    assert not list(directory.glob("staging-*"))
+    assert not (directory / "generation-2").exists()
+    with owner.bind(CALLER, DESTINATION, "project", revision) as active:
+        assert active.evaluate(dict) == {"code.py": b"old"}
+    owner.close()
+
+
+@pytest.mark.parametrize("fault", ["changed", "unavailable"])
+def test_cancelled_request_cannot_mask_observed_policy_fault(fault):
+    policy = ["original"]
+    revision = "a" * 40
+    owner = Generations(lambda: revision, clock=lambda: 1, observe_policy=lambda: policy[0])
+    owner.tick()
+    first, grant = view(revision, 1, b"old")
+    publish(owner, first, grant, approved_sha256=first.sha256)
+    second, candidate = view(revision, 2, b"new")
+    approval = owner.approve(
+        second, candidate, approved_sha256=second.sha256, expected_policy="original"
+    )
+    policy[0] = "changed" if fault == "changed" else object()
+    reason = "policy_conflict" if fault == "changed" else "observation_failed"
+    with pytest.raises(ContextError, match=reason):
+        owner.publish(
+            second,
+            candidate,
+            approved_sha256=second.sha256,
+            approval=approval,
+            cancelled=lambda: True,
+        )
+    assert owner.status()["active"] is None
+    assert owner.status()["epoch"] == 1
+    owner.close()
