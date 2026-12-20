@@ -51,8 +51,8 @@ def test_guarded_retain_is_explicitly_queued_and_never_exposes_token():
     assert not calls
     assert observed[0]["path"] == "/v1/memory"
     assert observed[0]["bank"] == "fixture-bank"
-    assert observed[0]["payload"] == {"items": [{"content": "only this private fact", "tags": ["test"]}],
-                                       "async": False}
+    assert len(observed[0]["payload_sha256"]) == 64
+    assert json.dumps(observed[0]).count("only this private fact") == 1
     assert "test-secret" not in json.dumps(observed[0])
 
 

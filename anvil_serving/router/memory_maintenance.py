@@ -9,7 +9,7 @@ import threading
 import time
 
 from .admission import RouterAdmissionClosed
-from .memory import DeferredRejected
+from .memory import DeferredRejected, DeferredUnavailable
 from .memory_outbox import MemoryOutbox
 
 
@@ -148,8 +148,14 @@ class MemoryMaintenance:
                     except PermissionError:
                         self.outbox.reject_before_send(entry.entry_id)
                         return True
+                    except Exception:
+                        self.outbox.retry_before_send(entry.entry_id)
+                        return True
                     try:
                         result = self._deliver(entry.body, principal)
+                    except DeferredUnavailable:
+                        self.outbox.retry_before_send(entry.entry_id)
+                        return True
                     except DeferredRejected:
                         self.outbox.reject_before_send(entry.entry_id)
                         return True

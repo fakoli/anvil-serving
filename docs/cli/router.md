@@ -463,8 +463,10 @@ new deferred writes. Delivery resumes automatically after readmission and a
 fresh identity check. It rechecks the original key, account or device, route
 and bank authorization. There is no alternate inference tier.
 
-The authenticated transition response includes aggregate `memory_writes`
-counts. Watch `pending` drain. A revoked binding becomes `rejected`. A
+Tier status without a member selector includes aggregate `memory_writes`
+counts. Whole-router and individual member status omit those counts. Watch `pending` drain. Temporary failures before transport delay
+that bank's queue for five seconds. A revoked binding becomes `rejected`.
+Its content is erased and its receipt is evicted when space is needed. A
 `sending` row that survives a crash or an uncertain acknowledgement needs
 operator reconciliation and blocks later writes to that bank. Other banks
 can proceed. Preserve the queue across rollback. Check the native bank before

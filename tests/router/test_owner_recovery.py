@@ -139,3 +139,52 @@ def test_supported_native_restart_recovers_and_readmits_new_generation(config, m
         server.server_close()
         thread.join(3)
         assert not thread.is_alive()
+
+
+def test_managed_owner_queues_http_retain_without_dispatch(config, monkeypatch):
+    from http.client import HTTPConnection
+    from anvil_serving.router.internal import UsageInvocation
+    from anvil_serving.router.memory import MemoryRouter
+
+    keys = KeyStore(load_server_config(config).api_keys_path)
+    metadata, secret = keys.create("device", ["memory.fixture"], ["/v1/memory"])
+    with config.open("a") as stream:
+        stream.write(f'''
+[[router.memory_routes]]
+alias = "memory.fixture"
+principal = "{metadata['key_id']}"
+backend = "hindsight"
+bank = "fixture-bank"
+base_url = "http://127.0.0.1:4318"
+auth_env = "TEST_HINDSIGHT"
+''')
+    dispatched = []
+    monkeypatch.setattr(UsageInvocation, "dispatch", lambda self: dispatched.append(self))
+    server = build_server(str(config), host="127.0.0.1", port=0,
+                          backends={"primary-local": StaticBackend([]), "omni-local": StaticBackend([])},
+                          env={"SYNTHETIC_AUTH": "synthetic", "TEST_HINDSIGHT": "fixture"})
+    owner = server.anvil_router_admission
+    assert isinstance(server.anvil_memory, MemoryRouter)
+    server.anvil_memory._transport = lambda *_args, **_kwargs: dispatched.append("transport")
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+    thread.start()
+    conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+    try:
+        server.anvil_routing.quiesce_tier("primary-local")
+        conn.request("POST", "/v1/memory", json.dumps({"alias": "memory.fixture", "operation": "retain",
+                     "arguments": {"content": "private note"}}),
+                     {"Authorization": "Bearer " + secret, "Content-Type": "application/json"})
+        response = conn.getresponse()
+        receipt = json.loads(response.read())
+        assert response.status == 200, receipt
+        assert receipt["queued"] and not receipt["ok"] and receipt["receipt_id"]
+        assert not dispatched and owner.memory_maintenance.status()["pending"] == 1
+    finally:
+        conn.close()
+        server.shutdown()
+        thread.join(3)
+        # This in-process fake has no remote terminal gap.
+        monkeypatch.setitem(owner._observers, "memory", lambda: (0, False))
+        token = owner.quiesce_router(confirm=True, dry_run=False)["barrier_token"]
+        owner.consume(token)
+        server.server_close()

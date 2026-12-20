@@ -203,3 +203,28 @@ def test_bot_delivery_requires_the_live_enrolled_device():
     enrolled.device_id = "100.64.0.11"
     with pytest.raises(PermissionError):
         current_writer(keys, policy, intent, reader)
+
+
+@pytest.mark.parametrize("failure", ["writer", "dispatch"])
+def test_only_predispatch_failure_is_retried(system, monkeypatch, failure):
+    routing, memory, writes, _, calls = system
+    routing.quiesce_tier("local")
+    assert memory.dispatch(REQUEST, principal=KEY)["queued"]
+    routing.readmit_tier("local")
+
+    def unavailable(*args, **kwargs):
+        raise MemoryError(503, "memory_busy", "local check busy")
+
+    with monkeypatch.context() as patch:
+        if failure == "writer":
+            patch.setattr(writes, "_writer", unavailable)
+        else:
+            patch.setattr(memory, "dispatch", unavailable)
+        assert writes.deliver_one()
+    assert not calls and writes.status()["pending"] == 1
+    assert not writes.deliver_one()
+    import time
+    later = time.time() + 10
+    monkeypatch.setattr(time, "time", lambda: later)
+    assert writes.deliver_one()
+    assert len(calls) == 1 and writes.status()["total"] == 0

@@ -150,3 +150,19 @@ def test_secure_delete_and_malformed_row_fail_closed(tmp_path):
         with pytest.raises(MemoryOutboxError, match="claim failed"):
             outbox.claim_next()
         assert outbox.counts() == counts(0, 1)
+
+
+def test_predispatch_delay_respects_fifo_and_rejection_releases_capacity(tmp_path):
+    with MemoryOutbox(outbox_path(tmp_path), max_entries=3) as outbox:
+        first = outbox.enqueue("alpha", {"n": 1})
+        outbox.enqueue("alpha", {"n": 2})
+        other = outbox.enqueue("beta", {"content": "unique rejected payload"})
+        assert outbox.claim_next().entry_id == first
+        outbox.retry_before_send(first)
+        assert outbox.claim_next().entry_id == other
+        outbox.reject_before_send(other)
+        assert b"unique rejected payload" not in outbox.path.read_bytes()
+        assert outbox.claim_next() is None
+        fresh = outbox.enqueue("beta", {"n": 3})
+        assert outbox.counts() == counts(3, 0)
+        assert outbox.claim_next().entry_id == fresh

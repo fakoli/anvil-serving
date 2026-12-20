@@ -122,6 +122,10 @@ class MemoryError(Exception):
         self.message = message
 
 
+class DeferredUnavailable(Exception):
+    """Temporary local failure proven to precede any retain transport."""
+
+
 class DeferredRejected(MemoryError):
     """A queued retain was conclusively denied before it reached Hindsight."""
 
@@ -236,7 +240,7 @@ class MemoryRouter:
             "bank": bank,
             "operation": "retain",
             "arguments": dict(arguments),
-            "payload": dict(payload),
+            "payload_sha256": hashlib.sha256(_canonical_json(payload)).hexdigest(),
         }
         if requested_bank is not None:
             intent["requested_bank"] = requested_bank
@@ -282,7 +286,7 @@ class MemoryRouter:
             stable = json.loads(_canonical_json(intent).decode("utf-8"))
             required = {"version", "kind", "principal_key_id", "principal_category", "principal_owner",
                         "verified_device_id", "verified_tailscale_sha256", "path",
-                        "alias", "route_binding_sha256", "bank", "operation", "arguments", "payload"}
+                        "alias", "route_binding_sha256", "bank", "operation", "arguments", "payload_sha256"}
             if set(stable) - (required | {"grant_id", "requested_bank", "require_governed"}) or not required <= set(stable):
                 raise ValueError
             if (stable["version"] != 1 or stable["kind"] not in {"direct", "grant"}
@@ -291,7 +295,7 @@ class MemoryRouter:
                     or not isinstance(stable["route_binding_sha256"], str) or len(stable["route_binding_sha256"]) != 64
                     or not isinstance(stable["bank"], str) or not memory_access.BANK.fullmatch(stable["bank"])
                     or stable["path"] not in {"/v1/memory", "/v1/memory/mcp"}
-                    or not isinstance(stable["arguments"], dict) or not isinstance(stable["payload"], dict)):
+                    or not isinstance(stable["arguments"], dict) or not isinstance(stable["payload_sha256"], str)):
                 raise ValueError
             if stable["kind"] == "grant":
                 if set(stable) - (required | {"grant_id"}) or not isinstance(stable.get("grant_id"), str):
@@ -335,10 +339,14 @@ class MemoryRouter:
             if not acknowledged:
                 raise MemoryError(503, "memory_unavailable", "deferred memory write acknowledgement is unavailable")
             return result
-        except MemoryError as error:
-            if not self._deferred_retain.transport_started and error.status in {401, 403, 404, 422}:
-                raise DeferredRejected() from error
+        except DeferredRejected:
             raise
+        except Exception as error:
+            if self._deferred_retain.transport_started:
+                raise
+            if isinstance(error, MemoryError) and error.status in {401, 403, 404, 422}:
+                raise DeferredRejected() from error
+            raise DeferredUnavailable() from error
         finally:
             self._deferred_retain.expected_intent_digest = prior_digest
             self._deferred_retain.transport_started = prior_started
@@ -482,7 +490,8 @@ class MemoryRouter:
             if invocation is not None:
                 from .usage_store import RouteAssociation
                 invocation.route = RouteAssociation(route_id=route.alias)
-                invocation.dispatch()
+                if operation != "retain":
+                    invocation.dispatch()
             if operation in {"invalidate", "restore"}:
                 # Independently granted detail is required for safe preflight and reconciliation.
                 if governed:
@@ -511,8 +520,11 @@ class MemoryRouter:
                 if receipt_id is not None:
                     return {"alias": route.alias, "backend": "hindsight", "operation": "retain",
                             "ok": False, "queued": True, "receipt_id": receipt_id}
-                if retain_intent is not None and getattr(self._deferred_retain, "expected_intent_digest", None) is not None:
-                    self._deferred_retain.transport_started = True
+                if retain_intent is not None:
+                    if invocation is not None:
+                        invocation.dispatch()
+                    if getattr(self._deferred_retain, "expected_intent_digest", None) is not None:
+                        self._deferred_retain.transport_started = True
                 raw = self._transport(
                     route.base_url.rstrip("/") + "/v1/default/banks" + (
                         "?limit=" + str(page_limit) + "&offset=" + str(offset) if operation == "banks"
@@ -764,7 +776,8 @@ class MemoryRouter:
             if invocation is not None:
                 from .usage_store import RouteAssociation
                 invocation.route = RouteAssociation(route_id=route.alias)
-                invocation.dispatch()
+                if operation != "retain":
+                    invocation.dispatch()
             retain_intent = None
             if operation == "retain":
                 retain_intent = self._retain_intent(kind="grant", principal=principal, route=route, bank=bank,
@@ -773,8 +786,11 @@ class MemoryRouter:
                 if receipt_id is not None:
                     return {"grant_id": grant_id, "operation": "retain", "ok": False,
                             "queued": True, "receipt_id": receipt_id}
-                if retain_intent is not None and getattr(self._deferred_retain, "expected_intent_digest", None) is not None:
-                    self._deferred_retain.transport_started = True
+                if retain_intent is not None:
+                    if invocation is not None:
+                        invocation.dispatch()
+                    if getattr(self._deferred_retain, "expected_intent_digest", None) is not None:
+                        self._deferred_retain.transport_started = True
                 raw = self._transport(route.base_url.rstrip("/") + "/v1/default/banks/" + quote(bank, safe="") + _PATHS[operation],
                                       data=json.dumps(payload, separators=(",", ":")).encode(),
                                       headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},

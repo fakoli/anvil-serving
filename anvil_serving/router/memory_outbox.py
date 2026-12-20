@@ -17,6 +17,7 @@ import secrets
 import sqlite3
 import stat
 import threading
+import time
 from typing import Any, Mapping
 
 
@@ -122,7 +123,7 @@ class MemoryOutbox:
             self._db.execute(
                 "CREATE TABLE IF NOT EXISTS deferred_retains ("
                 "ordinal INTEGER PRIMARY KEY AUTOINCREMENT, entry_id TEXT NOT NULL UNIQUE, "
-                "bank TEXT NOT NULL, body TEXT NOT NULL, state TEXT NOT NULL "
+                "bank TEXT NOT NULL, body TEXT NOT NULL, retry_at REAL NOT NULL DEFAULT 0, state TEXT NOT NULL "
                 "CHECK(state IN ('pending','sending','rejected')))"
             )
             self._db.execute("CREATE INDEX IF NOT EXISTS deferred_retains_next ON deferred_retains(state, bank, ordinal)")
@@ -162,8 +163,13 @@ class MemoryOutbox:
                 self._db.execute("BEGIN IMMEDIATE")
                 count = self._db.execute("SELECT count(*) FROM deferred_retains").fetchone()[0]
                 if count >= self._max_entries:
-                    self._db.execute("ROLLBACK")
-                    raise MemoryOutboxError("outbox is full")
+                    removed = self._db.execute(
+                        "DELETE FROM deferred_retains WHERE ordinal=(SELECT min(ordinal) "
+                        "FROM deferred_retains WHERE state='rejected')"
+                    ).rowcount
+                    if not removed:
+                        self._db.execute("ROLLBACK")
+                        raise MemoryOutboxError("outbox is full")
                 self._db.execute("INSERT INTO deferred_retains(entry_id,bank,body,state) VALUES(?,?,?,'pending')",
                                  (entry_id, checked_bank, encoded))
                 self._db.execute("COMMIT")
@@ -199,10 +205,10 @@ class MemoryOutbox:
                 self._db.execute("BEGIN IMMEDIATE")
                 row = self._db.execute(
                     "SELECT pending.entry_id,pending.bank,pending.body FROM deferred_retains AS pending "
-                    "WHERE pending.state='pending' AND NOT EXISTS ("
+                    "WHERE pending.state='pending' AND pending.retry_at <= ? AND NOT EXISTS ("
                     "SELECT 1 FROM deferred_retains AS prior "
-                    "WHERE prior.bank=pending.bank AND prior.state='sending' AND prior.ordinal<pending.ordinal) "
-                    "ORDER BY pending.ordinal ASC LIMIT 1"
+                    "WHERE prior.bank=pending.bank AND prior.state!='rejected' AND prior.ordinal<pending.ordinal) "
+                    "ORDER BY pending.ordinal ASC LIMIT 1", (time.time(),)
                 ).fetchone()
                 if row is None:
                     self._db.execute("COMMIT")
@@ -246,6 +252,17 @@ class MemoryOutbox:
                     pass
                 raise MemoryOutboxError("outbox acknowledgement failed") from error
 
+    def retry_before_send(self, entry_id: str) -> None:
+        """Delay an unsent row without overtaking it or stalling other banks."""
+        with self._lock:
+            self._ready()
+            changed = self._db.execute(
+                "UPDATE deferred_retains SET state='pending', retry_at=? WHERE entry_id=? AND state='sending'",
+                (time.time() + 5, entry_id),
+            ).rowcount
+            if changed != 1:
+                raise MemoryOutboxError("outbox retry is unavailable")
+
     def reject_before_send(self, entry_id: str) -> None:
         """Terminally reject a claimed item when fresh local checks deny it.
 
@@ -259,7 +276,7 @@ class MemoryOutbox:
             try:
                 self._db.execute("BEGIN IMMEDIATE")
                 changed = self._db.execute(
-                    "UPDATE deferred_retains SET state='rejected' WHERE entry_id=? AND state='sending'", (entry_id,)
+                    "UPDATE deferred_retains SET state='rejected', body='{}' WHERE entry_id=? AND state='sending'", (entry_id,)
                 ).rowcount
                 if changed != 1:
                     self._db.execute("ROLLBACK")
