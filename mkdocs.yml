@@ -104,6 +104,7 @@ nav:
           - Context, agentic, and SWE jobs: benchmarks/context-agentic-swe.md
           - Repository context evaluation: design/repository-context-evaluation.md
           - Local context harness: context-harness.md
+          - AST code-section retrieval (v5): context-v5-retrieval.md
           - Experimental context lab: context-lab.md
           - Finding publication format: benchmarks/finding-format.md
           - External benchmarks: EXTERNAL-BENCHMARKS.md

@@ -52,6 +52,7 @@ published findings instead, open [Benchmark results](../benchmarks/results.md).
 
 ## Go deeper
 
+- [AST code-section retrieval (`v5`)](../context-v5-retrieval.md) — how opt-in code-aware retrieval works, offline/live evidence, and KV-preserving turn-1 packing
 - [Benchmark results](../benchmarks/results.md) — every published finding as one record, with charts
 - [Methodology and evidence rules](../benchmarks/methodology.md)
 - [Context, agentic, and SWE jobs](../benchmarks/context-agentic-swe.md)
