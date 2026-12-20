@@ -1,0 +1,156 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set/v1",
+  "campaign": {
+    "id": "2026-12-20-deepseek-v41-flash-1214-qad-flare-v077",
+    "date": "2026-12-20",
+    "evidence_labels": [
+      "functional",
+      "capacity",
+      "quality"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "lil-bench-result/1",
+    "anvil-serving.cache-patch-smoke/v1",
+    "anvil-serving.benchmark-decision-summary/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "68753a2948af1ec7c44d0981c1e3828f1bf67482e580cdc812b7a7dead326e23",
+          "bytes": 1449
+        }
+      ],
+      "reason": "Human index for the sanitized Flare v0.7.7 evidence bundle."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        {
+          "path": "source-registry.json",
+          "sha256": "7d10e2b3184e4d2a1cad09c8b7bd4b8ed92ef5e69c7b26a30877a9702e139885",
+          "bytes": 1756
+        }
+      ],
+      "reason": "Pinned model card, Dec 17 baseline, and local evidence references."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        {
+          "path": "workloads.json",
+          "sha256": "b0a3712b886d84135342795e8505e189366c452df531e696383f9d565272ef62",
+          "bytes": 791
+        }
+      ],
+      "reason": "Declares LIL standard/1, cache-salt smoke, and 3x 32K quality workloads."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        {
+          "path": "run-plan.json",
+          "sha256": "3ff15e46db2425380c58ea79d86cad618fa604e78e4f6b52d478d359bae5d40f",
+          "bytes": 510
+        },
+        {
+          "path": "coverage-and-gaps.md",
+          "sha256": "0b0e445459265bef520ed58d3d37bfa3872dc81b862b4d84998a476d82cc065a",
+          "bytes": 1499
+        }
+      ],
+      "reason": "Qualification gates, coverage inventory, and recorded gaps."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        {
+          "path": "configuration.json",
+          "sha256": "bbea452b20fa3ae65b095d6591ecf5a0a05ee5dd030e2b92da4d975583e52d40",
+          "bytes": 1696
+        }
+      ],
+      "reason": "Exact checkpoint revision, image digests, flags, and env changes."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        {
+          "path": "raw/v077-standard.json",
+          "sha256": "a60ebce0690d481c96648d9b4f4ce9c2b2cabb89c86a6c955fe51aa3b095d2e7",
+          "bytes": 138922
+        },
+        {
+          "path": "raw/v077-cache-patch-smoke.json",
+          "sha256": "e705c90af4364537b5ed1a463f0520287878bde26925650dce36adf3f22f6422",
+          "bytes": 2989
+        }
+      ],
+      "reason": "Sanitized LIL standard/1 extract and cache-salt timing-key smoke."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        {
+          "path": "friction-log.md",
+          "sha256": "5fe8482330080bd0f0db75b54ff9df4ece2f0b63ac80f61d88b1f1e795fb1aeb",
+          "bytes": 1063
+        }
+      ],
+      "reason": "Flag removals, CLI confirmation behavior, and sanitization notes."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        {
+          "path": "restoration.json",
+          "sha256": "b093858877d772fa0c68d5f90dad342a93e6ce30a678361f664f7a09ce758f96",
+          "bytes": 730
+        }
+      ],
+      "reason": "Promoted state, rollback preservation, and routed acceptance."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        {
+          "path": "summary.json",
+          "sha256": "0572cf68478dbb40aa162cc7356a4d8232f872a7361771801be44f9a255d4bb6",
+          "bytes": 3659
+        },
+        {
+          "path": "measurements.json",
+          "sha256": "57d3545d07d9d264d856dbe20b9ed84aaa1831c1c07fbe5002f0b56873808735",
+          "bytes": 2242
+        }
+      ],
+      "reason": "Structured decision summary and matched comparison table."
+    },
+    {
+      "role": "publication-summary",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No social or compact publication copy was requested; the dated finding is the public report."
+    }
+  ],
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 1 MiB",
+  "generated_from": "artifact-manifest-source.json"
+}

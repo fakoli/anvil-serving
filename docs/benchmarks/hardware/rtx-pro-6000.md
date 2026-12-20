@@ -9,6 +9,18 @@ GPUs are unchanged. Every entry below dated before 2026-12-13 was measured with
 margins, including the 2026-12-05 `keep 128 GB` result, describe that earlier
 configuration and are not current limits. The following campaign used the larger memory.
 
+## 2026-12-20 — Flash 1214 QAD on patched Flare v0.7.7
+
+Measured on the same two 96 GB Max-Q GPUs at 300 W each with 256 GB host RAM.
+The [Flare v0.7.7 upgrade finding](../../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077.md)
+held checkpoint `41a528b8` fixed while moving from `0.7.5-lil-dcp` to patched
+`v0.7.7` (`7af4768127` + `ff8441ea`): LIL `standard/1` stayed within −1.9% to +3.0%
+(`11/11`, `0` errors), `9/9` `32K` quality passed, `cache_salt` isolation passed,
+and GPU KV pool moved from `11,141,120` to `10,252,672` tokens (−8.0%).
+[Model dossier](../models/deepseek-v41-flash.md).
+
+<!-- benchmark-records:metrics:2026-12-20-deepseek-v41-flash-1214-qad-flare-v077 -->
+
 ## 2026-12-17 — Flash 1214 QAD comparison
 
 Measured on the same two 96 GB Max-Q GPUs at 300 W each with 256 GB host RAM.

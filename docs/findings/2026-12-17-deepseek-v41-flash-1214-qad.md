@@ -1,5 +1,7 @@
 # DeepSeek V4.1 Flash 1214 QAD vs pre-QAD on two RTX PRO 6000s
 
+**Follow-up, December 20** · [Patched Flare v0.7.7 runtime upgrade](2026-12-20-deepseek-v41-flash-1214-qad-flare-v077.md). The results below retain the December 17 `0.7.5-lil-dcp` baseline and rollback configuration.
+
 <!-- benchmark-result-card/v1 -->
 
 We selected the QAD checkpoint after bounded functional checks and kept the

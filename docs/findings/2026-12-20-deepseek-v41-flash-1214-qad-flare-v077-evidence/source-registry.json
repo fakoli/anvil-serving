@@ -1,0 +1,35 @@
+{
+  "schema": "anvil-serving.benchmark-source-registry/v1",
+  "sources": [
+    {
+      "id": "qad-card",
+      "url": "https://huggingface.co/local-inference-lab/DeepSeek-V4.1-Flash-1214-TrellisMX-2.35bpw-FLARE/blob/41a528b85c6770efbc7ac4ad46d53ba7a280fc6c/README.md",
+      "published_or_observed": "2026-12-20 observation",
+      "observed_at": "2026-12-20",
+      "age_class": "current-observation",
+      "evidence_type": "official model card",
+      "hardware_runtime_relevance": "Local claims require the matched two-GPU results; external sources are priors.",
+      "decision_impact": "Identical checkpoint revision held fixed across the runtime upgrade"
+    },
+    {
+      "id": "dec17-baseline",
+      "url": "https://github.com/fakoli/anvil-serving/blob/main/docs/findings/2026-12-17-deepseek-v41-flash-1214-qad.md",
+      "published_or_observed": "2026-12-17",
+      "observed_at": "2026-12-20",
+      "age_class": "current-observation",
+      "evidence_type": "local measurement",
+      "hardware_runtime_relevance": "Same host, checkpoint, TP2 topology, C16 slots, and 64G caches.",
+      "decision_impact": "Matched 0.7.5-lil-dcp baseline for LIL standard/1 comparison"
+    },
+    {
+      "id": "local-evidence",
+      "url": "https://github.com/fakoli/anvil-serving/tree/main/docs/findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077-evidence",
+      "published_or_observed": "2026-12-20 observation",
+      "observed_at": "2026-12-20",
+      "age_class": "current-observation",
+      "evidence_type": "local measurement",
+      "hardware_runtime_relevance": "Local claims require the matched two-GPU results; external sources are priors.",
+      "decision_impact": "Source of every local numerical claim for Flare v0.7.7"
+    }
+  ]
+}

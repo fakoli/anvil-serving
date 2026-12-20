@@ -4,16 +4,18 @@
 
 ## Current status and review date
 
-!!! info "Decision snapshot · 2026-12-17"
+!!! info "Decision snapshot · 2026-12-20"
 
-    - **Product role** — Flash 1214 QAD replaced pre-QAD for the primary deployment.
-    - **Selected configuration** — Flare 0.7.5-lil-dcp, non-DCP TP2, disk Engram, balanced scheduler and 16 slots on two RTX PRO 6000 Max-Q GPUs with 256 GB host RAM.
-    - **Evidence and bounded result** — Paired standard/1 speed checks, completion diagnostics and a 486-request scheduler screen. The shared GPU KV pool increased. No reliable tuning gain was established.
-    - **Decision** — QAD `current`, `promoted` with owner approval. Scheduler experiments `no-promotion`.
-    - **Important limitation** — Weights and runtime changed together. Two quality repetitions do not establish an intelligence gain. The apparent container RAM saving did not reduce host footprint.
-    - **Evidence cutoff and review date** — 2026-12-17.
+    - **Product role** — Flash 1214 QAD on patched Flare `v0.7.7` replaced `0.7.5-lil-dcp` for the primary deployment.
+    - **Selected configuration** — Patched Flare `v0.7.7` (`7af4768127` + `ff8441ea` `cache_gpu_n`/`cache_host_n` timing patch), non-DCP TP2, disk Engram `64G`, host prefix cache `64G`, balanced scheduler, adaptive MTP-7, and 16 slots on two RTX PRO 6000 Max-Q GPUs with 256 GB host RAM.
+    - **Evidence and bounded result** — Matched LIL `standard/1` (−1.9% to +3.0% vs Dec 17, `11/11`, `0` errors), `9/9` repeated `32K` quality, and `cache_salt` + `cache_gpu_n`/`cache_host_n` isolation smoke. GPU KV pool is `10,252,672` tokens (−8.0% vs `0.7.5-lil-dcp`).
+    - **Decision** — Patched Flare `v0.7.7` `current`, `promoted` with owner approval; `0.7.5-lil-dcp` retained as `rollback`.
+    - **Important limitation** — Single `standard/1` run per runtime build; upstream `#1277` lacks HTTP response-stream write/idle timeout (mitigated by loopback-only router); fleet provisioning remains `harness_convergence_pending`.
+    - **Evidence cutoff and review date** — 2026-12-20.
 
-[QAD comparison](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md) · [Earlier 1214 campaign](../../findings/2026-12-15-deepseek-v41-flash-1214.md)
+[Flare v0.7.7 upgrade](../../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077.md) · [QAD comparison](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md) · [Earlier 1214 campaign](../../findings/2026-12-15-deepseek-v41-flash-1214.md)
+
+<!-- benchmark-records:metrics:2026-12-20-deepseek-v41-flash-1214-qad-flare-v077 -->
 
 [Public LIL comparison](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md#public-local-inference-lab-comparison) · [Pre-QAD](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p) · [QAD](https://docker.local-inference-lab.ai/bench/runs/qPg-Mlm-bgnK). Single-stream decode gained 4.6–6.1% across the three contexts. At 16 streams, throughput stayed within 0.8% of pre-QAD.
 
@@ -25,11 +27,14 @@ The [QAD output budget test](../../findings/2026-12-17-deepseek-v41-flash-1214-q
 
 This dossier is distinct from the historical [DeepSeek V4 Flash 0731](deepseek-v4-flash.md) dossier. It tracks these trials on `Primary Node`'s dual RTX PRO 6000 Blackwell Max-Q pair:
 
-1. **2026-12-15 Flash 1214.** After testing both Engram storage modes and two slot limits, we kept the larger prefix cache and disk-backed tables. [See the results](../../findings/2026-12-15-deepseek-v41-flash-1214.md).
+1. **2026-12-20 Patched Flare `v0.7.7` runtime upgrade.** Held checkpoint `41a528b8` fixed while moving from `0.7.5-lil-dcp` to `v0.7.7` (`7af4768127` + `ff8441ea`). Matched LIL `standard/1` stayed within −1.9% to +3.0%, `9/9` `32K` quality passed, `cache_salt` isolation passed, and `0.7.5-lil-dcp` remained retained for rollback. [See the results](../../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077.md).
+2. **2026-12-15 Flash 1214.** After testing both Engram storage modes and two slot limits, we kept the larger prefix cache and disk-backed tables. [See the results](../../findings/2026-12-15-deepseek-v41-flash-1214.md).
 2. **2026-12-05 FLARE TrellisMX 2.35 bpw TP2 (promoted):** Solved the 128 GB host-RAM constraint cleanly via NVMe `O_DIRECT+io_uring` Engram with resident RAM scales (`5.72 GiB`) and a bounded row cache (`1 GiB` in Phase 1 validation, `32 GiB` in Phase 2 qualification and promotion), eliminating Selene shared-memory staging and leaving `47.36–50.11 GiB` free host RAM while qualifying `1,035,640` actual context tokens and `C=16` native concurrency. See [the 2026-12-05 finding](../../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark.md).
 3. **2026-10-15 EXL3 2.7 bpw diagnostics (historical, rejected/unqualified):** Earlier EXL3 diagnostics (`sudoingx/DeepSeek-V4.1-Flash-EXL3-2.7bpw@f7451e96`) retained compatibility-only Stage 2, bounded Stage 3 dummy-path (`r12`), Stage 4 checksum/basic diagnostics (`r7/r8`), full-role `r2/r3` resource-policy failures, and `r4` first-round Oracle8 failure. See [the 2026-10-15 replacement evaluation](../../findings/2026-10-15-replacement-evaluation.md).
 
 ## Immutable identity
+
+**2026-12-20** · Flash 1214 QAD revision `41a528b85c6770efbc7ac4ad46d53ba7a280fc6c`, patched Flare `v0.7.7` (`7af4768127` + `ff8441ea`, `sha256:23a76db867cb6a626d58ee79f611bd77929adacb233b1c28a37527f90a944c63`). [Full digests and flag deltas](../../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077-evidence/configuration.json).
 
 **2026-12-17** · Flash 1214 QAD revision `41a528b85c6770efbc7ac4ad46d53ba7a280fc6c`, Flare `8fee68f4`. [Both immutable image digests and flags](../../findings/2026-12-17-deepseek-v41-flash-1214-qad-evidence/configuration.json).
 
