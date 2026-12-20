@@ -76,6 +76,17 @@ def test_native_lexical_ablation_and_trim(development):
 
 
 @needs_accounting
+@pytest.mark.parametrize("field", ["disagreements", "depths"])
+@pytest.mark.parametrize("invalid", [True, 0.5])
+def test_rrf_counts_require_integers(development, field, invalid):
+    snapshot, _, _, plan = development
+    _, (row,) = replay._sweep(snapshot, {"one": "anchor"}, "rrf", 1)
+    row["trace"][field]["v4"] = invalid
+    with pytest.raises(ContextError):
+        replay._check_row(row, "one", plan["files"], "rrf")
+
+
+@needs_accounting
 def test_hop_keeps_at_most_three_novel_targets_even_with_one_seed(development):
     snapshot, *_ = development
     files = {
@@ -135,6 +146,42 @@ def test_real_owner_schedule_and_no_label_access(development, baseline):
     assert cell["task_count"] == 9 and cell["before"]["required_ranges"] == 9
     assert cell["after"]["range_hits"] == 0
     assert result["cells"]["v4"]["eligible"] is False
+
+
+@needs_accounting
+def test_transition_failures_retain_telemetry_and_validate_both_controls(development, baseline):
+    _, _, labels, plan = development
+    run = deepcopy(baseline)
+    run.pop("run_sha256")
+
+    def score():
+        sealed = replay._sealed(run, "run_sha256")
+        return replay.score_replay(plan, {"v1": sealed}, labels)["cells"]["v1"]
+
+    steps = run["transitions"]
+    for index, name, status in ((0, "result", "refused"), (1, "oracle", "deadline")):
+        row = steps[index][name]
+        steps[index][name] = {
+            "task": "control",
+            "cost": row["cost"],
+            "lookup_ns": row["lookup_ns"],
+            "status": status,
+            "before": [],
+            "packed": 0,
+            "trace": {},
+        }
+    slow = steps[2]["oracle"]
+    slow["lookup_ns"] = slow["cost"]["wall_ns"] = 250_000_001
+    cell = score()
+    assert not cell["eligible"] and cell["incidents"] == 3
+    assert cell["refresh_count"] == 100 and cell["warm_ns"]["n"] == 1008
+
+    steps[0]["result"]["status"] = "unrecognized"
+    assert score() == {"eligible": False, "failure": "incomplete_or_invalid"}
+    steps[0]["result"]["status"] = "refused"
+    # A refusal by the first control must not hide malformed oracle telemetry.
+    steps[0]["oracle"]["cost"].pop("cpu_ns")
+    assert score() == {"eligible": False, "failure": "incomplete_or_invalid"}
 
 
 @needs_accounting

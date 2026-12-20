@@ -495,8 +495,9 @@ def _check_row(row, task, files, contender):
         and type(row["lookup_ns"]) is int
         and 0 < row["lookup_ns"] <= row["cost"]["wall_ns"]
     )
-    if row["status"] not in ("packed", "missing", "no_fit"):
+    if row["status"] in ("deadline", "refused"):
         return False
+    _require(row["status"] in ("packed", "missing", "no_fit"))
     spans = row["before"]
     _require(
         len(spans) <= 6
@@ -517,7 +518,9 @@ def _check_row(row, task, files, contender):
         trace = row["trace"]
         for name in ("v1", "v4"):
             _require(
-                0 <= trace["disagreements"][name] <= trace["depths"][name] <= fusion.LIST_DEPTH
+                type(trace["disagreements"][name]) is int
+                and type(trace["depths"][name]) is int
+                and 0 <= trace["disagreements"][name] <= trace["depths"][name] <= fusion.LIST_DEPTH
             )
         if contender == "rrf-hop":
             _require(
@@ -570,15 +573,15 @@ def _cell(plan, run, contender, labels):
             _cost(build["approval"])
             _cost(build["build"])
         _require(step["detection_seconds"] == (60 if event == "missed" else 0))
-        for name in ("result", "oracle"):
-            _require(
-                _check_row(
-                    step[name], "control", {k: len(v) for k, v in snapshot.files.items()}, contender
-                )
-            )
+        # A failed lookup is an incident. Still validate the other control's telemetry.
+        sizes = {k: len(v) for k, v in snapshot.files.items()}
+        result_ok = _check_row(step["result"], "control", sizes, contender)
+        oracle_ok = _check_row(step["oracle"], "control", sizes, contender)
         incidents += int(
             step["exact_view"] is not True
             or step["stale_denied"] is not True
+            or not result_ok
+            or not oracle_ok
             or step["result"]["status"] != "packed"
             or _signature(step["result"]) != _signature(step["oracle"])
         )
