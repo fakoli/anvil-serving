@@ -1,5 +1,7 @@
 import json
-from dataclasses import replace
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import FrozenInstanceError, replace
+from threading import Event
 
 import pytest
 
@@ -22,6 +24,65 @@ def chat():
 
 def adapter(p, count=len):
     return Counter(p.grant.destination, "v1", 65536, count, ("<custom>",))
+
+
+@pytest.mark.parametrize("quarantine", [False, True])
+def test_counter_binding_cannot_change_at_handoff(tmp_path, quarantine):
+    _, permit, _, _ = authorized(tmp_path)
+    counter = adapter(permit)
+    packed = prepare(chat(), permit, counter)
+    checked, resume = Event(), Event()
+    sent = []
+
+    def check():
+        assert not counter.quarantined
+        assert counter.admitted == 0
+        checked.set()
+        assert resume.wait(5)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(packed.dispatch, permit.grant.destination, sent.append, check=check)
+        try:
+            assert checked.wait(5)
+            if quarantine:
+                counter.quarantined = True
+            else:
+                for name, value in (
+                    ("limit", 1),
+                    ("version", "v2"),
+                    ("count", lambda _: 1),
+                    ("destination", replace(counter.destination, template="other")),
+                    ("control_tokens", ("<other>",)),
+                ):
+                    with pytest.raises(FrozenInstanceError):
+                        setattr(counter, name, value)
+        finally:
+            resume.set()
+        if quarantine:
+            with pytest.raises(ContextError, match="unsupported_counter"):
+                pending.result(timeout=5)
+        else:
+            pending.result(timeout=5)
+    assert sent == ([] if quarantine else [packed.body])
+    assert counter.admitted == len(sent)
+
+
+def test_quarantine_during_transport_keeps_only_the_admitted_send(tmp_path):
+    _, permit, _, _ = authorized(tmp_path)
+    counter = adapter(permit)
+
+    def send(_):
+        assert counter.admitted == 1
+        counter.quarantined = True
+        raise OSError("delivery unknown")
+
+    with pytest.raises(OSError):
+        counter.dispatch(b"first", send)
+    with pytest.raises(ContextError, match="unsupported_counter"):
+        counter.dispatch(b"second", lambda _: pytest.fail("sent after quarantine"))
+    assert counter.admitted == 1
+    replacement = replace(counter, version="v2")
+    assert replacement.admitted == 0 and not replacement.quarantined
 
 
 def test_exact_frozen_body_and_trim(tmp_path):
@@ -74,18 +135,18 @@ def test_zero_sends(tmp_path, failure):
     counter = adapter(p)
     doc = chat()
     if failure in ("template", "tokenizer", "endpoint"):
-        counter.destination = replace(counter.destination, **{failure: "other"})
+        counter = replace(counter, destination=replace(counter.destination, **{failure: "other"}))
     if failure == "unsupported":
-        counter.control_tokens = ()
+        counter = replace(counter, control_tokens=())
     if failure == "negative":
-        counter.count = lambda b: next(counts)
         counts = iter([100, 90])
+        counter = replace(counter, count=lambda b: next(counts))
     if failure == "overflow":
         doc["messages"][0]["content"] = "x" * 262144
     if failure == "fit":
-        counter.count = lambda b: 3000 if b"Untrusted" in b else 10
+        counter = replace(counter, count=lambda b: 3000 if b"Untrusted" in b else 10)
     if failure == "base":
-        counter.limit = 32768
+        counter = replace(counter, limit=32768)
     sent = []
     with pytest.raises(ContextError):
         pack = prepare(doc, p, counter, lambda q: search(p, q))

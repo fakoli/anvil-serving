@@ -124,8 +124,7 @@ def test_exact_transformed_body_and_charged_continuation(tmp_path):
 @pytest.mark.parametrize("overflow", [0, 1])
 def test_exact_context_window_reserves_full_output_and_safety(tmp_path, overflow):
     _, permit, _, _ = authorized(tmp_path)
-    counter = adapter(permit, lambda _: 100 + overflow)
-    counter.limit = 100 + 32 + 128
+    counter = replace(adapter(permit, lambda _: 100 + overflow), limit=100 + 32 + 128)
     ledger = session(permit, counter)
     if overflow:
         with pytest.raises(ContextError, match="no_fit"):
@@ -146,9 +145,9 @@ def test_late_drift_denies_dispatch_without_receipt(tmp_path, change):
     if change == "body":
         turn = replace(turn, body=b"{}", sha256=digest(b"{}"))
     elif change == "version":
-        counter.version = "v2"
+        ledger._counter = replace(counter, version="v2")
     elif change == "limit":
-        counter.limit -= 1
+        ledger._counter = replace(counter, limit=counter.limit - 1)
     elif change == "tokenizer":
         target[0] = replace(target[0], tokenizer="changed")
     elif change == "cancel":
@@ -555,7 +554,7 @@ def test_counter_binding_is_rechecked_after_waiting_for_admission(tmp_path):
     admit = counter.dispatch
 
     def changed_while_waiting(body, send, **kwargs):
-        counter.count = lambda _: 1
+        ledger._counter = replace(counter, count=lambda _: 1)
         return admit(body, send, **kwargs)
 
     counter.dispatch = changed_while_waiting

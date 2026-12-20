@@ -377,8 +377,7 @@ def test_oracle_attempt_scores_only_final_packed_records(study, tmp_path, monkey
 
     def prepare_case(*args, **kwargs):
         permit, counter, chat = prepare(*args, **kwargs)
-        counter.count = lambda body: len(body) // divisor
-        return permit, counter, chat
+        return permit, replace(counter, count=lambda body: len(body) // divisor), chat
 
     def send_case(body, timeout):
         reply = send(body, timeout)

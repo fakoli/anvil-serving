@@ -33,9 +33,9 @@ PACK_POLICY = {
 }
 
 
-@dataclass
-class Counter:
-    """A trusted template adapter counts the complete rendered body, including tools."""
+@dataclass(frozen=True)
+class _CounterBinding:
+    """Replace the adapter to change the trusted counting or rendering contract."""
 
     destination: Destination
     version: str
@@ -45,8 +45,18 @@ class Counter:
     _lock: threading.Lock = field(
         default_factory=threading.Lock, init=False, repr=False, compare=False
     )
-    _quarantined: bool = field(default=False, init=False)
-    admitted: int = field(default=0, init=False)
+
+
+class Counter(_CounterBinding):
+    """The binding is immutable. Only admission and quarantine change at runtime."""
+
+    _quarantined = False
+    _admitted = 0
+
+    @property
+    def admitted(self):
+        with self._lock:
+            return self._admitted
 
     @property
     def quarantined(self):
@@ -61,19 +71,16 @@ class Counter:
             self._quarantined = True
 
     def dispatch(self, body, send, *, check=None):
-        # Reserve admission under the quarantine lock. The final binding
-        # check and transport both run outside it.
+        # The callback may block or itself check quarantine. Admission commits
+        # only after it returns. Never hold the lock across callbacks or I/O.
+        if check is not None:
+            if self.quarantined:
+                raise ContextError("unsupported_counter")
+            check()
         with self._lock:
             if self._quarantined:
                 raise ContextError("unsupported_counter")
-            self.admitted += 1
-        if check is not None:
-            try:
-                check()
-            except BaseException:
-                with self._lock:
-                    self.admitted -= 1
-                raise
+            self._admitted += 1
         # Once the transport starts, even an exception may represent a send.
         return send(body)
 
