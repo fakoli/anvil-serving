@@ -286,12 +286,13 @@ class ToolBroker:
         tokens=16384,
         overlay=None,
         worktree=None,
+        strategy="v1",
     ):
         generations = owner.generations
         with session_view(
             owner, grant, peer_uid=peer_uid, peer_pid=peer_pid, overlay=overlay, worktree=worktree
         ) as permit:
-            session = _ToolSession(permit, reads, tokens, count)
+            session = _ToolSession(permit, reads, tokens, count, strategy=strategy)
             lock = threading.Lock()
             session_id = permit.session_id
 
@@ -328,12 +329,13 @@ class ToolBroker:
 class _ToolSession:
     """One search batch, then bounded follow-ups. A failed batch ends the attempt."""
 
-    def __init__(self, permit, reads, tokens, count):
+    def __init__(self, permit, reads, tokens, count, *, strategy="v1"):
         self._permit = permit
         self._reader = ReadSession(permit, reads=reads, tokens=tokens, count=count)
         self._count = count
         self._tokens = tokens
         self._remaining = reads
+        self._strategy = strategy
         self._handles = {}
         self._history = []
         self._ids = set()
@@ -442,7 +444,10 @@ class _ToolSession:
                 raise ContextError("deadline")
             if name == SEARCH:
                 matches = native_search(
-                    self._permit, args["question"], cancelled=lambda: time.monotonic() >= deadline
+                    self._permit,
+                    args["question"],
+                    strategy=self._strategy,
+                    cancelled=lambda: time.monotonic() >= deadline,
                 )
                 # Reserve at least one handle for each remaining search.
                 limit = 6 - len(self._handles) - (len(calls) - index - 1)

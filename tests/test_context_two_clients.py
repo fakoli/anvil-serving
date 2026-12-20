@@ -352,6 +352,27 @@ def test_chat_completions():
 
 
 @LOCAL
+def test_tool_broker_forwards_strategy(monkeypatch):
+    import anvil_serving.context_harness as context_harness
+
+    seen = []
+    real_native_search = context_harness.native_search
+
+    def capture(permit, question, *, strategy="v1", **kwargs):
+        seen.append(strategy)
+        return real_native_search(permit, question, strategy="v1", **kwargs)
+
+    monkeypatch.setattr(context_harness, "native_search", capture)
+    with approved() as owner, connected(ToolBroker(), owner, strategy="v5") as client:
+        client.apply(assistant(call()))
+    assert seen == ["v5"]
+    monkeypatch.undo()
+    with approved() as owner, connected(ToolBroker(), owner, strategy="unknown") as client:
+        with pytest.raises(ContextError, match="denied"):
+            client.apply(assistant(call()))
+
+
+@LOCAL
 def test_pi_and_chat_share_one_owner(tmp_path):
     binary = os.getenv("CONTEXT_TEST_PI")
     if not binary:

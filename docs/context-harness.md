@@ -40,7 +40,8 @@ the session, grant, path, worktree, revision, model or destination.
 The broker is an in-process lab adapter. The managed owner's existing data
 socket continues to accept queries only. To embed the adapter in an isolated
 test, open one `ToolBroker.session` per trusted peer with its expected Linux UID
-and PID, a counting function and budgets. Use the returned handler on a dedicated
+and PID, a counting function, budgets, and an optional `strategy` (defaults to
+`"v1"` and forwards to `providers.native_search`). Use the returned handler on a dedicated
 private Unix socket. Pass its session ID privately to `ChatTools` alongside
 the socket path and expected owner UID and PID. The two lookup slots, peer
 checks, single-use nonces, 8 KiB requests, 32 KiB replies and 250 ms exchange
