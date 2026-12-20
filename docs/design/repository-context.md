@@ -1,6 +1,6 @@
 # Repository context for Anvil Serving
 
-18 December 2026 · Proposed design after adversarial review · [ADR-0052](../adr/0052-opt-in-repository-context.md)
+18 December 2026 (updated 20 December 2026) · Accepted for Option 2 (client-only); Option 3 (shared gateway) on HOLD · [ADR-0052](../adr/0052-opt-in-repository-context.md)
 
 **Decision.** Build and evaluate a read-only retrieval library in a trusted harness first. Keep the direct router unchanged in that stage. A second stage can expose one explicit gateway operation if shared policy is useful across clients, the client experiment passes and the owner authorizes implementation. This document specifies both stages. No endpoints or commands below exist by virtue of this proposal.
 
@@ -129,3 +129,13 @@ The experimental source and synthetic foreground listener are not deployed
 prerequisites. Shared routing remains on hold; use requires its own evidence and
 authorization. The fixture does not validate the listener, external providers,
 live traffic, independent grading, or any production integration.
+
+## Closure decision, 20 December 2026
+
+The integration lab closed on **Option 2 (client-only)** under
+[ADR-0052](../adr/0052-opt-in-repository-context.md). Deterministic AST
+code-section retrieval (`v5` and `rrf-v5`) is documented in
+[context-v5-retrieval.md](../context-v5-retrieval.md) and shipped in PR #953
+(`d9e7707e3`) and PR #955 (`7337d17dd`). Phase 2 / Option 3 (shared router
+gateway, `G1`–`G6` / `T018`–`T020`) remains unstarted on **`HOLD`**. Ordinary
+chat, routing, and admission stay unchanged.

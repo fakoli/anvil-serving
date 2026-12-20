@@ -1,6 +1,6 @@
 # ADR-0052 — Explicit repository evidence for local chat
 
-- **Status:** Proposed
+- **Status:** Accepted (Option 2 client-only; Option 3 shared gateway on HOLD)
 - **Date:** 2026-12-18
 - **Relates to:** [ADR-0028](0028-serving-benchmarks-and-thin-capability-gateway.md), [ADR-0039](0039-capability-meta-router.md), [ADR-0046](0046-scoped-live-route-reconfiguration.md), [design](../design/repository-context.md)
 
@@ -30,3 +30,35 @@ No client or deployment needs to migrate. No implicit repository access follows 
 The 19 December 2026 [baseline](../design/repository-context.md#integration-lab-baseline-19-december-2026)
 pins the experimental and measured revisions and records the offline fixture's
 limits. It does not change this proposed decision or authorize a shared route.
+
+## Client-only decision and gateway hold (20 December 2026)
+
+Option 2 (local deterministic `v5`/`rrf-v5` retrieval library plus opt-in
+client-side turn-1 packing) is accepted and shipped on `main`:
+
+- Retrieval implementation (`v5` and `rrf-v5`): PR #953 (`d9e7707e3`).
+- Feature documentation: [context-v5-retrieval.md](../context-v5-retrieval.md),
+  PR #955 (`7337d17dd`).
+- Offline T014 development replay lifted before-packing required-range recall
+  23× (`1/31` to `23/31`, `74.2%`, `6.57 ms` warm p95, `0 B` duplication;
+  `17/31` at 4 B/tok proxy) while preserving frozen `v1`, `v4`, `rrf`, and
+  `rrf-hop` outputs byte-identically.
+- Directional live `C=4` warm evaluation against a local DeepSeek V4.1 Flash
+  endpoint (patched Flare `v0.7.7`, six calibration tasks, independent
+  bubblewrap graders, per-attempt `cache_salt`) showed Option 2 turn-1 packing
+  with ordinary tools (`B`: `9/18` solved, `3/6` majority, `18,128` output
+  tokens/solve, `63.3%` device prefix-cache reuse in the 3-rep confirmation)
+  outperformed ordinary tools alone (`A`: `7/18`, `2/6`, `23,790` output
+  tokens/solve) and strict opaque-handle tools (`I`: `1/6` in the 1-rep
+  screen), with zero task regressions.
+
+**Scope limits.** The six-task calibration runs (`18` + `36` attempts) are
+directional engineering evidence for an opt-in client integration, not a
+statistically powered held-out decision study (`T016`). The operator waived the
+full `144`-attempt (`T015`) and `3,024`-trajectory (`T016`) campaigns.
+
+**Shared gateway decision.** Option 3 (shared router gateway, `T018`–`T020` /
+`G1`–`G6`) is formally placed on **`HOLD`**. No second client requires
+centralized router enforcement, ordinary chat and router admission remain
+unchanged, and gateway implementation stays unstarted unless a future operator
+decision separately authorizes it.
