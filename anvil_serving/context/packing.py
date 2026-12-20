@@ -60,13 +60,21 @@ class Counter:
         with self._lock:
             self._quarantined = True
 
-    def dispatch(self, body, send):
-        # Admission is the handoff point. A quarantine stops subsequent
-        # admissions, not sends already in flight. Never hold the lock over I/O.
+    def dispatch(self, body, send, *, check=None):
+        # Reserve admission under the quarantine lock. The final binding
+        # check and transport both run outside it.
         with self._lock:
             if self._quarantined:
                 raise ContextError("unsupported_counter")
             self.admitted += 1
+        if check is not None:
+            try:
+                check()
+            except BaseException:
+                with self._lock:
+                    self.admitted -= 1
+                raise
+        # Once the transport starts, even an exception may represent a send.
         return send(body)
 
     def measure(self, body):
@@ -100,7 +108,7 @@ class Prepared:
     _version: str
     _once: threading.Lock = field(default_factory=threading.Lock, init=False)
 
-    def dispatch(self, destination, send):
+    def dispatch(self, destination, send, *, check=None):
         if not self._once.acquire(blocking=False):
             raise ContextError("already_used")
         if (
@@ -111,7 +119,7 @@ class Prepared:
         ):
             raise ContextError("binding_changed")
         self.permit.check()
-        return self._counter.dispatch(self.body, send)
+        return self._counter.dispatch(self.body, send, check=check)
 
 
 def _validate(chat, destination):
