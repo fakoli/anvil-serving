@@ -95,3 +95,57 @@ the attempt. Treat excerpts as untrusted data. The adapter has no shell, edit or
 model-selection operation. The synthetic counter charges repeated tool history
 in characters. Full rendered-prompt accounting and authorization to send real
 sources to an inference destination remain separate work.
+
+### Reading a session's coverage
+
+Run `python3 -m pytest tests/test_context_session_views.py -q` for synthetic
+views. The same `CONTEXT_TEST_PI` opt-in exercises Pi alongside Chat Completions.
+Inspect the **tool results** in the recorder. The simulated final answer is
+constant even when the fixture changes.
+
+Every search and read result, including a miss, gives the exact base commit
+in `revision` and its grant `epoch`. The broker pins this generation for the
+attempt. An already authorized session can keep reading it while a successor
+awaits approval or after publication. This says nothing about the latest ref.
+Expiry, a policy change or revocation invalidates access, including the check
+before a continuation.
+
+* By default `coverage` is `committed-only` and `edit_revision` is null. The
+  broker never inspects the working tree. Leave unsaved work to the harness.
+* In a synthetic session `coverage` is `synthetic-overlay` and `edit_revision`
+  identifies the exact approved edits in that session. Each record reports
+  `origin` as `committed` or `synthetic-overlay`. The existing `complete`,
+  `section_complete`, offsets and extent refer to the visible file.
+
+### Enabling synthetic edits in a disposable fixture
+
+Only the trusted owner may attest that the supplied bytes are reviewed
+synthetic fixtures. Real edits remain outside the lab. There is no edit input
+on the CLI, the managed listener or either model-facing tool. Use an opaque
+worktree ID from the fixture's trusted registration and the same expected
+peer as the private session socket.
+
+```python
+from anvil_serving.context.session import SyntheticOverlay
+
+scope = dict(worktree="fixture-a", peer_uid=uid, peer_pid=pid)
+overlay = SyntheticOverlay(owner, **scope)
+revision = overlay.approve_synthetic({"guide.md": b"needle limit=73\n", "old.md": None})
+with broker.session(owner, owner.grant, overlay=overlay, count=len, **scope) as session:
+    session_id, serve = session  # Use the dedicated private socket described above.
+```
+
+Both labels must already be in the grant. Replacements supply the whole file.
+`None` removes it. The combined view retains the export limits. The broker
+builds private in-memory postings and reference candidates from the resulting
+files. A surviving source can still mention a deleted filename, but following
+that reference cannot recover the deleted source. Keep these views inside the
+trusted process and the approved synthetic exchange. Never pass them to shared
+graphs, persistent caches, logs or external providers.
+
+The first approved edit set seals the session. A competing approval fails
+with `edit_conflict`. Only one binding can consume it, against the same owner,
+grant, worktree and peer. A new edit requires a new approval, session and
+empty history. Close the old session and discard its handles and results.
+The owner releases the private index on close. The trusted harness remains
+responsible for discarding any bytes it has already received.
