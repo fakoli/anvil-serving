@@ -124,6 +124,27 @@ def test_has_pending_and_definite_rejection_unblocks_only_that_bank(tmp_path):
             outbox.reject_before_send(first)
 
 
+def test_commit_returns_receipt_even_if_storage_becomes_unavailable(tmp_path, monkeypatch):
+    path = outbox_path(tmp_path)
+    with MemoryOutbox(path) as outbox:
+        database = outbox._db
+
+        class ChangeModeAfterCommit:
+            def execute(self, sql, *args):
+                result = database.execute(sql, *args)
+                if sql == "COMMIT":
+                    path.chmod(0o400)
+                return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(outbox, "_db", ChangeModeAfterCommit())
+            receipt = outbox.enqueue("first", {"n": 1})
+        with pytest.raises(MemoryOutboxError):
+            outbox.claim_next()
+        path.chmod(0o600)
+        assert outbox.claim_next().entry_id == receipt
+
+
 def test_sqlite_failure_rolls_back_without_accepting_the_entry(tmp_path, monkeypatch):
     class FailingDatabase:
         def __init__(self, database):

@@ -232,7 +232,8 @@ class MemoryOutbox:
                 except sqlite3.Error:
                     pass
                 raise MemoryOutboxError("outbox persistence failed") from error
-            self._ready()
+        # After COMMIT the worker owns the row. A later storage error must
+        # fence the next operation without suppressing this receipt.
         return entry_id
 
     def has_pending(self, bank: str) -> bool:
