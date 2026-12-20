@@ -6,7 +6,6 @@ The candidate manifest is not an approval or a grant.
 import argparse
 import json
 import re
-import secrets
 import sys
 import tempfile
 import threading
@@ -28,6 +27,7 @@ from anvil_serving.context.client import (
 from anvil_serving.context.evidence import ReadSession
 from anvil_serving.context.owner import DataNonces
 from anvil_serving.context.providers import native_search
+from anvil_serving.context.session import session_view
 from anvil_serving.context.transport import (
     DEADLINE_SECONDS,
     RESPONSE_LIMIT,
@@ -274,29 +274,26 @@ class ToolBroker:
         self._nonces = DataNonces()
 
     @contextmanager
-    def session(self, owner, grant, *, peer_uid, peer_pid, count, reads=6, tokens=16384):
-        if (
-            not isinstance(grant, Grant)
-            or grant != owner.grant
-            or grant.caller.scoped_context_read is not True
-            or type(grant.epoch) is not int
-            or not isinstance(grant.labels, frozenset)
-            or grant.destination.endpoint != "context-local"
-            or type(peer_uid) is not int
-            or peer_uid < 0
-            or type(peer_pid) is not int
-            or peer_pid <= 0
-        ):
-            raise ContextError("denied")
+    def session(
+        self,
+        owner,
+        grant,
+        *,
+        peer_uid,
+        peer_pid,
+        count,
+        reads=6,
+        tokens=16384,
+        overlay=None,
+        worktree=None,
+    ):
         generations = owner.generations
-        with generations.bind(
-            grant.caller, grant.destination, grant.collection, grant.revision
+        with session_view(
+            owner, grant, peer_uid=peer_uid, peer_pid=peer_pid, overlay=overlay, worktree=worktree
         ) as permit:
-            if grant != permit.grant:
-                raise ContextError("denied")
             session = _ToolSession(permit, reads, tokens, count)
             lock = threading.Lock()
-            session_id = secrets.token_hex(16)
+            session_id = permit.session_id
 
             def serve(connection):
                 deadline = time.monotonic() + DEADLINE_SECONDS
@@ -348,6 +345,7 @@ class _ToolSession:
         self._handles.clear()
         self._history.clear()
         self._reader.close()
+        self._permit.close()
 
     def respond(self, connection, request, deadline, generations):
         def encode(payload):
@@ -457,6 +455,7 @@ class _ToolSession:
             records = []
             for item in items:
                 record = asdict(item)
+                record["origin"] = self._permit.origin(item.label)
                 check_controls(item.label)
                 check_controls(item.text)
                 # ReadSession meters raw follow-ups. Report the tighter batch budget.
@@ -466,6 +465,8 @@ class _ToolSession:
                 "untrusted_repository_data": True,
                 "revision": self._permit.grant.revision,
                 "epoch": self._permit.grant.epoch,
+                "coverage": self._permit.coverage,
+                "edit_revision": self._permit.edit_revision,
                 "status": "matched" if items else "missing",
                 "remaining_calls": self._remaining,
                 "records": records,
