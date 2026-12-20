@@ -1,0 +1,14 @@
+{
+  "schema": "anvil-serving.run-plan/v1",
+  "campaign_id": "2026-12-20-deepseek-v41-flash-1214-qad-flare-v077",
+  "goal": "Qualify and promote patched Flare v0.7.7 on Primary Node with parity against the December 17 0.7.5-lil-dcp baseline.",
+  "gates": [
+    "core_preflight_128k_needle_20_tools",
+    "vision_and_ocr",
+    "quality_3x_32768",
+    "cache_salt_and_cache_gpu_host_timing_smoke",
+    "lil_standard_1_no_upload",
+    "routed_llm_primary_and_unknown_alias_404"
+  ],
+  "rollback_preserved": true
+}

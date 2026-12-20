@@ -1,5 +1,7 @@
 # Findings index
 
+**2026-12-20 · [Flash 1214 QAD on patched Flare v0.7.7](2026-12-20-deepseek-v41-flash-1214-qad-flare-v077.md).** Runtime-only upgrade from `0.7.5-lil-dcp` (`8fee68f4`) to `v0.7.7` (`7af4768127` + `cache_gpu_n`/`cache_host_n` patch `ff8441ea`) on unchanged checkpoint `41a528b8`: throughput −1.9% to +3.0% on matched LIL `standard/1` (`11/11`, `0` errors), `9/9` quality at `32K`, `cache_salt` isolation verified, GPU KV pool `10.25M` (−8.0%). Promoted with `0.7.5-lil-dcp` retained for rollback.
+
 **2026-12-17 · [Flash 1214 QAD vs pre-QAD](2026-12-17-deepseek-v41-flash-1214-qad.md).** Paired speed and completion checks, corrected RAM accounting and a 486-request tuning screen. The owner selected QAD and retained balanced scheduling.
 
 [Public LIL comparison](2026-12-17-deepseek-v41-flash-1214-qad.md#public-local-inference-lab-comparison) · [Pre-QAD](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p) · [QAD](https://docker.local-inference-lab.ai/bench/runs/qPg-Mlm-bgnK). Single-stream decode gained 4.6–6.1% across the three contexts. At 16 streams, throughput stayed within 0.8% of pre-QAD.

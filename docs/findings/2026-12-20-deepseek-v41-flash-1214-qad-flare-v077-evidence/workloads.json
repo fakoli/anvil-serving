@@ -1,0 +1,27 @@
+{
+  "scope": "Bounded runtime qualification and promotion of patched Flare v0.7.7 on unchanged QAD checkpoint 41a528b8",
+  "standard": {
+    "native_schema": "lil-bench-result/1",
+    "plan": "standard/1",
+    "runs_per_build": 1,
+    "decode_contexts": [0, 65536, 131072],
+    "decode_concurrencies": [1, 8, 16],
+    "seconds_per_decode_cell": 30,
+    "max_tokens": 2048,
+    "ignore_eos": true,
+    "cache": "warmed nonempty decode; separate cold prefill"
+  },
+  "cache_patch_smoke": {
+    "requests": 3,
+    "prompt_tokens": 6037,
+    "checks": ["cold_zero", "warm_hit", "salt_isolated", "cache_gpu_n", "cache_host_n"]
+  },
+  "quality": {
+    "suites": ["intelligence", "tool"],
+    "repetitions": 3,
+    "max_tokens": 32768,
+    "attempted": 9,
+    "passed": 9,
+    "truncated": 0
+  }
+}

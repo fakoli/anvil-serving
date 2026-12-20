@@ -1,5 +1,11 @@
 # Benchmark run catalog
 
+## 2026-12-20 DeepSeek V4.1 Flash QAD — Patched Flare v0.7.7
+
+| Capability | Measured configuration | Evidence | Decision | Reports |
+| --- | --- | --- | --- | --- |
+| Text, tools, vision, cache-salt | Flash 1214 QAD · Flare `v0.7.7` (`7af4768127` + `ff8441ea`) · non-DCP TP2 · 2× RTX PRO 6000 Max-Q · 256 GB host | `functional`, `capacity`, `quality` · LIL `standard/1` (`11/11`), `3×` `32K` quality (`9/9`), `cache_salt` smoke | `current`, `promoted` · `0.7.5-lil-dcp` `rollback` | [Dossier](models/deepseek-v41-flash.md) · [Finding](../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077.md) |
+
 ## 2026-12-17 DeepSeek V4.1 Flash QAD
 
 | Capability | Measured configuration | Evidence | Decision | Reports |

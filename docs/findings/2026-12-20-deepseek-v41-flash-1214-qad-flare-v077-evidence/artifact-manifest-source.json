@@ -1,0 +1,81 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set-source/v1",
+  "output": "artifact-manifest.json",
+  "closed_inventory": true,
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 1 MiB",
+  "campaign": {
+    "id": "2026-12-20-deepseek-v41-flash-1214-qad-flare-v077",
+    "date": "2026-12-20",
+    "evidence_labels": ["functional", "capacity", "quality"],
+    "decision_labels": ["current", "promoted"],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "lil-bench-result/1",
+    "anvil-serving.cache-patch-smoke/v1",
+    "anvil-serving.benchmark-decision-summary/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": ["README.md"],
+      "reason": "Human index for the sanitized Flare v0.7.7 evidence bundle."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": ["source-registry.json"],
+      "reason": "Pinned model card, Dec 17 baseline, and local evidence references."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": ["workloads.json"],
+      "reason": "Declares LIL standard/1, cache-salt smoke, and 3x 32K quality workloads."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": ["run-plan.json", "coverage-and-gaps.md"],
+      "reason": "Qualification gates, coverage inventory, and recorded gaps."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": ["configuration.json"],
+      "reason": "Exact checkpoint revision, image digests, flags, and env changes."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": ["raw/v077-standard.json", "raw/v077-cache-patch-smoke.json"],
+      "reason": "Sanitized LIL standard/1 extract and cache-salt timing-key smoke."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": ["friction-log.md"],
+      "reason": "Flag removals, CLI confirmation behavior, and sanitization notes."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": ["restoration.json"],
+      "reason": "Promoted state, rollback preservation, and routed acceptance."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": ["summary.json", "measurements.json"],
+      "reason": "Structured decision summary and matched comparison table."
+    },
+    {
+      "role": "publication-summary",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No social or compact publication copy was requested; the dated finding is the public report."
+    }
+  ]
+}

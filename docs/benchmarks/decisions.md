@@ -12,6 +12,8 @@ For one comparable table of every finding, use
 
 ## December 2026
 
+**2026-12-20 · [Flash 1214 QAD on patched Flare v0.7.7](../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077.md).** Owner-approved runtime-only upgrade from `0.7.5-lil-dcp` (`8fee68f4`) to `v0.7.7` (`7af4768127` + `cache_gpu_n`/`cache_host_n` timing patch `ff8441ea`) on unchanged checkpoint `41a528b8`. LIL `standard/1` stayed within −1.9% to +3.0% (`11/11`, `0` errors), `9/9` `32K` quality passed, and `cache_salt` isolation passed. GPU KV pool is `10,252,672` tokens (−8.0% vs `0.7.5-lil-dcp`). `0.7.5-lil-dcp` remains retained for rollback; fleet provisioning stays `harness_convergence_pending`.
+
 **2026-12-17 · [Flash 1214 QAD](../findings/2026-12-17-deepseek-v41-flash-1214-qad.md).** The owner selected the QAD package after bounded functional checks. Balanced scheduling, adaptive MTP-7 and both 64 GiB host caches remain selected. No tuning arm established the requested single-user improvement with concurrency preserved. Weights and runtime changed together, and broad intelligence remains unmeasured.
 
 **2026-12-15 · [Flash 1214 upgrade](../findings/2026-12-15-deepseek-v41-flash-1214.md).** The owner selected disk Engram with 16 slots and kept 1017 for rollback. The RAM table squeezed the prefix budget to 4 GiB and showed little throughput advantage. Reducing slots gave mixed results for time to visible text. The [standard run](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance) measures capacity. Coding quality remains open.

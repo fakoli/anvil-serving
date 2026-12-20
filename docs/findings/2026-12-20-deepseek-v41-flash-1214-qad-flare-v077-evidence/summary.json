@@ -1,0 +1,89 @@
+{
+  "schema": "anvil-serving.benchmark-decision-summary/v1",
+  "campaign_id": "2026-12-20-deepseek-v41-flash-1214-qad-flare-v077",
+  "complete": true,
+  "identity": {
+    "model": "DeepSeek V4.1 Flash 1214 QAD",
+    "engine": "Flare v0.7.7 (7af4768127 + ff8441ea) · non-DCP TP2",
+    "quantization": "TrellisMX 2.35 bpw · FP8 KV",
+    "hardware": "2x RTX PRO 6000 Blackwell Max-Q"
+  },
+  "workload": {
+    "scope": "LIL standard/1 timed-stream run (no upload), cache-salt timing smoke, and repeated 32K quality gate on unchanged checkpoint 41a528b8.",
+    "context_tokens": [0, 65536, 131072],
+    "concurrency": [1, 8, 16]
+  },
+  "measurement": {
+    "path": "Direct online endpoint, routed acceptance afterward",
+    "warm_cold_state": "Cold standard prefill; warmed nonempty standard decode; cold/warm/isolated cache-salt smoke",
+    "sample_count": 11,
+    "statistics": [
+      "11/11 LIL standard/1 cells complete (15 prefill samples + 9 timed decode cells)",
+      "9/9 quality attempts (intelligence, tool × 3 at 32,768 cap, 0 truncations)",
+      "3 cache-salt timing smoke requests"
+    ]
+  },
+  "headline_results": [
+    {
+      "metric": "Single stream",
+      "value": 197.7,
+      "unit": "tok/s",
+      "condition": "v0.7.7 · empty context · +3.0% vs 0.7.5"
+    },
+    {
+      "metric": "C16 decode",
+      "value": 800.8,
+      "unit": "tok/s",
+      "condition": "v0.7.7 aggregate · empty context · +0.7% vs 0.7.5"
+    },
+    {
+      "metric": "KV cache",
+      "value": 10252672,
+      "unit": "tokens",
+      "condition": "GPU pool shared across slots (-8.0% vs 0.7.5)"
+    },
+    {
+      "metric": "Cold prefill · 128K",
+      "value": 22605.0,
+      "unit": "tok/s",
+      "condition": "v0.7.7 · four prompts · +0.7% vs 0.7.5"
+    }
+  ],
+  "gates": [
+    "Core preflight (smoke, JSON, 128K needle, 20-tool batch) passed",
+    "Vision and OCR checks passed",
+    "Quality 3x at 32,768 passed 9/9 with 0 truncations",
+    "cache_salt + cache_gpu_n/cache_host_n smoke passed (cold 0/0/0, warm 6035/6035/0, isolated 0/0/0)",
+    "LIL standard/1 completed 11/11 cells with 0 errors, 0 preemptions, unmodified binary",
+    "Routed llm.primary check and unknown-alias HTTP 404 passed"
+  ],
+  "failures": [],
+  "limitations": [
+    "One standard/1 run per runtime build; small deltas (-1.9% to +3.0%) may reflect run-to-run variation.",
+    "Upstream v0.7.7 lacks out-of-tree #1166 SharedPhysicalPool VMM (-8.0% GPU KV tokens vs 0.7.5-lil-dcp).",
+    "Upstream issue #1277: no HTTP response-stream write/idle timeout on v0.7.5 or v0.7.7 (mitigated by loopback-only router).",
+    "Full fleet provisioning remains harness_convergence_pending pending upstream capture tooling alignment."
+  ],
+  "decision": {
+    "evidence_labels": ["functional", "capacity", "quality"],
+    "decision_labels": ["current", "promoted"],
+    "promotion_authorized": true,
+    "next_gate": "Keep 0.7.5-lil-dcp rollback recipe intact; align fleet capture tooling to close harness_convergence_pending."
+  },
+  "evidence": [
+    "configuration.json",
+    "measurements.json",
+    "raw/v077-standard.json",
+    "raw/v077-cache-patch-smoke.json",
+    "restoration.json",
+    "coverage-and-gaps.md"
+  ],
+  "timed_stream_workload": {
+    "protocol": "LIL standard/1",
+    "decode_context_tokens": [0, 65536, 131072],
+    "prefill_context_tokens": [32768, 131072],
+    "concurrency": [1, 8, 16],
+    "generated_record_scope": "Not indexed by the Anvil native-artifact capacity scanner; full table and native results are retained."
+  },
+  "capacity_plot_exclusion_reason": "Single timed-stream runtime check per build; see matched comparison table in the finding."
+}
