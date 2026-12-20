@@ -295,6 +295,8 @@ def native_candidates(
 
     check()
     terms = search._validate_query(question, hints, strategy)
+    if strategy == "v5":
+        terms = search._v5_query_terms(question, hints)
 
     def rank(files, index):
         ranked, saturated, _, _ = search._rank_candidates(

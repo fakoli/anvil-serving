@@ -229,7 +229,7 @@ def _lookup(permit, question, contender, deadline, trace):
             for _, w in sorted((-s, w) for w, s in sec_scores.items()):
                 remaining()
                 label, start, end = w
-                if any(c[0] == label and c[1] <= start and end <= c[2] for c in chosen):
+                if sections._overlaps_heavily(chosen, label, start, end):
                     continue
                 chosen.append(w)
                 record = excerpt(permit, label, files[label], start, end)
@@ -506,6 +506,56 @@ def _coverage(spans, labels):
         "bytes": size,
         "duplicate_bytes": size - sum(b - a for spans in intervals.values() for a, b in spans),
     }
+
+
+def pack_4b_proxy(snapshot, question, result, *, max_tokens=2048):
+    """Simulate real-tokenizer-scale packing using ceil(len(utf8)/4) tokens/byte.
+
+    Leaves the legacy 1-byte/token replay contract untouched. Returns packed count,
+    status, base/final proxy tokens, and added UTF-8 bytes.
+    """
+    with _owner(lambda: snapshot.revision, "v5") as owner:
+        _require(owner.tick() == snapshot.revision)
+        _publish(owner, snapshot)
+        with owner.bind(
+            _CALLER, _DESTINATION, snapshot.collection, snapshot.revision
+        ) as permit:
+            counter = Counter(
+                _DESTINATION,
+                "utf8-4b-per-token-proxy/v1",
+                65536,
+                lambda raw: ceil(len(raw) / 4),
+                ("<replay-control>",),
+            )
+            # Re-bind excerpts to this permit without changing ranking or bytes.
+            rebound = Result(permit, result.records, result.candidates, result.saturated)
+            rebound.verify(permit)
+            chat = {
+                "model": "replay",
+                "messages": [{"role": "user", "content": question}],
+                "max_tokens": 32768,
+            }
+            try:
+                packed = prepare(chat, permit, counter, lambda _: rebound)
+                return {
+                    "status": "packed",
+                    "packed": len(packed.records),
+                    "base_tokens_4b": packed.base,
+                    "final_tokens_4b": packed.final,
+                    "added_tokens_4b": packed.final - packed.base,
+                    "max_added_tokens": max_tokens,
+                    "spans": [[r.label, r.start, r.end] for r in packed.records],
+                }
+            except ContextError as error:
+                return {
+                    "status": str(error),
+                    "packed": 0,
+                    "base_tokens_4b": None,
+                    "final_tokens_4b": None,
+                    "added_tokens_4b": None,
+                    "max_added_tokens": max_tokens,
+                    "spans": [],
+                }
 
 
 def _distribution(values):

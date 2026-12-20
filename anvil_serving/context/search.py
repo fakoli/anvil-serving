@@ -132,9 +132,46 @@ def _query_terms(question, hints):
     return terms
 
 
+def _v5_query_terms(question, hints):
+    """Prioritize dotted API paths, calls, and code identifiers within the 32-term cap."""
+    terms = {hint.encode() for hint in hints}
+    raw = question.encode()
+    dotted = set()
+    for match in re.finditer(rb"[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)+", raw):
+        for part in match.group().split(b"."):
+            if 2 <= len(part) <= 64 and part.lower() not in _STOP:
+                dotted.add(part)
+    called = {
+        m.group(1)
+        for m in re.finditer(rb"\b([A-Za-z_][A-Za-z_0-9]{1,63})\s*\(", raw)
+        if m.group(1).lower() not in _STOP
+    }
+    words = {}
+    for match in WORD.finditer(raw):
+        word = match.group()
+        if len(word) <= 64 and word.lower() not in _STOP:
+            words[word] = None
+    ordered = list(words)
+
+    def priority(word):
+        if word in dotted or word in called:
+            return 0
+        if word.isupper() or re.search(rb"_|[a-z][A-Z]|[0-9]", word):
+            return 1
+        return 2
+
+    # Preserve document order within each class so subject API symbols precede trailing prose.
+    for word in sorted(ordered, key=priority):
+        terms.add(word)
+        if len(terms) == 32:
+            break
+    return terms
+
+
 def _rank_candidates(files, index, terms, question, strategy, check):
     all_python = all(label.endswith((".py", ".pyi")) for label in files)
     use_v2 = strategy == "v2" and all_python
+    signals = None
     if strategy in ("v3", "v4"):
         if not hasattr(index, "fields"):
             raise ContextError("field_index_unavailable")
@@ -164,7 +201,7 @@ def _rank_candidates(files, index, terms, question, strategy, check):
 
     ranked = heapq.nsmallest(256, metadata())
     check()
-    return ranked, total > 256, use_v2, signals if use_v2 else None
+    return ranked, total > 256, use_v2, signals
 
 
 def _validate_query(question, hints, strategy):
@@ -212,6 +249,8 @@ def search(
 
     check()
     terms = _validate_query(question, hints, strategy)
+    if strategy == "v5":
+        terms = _v5_query_terms(question, hints)
 
     def select(files, index):
         ranked, saturated, use_v2, signals = _rank_candidates(
@@ -220,7 +259,9 @@ def search(
         query = b" ".join(sorted(terms))
         result = Result(permit, (), len(ranked), saturated)
         if strategy == "v5":
-            windows = sections.select_v5(ranked, files, query, check, _windows)
+            windows = sections.select_v5(
+                ranked, files, query, check, _windows, signals=signals
+            )
         elif strategy == "v4":
             windows = sections.select(ranked, files, query, check, _windows)
         else:

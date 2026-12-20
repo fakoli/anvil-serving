@@ -393,3 +393,128 @@ def test_tool_broker_session_validates_strategy_eagerly():
             strategy="bogus",
         ):
             pass
+
+
+def test_python_if_def_guard_keeps_both_branches():
+    padding = b"x = 0\n" * 200
+    guard = (
+        b"if PLATFORM_A:\n"
+        b"    def guarded_setter(obj, name, value):\n"
+        b"        return obj.__dict__.__setitem__(name, value)\n"
+        b"else:\n"
+        b"    def guarded_setter(obj, name, value):\n"
+        b"        raise RuntimeError(name)\n"
+    )
+    data = padding + guard + b"\ndef trailing():\n    return 1\n"
+    hit = data.index(b"raise RuntimeError")
+    _, left, right = sections.expand_code_section("compat.py", data, hit, hit + 18)
+    _assert_line_invariants(data, left, right)
+    assert data[left:right] == guard
+
+
+def test_python_compact_class_preferred_over_tiny_method():
+    padding = b"# header filler\n" * 80
+    cls_block = (
+        b"@register\n"
+        b"class CompactBox:\n"
+        b"    def __call__(self, value):\n"
+        b"        return value + 1\n\n"
+        b"    def __repr__(self):\n"
+        b"        return '<CompactBox>'\n"
+    )
+    data = padding + cls_block + b"\ndef other():\n    return 0\n"
+    hit = data.index(b"'<CompactBox>'")
+    _, left, right = sections.expand_code_section("boxes.py", data, hit, hit + 14)
+    _assert_line_invariants(data, left, right)
+    assert data[left:right] == cls_block
+
+
+def test_v5_code_outranks_docstring_and_reexport_and_expands_one_hop(tmp_path):
+    padding = b"# pad line for size\n" * 80
+    init_mod = b"from .core import run_pipeline\n" * 35
+    core_mod = (
+        padding
+        + b"def run_pipeline(item):\n"
+        b"    '''Example run_pipeline documentation prose.'''\n"
+        b"    return _internal_stage(item)\n\n"
+        b"def _internal_stage(val):\n"
+        b"    return val * 3\n"
+    )
+    files = {
+        "pkg/__init__.py": init_mod,
+        "pkg/core.py": core_mod,
+    }
+    res, permit = _lookup_v5(tmp_path, files, "How does run_pipeline transform item?")
+    res.verify(permit)
+    assert res.records[0].label == "pkg/core.py"
+    assert "def run_pipeline" in res.records[0].text
+    # 1-hop AST callee _internal_stage should be promoted right behind run_pipeline.
+    assert any("def _internal_stage" in r.text for r in res.records[:2])
+
+
+def test_v5_reverse_one_hop_reinforces_private_helper_caller(tmp_path):
+    padding = b"# filler\n" * 140
+    mod = (
+        padding
+        + b"def _rare_guard_hook(target):\n"
+        b"    return target.check_magic_token()\n\n"
+        + b"def decoy_a(note):\n    # note mention\n    return note\n\n" * 10
+        + b"def wire_runner(note):\n"
+        b"    return _rare_guard_hook(note)\n"
+    )
+    res, permit = _lookup_v5(tmp_path, {"runner.py": mod}, "check_magic_token note")
+    res.verify(permit)
+    texts = [r.text for r in res.records]
+    assert any("def _rare_guard_hook" in t for t in texts[:2])
+    assert any("def wire_runner" in t for t in texts[:2])
+
+
+def test_v5_query_terms_prioritize_dotted_paths_and_keep_v1_unchanged():
+    from anvil_serving.context.search import _query_terms, _v5_query_terms
+
+    tail = " ".join(f"missing_boilerplate_code_{i}" for i in range(40))
+    question = f"Export using pkg.filters.include. {tail}"
+    v5_terms = _v5_query_terms(question, ())
+    v1_terms = _query_terms(question, ())
+    assert len(v5_terms) <= 32
+    assert len(v1_terms) <= 32
+    assert b"filters" in v5_terms and b"include" in v5_terms
+    # Legacy _query_terms remains unchanged (snake_case tail fills the 32-term cap).
+    assert b"filters" not in v1_terms
+
+
+def test_v5_overlap_dedup_and_4b_proxy_packing(tmp_path):
+    padding = b"# filler line for threshold\n" * 60
+    big_fn = (
+        b"def giant_worker(x):\n"
+        + b"".join(f"    step_{i} = x + {i}\n".encode() for i in range(180))
+        + b"    return step_179\n"
+    )
+    source = {"worker.py": padding + big_fn}
+    res, permit = _lookup_v5(tmp_path, source, "giant_worker step_20 step_25 step_30")
+    res.verify(permit)
+    # Near-identical overlapping windows of giant_worker should be deduplicated.
+    if len(res.records) >= 2:
+        a, b = res.records[0], res.records[1]
+        if a.label == b.label:
+            ov = min(a.end, b.end) - max(a.start, b.start)
+            assert ov < sections._OVERLAP_DEDUP_RATIO * min(a.end - a.start, b.end - b.start)
+
+    snap = Snapshot("development", "c" * 40, 1, "offline-replay", source)
+    with replay._owner(lambda: snap.revision, "v5") as owner:
+        owner.tick()
+        replay._publish(owner, snap)
+        with owner.bind(
+            replay._CALLER, replay._DESTINATION, snap.collection, snap.revision
+        ) as snap_permit:
+            snap_res = search(snap_permit, "giant_worker step_20", strategy="v5")
+            recs, cands, sat = snap_res.records, snap_res.candidates, snap_res.saturated
+    from anvil_serving.context.search import Result
+
+    packed4 = replay.pack_4b_proxy(
+        snap, "giant_worker step_20", Result(snap_permit, recs, cands, sat), max_tokens=2048
+    )
+    assert packed4["status"] == "packed"
+    assert packed4["packed"] >= 1
+    assert packed4["added_tokens_4b"] <= 2048
+    assert replay.CONTENDERS == ("v1", "v4", "rrf", "rrf-hop")
