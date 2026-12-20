@@ -85,16 +85,13 @@ def selection(message):
     return parsed
 
 
-def streamed_selection(choices):
-    """Consume the sole choice of each chunk, including a terminal tool_calls finish."""
-    calls = []
+def _stream_deltas(choices, terminal):
+    """Validate a bounded, complete list of single choices for either turn type."""
+    if type(choices) is not list:
+        raise ContextError("invalid_stream")
     finished = False
     size = 0
-    try:
-        iterator = iter(choices)
-    except TypeError:
-        raise ContextError("invalid_stream") from None
-    for choice in iterator:
+    for choice in choices:
         if (
             finished
             or not isinstance(choice, dict)
@@ -115,11 +112,37 @@ def streamed_selection(choices):
             not isinstance(delta, dict)
             or delta.keys() - {"role", "tool_calls", "content", "reasoning_content", "refusal"}
             or delta.get("refusal") is not None
+            or not isinstance(delta.get("content"), (str, type(None)))
             or not isinstance(delta.get("reasoning_content"), (str, type(None)))
             or delta.get("role", "assistant") != "assistant"
             or not isinstance(delta.get("tool_calls", []), list)
         ):
             raise ContextError("invalid_stream")
+        yield delta
+        finished = choice["finish_reason"] == terminal
+        if choice["finish_reason"] is not None and not finished:
+            raise ContextError("incomplete_stream")
+    if not finished:
+        raise ContextError("incomplete_stream")
+
+
+def streamed_answer(choices):
+    """Accept text with optional reasoning. No refusal, tools or empty final answer."""
+    parts = []
+    for delta in _stream_deltas(choices, "stop"):
+        if delta.get("tool_calls"):
+            raise ContextError("invalid_answer")
+        parts.append(delta.get("content") or "")
+    text = "".join(parts)
+    if not text.strip():
+        raise ContextError("invalid_answer")
+    return text
+
+
+def streamed_selection(choices):
+    """Assemble a list of single choices through the terminal tool_calls finish."""
+    calls = []
+    for delta in _stream_deltas(choices, "tool_calls"):
         if delta.get("content") not in ("", None):
             raise ContextError("answer_during_selection")
         for part in delta.get("tool_calls", []):
@@ -153,11 +176,6 @@ def streamed_selection(choices):
                 if part.keys() != {"index", "function"} or function.keys() != {"arguments"}:
                     raise ContextError("invalid_stream")
                 calls[part["index"]]["function"]["arguments"] += fragment
-        finished = choice["finish_reason"] == "tool_calls"
-        if choice["finish_reason"] is not None and not finished:
-            raise ContextError("incomplete_stream")
-    if not finished:
-        raise ContextError("incomplete_stream")
     message = {"role": "assistant", "content": None, "tool_calls": calls}
     selection(message)
     return message
@@ -174,6 +192,7 @@ class ChatTools:
         self._ids = set()
         self._pending = False
         self._ready = False
+        self._selection_required = True
         self._lock = threading.Lock()
 
     def _exchange(self, payload):
@@ -219,7 +238,7 @@ class ChatTools:
             self._ready = True
         return json.loads(canonical(results))
 
-    def continuation(self, *, messages=None):
+    def continuation(self, *, messages=None, require_selection=False):
         """Recheck exact history and authority once immediately before disclosure."""
         with self._lock:
             if not self._ready:
@@ -233,5 +252,17 @@ class ChatTools:
         if self._exchange({"receipt": digest(history)}) is not True:
             raise ContextError("invalid_result")
         with self._lock:
+            self._selection_required = require_selection
             self._pending = False
         return json.loads(history)
+
+    def finish(self, choices, *, text):
+        """Require a permitted terminal turn and the exact answer visible to the harness."""
+        with self._lock:
+            if self._pending:
+                raise ContextError("outstanding_calls")
+            self._pending = True
+            if self._selection_required is not False:
+                raise ContextError("answer_during_selection")
+        if streamed_answer(choices) != text:
+            raise ContextError("invalid_answer")

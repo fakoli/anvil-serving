@@ -58,8 +58,9 @@ continuations. Bytes already delivered to a trusted peer cannot be recalled.
   Search trims lower-ranked excerpts when needed to fit the enriched response
   and reports `truncated`. It refuses the batch if one record per matched
   search cannot fit. Reads always return the full requested range or fail.
-* For Chat Completions, use `streamed_selection` on the single choice from
-  each chunk through the terminal tool finish. Optional `logprobs` and
+* For Chat Completions, pass `streamed_selection` a list containing the single
+  choice from each chunk through the terminal tool finish. Collect the list
+  within the 64 KiB limit before calling the adapter. Optional `logprobs` and
   `reasoning_content` are bounded and excluded from tool arguments and
   continuation history. A null `refusal` is allowed. Any actual refusal stops
   selection. Pass the complete assistant message to `ChatTools.apply`.
@@ -67,6 +68,8 @@ continuations. Bytes already delivered to a trusted peer cannot be recalled.
   ordered tool messages to the trusted harness. Immediately before sending,
   call `continuation()` once to verify the complete history with the owner.
   Append that history to the original prefix. It already includes earlier rounds.
+  For a terminal answer, call `client.finish(choices, text=visible_text)` to
+  validate the raw stream and match its text to the displayed answer.
 * Pi needs the explicit RPC extension from `pi_rpc_extension()` and a trusted
   parent running `pi_rpc_reply` over private pipes. The extension submits raw
   choice fragments together at message end. The parent checks the model and
@@ -75,8 +78,11 @@ continuations. Bytes already delivered to a trusted peer cannot be recalled.
   Pass `require_selection=True` to `pi_rpc_reply` for a continuation when the
   caller explicitly requires a read next. Coverage flags describe the returned
   source range and cannot decide whether the task needs more evidence.
-  Stop the disposable child on refusal without sending a reply. Keep RPC
-  prompts and results out of logs.
+  Wait for the parent to validate `context-answer` before accepting completion.
+  Thinking blocks may accompany visible text. Empty answers, malformed streams,
+  tool calls in the final answer, non-null refusals and missing or repeated
+  terminal chunks fail. Stop the disposable child on refusal without sending
+  a reply. Keep RPC prompts and results out of logs.
 
 A bare answer during selection fails with `answer_during_selection`. Invalid
 batches, missing results, wrong IDs, exhausted budgets and template controls end

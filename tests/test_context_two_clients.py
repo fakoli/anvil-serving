@@ -135,7 +135,7 @@ def fragments(tool):
 
 
 @contextmanager
-def recorder(*, selections=2):
+def recorder(*, selections=2, final=None):
     captures = []
 
     class Recorder(BaseHTTPRequestHandler):
@@ -167,7 +167,7 @@ def recorder(*, selections=2):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
-            for choice in fragments(tool):
+            for choice in final if tool is None and final is not None else fragments(tool):
                 if tool is not None:
                     choice["logprobs"] = None
                     choice["delta"]["refusal"] = None
@@ -210,7 +210,7 @@ def run_chat(client, port):
         finally:
             connection.close()
         if step == 2:
-            assert choices == fragments(None)
+            client.finish(choices, text="42")
         else:
             client.apply(streamed_selection(choices))
             history = client.continuation()
@@ -290,6 +290,7 @@ def run_pi(client, port, home, binary, *, require_selection=False):
             send({"id": "demo", "type": "prompt", "message": "Find the current needle limit."})
             end = time.monotonic() + 15
             events = []
+            terminal_checked = False
             while True:
                 assert selector.select(end - time.monotonic()), events
                 line = pi.stdout.readline()
@@ -297,11 +298,13 @@ def run_pi(client, port, home, binary, *, require_selection=False):
                 event = json.loads(line)
                 events.append(event["type"])
                 if event["type"] == "agent_end":
+                    assert terminal_checked
                     assert event["messages"][-1]["content"][-1]["text"] == "42"
                     return events
                 if event["type"] != "extension_ui_request" or event["method"] != "input":
                     continue
                 send(pi_rpc_reply(client, event, model=MODEL, require_selection=require_selection))
+                terminal_checked = event["title"] == "context-answer"
         finally:
             pi.stdin.close()
             if pi.poll() is None:
@@ -721,14 +724,13 @@ def test_pi_extension_events_without_pi(tmp_path):
         import assert from "node:assert/strict";
         const hooks = {}, tools = [], requests = [];
         register({on: (name, fn) => hooks[name] = fn, registerTool: t => tools.push(t)});
-        let required = false;
+        let terminal;
         const ctx = {ui:{async input(name, body) {
             requests.push(name);
-            if (name === "context-continuation") return JSON.stringify({require_selection:required});
+            if (name === "context-answer") terminal = JSON.parse(body);
             return JSON.stringify([{tool_call_id:"search",content:"evidence"}]);
         }}};
-        const end = () => hooks.message_end({message:{role:"assistant",
-            stopReason:"stop", content:[{type:"text", text:"42"}]}},ctx);
+        const end = content => hooks.message_end({message:{role:"assistant",stopReason:"stop",content}},ctx);
         const again = () => hooks.before_provider_request({payload:{model:"demo",messages:[]}},ctx);
         await again();
         await hooks.provider_stream_event({data:{choices:[{index:0}]}});
@@ -736,15 +738,20 @@ def test_pi_extension_events_without_pi(tmp_path):
         assert.deepEqual(requests,["context-selection"]);
         assert.deepEqual((await tools[0].execute("search")).content,[{type:"text",text:"evidence"}]);
         await again();
-        await end(); // optional follow-up, accept the answer
-        assert.deepEqual(requests,["context-selection","context-continuation"]);
         await again(); // the parent must also check a repeated provider request
         assert.deepEqual(requests.slice(-2),["context-continuation","context-continuation"]);
-        await hooks.message_end({message:{role:"assistant",stopReason:"toolUse"}},ctx);
-        required = true;
-        await again();
-        await end(); // explicit read requested, pass the answer to the refusal path
-        assert.deepEqual(requests.slice(-3),["context-selection","context-continuation","context-selection"]);
+        const answer = {index:0, delta:{content:"42"}, finish_reason:"stop"};
+        await hooks.provider_stream_event({data:{choices:[answer]}});
+        await end([{type:"thinking",thinking:"fixture"}, {type:"text",text:"42"}]);
+        assert.equal(requests.at(-1),"context-answer");
+        assert.deepEqual(terminal,{choices:[answer],text:"42"});
+        await end([]);
+        assert.equal(terminal.text,"");
+        await end([{type:"toolCall"}]);
+        assert.equal(terminal.text,null);
+        await hooks.provider_stream_event({data:{choices:[{delta:{content:"x".repeat(65537)}}]}});
+        await end([{type:"text",text:"42"}]);
+        assert.deepEqual(terminal,{choices:[null],text:null});
     """
     subprocess.run(
         [node, "--input-type=module", "-"],
@@ -798,3 +805,83 @@ def test_search_trims_enriched_records_and_preserves_every_call(queries):
         handle = payloads[-1]["records"][0]["handle"]
         client.apply(assistant(call("more", READ, handle=handle, section=127)))
         assert json.loads(client.continuation()[-1]["content"])["records"][0]["text"] == "# More\n"
+
+
+def test_iterator_is_rejected_before_consumption():
+    def bad():
+        raise ValueError("unexpected iterator failure")
+        yield
+
+    with pytest.raises(ContextError, match="invalid_stream"):
+        streamed_selection(bad())
+
+
+@LOCAL
+@pytest.mark.parametrize("case", ["thinking", "refusal", "missing_finish", "malformed", "empty"])
+def test_pi_final_stream(tmp_path, case):
+    binary = os.getenv("CONTEXT_TEST_PI")
+    if not binary:
+        pytest.skip("explicit path to isolated Pi 1.10.0 required")
+    final = fragments(None)
+    if case == "thinking":
+        final.insert(
+            0,
+            {"index": 0, "delta": {"reasoning_content": "fixture thinking"}, "finish_reason": None},
+        )
+    elif case == "refusal":
+        final[0]["delta"]["refusal"] = "declined"
+    elif case == "missing_finish":
+        final.pop()
+    elif case == "malformed":
+        final[0]["delta"]["extra"] = True
+    else:
+        final[0]["delta"]["content"] = ""
+    with (
+        approved({"guide.md": b"needle limit=42\n"}) as owner,
+        connected(ToolBroker(), owner) as client,
+        recorder(selections=1, final=final) as (port, captures),
+    ):
+        if case == "thinking":
+            events = run_pi(client, port, tmp_path, binary)
+            assert events.count("tool_execution_end") == 1
+        else:
+            with pytest.raises(
+                ContextError, match="invalid_stream|incomplete_stream|invalid_answer"
+            ):
+                run_pi(client, port, tmp_path, binary)
+        assert len(captures) == 2
+
+
+@LOCAL
+@pytest.mark.parametrize(
+    ("issue", "reason"),
+    [
+        ("tamper", "invalid_answer"),
+        ("refusal", "invalid_stream"),
+        ("overflow", "overflow"),
+        ("missing", "incomplete_stream"),
+        ("trailing", "invalid_stream"),
+        ("empty", "invalid_answer"),
+        ("mixed", "invalid_answer"),
+    ],
+)
+def test_terminal_answers_fail_closed(issue, reason):
+    choices = fragments(None)
+    if issue == "refusal":
+        choices[0]["delta"]["refusal"] = "declined"
+    elif issue == "overflow":
+        choices[0]["delta"]["reasoning_content"] = "x" * 65536
+    elif issue == "missing":
+        choices.pop()
+    elif issue == "trailing":
+        choices.extend(fragments(None))
+    elif issue == "empty":
+        choices[0]["delta"]["content"] = "  "
+    elif issue == "mixed":
+        choices[0]["delta"]["tool_calls"] = [call()]
+    with approved() as owner, connected(ToolBroker(), owner) as client:
+        search_handle(client)
+        with pytest.raises(ContextError, match=reason):
+            client.finish(choices, text="wrong" if issue == "tamper" else "42")
+        with pytest.raises(ContextError, match="outstanding_calls"):
+            client.finish(fragments(None), text="42")

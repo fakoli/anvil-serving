@@ -641,14 +641,12 @@ export default function (pi) {
     let choices = [];
     let batch;
     let hasSelections = false;
-    let selectionRequired = true;
     let size = 0;
     pi.on("session_start", () => pi.setActiveTools(tools.map(t => t.function.name)));
     pi.on("before_provider_request", async (event, ctx) => {
         if (hasSelections) {
             const {model, messages} = event.payload;
-            const policy = await ctx.ui.input("context-continuation", JSON.stringify({model, messages}));
-            selectionRequired = JSON.parse(policy).require_selection !== false;
+            await ctx.ui.input("context-continuation", JSON.stringify({model, messages}));
         }
         choices = [];
         size = 0;
@@ -663,11 +661,18 @@ export default function (pi) {
     });
     pi.on("message_end", async (event, ctx) => {
         if (event.message.role !== "assistant") return;
-        if (!selectionRequired && event.message.stopReason === "stop"
-            && event.message.content.every(part => part.type === "text")) return;
+        if (event.message.stopReason !== "toolUse") {
+            const parts = event.message.content;
+            const valid = event.message.stopReason === "stop" && Array.isArray(parts)
+                && parts.every(p => p?.type === "thinking" ||
+                    (p?.type === "text" && typeof p.text === "string"));
+            const text = valid && size <= 65536
+                ? parts.filter(p => p.type === "text").map(p => p.text).join("") : null;
+            await ctx.ui.input("context-answer", JSON.stringify({choices, text}));
+            return;
+        }
         batch = JSON.parse(await ctx.ui.input("context-selection", JSON.stringify(choices)));
         hasSelections = true;
-        selectionRequired = true;
     });
     for (const {function: tool} of tools) {
         pi.registerTool({
@@ -705,8 +710,17 @@ def pi_rpc_reply(client, event, *, model, require_selection=False):
             raise ContextError("denied")
         if type(require_selection) is not bool:
             raise ContextError("invalid_result")
-        client.continuation(messages=payload.get("messages") or [])
-        reply = {"require_selection": require_selection}
+        client.continuation(
+            messages=payload.get("messages") or [], require_selection=require_selection
+        )
+        reply = True
+    elif (
+        event.get("title") == "context-answer"
+        and isinstance(payload, dict)
+        and payload.keys() == {"choices", "text"}
+    ):
+        client.finish(payload.get("choices"), text=payload.get("text"))
+        reply = True
     else:
         raise ContextError("invalid_selection")
     return {"type": "extension_ui_response", "id": event["id"], "value": json.dumps(reply)}
