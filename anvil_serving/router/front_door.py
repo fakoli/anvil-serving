@@ -929,7 +929,8 @@ def _make_handler(backend: Backend, timeout: Optional[float],
         def _handle_memory(self, path: str, body: dict) -> None:
             invocation = self._anvil_usage
             with memory.track(invocation) if invocation is not None else nullcontext():
-                self._dispatch_memory(path, body)
+                with memory.request_path(path) if isinstance(memory, MemoryRouter) else nullcontext():
+                    self._dispatch_memory(path, body)
 
         def _dispatch_memory(self, path: str, body: dict) -> None:
             if not self._memory_device_allowed():
@@ -3925,6 +3926,7 @@ def make_server(host: str, port: int,
             httpd.server_close()
             raise
     httpd.anvil_router_admission = router_admission
+    httpd.anvil_memory_keys = api_keys
     httpd.daemon_threads = True  # don't let connection threads block shutdown
     return httpd
 

@@ -439,6 +439,37 @@ anvil-serving router readmit --tier primary-local --confirm
 Use `transition-status` between steps. The commands preserve the distinction between
 stopping new admissions, waiting for active work, and returning a tier to service.
 
+### Memory writes during model maintenance
+
+On a managed router with Hindsight and an explicit `llm.primary` route,
+the tier commands above also protect memory extraction. For model swaps and
+benchmarks, wait for successful quiescence **and** drain before unloading.
+If a retain is still running after two seconds, quiescence fails and leaves
+admissions unchanged. Let the write finish before trying again. Keep the
+original tier closed until its restored model passes direct preflight.
+Readmit that tier and check `router transition-status --json` again.
+
+While the extraction tier is paused or cannot prove its identity, authenticated
+REST and MCP retains get `queued: true`, `ok: false` and a receipt ID after
+local persistence. Do not retry a queued request. Recall remains available
+during a tier pause. A whole-router stop closes ingress for every operation.
+Requests that never reach the router have no receipt.
+
+The private SQLite queue lives under `<admission_state_path>.retains/`.
+Protect it like the memory bank. It contains the supplied content and the
+original permission and destination bindings. It accepts up to 256 entries,
+each up to 128 KiB including metadata. An unavailable or full queue refuses
+new deferred writes. Delivery resumes automatically after readmission and a
+fresh identity check. It rechecks the original key, account or device, route
+and bank authorization. There is no alternate inference tier.
+
+The authenticated transition response includes aggregate `memory_writes`
+counts. Watch `pending` drain. A revoked binding becomes `rejected`. A
+`sending` row that survives a crash or an uncertain acknowledgement needs
+operator reconciliation and blocks later writes to that bank. Other banks
+can proceed. Preserve the queue across rollback. Check the native bank before
+treating a queued item as saved. Never replay an uncertain send.
+
 ## Fleet status
 
 `router fleet-status` answers one question: **is every installed capability

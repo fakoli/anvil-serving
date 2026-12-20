@@ -224,6 +224,8 @@ class MemoryMCP:
                 result = self.memory.dispatch({"grant_id": grant_id, "operation": operation,
                     "arguments": {key: value for key, value in arguments.items() if key != "grant_id"}},
                     principal=self.principal)
+                if result.get("queued") is True:
+                    return {"ok": False, **result}
                 return {"ok": True, **result}
             except MemoryError as exc:
                 return {"ok": False, "code": exc.code, "message": exc.message}
@@ -236,6 +238,8 @@ class MemoryMCP:
                                                    **({"bank": arguments["bank"]} if "bank" in arguments else {}),
                                                    "arguments": {key: value for key, value in arguments.items() if key not in {"alias", "bank"}}},
                                                   principal=self.principal)
+                    if result.get("queued") is True:
+                        return {"ok": False, **result}
                     return {"ok": True, **result}
                 except MemoryError as exc:
                     if exc.code != "memory_not_found":
