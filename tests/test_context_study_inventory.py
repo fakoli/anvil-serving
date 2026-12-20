@@ -585,6 +585,8 @@ def test_git_reader_stops_timed_out_process(monkeypatch, tmp_path):
     from anvil_serving.benchmarking import context_inventory
 
     stopped = threading.Event()
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(context_inventory, "_GIT_READER_SLOTS", slots)
 
     class BlockedStream:
         def read(self, size):
@@ -613,6 +615,9 @@ def test_git_reader_stops_timed_out_process(monkeypatch, tmp_path):
     with pytest.raises(subprocess.TimeoutExpired):
         context_inventory._run_git(tmp_path, "status")
     assert stopped.is_set()
+    # A timeout may leave the reader finishing asynchronously. Wait for it to
+    # return its own slot before the next test installs a different semaphore.
+    assert slots.acquire(timeout=2)
 
 
 @pytest.mark.parametrize("early_eof", [False, True])

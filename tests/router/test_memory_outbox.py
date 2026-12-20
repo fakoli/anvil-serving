@@ -171,7 +171,7 @@ def test_predispatch_delay_respects_fifo_and_rejection_releases_capacity(tmp_pat
 
 
 @pytest.mark.parametrize("outcome", ["saved", "no_effect"])
-def test_owner_settles_stranded_receipt_only_with_bound_evidence(tmp_path, outcome):
+def test_owner_settles_stranded_receipt_only_with_bound_evidence(tmp_path, outcome, monkeypatch):
     import hashlib
     import json
     from anvil_serving.memory.cli import dispatch
@@ -180,7 +180,10 @@ def test_owner_settles_stranded_receipt_only_with_bound_evidence(tmp_path, outco
     show = ["outbox", "show", "--queue", str(path)]
     assert dispatch(show).error and not path.exists()
     with MemoryOutbox(path) as outbox:
-        first = outbox.enqueue("alpha", {"content": "sensitive"})
+        with monkeypatch.context() as patch:
+            patch.setattr("secrets.token_urlsafe", lambda size: "-" + "x" * 31)
+            first = outbox.enqueue("alpha", {"content": "sensitive"})
+        assert not first.startswith("-")
         second = outbox.enqueue("alpha", {"content": "next"})
         with outbox.delivery_lock():
             assert outbox.claim_next().entry_id == first

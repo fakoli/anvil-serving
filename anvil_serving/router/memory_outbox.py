@@ -207,7 +207,7 @@ class MemoryOutbox:
     def enqueue(self, bank: str, body: Mapping[str, Any]) -> str:
         """Persist one request before maintenance, returning an opaque receipt id."""
         checked_bank, encoded = _bank_name(bank), _canonical_body(body)
-        entry_id = secrets.token_urlsafe(24)
+        entry_id = "r_" + secrets.token_urlsafe(24)  # Never parse a receipt as a CLI option.
         with self._lock:
             self._ready()
             try:
