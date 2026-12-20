@@ -140,6 +140,10 @@ def test_granted_retain_queues_then_redelivers_only_with_fresh_matching_identity
     assert captured[0]["kind"] == "grant"
     assert not calls
 
+    stale = {**captured[0], "route_binding_sha256": "0" * 64}
+    with pytest.raises(MemoryError) as changed:
+        router.redeliver_deferred(stale, principal)
+    assert changed.value.code == "deferred_rejected" and not calls
     assert router.redeliver_deferred(captured[0], principal)["result"] == {"accepted": True}
     assert len(calls) == 1
 

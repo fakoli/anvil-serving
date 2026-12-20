@@ -821,6 +821,8 @@ class MemoryRouter:
                     raise ValueError("retain acknowledgement unavailable")
                 result = {"accepted": True}
             return {"grant_id": grant_id, "operation": operation, "result": result}
+        except DeferredRejected:
+            raise
         except memory_governance.OwnerCheckBusy:
             raise MemoryError(503, "account_check_busy", "Connect account check busy") from None
         except PermissionError:
