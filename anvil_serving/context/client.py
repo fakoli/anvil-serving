@@ -287,8 +287,9 @@ class TurnLedger:
     resolve() reads the current destination. render() optionally runs the real
     same-dialect transform on a private copy and returns final wire bytes.
     send(bytes) must hand off those bytes directly and return the native reply
-    (including terminal usage for a stream). The transport owns timeout and
-    cancellation of in-flight I/O. The ledger gates handoff and result release,
+    with explicit served model and terminal usage, including for streams.
+    The transport owns timeout and cancellation of in-flight I/O.
+    The ledger gates handoff and result release,
     never retries, and records an unverified receipt on ambiguous consumption.
     Use one trusted ChatTools session for this grant throughout the attempt.
     The caller validates streamed selections and passes the resulting message
@@ -522,7 +523,9 @@ class TurnLedger:
             self._counter.quarantined = True
             raise ContextError("count_drift")
         completion = usage.get("completion_tokens")
-        details = usage.get("completion_tokens_details", {})
+        details = usage.get("completion_tokens_details")
+        if details is None:
+            details = {}
         if (
             type(completion) is not int
             or not 0 <= completion <= receipt.cap
@@ -569,7 +572,7 @@ class TurnLedger:
             try:
                 reply = send(body)
                 receipt = self._reconcile(receipt, reply)
-                if reply.get("model", self._model) != self._model:
+                if reply.get("model") != self._model:
                     raise ContextError("binding_changed")
             finally:
                 self._receipts += (receipt,)

@@ -151,6 +151,7 @@ def _validate(chat, destination):
 
 def prepare(chat: dict, permit: Permit, counter: Counter, lookup=None) -> Prepared:
     """Input already includes all defaults. None selects an unaugmented control."""
+    permit.check()
     return _pack(_snapshot(chat), permit, counter, lookup, canonical)
 
 
@@ -202,6 +203,7 @@ def _pack(
     for r in result.records:
         if any(mark in r.text or mark in r.label for mark in (*_MARKERS, *counter.control_tokens)):
             raise ContextError("template_control")
+    budget_limited = False
     for count in range(len(result.records), 0, -1):
         records = result.records[:count]
         source = [dict(label=r.label, start=r.start, end=r.end, text=r.text) for r in records]
@@ -216,6 +218,9 @@ def _pack(
             counter.quarantined = True
             raise ContextError("negative_delta")
         if final - base <= 2048 and final + output + 128 <= counter.limit:
+            if input_limit is not None and final > input_limit:
+                budget_limited = True
+                continue
             restored = json.loads(body)
             if restored["messages"][-1]["content"] != prefix + question:
                 raise ContextError("question_changed")
@@ -223,4 +228,4 @@ def _pack(
             if canonical(restored) != canonical(json.loads(original)):
                 raise ContextError("controls_changed")
             return freeze(body, final, records)
-    raise ContextError("no_fit")
+    raise ContextError("budget_exceeded" if budget_limited else "no_fit")

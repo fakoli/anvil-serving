@@ -9,6 +9,7 @@ import pytest
 from anvil_serving.benchmarking.turn_budget import TurnBudget
 from anvil_serving.context.client import ChatTools, TurnLedger
 from anvil_serving.context.export import ContextError, canonical, digest
+from anvil_serving.context.packing import prepare
 from anvil_serving.context.search import search
 from anvil_serving.context_harness import repository_tools
 from tests.test_context_authority import authorized
@@ -23,12 +24,13 @@ def session(permit, counter, **options):
 
 def reply(prompt, completion=8, reasoning=2):
     return {
+        "model": "pinned",
         "usage": {
             "prompt_tokens": prompt,
             "completion_tokens": completion,
             "total_tokens": prompt + completion,
             "completion_tokens_details": {"reasoning_tokens": reasoning},
-        }
+        },
     }
 
 
@@ -399,12 +401,18 @@ def test_real_owner_two_continuations_preserve_exact_tool_history():
             assert len(ledger.receipts) == 3
 
 
-def test_response_identity_drift_counts_without_releasing(tmp_path):
+@pytest.mark.parametrize("model", ["different", None])
+def test_response_identity_drift_counts_without_releasing(tmp_path, model):
     _, permit, _, _ = authorized(tmp_path)
     ledger = session(permit, adapter(permit))
     turn = ledger.prepare(request())
+    response = reply(turn.final)
+    if model is None:
+        del response["model"]
+    else:
+        response["model"] = model
     with pytest.raises(ContextError, match="binding_changed"):
-        ledger.dispatch(turn, lambda b: {**reply(len(b)), "model": "different"})
+        ledger.dispatch(turn, lambda _: response)
     assert ledger.remaining.output == 32760
     assert len(ledger.receipts) == 1
     with pytest.raises(ContextError, match="already_used"):
@@ -457,3 +465,48 @@ def test_history_proof_must_cover_the_whole_suffix(tmp_path):
     with pytest.raises(ContextError, match="invalid_result"):
         ledger.dispatch(more, lambda _: pytest.fail("sent missing history"))
     assert len(ledger.receipts) == 1
+
+
+def test_authority_denial_precedes_request_serialization(tmp_path):
+    auth, permit, _, _ = authorized(tmp_path)
+    auth.replace(None)
+    with pytest.raises(ContextError, match="denied"):
+        prepare({"messages": object()}, permit, adapter(permit))
+
+
+@pytest.mark.parametrize("available", [149, 150])
+def test_initial_evidence_shrinks_to_aggregate_allowance(tmp_path, available):
+    _, permit, _, _ = authorized(tmp_path, {"a": b"def clock():\n", "b": b"clock\n"})
+    tokens = iter([100, 200, 150])
+    counter = adapter(permit, lambda _: next(tokens))
+    ledger = session(permit, counter, budget=TurnBudget(input=available))
+
+    def pack():
+        return ledger.prepare(request(), user_index=3, lookup=lambda q: search(permit, q))
+
+    if available == 149:
+        with pytest.raises(ContextError, match="budget_exceeded"):
+            pack()
+        assert counter.admitted == 0
+    else:
+        turn = pack()
+        assert turn.final == available
+        ledger.dispatch(turn, lambda _: reply(available))
+        assert ledger.remaining.input == 0
+
+
+@pytest.mark.parametrize("details", [None, False, []])
+def test_null_details_mean_unknown_but_other_non_objects_are_invalid(tmp_path, details):
+    _, permit, _, _ = authorized(tmp_path)
+    ledger = session(permit, adapter(permit))
+    turn = ledger.prepare(request())
+    response = reply(turn.final)
+    response["usage"]["completion_tokens_details"] = details
+    if details is None:
+        assert ledger.dispatch(turn, lambda _: response) == response
+        assert ledger.receipts[0].verified and ledger.receipts[0].reasoning is None
+        assert ledger.remaining.output == 32760
+    else:
+        with pytest.raises(ContextError, match="invalid_usage"):
+            ledger.dispatch(turn, lambda _: response)
+        assert not ledger.receipts[0].verified
