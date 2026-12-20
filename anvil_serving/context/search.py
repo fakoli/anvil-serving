@@ -133,12 +133,22 @@ def _query_terms(question, hints):
 
 
 def _rank_candidates(files, index, terms, question, strategy, check):
-    use_v2 = strategy == "v2" and all(label.endswith((".py", ".pyi")) for label in files)
+    all_python = all(label.endswith((".py", ".pyi")) for label in files)
+    use_v2 = strategy == "v2" and all_python
     if strategy in ("v3", "v4"):
         if not hasattr(index, "fields"):
             raise ContextError("field_index_unavailable")
         query = b" ".join(sorted(terms))
         candidates = index.fields.rank(index, query, check)
+    elif strategy == "v5":
+        if all_python:
+            signals = ranking.code_signals(question, terms)
+            candidates = ranking.rank(files, index, terms, signals, check)
+        else:
+            if not hasattr(index, "fields"):
+                raise ContextError("field_index_unavailable")
+            query = b" ".join(sorted(terms))
+            candidates = index.fields.rank(index, query, check)
     elif use_v2:
         signals = ranking.code_signals(question, terms)
         candidates = ranking.rank(files, index, terms, signals, check)
@@ -174,7 +184,7 @@ def _validate_query(question, hints, strategy):
         )
     ):
         raise ContextError("invalid_query")
-    if strategy not in ("v1", "v2", "v3", "v4"):
+    if strategy not in ("v1", "v2", "v3", "v4", "v5"):
         raise ContextError("invalid_strategy")
     terms = _query_terms(question, hints)
     return terms
@@ -209,11 +219,12 @@ def search(
         )
         query = b" ".join(sorted(terms))
         result = Result(permit, (), len(ranked), saturated)
-        windows = (
-            sections.select(ranked, files, query, check, _windows)
-            if strategy == "v4"
-            else _windows(ranked, files)
-        )
+        if strategy == "v5":
+            windows = sections.select_v5(ranked, files, query, check, _windows)
+        elif strategy == "v4":
+            windows = sections.select(ranked, files, query, check, _windows)
+        else:
+            windows = _windows(ranked, files)
         if use_v2:
             windows = ranking.prioritize(windows, files, index, terms, signals, check, _windows)
         for label, start, end in windows:

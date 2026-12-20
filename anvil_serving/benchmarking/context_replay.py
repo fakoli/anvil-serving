@@ -9,7 +9,7 @@ from collections import Counter as Counts
 from contextlib import closing
 from math import ceil
 
-from ..context import fusion, providers
+from ..context import fusion, providers, sections
 from ..context.authority import Caller, Destination, Grant
 from ..context.export import ContextError, Snapshot, canonical, digest
 from ..context.generations import Generations
@@ -19,6 +19,8 @@ from ..context.search import Result, excerpt, search
 from .context_decision import paired
 
 CONTENDERS = ("v1", "v4", "rrf", "rrf-hop")
+V5_CONTENDERS = ("v5", "rrf-v5")
+ALL_CONTENDERS = CONTENDERS + V5_CONTENDERS
 _UNAVAILABLE = {
     "cbm": "rejected_reexport",
     "rrf-cbm": "cbm_unavailable",
@@ -180,7 +182,7 @@ def _lookup(permit, question, contender, deadline, trace):
             raise ContextError("deadline")
         return min(seconds, 0.25)
 
-    if contender in ("v1", "v4"):
+    if contender in ("v1", "v4", "v5"):
         return search(permit, question, strategy=contender, timeout=remaining())
     lists = [(name, fusion.native_list(permit, question, strategy=name)) for name in ("v1", "v4")]
     fused = fusion.fuse(permit, None, lists, enabled=True, timeout=remaining())
@@ -201,6 +203,44 @@ def _lookup(permit, question, contender, deadline, trace):
 
     def collect(files):
         result = Result(permit, (), len(ranking), saturated)
+        if contender == "rrf-v5":
+            # Section-level RRF: expand each list's hits to code sections before fusing
+            # so rankers agreeing on different lines within the same function reinforce it.
+            ast_cache = {}
+            by_span = {item.evidence.span_id: item.evidence for item in ranking}
+            sec_scores = {}
+            for _, order in fused.list_order:
+                seen_sec = set()
+                rank = 0
+                for sid in order:
+                    remaining()
+                    item = by_span.get(sid)
+                    if item is None:
+                        continue
+                    w = sections.expand_code_section(
+                        item.label, files[item.label], item.start, item.end, cache=ast_cache
+                    )
+                    if w in seen_sec:
+                        continue
+                    seen_sec.add(w)
+                    rank += 1
+                    sec_scores[w] = sec_scores.get(w, 0.0) + 1.0 / (fusion.RANK_CONSTANT + rank)
+            chosen = []
+            for _, w in sorted((-s, w) for w, s in sec_scores.items()):
+                remaining()
+                label, start, end = w
+                if any(c[0] == label and c[1] <= start and end <= c[2] for c in chosen):
+                    continue
+                chosen.append(w)
+                record = excerpt(permit, label, files[label], start, end)
+                trial = Result(permit, (*result.records, record), len(ranking), saturated)
+                if len(trial.wire()) <= 32768:
+                    result = trial
+                    if len(result.records) == 6:
+                        break
+            if ranking and not result.records:
+                raise ContextError("overflow")
+            return result
         for candidate in ranking:
             remaining()
             item = candidate.evidence

@@ -1,0 +1,295 @@
+"""Tests for stdlib-only code-aware section expansion (v5) and section-level RRF."""
+
+from dataclasses import replace
+
+import pytest
+
+from anvil_serving.benchmarking import context_replay as replay
+from anvil_serving.context import providers, sections
+from anvil_serving.context.export import ContextError, Snapshot
+from anvil_serving.context.search import search
+from tests.test_context_authority import authorized
+
+
+def _assert_line_invariants(data: bytes, start: int, end: int, limit: int = 4096):
+    assert 0 <= start < end <= len(data)
+    assert end - start <= limit
+    assert start == 0 or data[start - 1] == 10
+    assert end == len(data) or data[end - 1] == 10
+    data[start:end].decode("utf-8")
+
+
+def _lookup_v5(tmp_path, files, query, *, field_index=True):
+    auth, original, _, _ = authorized(tmp_path, files)
+    auth.replace(None)
+    auth._field_index = field_index
+    grant = replace(original.grant)
+    auth.replace(grant)
+    permit = auth.bind(grant.caller, grant.destination, grant.collection)
+    result = search(permit, query, strategy="v5")
+    result.verify(permit)
+    return result, permit
+
+
+def test_python_ast_enclosing_function_and_decorators():
+    padding = b"x = 0\n" * 180
+    func = (
+        b"@dec_one\n"
+        b"@dec_two\n"
+        b"async def compute_widget(alpha):\n"
+        b"    # step one\n"
+        b"    total = alpha + 1\n"
+        b"    return total * 2\n"
+    )
+    data = padding + func + b"\ndef other():\n    return 9\n"
+    hit = data.index(b"return total * 2")
+    label, left, right = sections.expand_code_section("mod.py", data, hit, hit + 16)
+    assert label == "mod.py"
+    _assert_line_invariants(data, left, right)
+    assert data[left:right] == func
+
+
+def test_python_ast_prefers_nested_method_over_large_class():
+    methods = []
+    for i in range(65):
+        methods.append(
+            f"    def helper_{i}(self):\n"
+            f"        val = {i} * 2\n"
+            f"        return val + {i}\n\n".encode()
+        )
+    target = (
+        b"    @staticmethod\n"
+        b"    def target_needle(value):\n"
+        b"        cleaned = value.strip()\n"
+        b"        return cleaned.lower()\n\n"
+    )
+    data = b"class HugeService:\n" + b"".join(methods) + target
+    assert len(data) > 4096
+    hit = data.index(b"cleaned.lower()")
+    _, left, right = sections.expand_code_section("svc.py", data, hit, hit + 15)
+    _assert_line_invariants(data, left, right)
+    assert data[left:right].rstrip(b"\n") == target.rstrip(b"\n")
+    assert b"class HugeService" not in data[left:right]
+
+
+def test_python_oversized_function_centers_around_match():
+    header = b"def giant(n):\n"
+    body = b"".join(f"    line_{i} = {i}\n".encode() for i in range(300))
+    needle = b"    sentinel_needle = 42\n"
+    tail = b"".join(f"    after_{i} = {i}\n".encode() for i in range(300))
+    data = header + body + needle + tail
+    assert len(data) > 4096
+    hit = data.index(b"sentinel_needle")
+    _, left, right = sections.expand_code_section("big.py", data, hit, hit + len(b"sentinel_needle"))
+    _assert_line_invariants(data, left, right)
+    chunk = data[left:right]
+    assert b"sentinel_needle = 42" in chunk
+    # Match should be roughly centered inside the 4096-byte window.
+    rel = hit - left
+    assert 1000 < rel < 3200
+
+
+def test_python_decorators_partially_kept_when_function_barely_fits():
+    dec_lines = [f"@decorator_{i}\n".encode() for i in range(25)]
+    body = b"def tightly_packed():\n" + b"    a = 123456789\n" * 215
+    data = b"# preamble\n" + b"".join(dec_lines) + body
+    assert len(body) <= 4096 < len(b"".join(dec_lines) + body)
+    hit = data.index(b"def tightly_packed")
+    _, left, right = sections.expand_code_section("dec.py", data, hit, hit + 18)
+    _assert_line_invariants(data, left, right)
+    assert b"def tightly_packed" in data[left:right]
+    assert data[left:right].endswith(b"    a = 123456789\n")
+
+
+def test_python_syntax_error_falls_back_safely():
+    data = (
+        b"# padding\n" * 120
+        + b"def broken(:\n"
+        + b"    alpha = 1\n"
+        + b"    needle_sym = alpha + 2\n"
+        + b"    return needle_sym\n"
+        + b"def next_fn():\n"
+        + b"    return 0\n"
+    )
+    hit = data.index(b"needle_sym")
+    _, left, right = sections.expand_code_section("bad.py", data, hit, hit + 10)
+    _assert_line_invariants(data, left, right)
+    assert b"needle_sym" in data[left:right]
+
+
+def test_utf8_multibyte_and_no_trailing_newline():
+    header = "# café résumé 日本語\n".encode() * 80
+    func = "def greet(name):\n    msg = 'héllo 🌍 ' + name\n    return msg".encode()
+    data = header + func
+    hit = data.index("🌍".encode())
+    _, left, right = sections.expand_code_section("i18n.py", data, hit, hit + len("🌍".encode()))
+    _assert_line_invariants(data, left, right)
+    assert data[left:right] == func
+
+
+@pytest.mark.parametrize(
+    ("name", "snippet"),
+    [
+        (
+            "lib.rs",
+            b"pub fn compute_total(x: i32) -> i32 {\n"
+            b'    let ignored = "{ not a brace }";\n'
+            b"    // } comment brace\n"
+            b"    x + 42\n"
+            b"}\n",
+        ),
+        (
+            "app.ts",
+            b"export async function fetchItem(id: string) {\n"
+            b"    /* } block comment */\n"
+            b"    const label = `${id}`;\n"
+            b"    return label;\n"
+            b"}\n",
+        ),
+        (
+            "main.go",
+            b"func handleReq(id int) int {\n"
+            b"    total := id * 2\n"
+            b"    return total\n"
+            b"}\n",
+        ),
+        (
+            "util.c",
+            b"int add_nums(int a, int b) {\n"
+            b"    int sum = a + b;\n"
+            b"    return sum;\n"
+            b"}\n",
+        ),
+        (
+            "Service.java",
+            b"public class Service {\n"
+            b"    int calc(int x) {\n"
+            b"        return x + 1;\n"
+            b"    }\n"
+            b"}\n",
+        ),
+    ],
+)
+def test_brace_language_enclosing_block(name, snippet):
+    filler = b"// filler line for size threshold\n" * 60
+    data = filler + snippet + b"\n// trailing\n"
+    needle = snippet.splitlines()[-2].strip()
+    hit = data.index(needle)
+    _, left, right = sections.expand_code_section(name, data, hit, hit + len(needle))
+    _assert_line_invariants(data, left, right)
+    assert needle in data[left:right]
+    # Should capture opening signature and closing brace.
+    assert data[left:right].strip().endswith(b"}")
+
+
+def test_indent_fallback_and_small_file_and_config_marker():
+    small = b"tiny = 1\n"
+    assert sections.expand_code_section("small.py", small, 0, 8) == ("small.py", 0, len(small))
+
+    rb_block = b"def calculate_tax(amount)\n  rate = 0.08\n  amount * rate\nend\n"
+    rb_data = b"# filler\n" * 150 + rb_block
+    hit = rb_data.index(b"rate = 0.08")
+    _, left, right = sections.expand_code_section("tax.rb", rb_data, hit, hit + 11)
+    _assert_line_invariants(rb_data, left, right)
+    assert b"rate = 0.08" in rb_data[left:right]
+
+    toml_block = b"[worker]\nconcurrency = 8\nretry_limit = 3\n"
+    toml_data = b"# filler line\n" * 100 + toml_block + b"[other]\nflag = true\n"
+    hit = toml_data.index(b"retry_limit")
+    _, left, right = sections.expand_code_section("cfg.toml", toml_data, hit, hit + 11)
+    assert toml_data[left:right] == toml_block
+
+
+def test_search_v5_returns_full_enclosing_function_and_preserves_v4(tmp_path):
+    padding = b"# padding comment line\n" * 80
+    target_fn = (
+        b"def reconcile_invoice(amount, fee):\n"
+        b"    subtotal = amount + fee\n"
+        b"    tax = subtotal * 0.08\n"
+        b"    adjusted = subtotal + tax\n"
+        b"    rounded = round(adjusted, 2)\n"
+        b"    return rounded\n"
+    )
+    files = {
+        "billing.py": padding + target_fn + b"\ndef unrelated():\n    return 0\n",
+        "archive/billing.py": padding + target_fn,
+    }
+    res_v5, permit_v5 = _lookup_v5(tmp_path, files, "How does reconcile_invoice compute rounded?")
+    res_v5.verify(permit_v5)
+    assert res_v5.records[0].label == "billing.py"
+    assert res_v5.records[0].text.encode() == target_fn
+    assert len(res_v5.wire()) <= 32768
+
+    # Ensure v4 remains unchanged and v5 works through providers.native_search.
+    res_v4 = search(permit_v5, "reconcile_invoice", strategy="v4")
+    res_v4.verify(permit_v5)
+    assert len(res_v4.records[0].text.encode()) < len(target_fn)
+
+    wrapped = providers.native_search(permit_v5, "reconcile_invoice", strategy="v5")
+    assert wrapped.evidence[0].text.encode() == target_fn
+
+
+def test_search_v5_mixed_collection_requires_field_index(tmp_path):
+    files = {
+        "app.py": b"def alpha_task():\n    return 1\n",
+        "notes.md": b"# Notes\nalpha_task documentation\n",
+    }
+    _, permit, _, _ = authorized(tmp_path, files)
+    with pytest.raises(ContextError, match="field_index_unavailable"):
+        search(permit, "alpha_task", strategy="v5")
+
+    res, _ = _lookup_v5(tmp_path / "with_fi", files, "alpha_task", field_index=True)
+    assert {r.label for r in res.records} == {"app.py", "notes.md"}
+
+
+def test_search_v5_python_collection_dedups_same_function_and_ranks_distinct_defs(tmp_path):
+    padding = b"y = 0\n" * 200
+    fn_a = (
+        b"def process_order(order_id):\n"
+        b"    record = order_id\n"
+        b"    validated = record\n"
+        b"    return validated\n"
+    )
+    fn_b = b"def audit_order(order_id):\n    return order_id\n"
+    files = {"orders.py": padding + fn_a + b"\n" + fn_b}
+    res, _ = _lookup_v5(tmp_path, files, "process_order validated order_id")
+    texts = [r.text.encode() for r in res.records]
+    assert texts[0] == fn_a
+    # No duplicate copies of fn_a.
+    assert texts.count(fn_a) == 1
+    assert fn_b in texts
+
+
+def test_sections_ranges_backwards_compatible():
+    data = b"intro\n# First\nbody\n# Second\nmore\n"
+    assert sections.ranges("guide.md", data) == (
+        ("preamble", 0, 6),
+        ("section 2", 6, 19),
+        ("section 3", 19, len(data)),
+    )
+
+
+def test_replay_supports_v5_and_rrf_v5_without_changing_contenders():
+    assert replay.CONTENDERS == ("v1", "v4", "rrf", "rrf-hop")
+    assert replay.V5_CONTENDERS == ("v5", "rrf-v5")
+    padding = b"# pad line for size\n" * 80
+    fn = (
+        b"def lookup_price(item_id):\n"
+        b"    base = item_id * 10\n"
+        b"    return base + 5\n"
+    )
+    source = {
+        "pricing.py": padding + fn,
+        "caller.py": padding + b"def run_bill(item):\n    return lookup_price(item)\n",
+    }
+    snap = Snapshot("development", "b" * 40, 1, "offline-replay", source)
+    for contender in ("v5", "rrf-v5"):
+        _, rows = replay._sweep(snap, {"q": "lookup_price base"}, contender, 1)
+        assert rows[0]["status"] == "packed"
+        assert replay._check_row(rows[0], "q", {k: len(v) for k, v in source.items()}, contender)
+        start, end = rows[0]["before"][0][1], rows[0]["before"][0][2]
+        label = rows[0]["before"][0][0]
+        _assert_line_invariants(source[label], start, end)
+        assert any(
+            source[sp[0]][sp[1] : sp[2]] == fn for sp in rows[0]["before"]
+        )

@@ -230,7 +230,7 @@ def native_search(
     """Validate existing native output without changing its ranking or packing."""
     from . import search
 
-    if strategy not in ("v1", "v4") or not _valid_timeout(timeout):
+    if strategy not in ("v1", "v4", "v5") or not _valid_timeout(timeout):
         raise ContextError("invalid_provider_request")
     deadline = time.monotonic() + timeout
     native = search.search(
@@ -283,7 +283,7 @@ def native_candidates(
     """
     from . import search
 
-    if strategy not in ("v1", "v4") or not _valid_timeout(timeout):
+    if strategy not in ("v1", "v4", "v5") or not _valid_timeout(timeout):
         raise ContextError("invalid_provider_request")
     deadline = time.monotonic() + timeout
 
