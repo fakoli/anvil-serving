@@ -22,7 +22,8 @@ def _leaf(group, action, summary, options, *, mutate=False):
 def commands():
     return _node("memory", "Inspect banks and manage scoped memory access.", docs_anchor="docs/HINDSIGHT.md#owner-commands",
         children=(
-            _node("outbox", "Inspect and reconcile uncertain router receipts on the owner.", children=(
+            _node("outbox", "Inspect and reconcile uncertain router receipts on the owner.",
+                  docs_anchor="docs/HINDSIGHT.md#uncertain-router-receipts", children=(
                 _leaf("outbox", "show", "List unresolved send receipts without their content.", (_QUEUE,)),
                 _leaf("outbox", "settle", "Preview or confirm one reviewed outcome without sending.", (
                     _QUEUE, _RECEIPT, _option("--proof", summary="Private native outcome attestation.", value_name="PATH"),

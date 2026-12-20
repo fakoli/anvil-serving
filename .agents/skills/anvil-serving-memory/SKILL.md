@@ -66,3 +66,12 @@ retract disclosed information. Verify the unchanged `memory.imported` client
 and Connect sign-in before reporting a cutover. Report source, installed,
 client and recovery results separately. Keep credentials and memory contents
 out of evidence.
+
+## Queued retains
+
+A queued receipt confirms local custody only. Never resubmit a queued request.
+For a root-owned queue use `sudo anvil-serving memory outbox show --queue PATH`.
+For other ownership, run as the file owner. Preview a proven outcome with
+`sudo anvil-serving memory outbox settle --queue PATH --receipt ID --proof FILE`
+as appropriate. Read docs/HINDSIGHT.md before confirmation. Preserve uncertain
+receipts when native evidence is inconclusive. Recall alone cannot prove absence.

@@ -119,10 +119,10 @@ class MemoryOutbox:
         self.path = Path(path)
         if type(max_entries) is not int or isinstance(max_entries, bool) or not 1 <= max_entries <= _MAX_ENTRIES:
             raise ValueError("invalid outbox entry limit")
-        if existing_only:
-            _private_regular_file(self.path)
+        if existing_only and not self.path.is_file():
+            raise MemoryOutboxError("outbox database is unavailable")
         _private_directory(self.path.parent)
-        if self.path.exists() or self.path.is_symlink():
+        if existing_only or self.path.exists() or self.path.is_symlink():
             _private_regular_file(self.path)
         else:
             flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
@@ -131,8 +131,7 @@ class MemoryOutbox:
             except OSError as error:
                 raise MemoryOutboxError("outbox database cannot be created") from error
             try:
-                if os.name == "posix":
-                    os.fchmod(descriptor, 0o600)
+                os.fchmod(descriptor, 0o600)
             finally:
                 os.close(descriptor)
             _private_regular_file(self.path)

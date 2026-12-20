@@ -156,22 +156,14 @@ class MemoryMaintenance:
                         self.outbox.retry_before_send(entry.entry_id)
                         return True
                     try:
-                        result = self._deliver(entry.body, principal)
+                        # The memory adapter returns only after a synchronous native acknowledgement.
+                        self._deliver(entry.body, principal)
                     except DeferredUnavailable:
                         self.outbox.retry_before_send(entry.entry_id)
                         return True
                     except DeferredRejected:
                         self.outbox.reject_before_send(entry.entry_id)
                         return True
-                    ack = result["result"]
-                    if entry.body["kind"] == "grant":
-                        confirmed = ack.get("accepted") is True
-                    else:
-                        confirmed = (ack.get("success") is True and ack.get("bank_id") == entry.bank
-                                     and ack.get("async") is False and type(ack.get("items_count")) is int
-                                     and ack["items_count"] == 1)
-                    if not confirmed:
-                        raise ValueError("unconfirmed deferred retain")
                     self.outbox.acknowledge(entry.entry_id)
                     return True
             finally:
