@@ -31,7 +31,6 @@ SUPPORTED_HARNESSES = ("pi", "omp", "hermes")
 DEFAULT_STRATEGY = "v5"
 ALLOWED_STRATEGIES = ("v1", "v3", "v4", "v5")
 DEFAULT_ALLOWED_PROVIDERS = ("anvil",)
-DEFAULT_ALLOWED_MODEL_PREFIXES = ("llm.", "vision.")
 HARD_TIMEOUT_MS = 1500
 DEFAULT_MAX_FILES = 200
 MAX_FILE_BYTES = 262_144  # 256 KiB per file (matches export.py)
@@ -663,7 +662,7 @@ def _hermes_plugin_yaml() -> str:
     """Return the native Hermes plugin manifest."""
     return (
         "name: anvil-context-pack\n"
-        'version: "1.2.0"\n'
+        'version: "1.3.0"\n'
         'description: "Opt-in, fail-open turn-1 repository context pack (Rust anvil-context or Python v5)."\n'
         'requires_hermes: ">=0.23.6"\n'
         "provides_hooks:\n"
@@ -698,6 +697,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import threading
 import time
@@ -707,7 +707,16 @@ DEFAULT_PYTHON = "python3"
 DEFAULT_STRATEGY = "v5"
 ALLOWED_STRATEGIES = frozenset({"v1", "v3", "v4", "v5"})
 DEFAULT_ALLOWED_PROVIDERS = ("anvil",)
-DEFAULT_ALLOWED_MODEL_PREFIXES = ("llm.", "vision.")
+_NON_ANVIL_VENDOR_PREFIXES = (
+    "claude-",
+    "gemini-",
+    "gpt-",
+    "o1-",
+    "o3-",
+    "o4-",
+    "chatgpt-",
+    "codex-",
+)
 HARD_TIMEOUT_MS = 1500
 MAX_QUESTION_BYTES = 8192
 MAX_STDOUT_BYTES = 32 * 1024
@@ -767,30 +776,188 @@ def _normalize_list(value: Any, fallback: tuple[str, ...]) -> list[str]:
     return out if out else list(fallback)
 
 
-def is_allowed_model(model: Any, provider: Any, cfg: dict[str, Any]) -> tuple[bool, str, str]:
-    """Fail-open gate allowing only configured Anvil router providers/aliases."""
-    allowed_providers = _normalize_list(cfg.get("allowedProviders"), DEFAULT_ALLOWED_PROVIDERS)
-    allowed_prefixes = _normalize_list(cfg.get("allowedModelPrefixes"), DEFAULT_ALLOWED_MODEL_PREFIXES)
+def _norm_url(url: Any) -> str:
+    return str(url or "").strip().rstrip("/").lower()
+
+
+def _hermes_home_dir() -> Path:
+    return Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes")).expanduser()
+
+
+def _load_hermes_yaml_config() -> dict[str, Any]:
+    try:
+        from hermes_cli.config import load_config_readonly  # type: ignore[import-not-found]
+        data = load_config_readonly()
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _read_session_row(session_id: str) -> dict[str, Any]:
+    sid = str(session_id or "").strip()
+    if not sid:
+        return {}
+    db_path = _hermes_home_dir() / "state.db"
+    if not db_path.is_file():
+        return {}
+    con: sqlite3.Connection | None = None
+    try:
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=0.05)
+        row = con.execute(
+            "SELECT cwd, model_config, billing_provider, billing_base_url FROM sessions WHERE id = ? LIMIT 1",
+            (sid,),
+        ).fetchone()
+        if not row:
+            return {}
+        raw_mc = row[1]
+        mc: dict[str, Any] = {}
+        if isinstance(raw_mc, str) and raw_mc.strip():
+            parsed = json.loads(raw_mc)
+            if isinstance(parsed, dict):
+                mc = parsed
+        return {
+            "cwd": str(row[0] or "").strip(),
+            "model_config": mc,
+            "billing_provider": str(row[2] or "").strip(),
+            "billing_base_url": str(row[3] or "").strip(),
+        }
+    except Exception:
+        return {}
+    finally:
+        if con is not None:
+            try:
+                con.close()
+            except Exception:
+                pass
+
+
+def _session_inference_provider() -> str:
+    try:
+        from agent.session_client_env import session_env  # type: ignore[import-not-found]
+        val = session_env("HERMES_INFERENCE_PROVIDER", "")
+        if isinstance(val, str) and val.strip():
+            return val.strip().lower()
+    except Exception:
+        pass
+    return str(os.environ.get("HERMES_INFERENCE_PROVIDER") or "").strip().lower()
+
+
+def is_allowed_model(
+    model: Any,
+    provider: Any,
+    cfg: dict[str, Any],
+    session_id: str = "",
+) -> tuple[bool, str, str]:
+    """Fail-open provider-only gate: allow any model served by an allowed provider."""
+    allowed = _normalize_list(cfg.get("allowedProviders"), DEFAULT_ALLOWED_PROVIDERS)
     prov = str(provider or "").strip().lower()
     mod = str(model or "").strip()
     mod_low = mod.lower()
-    if "*" in allowed_providers:
+    if "*" in allowed:
         return True, "", (mod or prov or "*")
-    if prov:
+
+    # 1. Explicit provider kwarg (non-auto) wins over everything else.
+    if prov and prov != "auto":
         label = f"{prov}/{mod}" if mod else prov
-        if prov in allowed_providers:
+        if prov in allowed:
             return True, "", label
-        return False, "non_anvil_model", label
-    if not mod:
-        return False, "no_active_model", "(none)"
+        return False, "non_anvil_provider", label
+
+    # 2. Provider-qualified model string ("provider/model-id").
     if "/" in mod:
         pref_prov = mod_low.split("/", 1)[0].strip()
-        if pref_prov in allowed_providers:
+        if pref_prov in allowed:
             return True, "", mod
-        return False, "non_anvil_model", mod
-    if any(mod_low.startswith(pref) for pref in allowed_prefixes):
-        return True, "", mod
-    return False, "non_anvil_model", mod
+        return False, "non_anvil_provider", mod
+
+    hermes_cfg = _load_hermes_yaml_config()
+    providers_map = hermes_cfg.get("providers") if isinstance(hermes_cfg.get("providers"), dict) else {}
+    allowed_urls = {
+        _norm_url(v.get("api") or v.get("base_url"))
+        for k, v in providers_map.items()
+        if str(k).strip().lower() in allowed and isinstance(v, dict)
+    }
+    allowed_urls.discard("")
+
+    # 3. Active session row in state.db (gateway_runtime / _context_route / billing_base_url).
+    row = _read_session_row(session_id) if session_id else {}
+    if row:
+        mc = row.get("model_config") if isinstance(row.get("model_config"), dict) else {}
+        gr = mc.get("gateway_runtime") if isinstance(mc.get("gateway_runtime"), dict) else {}
+        cr = mc.get("_context_route") if isinstance(mc.get("_context_route"), dict) else {}
+        gr_prov = str(gr.get("provider") or "").strip().lower()
+        if gr_prov and gr_prov not in ("custom", "auto"):
+            label = f"{gr_prov}/{mod}" if mod else gr_prov
+            if gr_prov in allowed:
+                return True, "", label
+            return False, "non_anvil_provider", label
+        sess_url = _norm_url(gr.get("base_url") or cr.get("base_url") or row.get("billing_base_url"))
+        if sess_url:
+            if sess_url in allowed_urls:
+                return True, "", (mod or "anvil")
+            return False, "non_anvil_provider", (f"custom/{mod}" if mod else "custom")
+        bill_prov = str(row.get("billing_provider") or "").strip().lower()
+        if bill_prov and bill_prov not in ("custom", "auto"):
+            label = f"{bill_prov}/{mod}" if mod else bill_prov
+            if bill_prov in allowed:
+                return True, "", label
+            return False, "non_anvil_provider", label
+
+    # 4. Session-scoped HERMES_INFERENCE_PROVIDER override.
+    env_prov = _session_inference_provider()
+    if env_prov and env_prov != "auto":
+        label = f"{env_prov}/{mod}" if mod else env_prov
+        if env_prov in allowed:
+            return True, "", label
+        return False, "non_anvil_provider", label
+
+    # 5. Hermes config.yaml aliases, declared provider models, and default provider.
+    model_cfg = hermes_cfg.get("model") if isinstance(hermes_cfg.get("model"), dict) else {}
+    if mod_low:
+        alias_sources: list[dict[str, Any]] = []
+        if isinstance(model_cfg.get("aliases"), dict):
+            alias_sources.append(model_cfg["aliases"])
+        if isinstance(hermes_cfg.get("model_aliases"), dict):
+            alias_sources.append(hermes_cfg["model_aliases"])
+        for aliases in alias_sources:
+            for alias_key, target in aliases.items():
+                target_prov = ""
+                target_mod = ""
+                if isinstance(target, str) and "/" in target:
+                    tp, tm = target.split("/", 1)
+                    target_prov = tp.strip().lower()
+                    target_mod = tm.strip().lower()
+                elif isinstance(target, dict):
+                    target_prov = str(target.get("provider") or "").strip().lower()
+                    target_mod = str(target.get("model") or "").strip().lower()
+                if not target_prov:
+                    continue
+                if mod_low == str(alias_key).strip().lower() or (target_mod and mod_low == target_mod):
+                    if target_prov in allowed:
+                        return True, "", f"{target_prov}/{mod}"
+                    return False, "non_anvil_provider", f"{target_prov}/{mod}"
+
+        for p_name, p_cfg in providers_map.items():
+            if not isinstance(p_cfg, dict):
+                continue
+            p_low = str(p_name).strip().lower()
+            p_models = p_cfg.get("models") if isinstance(p_cfg.get("models"), dict) else {}
+            p_def = str(p_cfg.get("default_model") or "").strip().lower()
+            if mod_low == p_def or any(str(mk).strip().lower() == mod_low for mk in p_models):
+                if p_low in allowed:
+                    return True, "", f"{p_low}/{mod}"
+                return False, "non_anvil_provider", f"{p_low}/{mod}"
+
+    default_prov = str(model_cfg.get("provider") or "").strip().lower()
+    if default_prov and default_prov != "auto":
+        if default_prov not in allowed:
+            return False, "non_anvil_provider", (f"{default_prov}/{mod}" if mod else default_prov)
+        if mod_low.startswith(_NON_ANVIL_VENDOR_PREFIXES):
+            return False, "non_anvil_provider", mod
+        return True, "", (f"{default_prov}/{mod}" if mod else default_prov)
+
+    # 6. No provider signal at all -> fail open.
+    return False, "no_active_provider", (mod or "(none)")
 
 
 def load_config(env: dict[str, str] | None = None, config_path: Path | None = None) -> dict[str, Any]:
@@ -834,10 +1001,6 @@ def load_config(env: dict[str, str] | None = None, config_path: Path | None = No
         source_env.get("ANVIL_CONTEXT_PACK_PROVIDERS") or file_cfg.get("allowedProviders"),
         DEFAULT_ALLOWED_PROVIDERS,
     )
-    allowed_model_prefixes = _normalize_list(
-        source_env.get("ANVIL_CONTEXT_PACK_MODEL_PREFIXES") or file_cfg.get("allowedModelPrefixes"),
-        DEFAULT_ALLOWED_MODEL_PREFIXES,
-    )
     return {
         "enabled": enabled,
         "auto": auto,
@@ -850,7 +1013,6 @@ def load_config(env: dict[str, str] | None = None, config_path: Path | None = No
         "pythonpath": pythonpath,
         "timeoutMs": timeout_ms,
         "allowedProviders": allowed_providers,
-        "allowedModelPrefixes": allowed_model_prefixes,
     }
 
 
@@ -939,7 +1101,25 @@ def _has_binary(cfg: dict[str, Any]) -> bool:
     return bool(b and os.path.isabs(b) and os.path.isfile(b) and os.access(b, os.X_OK))
 
 
-def _resolve_cwd() -> str:
+def _resolve_cwd(session_id: str = "") -> str:
+    try:
+        from agent.runtime_cwd import scoped_session_cwd  # type: ignore[import-not-found]
+        c = scoped_session_cwd()
+        if c:
+            return c
+    except Exception:
+        pass
+    try:
+        from agent.runtime_cwd import scope_terminal_cwd  # type: ignore[import-not-found]
+        c = scope_terminal_cwd()
+        if c:
+            return c
+    except Exception:
+        pass
+    if session_id:
+        row_cwd = _read_session_row(session_id).get("cwd")
+        if row_cwd:
+            return str(row_cwd)
     return os.environ.get("TERMINAL_CWD") or os.getcwd()
 
 
@@ -1086,7 +1266,7 @@ def register(ctx: Any) -> None:
                 consumed.pop(sid, None)
                 session_specs.pop(sid, None)
             cfg = dict(state)
-        allowed, reason, label = is_allowed_model(model, provider, cfg)
+        allowed, reason, label = is_allowed_model(model, provider, cfg, session_id=sid)
         if cfg.get("enabled") and not allowed:
             with lock:
                 state["last"] = {
@@ -1097,7 +1277,7 @@ def register(ctx: Any) -> None:
                 }
             return
         if cfg.get("enabled") and cfg.get("auto") and not cfg.get("specPath"):
-            prep = _run_prepare(_resolve_cwd(), cfg)
+            prep = _run_prepare(_resolve_cwd(sid), cfg)
             if sid and prep.get("matched") and prep.get("spec"):
                 with lock:
                     session_specs[sid] = str(prep["spec"])
@@ -1130,7 +1310,7 @@ def register(ctx: Any) -> None:
             prompt = _extract_prompt_text(user_message)
             if not prompt:
                 return None
-            allowed, reason, label = is_allowed_model(model, provider, cfg)
+            allowed, reason, label = is_allowed_model(model, provider, cfg, session_id=sid)
             if not allowed:
                 with lock:
                     state["last"] = {
@@ -1141,7 +1321,7 @@ def register(ctx: Any) -> None:
                     }
                 return None
             if not spec and cfg.get("auto"):
-                prep = _run_prepare(_resolve_cwd(), cfg)
+                prep = _run_prepare(_resolve_cwd(sid), cfg)
                 if not prep.get("matched") or not prep.get("spec"):
                     _mark_consumed(sid)
                     with lock:
@@ -1203,12 +1383,11 @@ def register(ctx: Any) -> None:
                     detail = f": {last.get('model')}" if last.get("model") else ""
                     last_line = f"last: skipped ({last.get('reason')}{detail}) in {last.get('elapsed_ms')} ms"
             providers_label = ", ".join(_normalize_list(cfg.get("allowedProviders"), DEFAULT_ALLOWED_PROVIDERS))
-            prefixes_label = ", ".join(_normalize_list(cfg.get("allowedModelPrefixes"), DEFAULT_ALLOWED_MODEL_PREFIXES))
             return "\n".join([
                 f"anvil-context-pack: {mode_label}",
                 f"engine: {eng_label}",
                 f"strategy: {cfg.get('strategy')} (timeout: {cfg.get('timeoutMs')} ms, max pack: {MAX_PACK_CHARS} chars)",
-                f"providers: {providers_label} (prefixes: {prefixes_label})",
+                f"providers: {providers_label}",
                 f"spec: {cfg.get('specPath') or '(auto / none)'}",
                 f"registry: {cfg.get('registryPath') or '(unset)'}",
                 f"tracked sessions: {tracked}",
@@ -1667,7 +1846,6 @@ def install_context_pack(
     pythonpath: str | None = None,
     timeout_ms: int = HARD_TIMEOUT_MS,
     allowed_providers: Sequence[str] | None = None,
-    allowed_model_prefixes: Sequence[str] | None = None,
     target_dir: str | Path | None = None,
     confirm: bool = False,
     env: Mapping[str, str] | None = None,
@@ -1697,18 +1875,9 @@ def install_context_pack(
         effective_spec = resolved_spec or ("" if auto else str(existing.get("specPath") or ""))
         effective_bin = resolved_bin or str(existing.get("binary") or "")
         existing_provs = existing.get("allowedProviders") if isinstance(existing.get("allowedProviders"), list) else None
-        existing_prefs = (
-            existing.get("allowedModelPrefixes")
-            if isinstance(existing.get("allowedModelPrefixes"), list)
-            else None
-        )
         eff_providers = _normalize_string_list(
             allowed_providers if allowed_providers is not None else existing_provs,
             DEFAULT_ALLOWED_PROVIDERS,
-        )
-        eff_prefixes = _normalize_string_list(
-            allowed_model_prefixes if allowed_model_prefixes is not None else existing_prefs,
-            DEFAULT_ALLOWED_MODEL_PREFIXES,
         )
         cfg = {
             "enabled": bool(enable),
@@ -1723,8 +1892,6 @@ def install_context_pack(
             "timeoutMs": tout,
             "allowedProviders": eff_providers,
         }
-        if name == "hermes":
-            cfg["allowedModelPrefixes"] = eff_prefixes
         files_planned = (
             ["plugin.yaml", "__init__.py", "config.json"]
             if name == "hermes"
@@ -1907,12 +2074,6 @@ def _parser() -> argparse.ArgumentParser:
         default=[],
         help="Allowed provider ID for context injection (repeatable; default: anvil).",
     )
-    p_inst.add_argument(
-        "--allowed-model-prefix",
-        action="append",
-        default=[],
-        help="Allowed bare Hermes router alias prefix (repeatable; default: llm., vision.).",
-    )
     p_inst.add_argument("--target-dir", default=None, help="Override install directory (single --harness only).")
     p_inst.add_argument("--confirm", action="store_true", help="Write files (omit for dry-run preview).")
 
@@ -1984,7 +2145,6 @@ def dispatch(argv: Sequence[str] | None = None) -> CommandResult:
                 pythonpath=args.pythonpath,
                 timeout_ms=args.timeout_ms,
                 allowed_providers=args.allowed_provider or None,
-                allowed_model_prefixes=args.allowed_model_prefix or None,
                 target_dir=args.target_dir,
                 confirm=args.confirm,
             )

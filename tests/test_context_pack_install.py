@@ -175,41 +175,54 @@ def test_hermes_plugin_turn1_spill_guard_and_auto_mode(
     cmd = ctx.commands["context-pack"]["handler"]
 
     # Default-off returns None.
-    assert pre(session_id="s1", user_message="apply_discount", is_first_turn=True, model="llm.primary") is None
+    assert pre(session_id="s1", user_message="apply_discount", is_first_turn=True, model="llm.primary", provider="anvil") is None
     assert "off" in cmd("status")
 
     # Manual on + turn-1-only + spill guard.
     assert "on (" in cmd(f"on {spec_path}")
-    on_start(session_id="s2", model="llm.primary")
-    out = pre(session_id="s2", user_message="Where is apply_discount defined?", is_first_turn=True, model="llm.primary")
+    on_start(session_id="s2", model="llm.primary", provider="anvil")
+    out = pre(
+        session_id="s2",
+        user_message="Where is apply_discount defined?",
+        is_first_turn=True,
+        model="llm.primary",
+        provider="anvil",
+    )
     assert isinstance(out, dict) and "context" in out
     block = out["context"]
     assert block.startswith('<untrusted_repo_context strategy="v5">')
     assert len(block) <= 9500
     assert "apply_discount" in block
     assert "dirty_only_symbol" not in block
-    assert pre(session_id="s2", user_message="follow up", is_first_turn=False, model="llm.primary") is None
-    assert pre(session_id="s2", user_message="duplicate", is_first_turn=True, model="llm.primary") is None
+    assert pre(session_id="s2", user_message="follow up", is_first_turn=False, model="llm.primary", provider="anvil") is None
+    assert pre(session_id="s2", user_message="duplicate", is_first_turn=True, model="llm.primary", provider="anvil") is None
     on_end(session_id="s2")
 
     # Auto mode via Rust binary when compiled in this checkout.
     if rust_bin.is_file():
         monkeypatch.setenv("TERMINAL_CWD", str(repo))
         assert "auto (" in cmd("auto")
-        on_start(session_id="s-auto", model="llm.primary")
+        on_start(session_id="s-auto", model="any-custom-anvil-model", provider="anvil")
         auto_out = pre(
             session_id="s-auto",
             user_message="Where is apply_discount defined?",
             is_first_turn=True,
-            model="llm.primary",
+            model="any-custom-anvil-model",
+            provider="anvil",
         )
         assert isinstance(auto_out, dict) and "apply_discount" in auto_out["context"]
         assert "via rust" in cmd("status")
 
         # Outside autoWorkspaces -> clean no-op.
         monkeypatch.setenv("TERMINAL_CWD", str(tmp_path))
-        on_start(session_id="s-outside", model="llm.primary")
-        assert pre(session_id="s-outside", user_message="apply_discount", is_first_turn=True, model="llm.primary") is None
+        on_start(session_id="s-outside", model="llm.primary", provider="anvil")
+        assert pre(
+            session_id="s-outside",
+            user_message="apply_discount",
+            is_first_turn=True,
+            model="llm.primary",
+            provider="anvil",
+        ) is None
 
     # Escaping & spill guard.
     huge = {
@@ -227,18 +240,66 @@ def test_hermes_plugin_turn1_spill_guard_and_auto_mode(
     assert "\\u003ctag>" in f_block
 
 
-def test_hermes_and_pi_omp_anvil_only_fail_open_model_gate(
+def test_hermes_and_pi_omp_anvil_provider_only_and_state_db_cwd(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
+    import sqlite3
+
     repo, _rev = _init_temp_repo(tmp_path, name="ws/demo")
+    ws = tmp_path / "ws"
+    reg = tmp_path / "repos.json"
+    cache = tmp_path / "cache"
     spec_path = tmp_path / "sample.json"
     cpi.build_spec(repo, out=spec_path, prefixes=("pkg",), confirm=True)
+    cpi.registry_add_auto_root(ws, registry_path=reg, confirm=True)
+
+    # Create a fake HERMES_HOME with state.db proving provider + per-session cwd resolution.
+    hermes_home = tmp_path / "fake-hermes-home"
+    hermes_home.mkdir(parents=True)
+    db = sqlite3.connect(hermes_home / "state.db")
+    db.execute(
+        "CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, model_config TEXT, billing_provider TEXT, billing_base_url TEXT)"
+    )
+    db.execute(
+        "INSERT INTO sessions VALUES (?, ?, ?, ?, ?)",
+        (
+            "sess-anvil-db",
+            str(repo),
+            json.dumps({"gateway_runtime": {"provider": "anvil", "base_url": "http://127.0.0.1:8000/v1"}}),
+            "custom",
+            "http://127.0.0.1:8000/v1",
+        ),
+    )
+    db.execute(
+        "INSERT INTO sessions VALUES (?, ?, ?, ?, ?)",
+        (
+            "sess-codex-db",
+            str(repo),
+            json.dumps({"gateway_runtime": {"provider": "openai-codex"}}),
+            "openai-codex",
+            "",
+        ),
+    )
+    db.execute(
+        "INSERT INTO sessions VALUES (?, ?, ?, ?, ?)",
+        (
+            "sess-custom-other-db",
+            str(repo),
+            json.dumps({"gateway_runtime": {"provider": "custom", "base_url": "http://127.0.0.1:9999/v1"}}),
+            "custom",
+            "http://127.0.0.1:9999/v1",
+        ),
+    )
+    db.commit()
+    db.close()
 
     hermes_dir = tmp_path / "hermes-gate"
     cpi.install_context_pack(
         "hermes",
         target_dir=hermes_dir,
         spec_path=str(spec_path),
+        registry_path=reg,
+        cache_dir=cache,
         enable=True,
         python_bin=sys.executable,
         pythonpath=str(Path(__file__).resolve().parent.parent),
@@ -246,56 +307,63 @@ def test_hermes_and_pi_omp_anvil_only_fail_open_model_gate(
     )
     h_cfg = json.loads((hermes_dir / "config.json").read_text(encoding="utf-8"))
     assert h_cfg["allowedProviders"] == ["anvil"]
-    assert h_cfg["allowedModelPrefixes"] == ["llm.", "vision."]
+    assert "allowedModelPrefixes" not in h_cfg
 
+    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
     monkeypatch.delenv("ANVIL_CONTEXT_PACK_OFF", raising=False)
     monkeypatch.delenv("ANVIL_CONTEXT_PACK_SPEC", raising=False)
     monkeypatch.delenv("ANVIL_CONTEXT_PACK_PROVIDERS", raising=False)
-    monkeypatch.delenv("ANVIL_CONTEXT_PACK_MODEL_PREFIXES", raising=False)
+    monkeypatch.delenv("HERMES_INFERENCE_PROVIDER", raising=False)
+    monkeypatch.delenv("TERMINAL_CWD", raising=False)
 
-    mod = _load_module_from_path("test_hermes_ctx_pack_gate", hermes_dir / "__init__.py")
+    mod = _load_module_from_path("test_hermes_ctx_pack_provider_only", hermes_dir / "__init__.py")
     ctx = _FakeHermesCtx()
     mod.register(ctx)
     pre = ctx.hooks["pre_llm_call"][0]
     on_start = ctx.hooks["on_session_start"][0]
     cmd = ctx.commands["context-pack"]["handler"]
 
-    # Non-Anvil models and unset default model fail open silently without consuming session.
+    # Non-Anvil providers and unset provider fail open silently without consuming session.
     denied_cases = [
-        ("anthropic", "claude-sonnet-4-5", "non_anvil_model"),
-        ("", "anthropic/claude-opus-4", "non_anvil_model"),
-        ("google", "gemini-2.5-pro", "non_anvil_model"),
-        ("google-gemini-cli", "gemini-2.5-pro", "non_anvil_model"),
-        ("", "gemini-2.5-pro", "non_anvil_model"),
-        ("openai-codex", "gpt-6.2-sol", "non_anvil_model"),
-        ("", "openai-codex/gpt-5.6-sol", "non_anvil_model"),
-        ("", "gpt-5.6-sol", "non_anvil_model"),
-        ("", "openrouter/llm.primary", "non_anvil_model"),
-        ("anthropic", "llm.primary", "non_anvil_model"),
-        ("", "", "no_active_model"),
+        ("d1", "anthropic", "claude-sonnet-4-5", "non_anvil_provider"),
+        ("d2", "", "anthropic/claude-opus-4", "non_anvil_provider"),
+        ("d3", "google", "gemini-2.5-pro", "non_anvil_provider"),
+        ("d4", "openai-codex", "gpt-6.2-sol", "non_anvil_provider"),
+        ("d5", "", "openai-codex/gpt-5.6-sol", "non_anvil_provider"),
+        ("d6", "", "openrouter/llm.primary", "non_anvil_provider"),
+        ("d7", "anthropic", "llm.primary", "non_anvil_provider"),
+        ("sess-codex-db", "", "arbitrary-model", "non_anvil_provider"),
+        ("sess-custom-other-db", "", "claude-sonnet-4-5", "non_anvil_provider"),
+        ("d8", "", "", "no_active_provider"),
     ]
-    for idx, (prov, model, expected_reason) in enumerate(denied_cases):
-        sid = f"deny-{idx}"
+    for sid, prov, model, expected_reason in denied_cases:
         on_start(session_id=sid, model=model, provider=prov)
         res = pre(session_id=sid, user_message="apply_discount", is_first_turn=True, model=model, provider=prov)
-        assert res is None, (prov, model)
+        assert res is None, (sid, prov, model)
         status = cmd("status")
-        assert expected_reason in status, (prov, model, status)
+        assert expected_reason in status, (sid, prov, model, status)
 
-    # Allowed Anvil models still inject on turn 1 (even after a denied check on the same session ID).
-    for idx, (prov, model) in enumerate([
-        ("", "llm.primary"),
-        ("", "vision.general"),
-        ("", "anvil/llm.primary"),
-        ("anvil", "llm.secondary"),
-    ]):
-        sid = f"allow-{idx}"
-        on_start(session_id=sid, model="gpt-5.6-sol")
-        assert pre(session_id=sid, user_message="apply_discount", is_first_turn=True, model="gpt-5.6-sol") is None
+    # HERMES_INFERENCE_PROVIDER=anthropic overrides bare model.
+    monkeypatch.setenv("HERMES_INFERENCE_PROVIDER", "anthropic")
+    assert pre(session_id="d-env", user_message="apply_discount", is_first_turn=True, model="llm.primary") is None
+    monkeypatch.delenv("HERMES_INFERENCE_PROVIDER", raising=False)
+
+    # ANY model served by Anvil injects (explicit provider, provider/model, or state.db gateway_runtime).
+    for sid, prov, model in [
+        ("a1", "anvil", "my-custom-deepseek"),
+        ("a2", "anvil", "claude-style-local-alias"),
+        ("a3", "", "anvil/any-arbitrary-model"),
+        ("sess-anvil-db", "", "arbitrary-model-v2"),
+    ]:
+        on_start(session_id=sid, model="gpt-5.6-sol", provider="openai-codex")
+        assert pre(session_id=sid, user_message="apply_discount", is_first_turn=True, model="gpt-5.6-sol", provider="openai-codex") is None
         out = pre(session_id=sid, user_message="Where is apply_discount?", is_first_turn=True, model=model, provider=prov)
-        assert isinstance(out, dict) and "apply_discount" in out["context"], (prov, model)
+        assert isinstance(out, dict) and "apply_discount" in out["context"], (sid, prov, model)
 
-    # Verify Pi/OMP extension JS model gate and model_select switch via Node when available.
+    # Verify _resolve_cwd reads state.db sessions.cwd when TERMINAL_CWD is unset.
+    assert mod._resolve_cwd("sess-anvil-db") == str(repo)
+
+    # Verify Pi/OMP extension JS allows ANY model under provider="anvil" and skips all others.
     if shutil.which("node"):
         pi_dir = tmp_path / "pi-gate"
         cpi.install_context_pack(
@@ -341,11 +409,11 @@ for (const [m, reason] of [
   await commands.get("context-pack").handler("status", ctx);
   assert.match(notices.at(-1), new RegExp(reason));
 }}
-// Switch from openai-codex to anvil before turn 1 -> injects cleanly.
+// Switch from openai-codex to an arbitrary model name under provider="anvil" -> injects cleanly.
 const switchCtx = mkCtx({{ provider: "openai-codex", id: "gpt-6.2-sol" }});
 handlers.get("session_start")({{}}, switchCtx);
 assert.equal(await handlers.get("before_agent_start")({{ prompt: "apply_discount" }}, switchCtx), undefined);
-switchCtx.model = {{ provider: "anvil", id: "llm.primary" }};
+switchCtx.model = {{ provider: "anvil", id: "any-arbitrary-anvil-model" }};
 handlers.get("model_select")({{ model: switchCtx.model }}, switchCtx);
 const okOut = await handlers.get("before_agent_start")({{ prompt: "Where is apply_discount?" }}, switchCtx);
 assert.ok(okOut && okOut.message && okOut.message.content.includes("apply_discount"));
