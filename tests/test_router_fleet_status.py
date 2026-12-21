@@ -453,3 +453,116 @@ def test_unavailable_redirect_to_replica_tier_checks_members(tmp_path, capsys):
     assert down_report["redirected_aliases"] == {}
     assert down_report["unserved_aliases"] == ["llm.primary", "llm.secondary"]
     assert router_manage.cmd_fleet_status(str(path), _probe=down_probe) == 1
+
+
+def test_decode_fleet_report_normalizes_legacy_350_payload():
+    legacy = {
+        "rows": [
+            {
+                "kind": "alias",
+                "name": "llm.primary",
+                "target": "primary-local",
+                "endpoint_kind": "loopback",
+                "probe_perspective": "router-runtime",
+                "reachable": True,
+                "detail": "HTTP 200",
+                "failure_class": None,
+            },
+            {
+                "kind": "alias",
+                "name": "llm.secondary",
+                "target": "secondary-local",
+                "endpoint_kind": "dns",
+                "probe_perspective": "router-runtime",
+                "reachable": True,
+                "detail": "HTTP 502",
+                "failure_class": None,
+            },
+            {
+                "kind": "alias",
+                "name": "llm.auth",
+                "target": "auth-local",
+                "endpoint_kind": "loopback",
+                "probe_perspective": "router-runtime",
+                "reachable": True,
+                "detail": "HTTP 401",
+                "failure_class": None,
+            },
+            {
+                "kind": "alias",
+                "name": "llm.voice",
+                "target": "voice-local",
+                "endpoint_kind": "private-network",
+                "probe_perspective": "router-runtime",
+                "reachable": False,
+                "detail": "URLError",
+                "failure_class": "transport_unreachable",
+            },
+            {
+                "kind": "realtime",
+                "name": "voice-relay",
+                "target": "realtime",
+                "endpoint_kind": "loopback",
+                "probe_perspective": "router-runtime",
+                "reachable": False,
+                "detail": "HTTP 401",
+                "failure_class": "health_http_not_ready",
+            },
+        ],
+        "checked": 5,
+        "unreachable": 2,
+        "unreachable_aliases": ["llm.voice"],
+        "perspective_mismatches": 0,
+        "_unavailable_redirects": {"llm.secondary": "llm.primary"},
+    }
+    report = router_manage._decode_fleet_report(json.dumps(legacy))
+    assert "_unavailable_redirects" not in report
+    rows = {r["name"]: r for r in report["rows"]}
+    assert rows["llm.primary"]["reachable"] is True
+    assert rows["llm.auth"]["reachable"] is True
+    assert rows["voice-relay"]["reachable"] is False
+    assert rows["llm.secondary"]["reachable"] is False
+    assert rows["llm.secondary"]["failure_class"] == "health_http_not_ready"
+    assert rows["llm.secondary"]["redirect_target"] == "llm.primary"
+    assert rows["llm.secondary"]["redirect_reachable"] is True
+    assert report["unreachable"] == 3
+    assert report["unreachable_aliases"] == ["llm.secondary", "llm.voice"]
+    assert report["redirected_aliases"] == {"llm.secondary": "llm.primary"}
+    assert report["unserved_aliases"] == ["llm.voice"]
+
+
+def test_decode_fleet_report_legacy_down_redirect_target_stays_unserved():
+    legacy = {
+        "rows": [
+            {
+                "kind": "alias",
+                "name": "llm.primary",
+                "target": "primary-local",
+                "endpoint_kind": "loopback",
+                "probe_perspective": "router-runtime",
+                "reachable": True,
+                "detail": "HTTP 503",
+                "failure_class": None,
+            },
+            {
+                "kind": "alias",
+                "name": "llm.secondary",
+                "target": "secondary-local",
+                "endpoint_kind": "dns",
+                "probe_perspective": "router-runtime",
+                "reachable": True,
+                "detail": "HTTP 502",
+                "failure_class": None,
+            },
+        ],
+        "checked": 2,
+        "unreachable": 0,
+        "unreachable_aliases": [],
+        "_unavailable_redirects": {"llm.secondary": "llm.primary"},
+    }
+    report = router_manage._decode_fleet_report(json.dumps(legacy))
+    rows = {r["name"]: r for r in report["rows"]}
+    assert rows["llm.secondary"]["redirect_target"] == "llm.primary"
+    assert rows["llm.secondary"]["redirect_reachable"] is False
+    assert report["redirected_aliases"] == {}
+    assert report["unserved_aliases"] == ["llm.primary", "llm.secondary"]

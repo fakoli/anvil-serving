@@ -55,12 +55,17 @@ report = router_manage.runtime_fleet_status(
     sys.argv[1],
     timeout=float(sys.argv[2]),
 )
+if "redirected_aliases" not in report:
+    from anvil_serving.router import config as router_config
+
+    cfg = router_config.load(sys.argv[1])
+    report["_unavailable_redirects"] = dict(getattr(cfg, "unavailable_redirects", {}) or {})
 with open(sys.argv[1], "rb") as source:
     if source.read(1048577) != raw:
         raise ValueError("installed router config changed during observation")
 report["config_sha256"] = hashlib.sha256(raw).hexdigest()
 print(json.dumps(report, indent=2, sort_keys=True))
-raise SystemExit(1 if report["unreachable_aliases"] else 0)
+raise SystemExit(1 if report.get("unserved_aliases", report["unreachable_aliases"]) else 0)
 """
 
 
@@ -86,12 +91,17 @@ try:
         handle.name,
         timeout=float(sys.argv[1]),
     )
+    if "redirected_aliases" not in report:
+        from anvil_serving.router import config as router_config
+
+        cfg = router_config.load(handle.name)
+        report["_unavailable_redirects"] = dict(getattr(cfg, "unavailable_redirects", {}) or {})
     print(json.dumps(report, indent=2, sort_keys=True))
 finally:
     if not handle.closed:
         handle.close()
     os.unlink(handle.name)
-raise SystemExit(1 if report["unreachable_aliases"] else 0)
+raise SystemExit(1 if report.get("unserved_aliases", report["unreachable_aliases"]) else 0)
 """
 
 
@@ -1645,6 +1655,73 @@ def _config_sha256(path):
     return digest.hexdigest()
 
 
+_HTTP_STATUS_RE = re.compile(r"^HTTP (\d{3})(?:\b|$)")
+
+
+def _normalize_fleet_report(payload):
+    """Normalize older container probe reports (e.g. 3.5.0) to current host semantics."""
+    rows = payload["rows"]
+    reclassified = False
+    redirects: dict[str, str] = {}
+    for row in rows:
+        # Fail closed if an older or altered runtime returned endpoint identities.
+        row.pop("endpoint", None)
+        row.pop("host", None)
+        if row.get("reachable") is True and isinstance(row.get("detail"), str):
+            match = _HTTP_STATUS_RE.match(row["detail"].strip())
+            if match:
+                code = int(match.group(1))
+                if not (200 <= code < 300 or code in {401, 403}):
+                    row["reachable"] = False
+                    row["failure_class"] = "health_http_not_ready"
+                    reclassified = True
+        if (
+            row.get("kind") == "alias"
+            and isinstance(row.get("name"), str)
+            and isinstance(row.get("redirect_target"), str)
+        ):
+            redirects[row["name"]] = row["redirect_target"]
+
+    raw_redirects = payload.pop("_unavailable_redirects", None)
+    if isinstance(raw_redirects, dict):
+        for src, dst in raw_redirects.items():
+            if isinstance(src, str) and isinstance(dst, str):
+                redirects.setdefault(src, dst)
+
+    if redirects or "unserved_aliases" not in payload or reclassified:
+        alias_reachable = {
+            r["name"]: bool(r.get("reachable"))
+            for r in rows
+            if r.get("kind") == "alias" and isinstance(r.get("name"), str)
+        }
+        redirected_aliases: dict[str, str] = {}
+        for row in rows:
+            name = row.get("name")
+            if row.get("kind") == "alias" and isinstance(name, str) and name in redirects:
+                target_alias = redirects[name]
+                target_ok = bool(alias_reachable.get(target_alias, False))
+                row["redirect_target"] = target_alias
+                row["redirect_reachable"] = target_ok
+                if not row.get("reachable") and target_ok:
+                    redirected_aliases[name] = target_alias
+        unreachable = [r for r in rows if not r.get("reachable")]
+        unreachable_aliases = sorted(
+            r["name"]
+            for r in unreachable
+            if r.get("kind") == "alias" and isinstance(r.get("name"), str)
+        )
+        payload["unreachable"] = len(unreachable)
+        payload["unreachable_aliases"] = unreachable_aliases
+        payload["redirected_aliases"] = redirected_aliases
+        payload["unserved_aliases"] = sorted(
+            a for a in unreachable_aliases if a not in redirected_aliases
+        )
+        payload["perspective_mismatches"] = sum(
+            r.get("failure_class") == "probe_perspective_mismatch" for r in rows
+        )
+    return payload
+
+
 def _decode_fleet_report(stdout):
     try:
         payload = json.loads(stdout)
@@ -1662,10 +1739,7 @@ def _decode_fleet_report(stdout):
     for row in payload["rows"]:
         if not isinstance(row, dict):
             raise ValueError("router-runtime fleet probe returned malformed rows")
-        # Fail closed if an older or altered runtime returned endpoint identities.
-        row.pop("endpoint", None)
-        row.pop("host", None)
-    return payload
+    return _normalize_fleet_report(payload)
 
 
 def runtime_fleet_status(config_file, *, timeout=4.0, _probe=_probe_endpoint):
