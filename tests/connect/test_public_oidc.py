@@ -59,6 +59,25 @@ def _isolated(value: dict) -> dict:
 
 
 class PublicOIDCContractTests(unittest.TestCase):
+    def test_browser_consent_is_opt_in_and_scoped_to_the_gateway(self) -> None:
+        value = _isolated(_with_clients(_native(), _confidential()))
+        path = "authelia/configuration.yml"
+        original = render(value)["files"][path]
+        gateway = original.split("      - client_id:", 2)[1]
+        self.assertNotIn("consent_mode:", gateway)
+        for enabled in (True, False):
+            value["authelia"]["skip_browser_consent"] = enabled
+            normalized = validate_manifest(value)
+            self.assertEqual(validate_manifest(normalized), normalized)
+            expected = original.replace(
+                "        public: false\n", "        consent_mode: implicit\n        public: false\n", 1
+            ) if enabled else original
+            self.assertEqual(render(value)["files"][path], expected)
+        for invalid in ("false", 1, None):
+            value["authelia"]["skip_browser_consent"] = invalid
+            with self.assertRaises(ManifestError):
+                validate_manifest(value)
+
     def test_secretless_native_client_normalizes_and_round_trips(self) -> None:
         native = _native()
         native["redirect_uris"] = [
