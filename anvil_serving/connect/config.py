@@ -1124,8 +1124,14 @@ def validate_manifest(value: Any) -> dict[str, Any]:
         authelia_fields.add("landing_resource")
     if isinstance(raw["authelia"], dict) and "smtp" in raw["authelia"]:
         authelia_fields.add("smtp")
+    if isinstance(raw["authelia"], dict) and "skip_browser_consent" in raw["authelia"]:
+        authelia_fields.add("skip_browser_consent")
     authelia_raw = _mapping(raw["authelia"], "$.authelia", authelia_fields)
     authelia = {key: _secret_file(authelia_raw[key], "$.authelia." + key) for key in ("users_file", "client_secret_file", "session_secret_file", "storage_encryption_key_file", "identity_validation_secret_file", "oidc_hmac_secret_file", "oidc_rsa_private_key_file")}
+    if "skip_browser_consent" in authelia_raw:
+        if type(authelia_raw["skip_browser_consent"]) is not bool:
+            raise _error("$.authelia.skip_browser_consent", "must be a boolean")
+        authelia["skip_browser_consent"] = authelia_raw["skip_browser_consent"]
     if "reset_link_lifespan_seconds" in authelia_raw:
         authelia["reset_link_lifespan_seconds"] = _positive(
             authelia_raw["reset_link_lifespan_seconds"], "$.authelia.reset_link_lifespan_seconds", 86400
