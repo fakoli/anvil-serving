@@ -165,7 +165,10 @@ commands above. Always use `--no-token`. This option excludes Docker, Xet and
 `--hf-executable`. Anvil does not fall back to the public Hub.
 
 The archive client is trusted to report complete metadata and access the
-archive. Install it only from a trusted source. Even a preview executes its
+archive. Install it only from a trusted source. The client inherits only
+`HOME`, `PATH`, `USERPROFILE`, `SYSTEMROOT`, `TEMP` and `TMP` when present.
+Use a user-owned configuration file for provider settings, including proxies
+and custom trust roots. Even a preview executes the client's
 read-only `inspect OWNER/REPO --revision COMMIT` operation with any include and
 exclude globs. Return one JSON object on stdout within 120 seconds and 16 MiB.
 It must contain `id` (repository), `sha` (commit), and Hub-compatible `siblings`

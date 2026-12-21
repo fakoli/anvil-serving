@@ -1053,6 +1053,15 @@
         },
         {
           "flags": [
+            "--archive"
+          ],
+          "output_policy": null,
+          "requires_confirmation": false,
+          "summary": "Use a trusted native archive client with --no-token.",
+          "value_name": null
+        },
+        {
+          "flags": [
             "--volume"
           ],
           "output_policy": null,
