@@ -662,7 +662,7 @@ def _hermes_plugin_yaml() -> str:
     """Return the native Hermes plugin manifest."""
     return (
         "name: anvil-context-pack\n"
-        'version: "1.3.0"\n'
+        'version: "1.4.0"\n'
         'description: "Opt-in, fail-open turn-1 repository context pack (Rust anvil-context or Python v5)."\n'
         'requires_hermes: ">=0.23.6"\n'
         "provides_hooks:\n"
@@ -832,14 +832,19 @@ def _read_session_row(session_id: str) -> dict[str, Any]:
 
 
 def _session_inference_provider() -> str:
-    try:
-        from agent.session_client_env import session_env  # type: ignore[import-not-found]
-        val = session_env("HERMES_INFERENCE_PROVIDER", "")
-        if isinstance(val, str) and val.strip():
-            return val.strip().lower()
-    except Exception:
-        pass
     return str(os.environ.get("HERMES_INFERENCE_PROVIDER") or "").strip().lower()
+
+
+def _match_provider_name(name: str, allowed: list[str]) -> bool:
+    if not name:
+        return False
+    if name in allowed:
+        return True
+    if name.startswith("custom:"):
+        suffix = name.split(":", 1)[1].strip()
+        if suffix and suffix in allowed:
+            return True
+    return False
 
 
 def is_allowed_model(
@@ -859,7 +864,7 @@ def is_allowed_model(
     # 1. Explicit provider kwarg (non-auto) wins over everything else.
     if prov and prov != "auto":
         label = f"{prov}/{mod}" if mod else prov
-        if prov in allowed:
+        if _match_provider_name(prov, allowed):
             return True, "", label
         return False, "non_anvil_provider", label
 
@@ -886,28 +891,37 @@ def is_allowed_model(
         gr = mc.get("gateway_runtime") if isinstance(mc.get("gateway_runtime"), dict) else {}
         cr = mc.get("_context_route") if isinstance(mc.get("_context_route"), dict) else {}
         gr_prov = str(gr.get("provider") or "").strip().lower()
-        if gr_prov and gr_prov not in ("custom", "auto"):
+        if gr_prov and gr_prov != "auto":
             label = f"{gr_prov}/{mod}" if mod else gr_prov
-            if gr_prov in allowed:
+            if _match_provider_name(gr_prov, allowed):
                 return True, "", label
-            return False, "non_anvil_provider", label
+            if gr_prov != "custom" and not gr_prov.startswith("custom:"):
+                return False, "non_anvil_provider", label
         sess_url = _norm_url(gr.get("base_url") or cr.get("base_url") or row.get("billing_base_url"))
         if sess_url:
             if sess_url in allowed_urls:
                 return True, "", (mod or "anvil")
-            return False, "non_anvil_provider", (f"custom/{mod}" if mod else "custom")
+            bad_label = (
+                f"{gr_prov}/{mod}"
+                if (gr_prov and mod)
+                else (gr_prov or (f"custom/{mod}" if mod else "custom"))
+            )
+            return False, "non_anvil_provider", bad_label
+        if gr_prov.startswith("custom:"):
+            return False, "non_anvil_provider", (f"{gr_prov}/{mod}" if mod else gr_prov)
         bill_prov = str(row.get("billing_provider") or "").strip().lower()
-        if bill_prov and bill_prov not in ("custom", "auto"):
+        if bill_prov and bill_prov != "auto":
             label = f"{bill_prov}/{mod}" if mod else bill_prov
-            if bill_prov in allowed:
+            if _match_provider_name(bill_prov, allowed):
                 return True, "", label
-            return False, "non_anvil_provider", label
+            if bill_prov != "custom":
+                return False, "non_anvil_provider", label
 
     # 4. Session-scoped HERMES_INFERENCE_PROVIDER override.
     env_prov = _session_inference_provider()
     if env_prov and env_prov != "auto":
         label = f"{env_prov}/{mod}" if mod else env_prov
-        if env_prov in allowed:
+        if _match_provider_name(env_prov, allowed):
             return True, "", label
         return False, "non_anvil_provider", label
 
@@ -1102,20 +1116,6 @@ def _has_binary(cfg: dict[str, Any]) -> bool:
 
 
 def _resolve_cwd(session_id: str = "") -> str:
-    try:
-        from agent.runtime_cwd import scoped_session_cwd  # type: ignore[import-not-found]
-        c = scoped_session_cwd()
-        if c:
-            return c
-    except Exception:
-        pass
-    try:
-        from agent.runtime_cwd import scope_terminal_cwd  # type: ignore[import-not-found]
-        c = scope_terminal_cwd()
-        if c:
-            return c
-    except Exception:
-        pass
     if session_id:
         row_cwd = _read_session_row(session_id).get("cwd")
         if row_cwd:
