@@ -11,7 +11,7 @@ It lives beside `anvil_serving/` (mirroring `dataset_engine/`) so the Python pac
 - Skips symlinks, submodules, dot-paths, secret-like names, binary/NUL content, non-UTF-8 files, and files larger than `256 KiB`.
 - Hard bounds: `<= 2,000` files and `<= 8 MiB` total per spec (`4 MiB` default auto-workspace cap), `4,096 B` per snippet (complete-line UTF-8 bounds), and `32 KiB` wire output (`<= 6` records).
 - Writes specs and registry-derived cache entries atomically with per-PID temp files, `fsync`, and POSIX mode `0600`.
-- Guards cold-cache `prepare` refreshes with a mode-`0600` single-flight lockfile (`.<cache_key>.lock`, `1.2 s` wait deadline, `15 s` stale-lock recovery) so concurrent callers do not trigger duplicate builds; warm cache hits stay lock-free.
+- Guards cold-cache `prepare` refreshes with a mode-`0600` ownership-tokenized single-flight lockfile (`.<cache_key>.lock`, `1.2 s` wait deadline, `15 s` stale-lock recovery): waiters either reuse the finished cache entry or fail open with `reason: "lock_timeout"` rather than running duplicate builds, while warm cache hits stay lock-free.
 - Emits exact Python-compatible canonical manifest SHA-256 digests (`anvil-serving.context-export/v1`).
 
 ## Supported languages

@@ -3,7 +3,8 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -19,9 +20,21 @@ const LOCK_WAIT_DEADLINE: Duration = Duration::from_millis(1200);
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(20);
 const LOCK_STALE_MAX_AGE: Duration = Duration::from_secs(15);
 
+static NEXT_LOCK_SEQ: AtomicU64 = AtomicU64::new(1);
+
 /// RAII guard for a single-flight spec preparation lockfile.
 struct SpecLockGuard {
     path: PathBuf,
+    token: String,
+}
+
+fn new_lock_token() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let seq = NEXT_LOCK_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{}:{nanos}:{seq}", std::process::id())
 }
 
 impl SpecLockGuard {
@@ -31,16 +44,23 @@ impl SpecLockGuard {
             .create_new(true)
             .mode(0o600)
             .open(lock_path)?;
-        let _ = writeln!(file, "{}", std::process::id());
+        let token = new_lock_token();
+        let _ = write!(file, "{token}");
         Ok(Self {
             path: lock_path.to_path_buf(),
+            token,
         })
     }
 }
 
 impl Drop for SpecLockGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        if fs::read_to_string(&self.path)
+            .ok()
+            .is_some_and(|raw| raw.trim() == self.token)
+        {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -50,12 +70,14 @@ enum LockOutcome {
     TimedOut,
 }
 
-fn is_lock_stale(lock_path: &Path, max_age: Duration) -> bool {
-    fs::metadata(lock_path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|mtime| mtime.elapsed().ok())
-        .is_some_and(|age| age >= max_age)
+fn stale_lock_token(lock_path: &Path, max_age: Duration) -> Option<String> {
+    let meta = fs::metadata(lock_path).ok()?;
+    let age = meta.modified().ok()?.elapsed().ok()?;
+    if age < max_age {
+        return None;
+    }
+    let token = fs::read_to_string(lock_path).ok()?;
+    Some(token.trim().to_owned())
 }
 
 fn acquire_spec_lock(
@@ -70,10 +92,18 @@ fn acquire_spec_lock(
         match SpecLockGuard::try_acquire(lock_path) {
             Ok(guard) => return LockOutcome::Acquired(guard),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-                if !stale_removed && is_lock_stale(lock_path, max_age) {
-                    stale_removed = true;
-                    let _ = fs::remove_file(lock_path);
-                    continue;
+                if !stale_removed {
+                    if let Some(observed_token) = stale_lock_token(lock_path, max_age) {
+                        stale_removed = true;
+                        // Re-verify the lockfile still holds the stale token before unlinking.
+                        if fs::read_to_string(lock_path)
+                            .ok()
+                            .is_some_and(|raw| raw.trim() == observed_token)
+                        {
+                            let _ = fs::remove_file(lock_path);
+                        }
+                        continue;
+                    }
                 }
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
@@ -460,9 +490,9 @@ pub fn prepare_for_cwd(cwd: &Path, registry_path: &Path, cache_dir: &Path) -> Pr
         LOCK_POLL_INTERVAL,
         check_cache,
     ) {
-        LockOutcome::Acquired(guard) => Some(guard),
+        LockOutcome::Acquired(guard) => guard,
         LockOutcome::CacheHit(existing) => return cache_hit(existing),
-        LockOutcome::TimedOut => None,
+        LockOutcome::TimedOut => return miss("lock_timeout"),
     };
 
     // Double-check after acquiring the lock so waiters waking right after the winner skip rebuilding.
@@ -599,6 +629,12 @@ mod tests {
             LockOutcome::TimedOut => panic!("failed to recover stale lock"),
         }
         assert!(!lock_path.exists());
+
+        // Drop must NOT remove a lockfile replaced by a different owner token.
+        let guard = SpecLockGuard::try_acquire(&lock_path).unwrap();
+        fs::write(&lock_path, "other-owner-token").unwrap();
+        drop(guard);
+        assert_eq!(fs::read_to_string(&lock_path).unwrap(), "other-owner-token");
 
         let _ = fs::remove_dir_all(&base);
     }

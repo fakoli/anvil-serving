@@ -562,6 +562,30 @@ def test_hermes_plugin_v140_no_private_imports_and_custom_provider(
     assert mod.is_allowed_model("m", "", cfg)[:2] == (False, "non_anvil_provider")
     monkeypatch.delenv("HERMES_INFERENCE_PROVIDER", raising=False)
 
+    # Qualified model strings and config.yaml provider/alias/default normalization.
+    assert mod.is_allowed_model("custom:anvil/any-model", "", cfg)[0] is True
+    assert mod.is_allowed_model("custom:openai/any-model", "", cfg)[:2] == (
+        False,
+        "non_anvil_provider",
+    )
+    monkeypatch.setattr(
+        mod,
+        "_load_hermes_yaml_config",
+        lambda: {
+            "model": {"provider": "custom:anvil", "aliases": {"fast": "custom:anvil/llm.primary"}},
+            "providers": {
+                "custom:anvil": {
+                    "base_url": "http://127.0.0.1:8000/v1",
+                    "models": {"llm.secondary": {}},
+                }
+            },
+        },
+    )
+    assert mod.is_allowed_model("fast", "", cfg)[0] is True
+    assert mod.is_allowed_model("llm.secondary", "", cfg)[0] is True
+    assert mod.is_allowed_model("unlisted-model", "", cfg)[0] is True
+    assert mod.is_allowed_model("m", "", cfg, session_id="sess-custom-openai-anvil-url")[0] is True
+
     # _resolve_cwd reads state.db sessions.cwd without agent.runtime_cwd, then TERMINAL_CWD, then os.getcwd().
     assert mod._resolve_cwd("sess-custom-anvil-url") == str(repo)
     fallback_dir = tmp_path / "fallback-cwd"

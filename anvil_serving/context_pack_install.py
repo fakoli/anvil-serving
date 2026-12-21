@@ -871,7 +871,7 @@ def is_allowed_model(
     # 2. Provider-qualified model string ("provider/model-id").
     if "/" in mod:
         pref_prov = mod_low.split("/", 1)[0].strip()
-        if pref_prov in allowed:
+        if _match_provider_name(pref_prov, allowed):
             return True, "", mod
         return False, "non_anvil_provider", mod
 
@@ -880,7 +880,7 @@ def is_allowed_model(
     allowed_urls = {
         _norm_url(v.get("api") or v.get("base_url"))
         for k, v in providers_map.items()
-        if str(k).strip().lower() in allowed and isinstance(v, dict)
+        if _match_provider_name(str(k).strip().lower(), allowed) and isinstance(v, dict)
     }
     allowed_urls.discard("")
 
@@ -947,7 +947,7 @@ def is_allowed_model(
                 if not target_prov:
                     continue
                 if mod_low == str(alias_key).strip().lower() or (target_mod and mod_low == target_mod):
-                    if target_prov in allowed:
+                    if _match_provider_name(target_prov, allowed):
                         return True, "", f"{target_prov}/{mod}"
                     return False, "non_anvil_provider", f"{target_prov}/{mod}"
 
@@ -958,13 +958,13 @@ def is_allowed_model(
             p_models = p_cfg.get("models") if isinstance(p_cfg.get("models"), dict) else {}
             p_def = str(p_cfg.get("default_model") or "").strip().lower()
             if mod_low == p_def or any(str(mk).strip().lower() == mod_low for mk in p_models):
-                if p_low in allowed:
+                if _match_provider_name(p_low, allowed):
                     return True, "", f"{p_low}/{mod}"
                 return False, "non_anvil_provider", f"{p_low}/{mod}"
 
     default_prov = str(model_cfg.get("provider") or "").strip().lower()
     if default_prov and default_prov != "auto":
-        if default_prov not in allowed:
+        if not _match_provider_name(default_prov, allowed):
             return False, "non_anvil_provider", (f"{default_prov}/{mod}" if mod else default_prov)
         if mod_low.startswith(_NON_ANVIL_VENDOR_PREFIXES):
             return False, "non_anvil_provider", mod

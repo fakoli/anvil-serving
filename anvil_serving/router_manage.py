@@ -1476,7 +1476,7 @@ def _endpoint_kind(base_url):
     return "public-network"
 
 
-def _failure_class(*, reachable, endpoint_kind, perspective, detail, kind):
+def _failure_class(*, reachable, endpoint_kind, perspective, detail):
     if reachable:
         return None
     if detail.startswith("HTTP "):
@@ -1539,7 +1539,6 @@ def fleet_status(
                 endpoint_kind=endpoint_kind,
                 perspective=probe_perspective,
                 detail=detail,
-                kind=kind,
             ),
         }
 
