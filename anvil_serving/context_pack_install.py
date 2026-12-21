@@ -30,6 +30,8 @@ from .operator_output import CommandResult, SafetyError
 SUPPORTED_HARNESSES = ("pi", "omp", "hermes")
 DEFAULT_STRATEGY = "v5"
 ALLOWED_STRATEGIES = ("v1", "v3", "v4", "v5")
+DEFAULT_ALLOWED_PROVIDERS = ("anvil",)
+DEFAULT_ALLOWED_MODEL_PREFIXES = ("llm.", "vision.")
 HARD_TIMEOUT_MS = 1500
 DEFAULT_MAX_FILES = 200
 MAX_FILE_BYTES = 262_144  # 256 KiB per file (matches export.py)
@@ -77,6 +79,7 @@ import { fileURLToPath } from "node:url";
 const DEFAULT_PYTHON = "python3";
 const DEFAULT_STRATEGY = "v5";
 const ALLOWED_STRATEGIES = new Set(["v1", "v3", "v4", "v5"]);
+const DEFAULT_ALLOWED_PROVIDERS = ["anvil"];
 const HARD_TIMEOUT_MS = 1500;
 const MAX_STDOUT_BYTES = 32 * 1024;
 const MAX_QUESTION_BYTES = 8192;
@@ -112,6 +115,46 @@ function normalizeTimeout(value) {
 	return Math.max(100, Math.min(HARD_TIMEOUT_MS, Math.floor(n)));
 }
 
+function normalizeList(raw, fallback) {
+	const items = Array.isArray(raw)
+		? raw
+		: typeof raw === "string"
+			? raw.split(",")
+			: [];
+	const out = [];
+	const seen = new Set();
+	for (const item of items) {
+		const val = String(item ?? "").trim().toLowerCase();
+		if (val && !seen.has(val)) {
+			seen.add(val);
+			out.push(val);
+		}
+	}
+	return out.length > 0 ? out : [...fallback];
+}
+
+export function isAllowedModel(ctx, cfg) {
+	const allowed = normalizeList(cfg?.allowedProviders, DEFAULT_ALLOWED_PROVIDERS);
+	const model = ctx && typeof ctx === "object" && ctx.model && typeof ctx.model === "object" ? ctx.model : null;
+	const provider = typeof model?.provider === "string" ? model.provider.trim().toLowerCase() : "";
+	const modelId = typeof model?.id === "string" ? model.id.trim() : "";
+	if (allowed.includes("*")) {
+		return { allowed: true, provider: provider || "*", model: modelId || "*" };
+	}
+	if (!provider) {
+		return { allowed: false, reason: "no_active_model", provider: "", model: modelId || "(none)" };
+	}
+	if (allowed.includes(provider)) {
+		return { allowed: true, provider, model: modelId };
+	}
+	return {
+		allowed: false,
+		reason: "non_anvil_model",
+		provider,
+		model: modelId ? `${provider}/${modelId}` : provider,
+	};
+}
+
 export function loadConfig(env = process.env, configPath = join(extensionDir(), "config.json")) {
 	const fileCfg = readJsonFile(configPath) ?? {};
 	const envOff = env.ANVIL_CONTEXT_PACK_OFF === "1";
@@ -139,8 +182,24 @@ export function loadConfig(env = process.env, configPath = join(extensionDir(), 
 		"";
 	const strategy = normalizeStrategy(env.ANVIL_CONTEXT_PACK_STRATEGY ?? fileCfg.strategy ?? DEFAULT_STRATEGY);
 	const timeoutMs = normalizeTimeout(env.ANVIL_CONTEXT_PACK_TIMEOUT_MS ?? fileCfg.timeoutMs ?? HARD_TIMEOUT_MS);
+	const allowedProviders = normalizeList(
+		env.ANVIL_CONTEXT_PACK_PROVIDERS ?? fileCfg.allowedProviders,
+		DEFAULT_ALLOWED_PROVIDERS,
+	);
 
-	return { enabled, auto, specPath, binary, registryPath, cacheDir, strategy, python, pythonpath, timeoutMs };
+	return {
+		enabled,
+		auto,
+		specPath,
+		binary,
+		registryPath,
+		cacheDir,
+		strategy,
+		python,
+		pythonpath,
+		timeoutMs,
+		allowedProviders,
+	};
 }
 
 export function clampUtf8(text, maxBytes = MAX_QUESTION_BYTES) {
@@ -391,6 +450,7 @@ export default function (pi) {
 		python: initial.python,
 		pythonpath: initial.pythonpath,
 		timeoutMs: initial.timeoutMs,
+		allowedProviders: initial.allowedProviders,
 		injectedThisSession: false,
 		last: null,
 	};
@@ -409,9 +469,16 @@ export default function (pi) {
 		const prior = hasPriorConversation(ctx);
 		state.injectedThisSession = prior === true;
 		state.activeSpec = state.specPath;
-		if (state.enabled && state.auto && !state.specPath && !state.injectedThisSession) {
-			// Fire-and-forget warm-up on workspace open so spec is ready before turn 1.
-			void prepareForCtx(ctx);
+		if (state.enabled && !state.injectedThisSession) {
+			const gate = isAllowedModel(ctx, state);
+			if (!gate.allowed) {
+				state.last = { status: "skipped", reason: gate.reason, model: gate.model, elapsedMs: 0 };
+				return;
+			}
+			if (state.auto && !state.specPath) {
+				// Fire-and-forget warm-up on workspace open so spec is ready before turn 1.
+				void prepareForCtx(ctx);
+			}
 		}
 	};
 
@@ -437,6 +504,15 @@ export default function (pi) {
 				// Fail open.
 			}
 		});
+		pi.on("model_select", (_event, ctx) => {
+			try {
+				if (state.enabled && state.auto && !state.specPath && !state.injectedThisSession && isAllowedModel(ctx, state).allowed) {
+					void prepareForCtx(ctx);
+				}
+			} catch {
+				// Fail open.
+			}
+		});
 
 		pi.on("before_agent_start", async (event, ctx) => {
 			try {
@@ -447,6 +523,12 @@ export default function (pi) {
 				}
 				const prompt = typeof event?.prompt === "string" ? event.prompt.trim() : "";
 				if (!prompt) return undefined;
+
+				const gate = isAllowedModel(ctx, state);
+				if (!gate.allowed) {
+					state.last = { status: "skipped", reason: gate.reason, model: gate.model, elapsedMs: 0 };
+					return undefined;
+				}
 
 				let spec = state.specPath || state.activeSpec;
 				if (!spec && state.auto) {
@@ -519,13 +601,14 @@ export default function (pi) {
 						`anvil-context-pack: ${state.enabled ? (state.auto && !state.specPath ? "auto" : "on") : "off"}`,
 						`engine: ${hasUsableBinary(state) ? `rust (${state.binary})` : `python (${state.python})`}`,
 						`strategy: ${state.strategy} (timeout: ${state.timeoutMs} ms, max pack: ${MAX_PACK_BYTES} B)`,
+						`providers: ${state.allowedProviders.join(", ")}`,
 						`spec: ${state.specPath || state.activeSpec || "(auto / none)"}`,
 						`registry: ${state.registryPath || "(unset)"}`,
 						`turn-1 consumed: ${state.injectedThisSession ? "yes" : "no"}`,
 						state.last
 							? state.last.status === "injected"
 								? `last: injected ${state.last.recordCount} record(s), ${state.last.bytes} B via ${state.last.engine} in ${state.last.elapsedMs} ms`
-								: `last: skipped (${state.last.reason}) in ${state.last.elapsedMs} ms`
+								: `last: skipped (${state.last.reason}${state.last.model ? `: ${state.last.model}` : ""}) in ${state.last.elapsedMs} ms`
 							: "last: none",
 					];
 					notify(lines.join("\n"), "info");
@@ -580,7 +663,7 @@ def _hermes_plugin_yaml() -> str:
     """Return the native Hermes plugin manifest."""
     return (
         "name: anvil-context-pack\n"
-        'version: "1.1.0"\n'
+        'version: "1.2.0"\n'
         'description: "Opt-in, fail-open turn-1 repository context pack (Rust anvil-context or Python v5)."\n'
         'requires_hermes: ">=0.23.6"\n'
         "provides_hooks:\n"
@@ -623,6 +706,8 @@ from typing import Any
 DEFAULT_PYTHON = "python3"
 DEFAULT_STRATEGY = "v5"
 ALLOWED_STRATEGIES = frozenset({"v1", "v3", "v4", "v5"})
+DEFAULT_ALLOWED_PROVIDERS = ("anvil",)
+DEFAULT_ALLOWED_MODEL_PREFIXES = ("llm.", "vision.")
 HARD_TIMEOUT_MS = 1500
 MAX_QUESTION_BYTES = 8192
 MAX_STDOUT_BYTES = 32 * 1024
@@ -665,6 +750,49 @@ def _normalize_timeout_ms(value: Any) -> int:
     return max(100, min(HARD_TIMEOUT_MS, num))
 
 
+def _normalize_list(value: Any, fallback: tuple[str, ...]) -> list[str]:
+    if isinstance(value, str):
+        raw_items = value.split(",")
+    elif isinstance(value, (list, tuple)):
+        raw_items = list(value)
+    else:
+        raw_items = []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        val = str(item or "").strip().lower()
+        if val and val not in seen:
+            seen.add(val)
+            out.append(val)
+    return out if out else list(fallback)
+
+
+def is_allowed_model(model: Any, provider: Any, cfg: dict[str, Any]) -> tuple[bool, str, str]:
+    """Fail-open gate allowing only configured Anvil router providers/aliases."""
+    allowed_providers = _normalize_list(cfg.get("allowedProviders"), DEFAULT_ALLOWED_PROVIDERS)
+    allowed_prefixes = _normalize_list(cfg.get("allowedModelPrefixes"), DEFAULT_ALLOWED_MODEL_PREFIXES)
+    prov = str(provider or "").strip().lower()
+    mod = str(model or "").strip()
+    mod_low = mod.lower()
+    if "*" in allowed_providers:
+        return True, "", (mod or prov or "*")
+    if prov:
+        label = f"{prov}/{mod}" if mod else prov
+        if prov in allowed_providers:
+            return True, "", label
+        return False, "non_anvil_model", label
+    if not mod:
+        return False, "no_active_model", "(none)"
+    if "/" in mod:
+        pref_prov = mod_low.split("/", 1)[0].strip()
+        if pref_prov in allowed_providers:
+            return True, "", mod
+        return False, "non_anvil_model", mod
+    if any(mod_low.startswith(pref) for pref in allowed_prefixes):
+        return True, "", mod
+    return False, "non_anvil_model", mod
+
+
 def load_config(env: dict[str, str] | None = None, config_path: Path | None = None) -> dict[str, Any]:
     source_env = os.environ if env is None else env
     cfg_path = (_plugin_dir() / "config.json") if config_path is None else config_path
@@ -702,6 +830,14 @@ def load_config(env: dict[str, str] | None = None, config_path: Path | None = No
     timeout_ms = _normalize_timeout_ms(
         source_env.get("ANVIL_CONTEXT_PACK_TIMEOUT_MS") or file_cfg.get("timeoutMs") or HARD_TIMEOUT_MS
     )
+    allowed_providers = _normalize_list(
+        source_env.get("ANVIL_CONTEXT_PACK_PROVIDERS") or file_cfg.get("allowedProviders"),
+        DEFAULT_ALLOWED_PROVIDERS,
+    )
+    allowed_model_prefixes = _normalize_list(
+        source_env.get("ANVIL_CONTEXT_PACK_MODEL_PREFIXES") or file_cfg.get("allowedModelPrefixes"),
+        DEFAULT_ALLOWED_MODEL_PREFIXES,
+    )
     return {
         "enabled": enabled,
         "auto": auto,
@@ -713,6 +849,8 @@ def load_config(env: dict[str, str] | None = None, config_path: Path | None = No
         "python": python_bin,
         "pythonpath": pythonpath,
         "timeoutMs": timeout_ms,
+        "allowedProviders": allowed_providers,
+        "allowedModelPrefixes": allowed_model_prefixes,
     }
 
 
@@ -941,13 +1079,23 @@ def register(ctx: Any) -> None:
             consumed.move_to_end(session_id)
             _trim(consumed)
 
-    def _on_session_start(session_id: str = "", **_: Any) -> None:
+    def _on_session_start(session_id: str = "", model: Any = "", provider: Any = "", **_: Any) -> None:
         sid = str(session_id or "")
         with lock:
             if sid:
                 consumed.pop(sid, None)
                 session_specs.pop(sid, None)
             cfg = dict(state)
+        allowed, reason, label = is_allowed_model(model, provider, cfg)
+        if cfg.get("enabled") and not allowed:
+            with lock:
+                state["last"] = {
+                    "status": "skipped",
+                    "reason": reason,
+                    "model": label,
+                    "elapsed_ms": 0,
+                }
+            return
         if cfg.get("enabled") and cfg.get("auto") and not cfg.get("specPath"):
             prep = _run_prepare(_resolve_cwd(), cfg)
             if sid and prep.get("matched") and prep.get("spec"):
@@ -967,6 +1115,8 @@ def register(ctx: Any) -> None:
         session_id: str = "",
         user_message: Any = "",
         is_first_turn: bool = False,
+        model: Any = "",
+        provider: Any = "",
         **_: Any,
     ) -> dict[str, str] | None:
         try:
@@ -979,6 +1129,16 @@ def register(ctx: Any) -> None:
                 return None
             prompt = _extract_prompt_text(user_message)
             if not prompt:
+                return None
+            allowed, reason, label = is_allowed_model(model, provider, cfg)
+            if not allowed:
+                with lock:
+                    state["last"] = {
+                        "status": "skipped",
+                        "reason": reason,
+                        "model": label,
+                        "elapsed_ms": 0,
+                    }
                 return None
             if not spec and cfg.get("auto"):
                 prep = _run_prepare(_resolve_cwd(), cfg)
@@ -1040,11 +1200,15 @@ def register(ctx: Any) -> None:
                         f"{last.get('chars')} chars via {last.get('engine')} in {last.get('elapsed_ms')} ms"
                     )
                 else:
-                    last_line = f"last: skipped ({last.get('reason')}) in {last.get('elapsed_ms')} ms"
+                    detail = f": {last.get('model')}" if last.get("model") else ""
+                    last_line = f"last: skipped ({last.get('reason')}{detail}) in {last.get('elapsed_ms')} ms"
+            providers_label = ", ".join(_normalize_list(cfg.get("allowedProviders"), DEFAULT_ALLOWED_PROVIDERS))
+            prefixes_label = ", ".join(_normalize_list(cfg.get("allowedModelPrefixes"), DEFAULT_ALLOWED_MODEL_PREFIXES))
             return "\n".join([
                 f"anvil-context-pack: {mode_label}",
                 f"engine: {eng_label}",
                 f"strategy: {cfg.get('strategy')} (timeout: {cfg.get('timeoutMs')} ms, max pack: {MAX_PACK_CHARS} chars)",
+                f"providers: {providers_label} (prefixes: {prefixes_label})",
                 f"spec: {cfg.get('specPath') or '(auto / none)'}",
                 f"registry: {cfg.get('registryPath') or '(unset)'}",
                 f"tracked sessions: {tracked}",
@@ -1089,7 +1253,7 @@ def register(ctx: Any) -> None:
     )
 
 
-__all__ = ["register", "load_config", "format_context_pack", "clamp_utf8"]
+__all__ = ["register", "load_config", "is_allowed_model", "format_context_pack", "clamp_utf8"]
 '''
 
 
@@ -1476,6 +1640,19 @@ def registry_list(*, registry_path: str | Path | None = None) -> dict:
     }
 
 
+def _normalize_string_list(values: Sequence[str] | None, fallback: tuple[str, ...]) -> list[str]:
+    if not values:
+        return list(fallback)
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        item = str(raw or "").strip().lower()
+        if item and item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out if out else list(fallback)
+
+
 def install_context_pack(
     harnesses: str | Sequence[str],
     *,
@@ -1489,6 +1666,8 @@ def install_context_pack(
     python_bin: str | None = None,
     pythonpath: str | None = None,
     timeout_ms: int = HARD_TIMEOUT_MS,
+    allowed_providers: Sequence[str] | None = None,
+    allowed_model_prefixes: Sequence[str] | None = None,
     target_dir: str | Path | None = None,
     confirm: bool = False,
     env: Mapping[str, str] | None = None,
@@ -1517,6 +1696,20 @@ def install_context_pack(
         existing = _read_existing_json(cfg_path)
         effective_spec = resolved_spec or ("" if auto else str(existing.get("specPath") or ""))
         effective_bin = resolved_bin or str(existing.get("binary") or "")
+        existing_provs = existing.get("allowedProviders") if isinstance(existing.get("allowedProviders"), list) else None
+        existing_prefs = (
+            existing.get("allowedModelPrefixes")
+            if isinstance(existing.get("allowedModelPrefixes"), list)
+            else None
+        )
+        eff_providers = _normalize_string_list(
+            allowed_providers if allowed_providers is not None else existing_provs,
+            DEFAULT_ALLOWED_PROVIDERS,
+        )
+        eff_prefixes = _normalize_string_list(
+            allowed_model_prefixes if allowed_model_prefixes is not None else existing_prefs,
+            DEFAULT_ALLOWED_MODEL_PREFIXES,
+        )
         cfg = {
             "enabled": bool(enable),
             "auto": bool(auto),
@@ -1528,7 +1721,10 @@ def install_context_pack(
             "python": py_bin,
             "pythonpath": py_path,
             "timeoutMs": tout,
+            "allowedProviders": eff_providers,
         }
+        if name == "hermes":
+            cfg["allowedModelPrefixes"] = eff_prefixes
         files_planned = (
             ["plugin.yaml", "__init__.py", "config.json"]
             if name == "hermes"
@@ -1664,6 +1860,11 @@ def context_pack_status(
             "binary": binary,
             "binary_exists": bool(binary and Path(binary).is_file()),
             "registry_path": str(cfg.get("registryPath") or ""),
+            "allowed_providers": (
+                _normalize_string_list(cfg.get("allowedProviders"), DEFAULT_ALLOWED_PROVIDERS)
+                if installed
+                else []
+            ),
             "strategy": str(cfg.get("strategy") or DEFAULT_STRATEGY) if installed else "",
             "spec_path": spec,
             "spec_exists": bool(spec and Path(spec).is_file()),
@@ -1700,6 +1901,18 @@ def _parser() -> argparse.ArgumentParser:
     p_inst.add_argument("--python", dest="python_bin", default=None, help="Python interpreter path (default: current interpreter).")
     p_inst.add_argument("--pythonpath", default=None, help="PYTHONPATH containing anvil_serving (default: current package root).")
     p_inst.add_argument("--timeout-ms", type=int, default=HARD_TIMEOUT_MS, help="Lookup timeout in ms (max: 1500).")
+    p_inst.add_argument(
+        "--allowed-provider",
+        action="append",
+        default=[],
+        help="Allowed provider ID for context injection (repeatable; default: anvil).",
+    )
+    p_inst.add_argument(
+        "--allowed-model-prefix",
+        action="append",
+        default=[],
+        help="Allowed bare Hermes router alias prefix (repeatable; default: llm., vision.).",
+    )
     p_inst.add_argument("--target-dir", default=None, help="Override install directory (single --harness only).")
     p_inst.add_argument("--confirm", action="store_true", help="Write files (omit for dry-run preview).")
 
@@ -1770,6 +1983,8 @@ def dispatch(argv: Sequence[str] | None = None) -> CommandResult:
                 python_bin=args.python_bin,
                 pythonpath=args.pythonpath,
                 timeout_ms=args.timeout_ms,
+                allowed_providers=args.allowed_provider or None,
+                allowed_model_prefixes=args.allowed_model_prefix or None,
                 target_dir=args.target_dir,
                 confirm=args.confirm,
             )
