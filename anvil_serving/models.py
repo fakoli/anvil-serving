@@ -1619,7 +1619,7 @@ def _native_pull_main(args, *, result_sink=None):
         report = model_pull_native.pull(
             args.repo_id, args.revision, args.cache_dir,
             hf_executable=args.hf_executable, include=args.include, exclude=args.exclude,
-            token=token, no_token=args.no_token,
+            token=token, no_token=args.no_token, archive=args.archive,
             headroom_bytes=round(args.headroom_gib * 1024**3),
             evidence_out=args.evidence_out, dry_run=args.dry_run, xet=args.xet, _environ=environ,
         )
@@ -1663,6 +1663,9 @@ def pull_main(argv, *, _result_sink=None):
                          "inside it (default: vllm/vllm-openai:nightly)")
     ap.add_argument("--cache-dir", metavar="PATH",
                     help="native HF home containing hub/ or direct hub cache; no Docker")
+    ap.add_argument("--archive", action="store_true",
+                    help="use the operator-installed archive client for native inventory and download "
+                         "(requires --cache-dir and --no-token)")
     ap.add_argument("--hf-executable", metavar="PATH",
                     help="native installed hf executable (default: hf on PATH, then ~/.local/bin/hf)")
     ap.add_argument("--evidence-out", metavar="FILE",
@@ -1723,6 +1726,9 @@ def pull_main(argv, *, _result_sink=None):
         _pull_memory_limits(a.memory_mib, a.memory_swap_mib)
     except ValueError as exc:
         print("[anvil-serving] %s" % exc, file=sys.stderr)
+        return 2
+    if a.archive and (a.cache_dir is None or not a.no_token or a.hf_executable is not None or a.xet):
+        print("--archive requires --cache-dir and --no-token and excludes --hf-executable and --xet", file=sys.stderr)
         return 2
     if a.native_stage is not None and a.cache_dir is not None:
         print("--native-stage and --cache-dir are mutually exclusive", file=sys.stderr)
