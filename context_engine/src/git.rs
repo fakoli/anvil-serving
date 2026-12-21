@@ -293,21 +293,33 @@ pub fn read_blobs_batch(
         .spawn()
         .map_err(|_| "git_unavailable".to_owned())?;
 
-    let mut stdin = child
+    let stdin = child
         .stdin
         .take()
         .ok_or_else(|| "git_stdin_failed".to_owned())?;
-    for p in paths {
-        writeln!(stdin, "{rev}:{p}").map_err(|_| "git_write_failed".to_owned())?;
-    }
-    drop(stdin);
-
-    let output = child
-        .wait_with_output()
-        .map_err(|_| "git_unavailable".to_owned())?;
+    let (write_res, output_res) = std::thread::scope(|s| {
+        let writer = s.spawn(move || -> Result<(), String> {
+            let mut buf = std::io::BufWriter::new(stdin);
+            for p in paths {
+                writeln!(buf, "{rev}:{p}").map_err(|_| "git_write_failed".to_owned())?;
+            }
+            buf.flush().map_err(|_| "git_write_failed".to_owned())?;
+            drop(buf);
+            Ok(())
+        });
+        let output_res = child
+            .wait_with_output()
+            .map_err(|_| "git_unavailable".to_owned());
+        let write_res = writer
+            .join()
+            .unwrap_or_else(|_| Err("git_write_failed".to_owned()));
+        (write_res, output_res)
+    });
+    let output = output_res?;
     if !output.status.success() {
         return Err("git_cat_file_failed".to_owned());
     }
+    write_res?;
 
     let buf = &output.stdout;
     let mut cursor = 0usize;
@@ -363,4 +375,71 @@ pub fn read_blobs_batch(
     }
 
     Ok(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn read_blobs_batch_handles_large_concurrent_batches_without_deadlock() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let repo = std::env::temp_dir().join(format!(
+            "anvil-context-git-batch-{}-{stamp}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&repo);
+        fs::create_dir_all(repo.join("src")).expect("create repo dir");
+
+        let run_git = |args: &[&str]| {
+            let status = Command::new("git")
+                .current_dir(&repo)
+                .args(args)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .expect("run git");
+            assert!(status.success(), "git {args:?} failed");
+        };
+
+        run_git(&["init"]);
+        run_git(&["config", "user.email", "test@example.test"]);
+        run_git(&["config", "user.name", "Test"]);
+
+        let body = "pub fn sample_line() -> usize { 42 }\n".repeat(60); // > 2 KiB each
+        let mut paths = Vec::new();
+        for idx in 0..180 {
+            let rel = format!("src/mod_{idx:03}.rs");
+            fs::write(repo.join(&rel), &body).expect("write fixture file");
+            paths.push(rel);
+        }
+
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", "init"]);
+        let rev = resolve_commit(&repo, None).expect("resolve commit");
+
+        let results: Vec<Result<BTreeMap<String, Vec<u8>>, String>> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..3)
+                .map(|_| {
+                    let repo_ref = &repo;
+                    let rev_ref = rev.as_str();
+                    let paths_ref = &paths;
+                    s.spawn(move || read_blobs_batch(repo_ref, rev_ref, paths_ref, true))
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+
+        let _ = fs::remove_dir_all(&repo);
+        for res in results {
+            let map = res.expect("read_blobs_batch succeeds");
+            assert_eq!(map.len(), 180);
+            assert_eq!(map["src/mod_000.rs"], body.as_bytes());
+        }
+    }
 }
