@@ -19,6 +19,9 @@ function serviceName(service) { return service.name || service.id.replaceAll("-"
 function choiceName(service) { return service.name || service.id; }
 function serviceTile(service) {
   const tile = element("a", undefined, "tile"); tile.href = service.url;
+  tile.target = "_blank";
+  tile.rel = "noopener";
+  tile.title = "Opens in a new tab";
   const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   icon.setAttribute("viewBox", "0 0 24 24"); icon.setAttribute("class", "service-icon"); icon.setAttribute("aria-hidden", "true");
   const path = document.createElementNS(icon.namespaceURI, "path");

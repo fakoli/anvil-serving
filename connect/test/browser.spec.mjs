@@ -101,8 +101,16 @@ test('real Chromium login preserves native controls and host-only cookies', asyn
   const context = await fixture.browser.newContext();
   const page = await context.newPage();
   await page.goto(fixture.url, { waitUntil: 'domcontentloaded' });
-  await page.locator('#services .tile').click();
-  await expect(page.locator('#dashboard')).toHaveText('native dashboard');
+  const tile = page.locator('#services .tile');
+  await expect(tile).toBeVisible();
+  const home = page.url();
+  const opened = context.waitForEvent('page');
+  await tile.click();
+  const service = await opened;
+  await expect(service.locator('#dashboard')).toHaveText('native dashboard');
+  expect(await service.evaluate(() => window.opener === null)).toBe(true);
+  await expect(page).toHaveURL(home);
+  await expect(tile).toBeVisible();
   const cookies = await context.cookies(fixture.url);
   for (const name of ['__Host-anvil-connect', 'native_session']) {
     const cookie = cookies.find(value => value.name === name);
@@ -110,7 +118,7 @@ test('real Chromium login preserves native controls and host-only cookies', asyn
     expect(cookie.secure).toBe(true);
     expect(cookie.domain).toBe(dashHost);
   }
-  expect(await page.evaluate(() => fetch('/native-grant', { method: 'POST', headers: { 'X-CSRF-Token': 'fixture-csrf' } }).then(response => response.status))).toBe(204);
+  expect(await service.evaluate(() => fetch('/native-grant', { method: 'POST', headers: { 'X-CSRF-Token': 'fixture-csrf' } }).then(response => response.status))).toBe(204);
   await context.close();
 });
 
