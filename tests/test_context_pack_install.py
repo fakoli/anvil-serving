@@ -423,3 +423,174 @@ console.log("pi_omp_gate_ok");
 """
         res = subprocess.run(["node", "--input-type=module", "-e", probe], capture_output=True, text=True, check=True)
         assert "pi_omp_gate_ok" in res.stdout
+
+
+def test_hermes_plugin_v140_no_private_imports_and_custom_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import ast
+    import sqlite3
+
+    repo, _rev = _init_temp_repo(tmp_path, name="ws/demo")
+    hermes_home = tmp_path / "fake-hermes-v140"
+    hermes_home.mkdir(parents=True)
+    db = sqlite3.connect(hermes_home / "state.db")
+    db.execute(
+        "CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, model_config TEXT, billing_provider TEXT, billing_base_url TEXT)"
+    )
+    rows = [
+        (
+            "sess-custom-anvil-url",
+            str(repo),
+            json.dumps({"gateway_runtime": {"provider": "custom:anvil", "base_url": "http://127.0.0.1:8000/v1"}}),
+            "custom",
+            "http://127.0.0.1:8000/v1",
+        ),
+        (
+            "sess-custom-anvil-no-url",
+            str(repo),
+            json.dumps({"gateway_runtime": {"provider": "custom:anvil"}}),
+            "",
+            "",
+        ),
+        (
+            "sess-custom-openai-other-url",
+            str(repo),
+            json.dumps({"gateway_runtime": {"provider": "custom:openai", "base_url": "http://127.0.0.1:9999/v1"}}),
+            "custom",
+            "http://127.0.0.1:9999/v1",
+        ),
+        (
+            "sess-custom-openai-no-url",
+            str(repo),
+            json.dumps({"gateway_runtime": {"provider": "custom:openai"}}),
+            "anvil",
+            "",
+        ),
+        (
+            "sess-custom-openai-anvil-url",
+            str(repo),
+            json.dumps({"gateway_runtime": {"provider": "custom:openai", "base_url": "http://127.0.0.1:8000/v1"}}),
+            "custom",
+            "http://127.0.0.1:8000/v1",
+        ),
+        (
+            "sess-bill-custom-anvil",
+            str(repo),
+            json.dumps({}),
+            "custom:anvil",
+            "",
+        ),
+        (
+            "sess-bill-custom-openai",
+            str(repo),
+            json.dumps({}),
+            "custom:openai",
+            "",
+        ),
+        (
+            "sess-no-cwd",
+            "",
+            json.dumps({}),
+            "",
+            "",
+        ),
+    ]
+    db.executemany("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", rows)
+    db.commit()
+    db.close()
+
+    plugin_dir = tmp_path / "hermes-v140"
+    cpi.install_context_pack("hermes", target_dir=plugin_dir, confirm=True)
+
+    # Manifest version is 1.4.0.
+    manifest = (plugin_dir / "plugin.yaml").read_text(encoding="utf-8")
+    assert 'version: "1.4.0"' in manifest
+
+    # Zero private `agent.*` imports in generated __init__.py.
+    source = (plugin_dir / "__init__.py").read_text(encoding="utf-8")
+    assert "from agent." not in source
+    assert "import agent." not in source
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert not alias.name.startswith("agent.") and alias.name != "agent", alias.name
+        elif isinstance(node, ast.ImportFrom):
+            mod_name = node.module or ""
+            assert not mod_name.startswith("agent.") and mod_name != "agent", mod_name
+
+    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+    monkeypatch.delenv("HERMES_INFERENCE_PROVIDER", raising=False)
+    monkeypatch.delenv("TERMINAL_CWD", raising=False)
+
+    mod = _load_module_from_path("test_hermes_ctx_pack_v140", plugin_dir / "__init__.py")
+    monkeypatch.setattr(
+        mod,
+        "_load_hermes_yaml_config",
+        lambda: {"providers": {"anvil": {"base_url": "http://127.0.0.1:8000/v1"}}},
+    )
+    cfg = {"allowedProviders": ["anvil"]}
+
+    # custom:anvil allowed with or without base_url, explicit provider, billing_provider, or env.
+    assert mod.is_allowed_model("m", "custom:anvil", cfg)[0] is True
+    assert mod.is_allowed_model("m", "", cfg, session_id="sess-custom-anvil-url")[0] is True
+    assert mod.is_allowed_model("m", "", cfg, session_id="sess-custom-anvil-no-url")[0] is True
+    assert mod.is_allowed_model("m", "", cfg, session_id="sess-bill-custom-anvil")[0] is True
+    assert mod.is_allowed_model("m", "", cfg, session_id="sess-custom-openai-anvil-url")[0] is True
+
+    # custom:openai rejected with non-Anvil or absent base_url (even when billing_provider/env is anvil).
+    assert mod.is_allowed_model("m", "custom:openai", cfg)[:2] == (False, "non_anvil_provider")
+    assert mod.is_allowed_model("m", "", cfg, session_id="sess-custom-openai-other-url")[:2] == (
+        False,
+        "non_anvil_provider",
+    )
+    assert mod.is_allowed_model("m", "", cfg, session_id="sess-bill-custom-openai")[:2] == (
+        False,
+        "non_anvil_provider",
+    )
+    monkeypatch.setenv("HERMES_INFERENCE_PROVIDER", "anvil")
+    assert mod.is_allowed_model("m", "", cfg, session_id="sess-custom-openai-no-url")[:2] == (
+        False,
+        "non_anvil_provider",
+    )
+
+    # HERMES_INFERENCE_PROVIDER normalization.
+    monkeypatch.setenv("HERMES_INFERENCE_PROVIDER", "custom:anvil")
+    assert mod.is_allowed_model("m", "", cfg)[0] is True
+    monkeypatch.setenv("HERMES_INFERENCE_PROVIDER", "custom:openai")
+    assert mod.is_allowed_model("m", "", cfg)[:2] == (False, "non_anvil_provider")
+    monkeypatch.delenv("HERMES_INFERENCE_PROVIDER", raising=False)
+
+    # Qualified model strings and config.yaml provider/alias/default normalization.
+    assert mod.is_allowed_model("custom:anvil/any-model", "", cfg)[0] is True
+    assert mod.is_allowed_model("custom:openai/any-model", "", cfg)[:2] == (
+        False,
+        "non_anvil_provider",
+    )
+    monkeypatch.setattr(
+        mod,
+        "_load_hermes_yaml_config",
+        lambda: {
+            "model": {"provider": "custom:anvil", "aliases": {"fast": "custom:anvil/llm.primary"}},
+            "providers": {
+                "custom:anvil": {
+                    "base_url": "http://127.0.0.1:8000/v1",
+                    "models": {"llm.secondary": {}},
+                }
+            },
+        },
+    )
+    assert mod.is_allowed_model("fast", "", cfg)[0] is True
+    assert mod.is_allowed_model("llm.secondary", "", cfg)[0] is True
+    assert mod.is_allowed_model("unlisted-model", "", cfg)[0] is True
+    assert mod.is_allowed_model("m", "", cfg, session_id="sess-custom-openai-anvil-url")[0] is True
+
+    # _resolve_cwd reads state.db sessions.cwd without agent.runtime_cwd, then TERMINAL_CWD, then os.getcwd().
+    assert mod._resolve_cwd("sess-custom-anvil-url") == str(repo)
+    fallback_dir = tmp_path / "fallback-cwd"
+    fallback_dir.mkdir()
+    monkeypatch.setenv("TERMINAL_CWD", str(fallback_dir))
+    assert mod._resolve_cwd("sess-no-cwd") == str(fallback_dir)
+    assert mod._resolve_cwd("") == str(fallback_dir)
+

@@ -7,6 +7,8 @@ and no surface reported it.
 import json
 import subprocess
 import textwrap
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
@@ -213,3 +215,241 @@ def test_installed_fleet_status_has_a_bounded_total_timeout():
 def test_cmd_rejects_unbounded_probe_timeout(timeout, capsys):
     assert router_manage.cmd_fleet_status("ignored.toml", timeout=timeout) == 2
     assert "probe timeout" in capsys.readouterr().err
+
+
+_REDIRECT_TIERS = """
+    [router]
+    [[router.tiers]]
+    id = "primary-local"
+    base_url = "http://127.0.0.1:30002/v1"
+    model = "m-primary"
+    dialect = "openai"
+    context_limit = 4096
+    privacy = "local"
+    tool_support = true
+    auth_env = "ANVIL_PRIMARY_LOCAL_KEY"
+    health_path = "/health"
+
+    [[router.tiers]]
+    id = "secondary-local"
+    base_url = "http://127.0.0.1:30004/v1"
+    model = "m-secondary"
+    dialect = "openai"
+    context_limit = 4096
+    privacy = "local"
+    tool_support = true
+    auth_env = "ANVIL_SECONDARY_LOCAL_KEY"
+    health_path = "/health"
+
+    [router.model_routes]
+    llm.primary = "primary-local"
+    llm.secondary = "secondary-local"
+
+    [router.unavailable_redirects]
+    llm.secondary = "llm.primary"
+"""
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_reachable"),
+    [
+        (200, True),
+        (401, True),
+        (403, True),
+        (502, False),
+        (503, False),
+        (500, False),
+        (404, False),
+    ],
+)
+def test_probe_endpoint_http_statuses_over_loopback(status, expected_reachable):
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(status)
+            self.end_headers()
+
+        def log_message(self, format, *args):  # noqa: A002 - BaseHTTPRequestHandler API
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = "http://127.0.0.1:%d/health" % server.server_port
+        assert router_manage._probe_endpoint(url, timeout=2.0) == (
+            expected_reachable,
+            "HTTP %s" % status,
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)
+
+
+def test_http_502_sets_health_http_not_ready_for_all_kinds(tmp_path):
+    config = _config(tmp_path, _TWO_TIERS + """
+        [[router.purpose_models]]
+        id = "embed-local"
+        kind = "embedding"
+        model = "m-embed"
+        base_url = "http://127.0.0.1:30005/v1"
+
+        [[router.audio_routes]]
+        id = "tts-local"
+        purpose = "tts"
+        model = "m-tts"
+        base_url = "http://127.0.0.1:30006/v1"
+        source_sample_rate = 24000
+    """)
+    report = router_manage.fleet_status(
+        config,
+        _probe=_probe_map({
+            ":30002": (False, "HTTP 502"),
+            ":30003": (True, "HTTP 200"),
+            ":30005": (False, "HTTP 502"),
+            ":30006": (False, "HTTP 502"),
+        }),
+    )
+    rows = {(row["kind"], row["name"]): row for row in report["rows"]}
+    for key in [
+        ("alias", "llm.primary"),
+        ("purpose", "embed-local"),
+        ("audio", "tts-local"),
+    ]:
+        assert rows[key]["reachable"] is False
+        assert rows[key]["detail"] == "HTTP 502"
+        assert rows[key]["failure_class"] == "health_http_not_ready"
+    assert report["unreachable_aliases"] == ["llm.primary"]
+    assert report["unserved_aliases"] == ["llm.primary"]
+    assert report["redirected_aliases"] == {}
+
+
+def test_unavailable_redirect_healthy_fallback_passes(tmp_path, capsys):
+    path = tmp_path / "router.toml"
+    path.write_text(textwrap.dedent(_REDIRECT_TIERS), encoding="utf-8")
+    config = router_config.load(str(path))
+    probe = _probe_map({
+        ":30002": (True, "HTTP 200"),
+        ":30004": (False, "HTTP 502"),
+    })
+
+    report = router_manage.fleet_status(config, _probe=probe)
+    rows = {row["name"]: row for row in report["rows"]}
+    assert rows["llm.secondary"]["reachable"] is False
+    assert rows["llm.secondary"]["failure_class"] == "health_http_not_ready"
+    assert rows["llm.secondary"]["redirect_target"] == "llm.primary"
+    assert rows["llm.secondary"]["redirect_reachable"] is True
+    assert report["unreachable_aliases"] == ["llm.secondary"]
+    assert report["redirected_aliases"] == {"llm.secondary": "llm.primary"}
+    assert report["unserved_aliases"] == []
+
+    rc = router_manage.cmd_fleet_status(str(path), _probe=probe)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "-> redirect llm.primary" in out
+    assert "redirected aliases (healthy fallback): llm.secondary -> llm.primary" in out
+
+    rc_json = router_manage.cmd_fleet_status(str(path), as_json=True, _probe=probe)
+    payload = json.loads(capsys.readouterr().out)
+    assert rc_json == 0
+    assert payload["redirected_aliases"] == {"llm.secondary": "llm.primary"}
+    assert payload["unserved_aliases"] == []
+
+
+def test_unavailable_redirect_down_target_fails(tmp_path, capsys):
+    path = tmp_path / "router.toml"
+    path.write_text(textwrap.dedent(_REDIRECT_TIERS), encoding="utf-8")
+    config = router_config.load(str(path))
+    probe = _probe_map({
+        ":30002": (False, "HTTP 502"),
+        ":30004": (False, "HTTP 502"),
+    })
+
+    report = router_manage.fleet_status(config, _probe=probe)
+    rows = {row["name"]: row for row in report["rows"]}
+    assert rows["llm.secondary"]["redirect_target"] == "llm.primary"
+    assert rows["llm.secondary"]["redirect_reachable"] is False
+    assert report["redirected_aliases"] == {}
+    assert report["unserved_aliases"] == ["llm.primary", "llm.secondary"]
+
+    rc = router_manage.cmd_fleet_status(str(path), _probe=probe)
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "-> redirect llm.primary (UNAVAILABLE)" in out
+    assert "aliases with no reachable backing serve: llm.primary, llm.secondary" in out
+
+
+_REPLICA_REDIRECT_TIERS = """
+    [router]
+    [[router.tiers]]
+    id = "primary-local"
+    model = "m-primary"
+    dialect = "openai"
+    context_limit = 4096
+    privacy = "local"
+    tool_support = true
+    auth_env = "ANVIL_PRIMARY_KEY"
+    health_path = "/health"
+    model_identity = true
+    replicas = [
+      { id = "member-a", base_url = "http://127.0.0.1:30011/v1", host_id = "host-a", resource_id = "gpu-a", qualification_ref = "qualification:a" },
+      { id = "member-b", base_url = "http://127.0.0.1:30012/v1", host_id = "host-a", resource_id = "gpu-b", qualification_ref = "qualification:b" },
+    ]
+    replica_identity = { model_revision = "rev-1", engine_version = "eng-1", image_digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", config_fingerprint = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+
+    [[router.tiers]]
+    id = "secondary-local"
+    base_url = "http://127.0.0.1:30013/v1"
+    model = "m-secondary"
+    dialect = "openai"
+    context_limit = 4096
+    privacy = "local"
+    tool_support = true
+    auth_env = "ANVIL_SECONDARY_KEY"
+    health_path = "/health"
+
+    [router.model_routes]
+    llm.primary = "primary-local"
+    llm.secondary = "secondary-local"
+
+    [router.unavailable_redirects.llm]
+    secondary = "llm.primary"
+"""
+
+
+def test_unavailable_redirect_to_replica_tier_checks_members(tmp_path, capsys):
+    path = tmp_path / "router.toml"
+    path.write_text(textwrap.dedent(_REPLICA_REDIRECT_TIERS), encoding="utf-8")
+    config = router_config.load(str(path))
+
+    # One healthy replica member makes the redirect target reachable.
+    partial_probe = _probe_map({
+        ":30011": (True, "HTTP 200"),
+        ":30012": (False, "URLError"),
+        ":30013": (False, "HTTP 502"),
+    })
+    report = router_manage.fleet_status(config, _probe=partial_probe)
+    rows = {row["name"]: row for row in report["rows"]}
+    assert rows["llm.primary"]["reachable"] is True
+    assert rows["llm.primary"]["detail"] == "1/2 replicas ok (HTTP 200)"
+    assert rows["llm.secondary"]["reachable"] is False
+    assert rows["llm.secondary"]["redirect_target"] == "llm.primary"
+    assert rows["llm.secondary"]["redirect_reachable"] is True
+    assert report["redirected_aliases"] == {"llm.secondary": "llm.primary"}
+    assert report["unserved_aliases"] == []
+    assert router_manage.cmd_fleet_status(str(path), _probe=partial_probe) == 0
+    assert "redirected aliases (healthy fallback): llm.secondary -> llm.primary" in capsys.readouterr().out
+
+    # All replica members failing with HTTP 502 marks both aliases unserved.
+    down_probe = _probe_map({
+        ":30011": (False, "HTTP 502"),
+        ":30012": (False, "HTTP 502"),
+        ":30013": (False, "HTTP 502"),
+    })
+    down_report = router_manage.fleet_status(config, _probe=down_probe)
+    down_rows = {row["name"]: row for row in down_report["rows"]}
+    assert down_rows["llm.primary"]["reachable"] is False
+    assert down_rows["llm.primary"]["failure_class"] == "health_http_not_ready"
+    assert down_report["redirected_aliases"] == {}
+    assert down_report["unserved_aliases"] == ["llm.primary", "llm.secondary"]
+    assert router_manage.cmd_fleet_status(str(path), _probe=down_probe) == 1
