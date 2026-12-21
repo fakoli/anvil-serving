@@ -8,7 +8,7 @@ For an owner-local test, create a separate protected spec with `root`, `collecti
 
 Harnesses can instantiate `anvil_serving.context_harness.LocalContextTool` with that approved declaration and call `invoke(tool_call_id=..., question=...)`. It returns a correlated tool message containing untrusted source excerpts; the harness must present them as data, not instructions, and control where they are sent. It does not inspect, rewrite, or forward existing tool messages. Close the tool or use it as a context manager. Its in-process grant expires after five minutes. This API is owner-local, not an authentication boundary for untrusted code in the same process. Approval is specific to the exact commit, path set, content hashes, manifest and epoch. A changed input requires a new review.
 
-For how `--strategy v5` expands Python AST and brace-block code sections, measured offline and live results, and why turn-1-only packing preserves GPU KV caching, see [AST code-section retrieval (`v5`)](context-v5-retrieval.md).
+For the Rust `anvil-context` automatic workspace walkthrough across Pi, OMP, and Hermes, how `--strategy v5` expands Python AST and brace-block code sections, measured offline and live results, and why turn-1-only packing preserves GPU KV caching, see [AST code-section retrieval (`v5`)](context-v5-retrieval.md).
 
 ## Explicit search and read lab
 

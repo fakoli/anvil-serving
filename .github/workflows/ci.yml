@@ -300,3 +300,22 @@ jobs:
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
           cd connect && "$(go env GOPATH)/bin/govulncheck" ./...
+
+  context-engine:
+    name: Context engine (Rust)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Verify Rust toolchain and components
+        run: |
+          rustc --version
+          cargo --version
+          rustup component add rustfmt clippy
+      - name: Check formatting, lints, tests, and release build
+        working-directory: context_engine
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --release --locked
+          ./target/release/anvil-context --version
