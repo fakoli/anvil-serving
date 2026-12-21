@@ -72,7 +72,6 @@ def commands() -> CommandNode:
                             _option("--pythonpath", summary="PYTHONPATH containing anvil_serving.", value_name="PATH"),
                             _option("--timeout-ms", summary="Lookup timeout in ms (max 1500).", value_name="MS"),
                             _option("--allowed-provider", summary="Allowed provider ID for injection (repeatable; default: anvil).", value_name="NAME"),
-                            _option("--allowed-model-prefix", summary="Allowed bare Hermes model-alias prefix (repeatable; default: llm., vision.).", value_name="PREFIX"),
                             _option("--target-dir", summary="Override install directory (single --harness only).", value_name="PATH"),
                             _option("--confirm", summary="Write extension/plugin files.", requires_confirmation=True),
                         ),
