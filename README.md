@@ -7,7 +7,7 @@
 > **Operate, qualify, and expose local AI capabilities through explicit contracts.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Source Version](https://img.shields.io/badge/source-3.6.0-blue.svg)](CHANGELOG.md)
+[![Source Version](https://img.shields.io/badge/source-3.7.0-blue.svg)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/docs-anvilserving.com-blue.svg)](https://anvilserving.com/)
 
 [Quickstart](docs/QUICKSTART-GATEWAY.md) ·
@@ -345,6 +345,7 @@ controller, and ordinary CLI remain stdlib-only.
   - [RTX 5090 historical measurements](docs/benchmarks/hardware/rtx-5090.md)
 - [Benchmark run catalog](docs/benchmarks/runs.md)
 - [OpenClaw integration](docs/OPENCLAW-INTEGRATION-SPEC.md)
+- [AST code-section retrieval (`v5`) & Rust `anvil-context`](docs/context-v5-retrieval.md) ([engine crate](context_engine/README.md))
 - [ADRs](docs/adr/README.md)
 
 ## Security and operating boundaries
