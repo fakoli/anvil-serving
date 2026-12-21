@@ -1400,11 +1400,11 @@ def _probe_endpoint(url, timeout=4.0, _open=urllib.request.urlopen):
     try:
         with _open(url, timeout=timeout) as response:
             code = getattr(response, "status", None) or response.getcode()
-            return True, "HTTP %s" % code
+            return 200 <= code < 300, "HTTP %s" % code
     except urllib.error.HTTPError as exc:
         # An authenticated endpoint answering 401/403 is reachable and serving;
-        # only a transport failure means "nothing is there".
-        return True, "HTTP %s" % exc.code
+        # other HTTP error statuses (including 5xx/404/400) mean not ready.
+        return exc.code in {401, 403}, "HTTP %s" % exc.code
     except Exception as exc:  # noqa: BLE001 - any transport failure is "down"
         return False, type(exc).__name__
 
@@ -1479,7 +1479,7 @@ def _endpoint_kind(base_url):
 def _failure_class(*, reachable, endpoint_kind, perspective, detail, kind):
     if reachable:
         return None
-    if kind == "realtime" and detail.startswith("HTTP "):
+    if detail.startswith("HTTP "):
         return "health_http_not_ready"
     if endpoint_kind == "host-relative-loopback" and perspective == "command-host":
         return "probe_perspective_mismatch"
@@ -1574,7 +1574,23 @@ def fleet_status(
         rows.append(_row("realtime", route.id, "realtime", route.base_url, route.health_path,
                          health_url=realtime_health_url(route), probe=_realtime_probe))
 
+    unavailable_redirects = dict(getattr(config, "unavailable_redirects", {}) or {})
+    alias_reachable = {r["name"]: bool(r["reachable"]) for r in rows if r["kind"] == "alias"}
+    redirected_aliases: dict[str, str] = {}
+    for row in rows:
+        if row["kind"] == "alias" and row["name"] in unavailable_redirects:
+            target_alias = unavailable_redirects[row["name"]]
+            target_ok = bool(alias_reachable.get(target_alias, False))
+            row["redirect_target"] = target_alias
+            row["redirect_reachable"] = target_ok
+            if not row["reachable"] and target_ok:
+                redirected_aliases[row["name"]] = target_alias
+
     unreachable = [r for r in rows if not r["reachable"]]
+    unreachable_aliases = sorted(
+        r["name"] for r in unreachable if r["kind"] == "alias")
+    unserved_aliases = sorted(
+        a for a in unreachable_aliases if a not in redirected_aliases)
     return {
         "rows": rows,
         "checked": len(rows),
@@ -1582,8 +1598,9 @@ def fleet_status(
         "perspective_mismatches": sum(
             row["failure_class"] == "probe_perspective_mismatch" for row in rows
         ),
-        "unreachable_aliases": sorted(
-            r["name"] for r in unreachable if r["kind"] == "alias"),
+        "unreachable_aliases": unreachable_aliases,
+        "redirected_aliases": redirected_aliases,
+        "unserved_aliases": unserved_aliases,
         "probe_perspective": probe_perspective,
         "evidence_source": evidence_source,
     }
@@ -1780,7 +1797,7 @@ def cmd_fleet_status(
             return 2
         if as_json:
             print(json.dumps(report, indent=2, sort_keys=True))
-            return 1 if report.get("unreachable_aliases") else 0
+            return 1 if report.get("unserved_aliases", report.get("unreachable_aliases")) else 0
         return _print_fleet_status(report)
 
     path = config_path_arg or resolve_default_config_path()
@@ -1815,7 +1832,7 @@ def cmd_fleet_status(
         report["config_sha256"] = _config_sha256(path)
     if as_json:
         print(json.dumps(report, indent=2, sort_keys=True))
-        return 1 if report["unreachable_aliases"] else 0
+        return 1 if report.get("unserved_aliases", report.get("unreachable_aliases")) else 0
 
     return _print_fleet_status(report)
 
@@ -1831,11 +1848,17 @@ def _print_fleet_status(report):
         % ("KIND", "NAME", "TARGET", "ENDPOINT KIND", "STATE")
     )
     for row in report["rows"]:
-        state = (
-            "ok (%s)" % row["detail"]
-            if row["reachable"]
-            else "%s (%s)" % (row["failure_class"].upper(), row["detail"])
-        )
+        if row["reachable"]:
+            state = "ok (%s)" % row["detail"]
+        elif row.get("redirect_target"):
+            if row.get("redirect_reachable"):
+                state = "%s (%s) -> redirect %s" % (
+                    row["failure_class"].upper(), row["detail"], row["redirect_target"])
+            else:
+                state = "%s (%s) -> redirect %s (UNAVAILABLE)" % (
+                    row["failure_class"].upper(), row["detail"], row["redirect_target"])
+        else:
+            state = "%s (%s)" % (row["failure_class"].upper(), row["detail"])
         print(
             "%-9s %-16s %-22s %-24s %s"
             % (row["kind"], row["name"], row["target"], row["endpoint_kind"], state)
@@ -1847,10 +1870,19 @@ def _print_fleet_status(report):
             "probe perspective mismatches: %d; use the installed-router live probe"
             % report["perspective_mismatches"]
         )
-    if report["unreachable_aliases"]:
+    if report.get("redirected_aliases"):
+        print(
+            "redirected aliases (healthy fallback): "
+            + ", ".join(
+                "%s -> %s" % (k, v)
+                for k, v in sorted(report["redirected_aliases"].items())
+            )
+        )
+    unserved = report.get("unserved_aliases", report.get("unreachable_aliases", []))
+    if unserved:
         print("aliases with no reachable backing serve: %s"
-              % ", ".join(report["unreachable_aliases"]))
-    return 1 if report["unreachable_aliases"] else 0
+              % ", ".join(unserved))
+    return 1 if unserved else 0
 
 
 def _local_router_cutover(timeout=30):

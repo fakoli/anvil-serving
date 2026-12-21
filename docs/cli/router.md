@@ -522,11 +522,20 @@ so it works as a pre-promotion or monitoring check. Purpose models, audio
 routes, and realtime routes are reported but do not fail the command on their
 own. Realtime routes use their configured, same-origin token-free `health_path`.
 
-Two behaviours worth knowing:
+Behaviors worth knowing:
 
-- **An authenticated endpoint answering `401` counts as reachable** for aliases,
-  purpose models, and audio routes. Realtime routes instead use their token-free
-  readiness path and require an exact `200`, matching the WebSocket relay gate.
+- **HTTP 5xx and other non-auth error responses mark the direct serve
+  unreachable** with failure class `health_http_not_ready`. Only `2xx`
+  responses and `401`/`403` auth challenges count as reachable for aliases,
+  purpose models, and audio routes. Realtime routes instead use their
+  token-free readiness path and require an exact `200`, matching the WebSocket
+  relay gate.
+- **Healthy `[router.unavailable_redirects]` targets prevent false failures.**
+  When a declared alias's direct backing serve is unreachable but its
+  configured redirect target alias is reachable, the alias is reported as
+  redirected (`redirected_aliases`) rather than unserved. Aliases with no
+  reachable direct serve and no healthy redirect target (`unserved_aliases`)
+  still fail the command with exit code `1`.
 - **Runtime-relative endpoints stay runtime-relative in live mode.** A
   `host.docker.internal` endpoint is probed unchanged from the router runtime.
   During explicit command-host file inspection it is translated to
