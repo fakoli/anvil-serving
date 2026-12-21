@@ -134,8 +134,10 @@ live traffic, independent grading, or any production integration.
 
 The integration lab closed on **Option 2 (client-only)** under
 [ADR-0052](../adr/0052-opt-in-repository-context.md). Deterministic AST
-code-section retrieval (`v5` and `rrf-v5`) is documented in
-[context-v5-retrieval.md](../context-v5-retrieval.md) and shipped in PR #953
-(`d9e7707e3`) and PR #955 (`7337d17dd`). Phase 2 / Option 3 (shared router
-gateway, `G1`–`G6` / `T018`–`T020`) remains unstarted on **`HOLD`**. Ordinary
-chat, routing, and admission stay unchanged.
+code-section retrieval (`v5` and `rrf-v5`) is documented with a step-by-step
+visual walkthrough in [context-v5-retrieval.md](../context-v5-retrieval.md) and
+shipped across PR #953 (`d9e7707e3`), PR #955 (`7337d17dd`), PR #957
+(`9175ac00d`, Pi/OMP/Hermes opt-in client packs), and PR #958 (`d56ba8cef`,
+zero-daemon Rust `anvil-context` engine and automatic workspace mode). Phase 2
+/ Option 3 (shared router gateway, `G1`–`G6` / `T018`–`T020`) remains unstarted
+on **`HOLD`**. Ordinary chat, routing, and admission stay unchanged.

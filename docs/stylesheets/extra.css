@@ -1343,3 +1343,29 @@ body:has(.av-home) .md-path {
     break-inside: avoid;
   }
 }
+
+/* ── Figures and walkthrough captures ───────────────────────────────── */
+.md-typeset figure {
+  margin: 1.5rem 0;
+  padding: 0.75rem;
+  border: 1px solid var(--av-border);
+  border-radius: var(--av-radius);
+  background: var(--av-surface);
+  text-align: center;
+}
+
+.md-typeset figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border-radius: var(--av-radius-sm);
+}
+
+.md-typeset figcaption {
+  max-width: 68ch;
+  margin: 0.65rem auto 0.1rem;
+  color: var(--av-muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
