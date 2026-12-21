@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +15,79 @@ use crate::git::{
 pub const DEFAULT_AUTO_MAX_FILES: usize = 200;
 pub const DEFAULT_AUTO_MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SPEC_FILE_BYTES: u64 = 1024 * 1024;
+const LOCK_WAIT_DEADLINE: Duration = Duration::from_millis(1200);
+const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(20);
+const LOCK_STALE_MAX_AGE: Duration = Duration::from_secs(15);
+
+/// RAII guard for a single-flight spec preparation lockfile.
+struct SpecLockGuard {
+    path: PathBuf,
+}
+
+impl SpecLockGuard {
+    fn try_acquire(lock_path: &Path) -> io::Result<Self> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(lock_path)?;
+        let _ = writeln!(file, "{}", std::process::id());
+        Ok(Self {
+            path: lock_path.to_path_buf(),
+        })
+    }
+}
+
+impl Drop for SpecLockGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+enum LockOutcome {
+    Acquired(SpecLockGuard),
+    CacheHit(Spec),
+    TimedOut,
+}
+
+fn is_lock_stale(lock_path: &Path, max_age: Duration) -> bool {
+    fs::metadata(lock_path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|mtime| mtime.elapsed().ok())
+        .is_some_and(|age| age >= max_age)
+}
+
+fn acquire_spec_lock(
+    lock_path: &Path,
+    max_age: Duration,
+    deadline: Instant,
+    poll_interval: Duration,
+    check_cache: impl Fn() -> Option<Spec>,
+) -> LockOutcome {
+    let mut stale_removed = false;
+    loop {
+        match SpecLockGuard::try_acquire(lock_path) {
+            Ok(guard) => return LockOutcome::Acquired(guard),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                if !stale_removed && is_lock_stale(lock_path, max_age) {
+                    stale_removed = true;
+                    let _ = fs::remove_file(lock_path);
+                    continue;
+                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return LockOutcome::TimedOut;
+                }
+                std::thread::sleep(poll_interval.min(remaining));
+                if let Some(existing) = check_cache() {
+                    return LockOutcome::CacheHit(existing);
+                }
+            }
+            Err(_) => return LockOutcome::TimedOut,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Spec {
@@ -358,20 +431,43 @@ pub fn prepare_for_cwd(cwd: &Path, registry_path: &Path, cache_dir: &Path) -> Pr
     );
     let cache_key = &sha256_hex(key_input.as_bytes())[..16];
     let spec_path: PathBuf = cache_dir.join(format!("{cache_key}.json"));
+    let check_cache = || {
+        load_spec(&spec_path)
+            .ok()
+            .filter(|existing| existing.revision == head && existing.root == top_str)
+    };
+    let cache_hit = |existing: Spec| PrepareResult {
+        ok: true,
+        matched: true,
+        spec: Some(spec_path.to_string_lossy().into_owned()),
+        revision: Some(head.clone()),
+        refreshed: false,
+        file_count: existing.reviewed.len(),
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        reason: None,
+    };
 
-    if let Ok(existing) = load_spec(&spec_path) {
-        if existing.revision == head && existing.root == top_str {
-            return PrepareResult {
-                ok: true,
-                matched: true,
-                spec: Some(spec_path.to_string_lossy().into_owned()),
-                revision: Some(head),
-                refreshed: false,
-                file_count: existing.reviewed.len(),
-                elapsed_ms: started.elapsed().as_millis() as u64,
-                reason: None,
-            };
-        }
+    if let Some(existing) = check_cache() {
+        return cache_hit(existing);
+    }
+
+    let _ = fs::create_dir_all(cache_dir);
+    let lock_path: PathBuf = cache_dir.join(format!(".{cache_key}.lock"));
+    let _lock_guard = match acquire_spec_lock(
+        &lock_path,
+        LOCK_STALE_MAX_AGE,
+        Instant::now() + LOCK_WAIT_DEADLINE,
+        LOCK_POLL_INTERVAL,
+        check_cache,
+    ) {
+        LockOutcome::Acquired(guard) => Some(guard),
+        LockOutcome::CacheHit(existing) => return cache_hit(existing),
+        LockOutcome::TimedOut => None,
+    };
+
+    // Double-check after acquiring the lock so waiters waking right after the winner skip rebuilding.
+    if let Some(existing) = check_cache() {
+        return cache_hit(existing);
     }
 
     match build_spec(BuildSpecOptions {
@@ -397,5 +493,113 @@ pub fn prepare_for_cwd(cwd: &Path, registry_path: &Path, cache_dir: &Path) -> Pr
             reason: None,
         },
         Err(e) => miss(&e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+    use std::sync::{Arc, Barrier};
+
+    fn init_temp_git_repo(dir: &Path) -> String {
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("src/lib.rs"),
+            "pub fn greet() -> &'static str { \"hello\" }\n",
+        )
+        .unwrap();
+        let run = |args: &[&str]| {
+            assert!(Command::new("git")
+                .current_dir(dir)
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.test")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.test")
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        };
+        run(&["init", "-q"]);
+        run(&["add", "."]);
+        run(&["commit", "-q", "-m", "init"]);
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    #[test]
+    fn concurrent_prepare_single_flight() {
+        let base =
+            std::env::temp_dir().join(format!("anvil-ctx-single-flight-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let ws = base.join("ws");
+        let repo = ws.join("demo");
+        let rev = init_temp_git_repo(&repo);
+        let reg = base.join("repos.json");
+        let cache = base.join("cache");
+        fs::write(
+            &reg,
+            serde_json::json!({ "autoWorkspaces": [ws.to_string_lossy()] }).to_string(),
+        )
+        .unwrap();
+
+        let barrier = Arc::new(Barrier::new(4));
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let repo = repo.clone();
+            let reg = reg.clone();
+            let cache = cache.clone();
+            let barrier = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                prepare_for_cwd(&repo, &reg, &cache)
+            }));
+        }
+
+        let results: Vec<PrepareResult> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let refreshed_count = results.iter().filter(|r| r.refreshed).count();
+        for res in &results {
+            assert!(res.ok);
+            assert!(res.matched);
+            assert!(res.spec.as_deref().is_some_and(|p| Path::new(p).is_file()));
+            assert_eq!(res.revision.as_deref(), Some(rev.as_str()));
+        }
+        assert_eq!(refreshed_count, 1);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn stale_lock_recovery_and_drop_cleanup() {
+        let base =
+            std::env::temp_dir().join(format!("anvil-ctx-stale-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let lock_path = base.join(".demo.lock");
+        fs::write(&lock_path, "999999\n").unwrap();
+
+        let outcome = acquire_spec_lock(
+            &lock_path,
+            Duration::ZERO,
+            Instant::now() + Duration::from_millis(200),
+            Duration::from_millis(10),
+            || None,
+        );
+        match outcome {
+            LockOutcome::Acquired(guard) => {
+                assert!(lock_path.exists());
+                drop(guard);
+            }
+            LockOutcome::CacheHit(_) => panic!("unexpected cache hit"),
+            LockOutcome::TimedOut => panic!("failed to recover stale lock"),
+        }
+        assert!(!lock_path.exists());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
