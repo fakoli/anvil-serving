@@ -236,8 +236,10 @@ def search(
     timeout=0.25,
     cancelled=lambda: False,
     _deadline=None,
+    _max_timeout=0.25,
 ):
-    deadline = time.monotonic() + min(0.25, timeout)
+    cap = min(1.2, max(0.0, _max_timeout))
+    deadline = time.monotonic() + min(cap, timeout)
     if _deadline is not None:
         deadline = min(deadline, _deadline)
 
