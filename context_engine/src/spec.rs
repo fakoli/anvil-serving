@@ -1,10 +1,9 @@
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -18,93 +17,40 @@ pub const DEFAULT_AUTO_MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SPEC_FILE_BYTES: u64 = 1024 * 1024;
 const LOCK_WAIT_DEADLINE: Duration = Duration::from_millis(1200);
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(20);
-const LOCK_STALE_MAX_AGE: Duration = Duration::from_secs(15);
 
-static NEXT_LOCK_SEQ: AtomicU64 = AtomicU64::new(1);
-
-/// RAII guard for a single-flight spec preparation lockfile.
+/// RAII guard holding a kernel advisory exclusive lock on a spec cache lockfile.
 struct SpecLockGuard {
-    path: PathBuf,
-    token: String,
-}
-
-fn new_lock_token() -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let seq = NEXT_LOCK_SEQ.fetch_add(1, Ordering::Relaxed);
-    format!("{}:{nanos}:{seq}", std::process::id())
-}
-
-impl SpecLockGuard {
-    fn try_acquire(lock_path: &Path) -> io::Result<Self> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(lock_path)?;
-        let token = new_lock_token();
-        let _ = write!(file, "{token}");
-        Ok(Self {
-            path: lock_path.to_path_buf(),
-            token,
-        })
-    }
-}
-
-impl Drop for SpecLockGuard {
-    fn drop(&mut self) {
-        if fs::read_to_string(&self.path)
-            .ok()
-            .is_some_and(|raw| raw.trim() == self.token)
-        {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
+    _file: File,
 }
 
 enum LockOutcome {
     Acquired(SpecLockGuard),
     CacheHit(Spec),
     TimedOut,
-}
-
-fn stale_lock_token(lock_path: &Path, max_age: Duration) -> Option<String> {
-    let meta = fs::metadata(lock_path).ok()?;
-    let age = meta.modified().ok()?.elapsed().ok()?;
-    if age < max_age {
-        return None;
-    }
-    let token = fs::read_to_string(lock_path).ok()?;
-    Some(token.trim().to_owned())
+    IoError(&'static str),
 }
 
 fn acquire_spec_lock(
     lock_path: &Path,
-    max_age: Duration,
     deadline: Instant,
     poll_interval: Duration,
     check_cache: impl Fn() -> Option<Spec>,
 ) -> LockOutcome {
-    let mut stale_removed = false;
+    let file = match OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(lock_path)
+    {
+        Ok(file) => file,
+        Err(_) => return LockOutcome::IoError("lock_io_error"),
+    };
     loop {
-        match SpecLockGuard::try_acquire(lock_path) {
-            Ok(guard) => return LockOutcome::Acquired(guard),
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-                if !stale_removed {
-                    if let Some(observed_token) = stale_lock_token(lock_path, max_age) {
-                        stale_removed = true;
-                        // Re-verify the lockfile still holds the stale token before unlinking.
-                        if fs::read_to_string(lock_path)
-                            .ok()
-                            .is_some_and(|raw| raw.trim() == observed_token)
-                        {
-                            let _ = fs::remove_file(lock_path);
-                        }
-                        continue;
-                    }
-                }
+        match file.try_lock() {
+            Ok(()) => return LockOutcome::Acquired(SpecLockGuard { _file: file }),
+            Err(TryLockError::WouldBlock) => {
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
                     return LockOutcome::TimedOut;
@@ -114,7 +60,7 @@ fn acquire_spec_lock(
                     return LockOutcome::CacheHit(existing);
                 }
             }
-            Err(_) => return LockOutcome::TimedOut,
+            Err(TryLockError::Error(_)) => return LockOutcome::IoError("lock_io_error"),
         }
     }
 }
@@ -481,11 +427,12 @@ pub fn prepare_for_cwd(cwd: &Path, registry_path: &Path, cache_dir: &Path) -> Pr
         return cache_hit(existing);
     }
 
-    let _ = fs::create_dir_all(cache_dir);
+    if fs::create_dir_all(cache_dir).is_err() {
+        return miss("cache_dir_error");
+    }
     let lock_path: PathBuf = cache_dir.join(format!(".{cache_key}.lock"));
     let _lock_guard = match acquire_spec_lock(
         &lock_path,
-        LOCK_STALE_MAX_AGE,
         Instant::now() + LOCK_WAIT_DEADLINE,
         LOCK_POLL_INTERVAL,
         check_cache,
@@ -493,6 +440,7 @@ pub fn prepare_for_cwd(cwd: &Path, registry_path: &Path, cache_dir: &Path) -> Pr
         LockOutcome::Acquired(guard) => guard,
         LockOutcome::CacheHit(existing) => return cache_hit(existing),
         LockOutcome::TimedOut => return miss("lock_timeout"),
+        LockOutcome::IoError(code) => return miss(code),
     };
 
     // Double-check after acquiring the lock so waiters waking right after the winner skip rebuilding.
@@ -605,36 +553,71 @@ mod tests {
     }
 
     #[test]
-    fn stale_lock_recovery_and_drop_cleanup() {
+    fn lock_contention_and_io_errors_are_distinct() {
         let base =
-            std::env::temp_dir().join(format!("anvil-ctx-stale-lock-{}", std::process::id()));
+            std::env::temp_dir().join(format!("anvil-ctx-lock-errors-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let lock_path = base.join(".demo.lock");
-        fs::write(&lock_path, "999999\n").unwrap();
 
-        let outcome = acquire_spec_lock(
+        // Holding an exclusive lock makes a competing waiter time out; releasing lets it succeed.
+        let holder = match acquire_spec_lock(
             &lock_path,
-            Duration::ZERO,
             Instant::now() + Duration::from_millis(200),
             Duration::from_millis(10),
             || None,
-        );
-        match outcome {
-            LockOutcome::Acquired(guard) => {
-                assert!(lock_path.exists());
-                drop(guard);
-            }
-            LockOutcome::CacheHit(_) => panic!("unexpected cache hit"),
-            LockOutcome::TimedOut => panic!("failed to recover stale lock"),
-        }
-        assert!(!lock_path.exists());
+        ) {
+            LockOutcome::Acquired(guard) => guard,
+            _ => panic!("expected initial lock acquisition"),
+        };
+        assert!(matches!(
+            acquire_spec_lock(
+                &lock_path,
+                Instant::now() + Duration::from_millis(40),
+                Duration::from_millis(10),
+                || None,
+            ),
+            LockOutcome::TimedOut
+        ));
+        drop(holder);
+        assert!(matches!(
+            acquire_spec_lock(
+                &lock_path,
+                Instant::now() + Duration::from_millis(200),
+                Duration::from_millis(10),
+                || None,
+            ),
+            LockOutcome::Acquired(_)
+        ));
 
-        // Drop must NOT remove a lockfile replaced by a different owner token.
-        let guard = SpecLockGuard::try_acquire(&lock_path).unwrap();
-        fs::write(&lock_path, "other-owner-token").unwrap();
-        drop(guard);
-        assert_eq!(fs::read_to_string(&lock_path).unwrap(), "other-owner-token");
+        // Non-existent parent directory returns IoError rather than TimedOut.
+        let missing_lock = base.join("missing-dir").join(".demo.lock");
+        assert!(matches!(
+            acquire_spec_lock(
+                &missing_lock,
+                Instant::now() + Duration::from_millis(200),
+                Duration::from_millis(10),
+                || None,
+            ),
+            LockOutcome::IoError("lock_io_error")
+        ));
+
+        // cache_dir pointing to a regular file returns cache_dir_error rather than lock_timeout.
+        let repo = base.join("ws").join("demo");
+        let _ = init_temp_git_repo(&repo);
+        let reg = base.join("repos.json");
+        fs::write(
+            &reg,
+            serde_json::json!({ "autoWorkspaces": [base.join("ws").to_string_lossy()] })
+                .to_string(),
+        )
+        .unwrap();
+        let bad_cache = base.join("not-a-dir");
+        fs::write(&bad_cache, "file").unwrap();
+        let res = prepare_for_cwd(&repo, &reg, &bad_cache);
+        assert!(res.ok);
+        assert!(!res.matched);
+        assert_eq!(res.reason.as_deref(), Some("cache_dir_error"));
 
         let _ = fs::remove_dir_all(&base);
     }

@@ -1553,13 +1553,45 @@ def fleet_status(
                          "detail": "alias maps to an undeclared tier",
                          "failure_class": "undeclared_tier"})
             continue
+        health_path = getattr(tier, "health_path", "/health") or "/health"
+        replicas = getattr(tier, "replicas", ()) or ()
+        if replicas:
+            results = [
+                _check_url(_health_url(member.base_url, health_path), _probe)
+                for member in replicas
+            ]
+            ok_details = [d for m_ok, d in results if m_ok]
+            fail_details = [d for m_ok, d in results if not m_ok]
+            ok = bool(ok_details)
+            endpoint_kind = _endpoint_kind(replicas[0].base_url)
+            detail = (
+                "%d/%d replicas ok (%s)" % (len(ok_details), len(replicas), ok_details[0])
+                if ok
+                else (fail_details[0] if fail_details else "no healthy replicas")
+            )
+            rows.append({
+                "kind": "alias",
+                "name": alias,
+                "target": tier_id,
+                "endpoint_kind": endpoint_kind,
+                "probe_perspective": probe_perspective,
+                "reachable": ok,
+                "detail": detail,
+                "failure_class": _failure_class(
+                    reachable=ok,
+                    endpoint_kind=endpoint_kind,
+                    perspective=probe_perspective,
+                    detail=detail,
+                ),
+            })
+            continue
         rows.append(
             _row(
                 "alias",
                 alias,
                 tier_id,
                 tier.base_url,
-                getattr(tier, "health_path", "/health") or "/health",
+                health_path,
             )
         )
 

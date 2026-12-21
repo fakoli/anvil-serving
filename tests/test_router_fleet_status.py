@@ -377,3 +377,79 @@ def test_unavailable_redirect_down_target_fails(tmp_path, capsys):
     assert rc == 1
     assert "-> redirect llm.primary (UNAVAILABLE)" in out
     assert "aliases with no reachable backing serve: llm.primary, llm.secondary" in out
+
+
+_REPLICA_REDIRECT_TIERS = """
+    [router]
+    [[router.tiers]]
+    id = "primary-local"
+    model = "m-primary"
+    dialect = "openai"
+    context_limit = 4096
+    privacy = "local"
+    tool_support = true
+    auth_env = "ANVIL_PRIMARY_KEY"
+    health_path = "/health"
+    model_identity = true
+    replicas = [
+      { id = "member-a", base_url = "http://127.0.0.1:30011/v1", host_id = "host-a", resource_id = "gpu-a", qualification_ref = "qualification:a" },
+      { id = "member-b", base_url = "http://127.0.0.1:30012/v1", host_id = "host-a", resource_id = "gpu-b", qualification_ref = "qualification:b" },
+    ]
+    replica_identity = { model_revision = "rev-1", engine_version = "eng-1", image_digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", config_fingerprint = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+
+    [[router.tiers]]
+    id = "secondary-local"
+    base_url = "http://127.0.0.1:30013/v1"
+    model = "m-secondary"
+    dialect = "openai"
+    context_limit = 4096
+    privacy = "local"
+    tool_support = true
+    auth_env = "ANVIL_SECONDARY_KEY"
+    health_path = "/health"
+
+    [router.model_routes]
+    llm.primary = "primary-local"
+    llm.secondary = "secondary-local"
+
+    [router.unavailable_redirects.llm]
+    secondary = "llm.primary"
+"""
+
+
+def test_unavailable_redirect_to_replica_tier_checks_members(tmp_path, capsys):
+    path = tmp_path / "router.toml"
+    path.write_text(textwrap.dedent(_REPLICA_REDIRECT_TIERS), encoding="utf-8")
+    config = router_config.load(str(path))
+
+    # One healthy replica member makes the redirect target reachable.
+    partial_probe = _probe_map({
+        ":30011": (True, "HTTP 200"),
+        ":30012": (False, "URLError"),
+        ":30013": (False, "HTTP 502"),
+    })
+    report = router_manage.fleet_status(config, _probe=partial_probe)
+    rows = {row["name"]: row for row in report["rows"]}
+    assert rows["llm.primary"]["reachable"] is True
+    assert rows["llm.primary"]["detail"] == "1/2 replicas ok (HTTP 200)"
+    assert rows["llm.secondary"]["reachable"] is False
+    assert rows["llm.secondary"]["redirect_target"] == "llm.primary"
+    assert rows["llm.secondary"]["redirect_reachable"] is True
+    assert report["redirected_aliases"] == {"llm.secondary": "llm.primary"}
+    assert report["unserved_aliases"] == []
+    assert router_manage.cmd_fleet_status(str(path), _probe=partial_probe) == 0
+    assert "redirected aliases (healthy fallback): llm.secondary -> llm.primary" in capsys.readouterr().out
+
+    # All replica members failing with HTTP 502 marks both aliases unserved.
+    down_probe = _probe_map({
+        ":30011": (False, "HTTP 502"),
+        ":30012": (False, "HTTP 502"),
+        ":30013": (False, "HTTP 502"),
+    })
+    down_report = router_manage.fleet_status(config, _probe=down_probe)
+    down_rows = {row["name"]: row for row in down_report["rows"]}
+    assert down_rows["llm.primary"]["reachable"] is False
+    assert down_rows["llm.primary"]["failure_class"] == "health_http_not_ready"
+    assert down_report["redirected_aliases"] == {}
+    assert down_report["unserved_aliases"] == ["llm.primary", "llm.secondary"]
+    assert router_manage.cmd_fleet_status(str(path), _probe=down_probe) == 1
