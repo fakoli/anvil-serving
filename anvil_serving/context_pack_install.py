@@ -5,6 +5,10 @@ Stdlib-only module. Every installed integration ships disabled by default
 excerpts inside ``<untrusted_repo_context>`` with ``<`` escaped as ``\\u003c``,
 injects at most once per session (turn 1) to preserve GPU KV prefix caching,
 and fails open so ordinary chat and built-in tools stay unaffected.
+
+Supports both the native zero-daemon Rust binary (``anvil-context``) and the
+stdlib Python fallback (``anvil_serving.context_harness``), plus an optional
+shared repo registry (``repos.json``) for automatic workspace-open preparation.
 """
 from __future__ import annotations
 
@@ -28,10 +32,12 @@ DEFAULT_STRATEGY = "v5"
 ALLOWED_STRATEGIES = ("v1", "v3", "v4", "v5")
 HARD_TIMEOUT_MS = 1500
 DEFAULT_MAX_FILES = 200
+MAX_FILE_BYTES = 262_144  # 256 KiB per file (matches export.py)
+MAX_TOTAL_BYTES = 8 * 1024 * 1024  # 8 MiB per context-local spec
 MAX_PACK_BYTES_PI = 16 * 1024
 MAX_PACK_CHARS_HERMES = 9500  # Strictly below Hermes hook_output_spill.DEFAULT_MAX_CHARS (10_000).
 _SLUG_RE = re.compile(r"[^a-z0-9._-]+")
-_FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 _SAFE_CODE_EXTENSIONS = frozenset({
     ".py", ".pyi", ".rs", ".go", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx",
     ".c", ".h", ".cc", ".cpp", ".hpp", ".java", ".kt", ".swift", ".sh", ".bash",
@@ -40,25 +46,28 @@ _SAFE_CODE_EXTENSIONS = frozenset({
 
 
 class ContextPackInstallError(ValueError):
-    """Typed, secret-free error for context-pack spec/install operations."""
+    """Typed, secret-free error for context-pack spec/install/registry operations."""
+
+
+def default_registry_path() -> Path:
+    return Path.home() / ".config" / "anvil-serving" / "context-pack" / "repos.json"
+
+
+def default_cache_dir() -> Path:
+    return Path.home() / ".cache" / "anvil-serving" / "context-pack"
 
 
 def _pi_omp_extension_js() -> str:
     """Return the shared ESM extension source compatible with Pi and OMP."""
     return r'''/**
  * anvil-context-pack — strictly opt-in, fail-open turn-1 repository context pack
- * for Pi and OMP (Oh My Pi) using anvil_serving.context_harness (--strategy v5).
+ * for Pi and OMP (Oh My Pi). Prefers the native Rust `anvil-context` binary when
+ * configured and falls back cleanly to Python `anvil_serving.context_harness`.
  *
  * Zero npm dependencies. Inert by default unless opted in via:
- *   - ANVIL_CONTEXT_PACK_SPEC=/absolute/path/to/approved-spec.json (mode 0600), OR
- *   - sibling config.json with { "enabled": true, "specPath": "/abs/path.json" }.
- *
- * Optional env overrides:
- *   - ANVIL_CONTEXT_PACK_OFF=1            (hard kill switch)
- *   - ANVIL_CONTEXT_PACK_PYTHON=<path>    (default from config.json or "python3")
- *   - ANVIL_CONTEXT_PACK_PYTHONPATH=<dir> (default from config.json)
- *   - ANVIL_CONTEXT_PACK_STRATEGY=<v>     (default: "v5"; allowed: v1, v3, v4, v5)
- *   - ANVIL_CONTEXT_PACK_TIMEOUT_MS=<ms>  (default: 1500; hard max: 1500)
+ *   - ANVIL_CONTEXT_PACK_SPEC=/abs/path/to/approved-spec.json (mode 0600), OR
+ *   - sibling config.json with { "enabled": true, "specPath": "/abs/path.json" }, OR
+ *   - sibling config.json with { "enabled": true, "auto": true, "registryPath": "...", "cacheDir": "..." }.
  */
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -82,7 +91,7 @@ function extensionDir() {
 
 function readJsonFile(path) {
 	try {
-		if (!existsSync(path)) return null;
+		if (!path || !existsSync(path)) return null;
 		const st = statSync(path);
 		if (!st.isFile() || st.size > 64 * 1024) return null;
 		const parsed = JSON.parse(readFileSync(path, "utf8"));
@@ -109,9 +118,16 @@ export function loadConfig(env = process.env, configPath = join(extensionDir(), 
 	const envSpec = typeof env.ANVIL_CONTEXT_PACK_SPEC === "string" ? env.ANVIL_CONTEXT_PACK_SPEC.trim() : "";
 	const fileSpec = typeof fileCfg.specPath === "string" ? fileCfg.specPath.trim() : "";
 	const fileEnabled = fileCfg.enabled === true;
+	const auto = !envSpec && fileCfg.auto === true;
+	const registryPath = typeof fileCfg.registryPath === "string" ? fileCfg.registryPath.trim() : "";
+	const cacheDir = typeof fileCfg.cacheDir === "string" ? fileCfg.cacheDir.trim() : "";
+	const binary =
+		(typeof env.ANVIL_CONTEXT_PACK_BINARY === "string" && env.ANVIL_CONTEXT_PACK_BINARY.trim()) ||
+		(typeof fileCfg.binary === "string" && fileCfg.binary.trim()) ||
+		"";
 
 	const specPath = envSpec || (fileEnabled ? fileSpec : "");
-	const enabled = !envOff && Boolean(specPath) && (Boolean(envSpec) || fileEnabled);
+	const enabled = !envOff && (Boolean(envSpec) || (fileEnabled && (Boolean(fileSpec) || (auto && Boolean(registryPath) && Boolean(cacheDir)))));
 
 	const python =
 		(typeof env.ANVIL_CONTEXT_PACK_PYTHON === "string" && env.ANVIL_CONTEXT_PACK_PYTHON.trim()) ||
@@ -124,7 +140,7 @@ export function loadConfig(env = process.env, configPath = join(extensionDir(), 
 	const strategy = normalizeStrategy(env.ANVIL_CONTEXT_PACK_STRATEGY ?? fileCfg.strategy ?? DEFAULT_STRATEGY);
 	const timeoutMs = normalizeTimeout(env.ANVIL_CONTEXT_PACK_TIMEOUT_MS ?? fileCfg.timeoutMs ?? HARD_TIMEOUT_MS);
 
-	return { enabled, specPath, strategy, python, pythonpath, timeoutMs };
+	return { enabled, auto, specPath, binary, registryPath, cacheDir, strategy, python, pythonpath, timeoutMs };
 }
 
 export function clampUtf8(text, maxBytes = MAX_QUESTION_BYTES) {
@@ -201,37 +217,103 @@ export function formatContextPack(payload, strategy = DEFAULT_STRATEGY, maxBytes
 	return null;
 }
 
-function runLocalContextTool(question, cfg) {
+function hasUsableBinary(cfg) {
+	return Boolean(cfg.binary && isAbsolute(cfg.binary) && existsSync(cfg.binary));
+}
+
+function runPrepare(cwd, cfg) {
 	return new Promise((resolvePromise) => {
-		const started = Date.now();
-		if (!cfg.specPath || !isAbsolute(cfg.specPath)) {
-			resolvePromise({ ok: false, reason: "invalid_spec_path", elapsedMs: 0 });
-			return;
-		}
-		if (!existsSync(cfg.specPath) || !existsSync(cfg.python)) {
-			resolvePromise({ ok: false, reason: "missing_spec_or_python", elapsedMs: 0 });
+		if (!cfg.registryPath || !cfg.cacheDir || !hasUsableBinary(cfg)) {
+			resolvePromise({ ok: false, matched: false, reason: "prepare_unavailable" });
 			return;
 		}
 		const args = [
-			"-c",
-			"import os, sys; pp = os.environ.get('PYTHONPATH'); pp and sys.path.insert(0, pp); from anvil_serving.context_harness import main; raise SystemExit(main(sys.argv[1:]))",
-			"--spec",
-			cfg.specPath,
-			"--strategy",
-			cfg.strategy,
-			"--question",
-			"-",
+			"prepare",
+			"--cwd",
+			cwd,
+			"--registry",
+			cfg.registryPath,
+			"--cache-dir",
+			cfg.cacheDir,
 		];
+		try {
+			execFile(
+				cfg.binary,
+				args,
+				{
+					timeout: cfg.timeoutMs,
+					maxBuffer: MAX_STDOUT_BYTES,
+					killSignal: "SIGKILL",
+					shell: false,
+					windowsHide: true,
+					encoding: "utf8",
+					env: minimalEnv(cfg),
+				},
+				(err, stdout) => {
+					if (err || !stdout) {
+						resolvePromise({ ok: false, matched: false, reason: err?.killed ? "timeout" : "prepare_failed" });
+						return;
+					}
+					try {
+						const parsed = JSON.parse(stdout);
+						if (parsed && parsed.matched === true && typeof parsed.spec === "string" && parsed.spec) {
+							resolvePromise({
+								ok: true,
+								matched: true,
+								spec: parsed.spec,
+								refreshed: Boolean(parsed.refreshed),
+								fileCount: Number(parsed.file_count || 0),
+								elapsedMs: Number(parsed.elapsed_ms || 0),
+							});
+							return;
+						}
+						resolvePromise({ ok: true, matched: false, reason: String(parsed?.reason || "unregistered_repo") });
+					} catch {
+						resolvePromise({ ok: false, matched: false, reason: "invalid_prepare_json" });
+					}
+				},
+			);
+		} catch {
+			resolvePromise({ ok: false, matched: false, reason: "spawn_failed" });
+		}
+	});
+}
+
+function runLookup(question, specPath, cfg) {
+	return new Promise((resolvePromise) => {
+		const started = Date.now();
+		if (!specPath || !isAbsolute(specPath) || !existsSync(specPath)) {
+			resolvePromise({ ok: false, reason: "missing_spec", elapsedMs: 0 });
+			return;
+		}
+		const useRust = hasUsableBinary(cfg);
+		if (!useRust && !existsSync(cfg.python)) {
+			resolvePromise({ ok: false, reason: "missing_python", elapsedMs: 0 });
+			return;
+		}
+		const cmd = useRust ? cfg.binary : cfg.python;
+		const args = useRust
+			? ["query", "--spec", specPath, "--strategy", cfg.strategy, "--question", "-"]
+			: [
+					"-c",
+					"import os, sys; pp = os.environ.get('PYTHONPATH'); pp and sys.path.insert(0, pp); from anvil_serving.context_harness import main; raise SystemExit(main(sys.argv[1:]))",
+					"--spec",
+					specPath,
+					"--strategy",
+					cfg.strategy,
+					"--question",
+					"-",
+				];
 		let settled = false;
 		const finish = (value) => {
 			if (settled) return;
 			settled = true;
-			resolvePromise({ ...value, elapsedMs: Date.now() - started });
+			resolvePromise({ ...value, engine: useRust ? "rust" : "python", elapsedMs: Date.now() - started });
 		};
 		let child;
 		try {
 			child = execFile(
-				cfg.python,
+				cmd,
 				args,
 				{
 					timeout: cfg.timeoutMs,
@@ -299,7 +381,12 @@ export default function (pi) {
 	const initial = loadConfig();
 	const state = {
 		enabled: initial.enabled,
+		auto: initial.auto,
 		specPath: initial.specPath,
+		activeSpec: initial.specPath,
+		binary: initial.binary,
+		registryPath: initial.registryPath,
+		cacheDir: initial.cacheDir,
 		strategy: initial.strategy,
 		python: initial.python,
 		pythonpath: initial.pythonpath,
@@ -308,9 +395,24 @@ export default function (pi) {
 		last: null,
 	};
 
+	const prepareForCtx = async (ctx) => {
+		if (!state.enabled || !state.auto || state.specPath) return;
+		const cwd = (ctx && typeof ctx.cwd === "string" && ctx.cwd) || process.cwd();
+		const prep = await runPrepare(cwd, state);
+		state.activeSpec = prep.matched ? prep.spec : "";
+		if (!prep.matched) {
+			state.last = { status: "skipped", reason: prep.reason || "unregistered_repo", elapsedMs: prep.elapsedMs || 0 };
+		}
+	};
+
 	const resetFromContext = (ctx) => {
 		const prior = hasPriorConversation(ctx);
 		state.injectedThisSession = prior === true;
+		state.activeSpec = state.specPath;
+		if (state.enabled && state.auto && !state.specPath && !state.injectedThisSession) {
+			// Fire-and-forget warm-up on workspace open so spec is ready before turn 1.
+			void prepareForCtx(ctx);
+		}
 	};
 
 	if (typeof pi.on === "function") {
@@ -338,7 +440,7 @@ export default function (pi) {
 
 		pi.on("before_agent_start", async (event, ctx) => {
 			try {
-				if (!state.enabled || !state.specPath) return undefined;
+				if (!state.enabled) return undefined;
 				const prior = hasPriorConversation(ctx);
 				if (prior === true || state.injectedThisSession) {
 					return undefined;
@@ -346,12 +448,28 @@ export default function (pi) {
 				const prompt = typeof event?.prompt === "string" ? event.prompt.trim() : "";
 				if (!prompt) return undefined;
 
-				const outcome = await runLocalContextTool(prompt, state);
+				let spec = state.specPath || state.activeSpec;
+				if (!spec && state.auto) {
+					const cwd = (ctx && typeof ctx.cwd === "string" && ctx.cwd) || process.cwd();
+					const prep = await runPrepare(cwd, state);
+					if (prep.matched) {
+						spec = prep.spec;
+						state.activeSpec = spec;
+					} else {
+						state.injectedThisSession = true;
+						state.last = { status: "skipped", reason: prep.reason || "unregistered_repo", elapsedMs: prep.elapsedMs || 0 };
+						return undefined;
+					}
+				}
+				if (!spec) return undefined;
+
+				const outcome = await runLookup(prompt, spec, state);
 				state.injectedThisSession = true;
 				if (!outcome.ok) {
 					state.last = {
 						status: "skipped",
 						reason: outcome.reason,
+						engine: outcome.engine,
 						elapsedMs: outcome.elapsedMs,
 					};
 					return undefined;
@@ -359,6 +477,7 @@ export default function (pi) {
 				state.last = {
 					status: "injected",
 					strategy: state.strategy,
+					engine: outcome.engine,
 					recordCount: outcome.recordCount,
 					bytes: outcome.bytes,
 					elapsedMs: outcome.elapsedMs,
@@ -370,6 +489,7 @@ export default function (pi) {
 						display: false,
 						details: {
 							strategy: state.strategy,
+							engine: outcome.engine,
 							recordCount: outcome.recordCount,
 							bytes: outcome.bytes,
 							elapsedMs: outcome.elapsedMs,
@@ -384,7 +504,7 @@ export default function (pi) {
 
 	if (typeof pi.registerCommand === "function") {
 		pi.registerCommand("context-pack", {
-			description: "Opt-in turn-1 repository context pack: status | off | on <spec-path>",
+			description: "Opt-in turn-1 repository context pack: status | auto | off | on <spec-path>",
 			handler: async (args, ctx) => {
 				const notify = (msg, level = "info") => {
 					try {
@@ -396,15 +516,15 @@ export default function (pi) {
 				const trimmed = String(args ?? "").trim();
 				if (!trimmed || trimmed === "status") {
 					const lines = [
-						`anvil-context-pack: ${state.enabled ? "on" : "off"}`,
+						`anvil-context-pack: ${state.enabled ? (state.auto && !state.specPath ? "auto" : "on") : "off"}`,
+						`engine: ${hasUsableBinary(state) ? `rust (${state.binary})` : `python (${state.python})`}`,
 						`strategy: ${state.strategy} (timeout: ${state.timeoutMs} ms, max pack: ${MAX_PACK_BYTES} B)`,
-						`spec: ${state.specPath || "(none — inert)"}`,
-						`python: ${state.python}`,
-						`pythonpath: ${state.pythonpath || "(default env)"}`,
+						`spec: ${state.specPath || state.activeSpec || "(auto / none)"}`,
+						`registry: ${state.registryPath || "(unset)"}`,
 						`turn-1 consumed: ${state.injectedThisSession ? "yes" : "no"}`,
 						state.last
 							? state.last.status === "injected"
-								? `last: injected ${state.last.recordCount} record(s), ${state.last.bytes} B in ${state.last.elapsedMs} ms`
+								? `last: injected ${state.last.recordCount} record(s), ${state.last.bytes} B via ${state.last.engine} in ${state.last.elapsedMs} ms`
 								: `last: skipped (${state.last.reason}) in ${state.last.elapsedMs} ms`
 							: "last: none",
 					];
@@ -420,6 +540,18 @@ export default function (pi) {
 					notify("anvil-context-pack: off", "info");
 					return;
 				}
+				if (cmd === "auto") {
+					if (!state.registryPath || !state.cacheDir) {
+						notify("anvil-context-pack: registryPath/cacheDir not configured in config.json", "warning");
+						return;
+					}
+					state.specPath = "";
+					state.auto = true;
+					state.enabled = true;
+					await prepareForCtx(ctx);
+					notify(`anvil-context-pack: auto (activeSpec=${state.activeSpec || "none"})`, "info");
+					return;
+				}
 				if (cmd === "on") {
 					if (!rest) {
 						notify("usage: /context-pack on <absolute-spec-path>", "warning");
@@ -431,11 +563,12 @@ export default function (pi) {
 						return;
 					}
 					state.specPath = target;
+					state.activeSpec = target;
 					state.enabled = true;
 					notify(`anvil-context-pack: on (strategy=${state.strategy}, spec=${target})`, "info");
 					return;
 				}
-				notify("usage: /context-pack [status | off | on <spec-path>]", "info");
+				notify("usage: /context-pack [status | auto | off | on <spec-path>]", "info");
 			},
 		});
 	}
@@ -447,8 +580,8 @@ def _hermes_plugin_yaml() -> str:
     """Return the native Hermes plugin manifest."""
     return (
         "name: anvil-context-pack\n"
-        'version: "1.0.0"\n'
-        'description: "Opt-in, fail-open turn-1 repository context pack using Anvil Serving v5 AST retrieval."\n'
+        'version: "1.1.0"\n'
+        'description: "Opt-in, fail-open turn-1 repository context pack (Rust anvil-context or Python v5)."\n'
         'requires_hermes: ">=0.23.6"\n'
         "provides_hooks:\n"
         "  - pre_llm_call\n"
@@ -460,19 +593,16 @@ def _hermes_plugin_yaml() -> str:
 
 
 def _hermes_plugin_init_py() -> str:
-    """Return the native Hermes plugin source (stdlib-only, spill-safe <= 9,500 chars)."""
+    """Return the native Hermes plugin source (stdlib-only, Rust-first, spill-safe <= 9,500 chars)."""
     return r'''"""Opt-in, fail-open turn-1 repository context pack plugin for Hermes.
+
+Prefers the native zero-daemon Rust binary (`anvil-context`) when configured,
+falling back cleanly to Python `anvil_serving.context_harness`.
 
 Inert by default unless opted in via:
   - ANVIL_CONTEXT_PACK_SPEC=/abs/path/to/spec.json (mode 0600), OR
-  - sibling config.json with {"enabled": true, "specPath": "/abs/path.json"}.
-
-Optional env overrides:
-  - ANVIL_CONTEXT_PACK_OFF=1            (hard kill switch)
-  - ANVIL_CONTEXT_PACK_PYTHON=<path>
-  - ANVIL_CONTEXT_PACK_PYTHONPATH=<dir>
-  - ANVIL_CONTEXT_PACK_STRATEGY=<v>     (default: "v5"; allowed: v1, v3, v4, v5)
-  - ANVIL_CONTEXT_PACK_TIMEOUT_MS=<ms>  (default: 1500; hard max: 1500)
+  - sibling config.json with {"enabled": true, "specPath": "/abs/path.json"}, OR
+  - sibling config.json with {"enabled": true, "auto": true, "registryPath": "...", "cacheDir": "..."}.
 
 The formatted block stays strictly <= 9,500 characters so it stays under
 Hermes's 10,000-character hook output spill cap and replays byte-identically
@@ -543,9 +673,19 @@ def load_config(env: dict[str, str] | None = None, config_path: Path | None = No
     env_spec = str(source_env.get("ANVIL_CONTEXT_PACK_SPEC") or "").strip()
     file_spec = str(file_cfg.get("specPath") or "").strip()
     file_enabled = file_cfg.get("enabled") is True
+    auto = (not env_spec) and (file_cfg.get("auto") is True)
+    registry_path = str(file_cfg.get("registryPath") or "").strip()
+    cache_dir = str(file_cfg.get("cacheDir") or "").strip()
+    binary = (
+        str(source_env.get("ANVIL_CONTEXT_PACK_BINARY") or "").strip()
+        or str(file_cfg.get("binary") or "").strip()
+    )
 
     spec_path = env_spec or (file_spec if file_enabled else "")
-    enabled = (not env_off) and bool(spec_path) and (bool(env_spec) or file_enabled)
+    enabled = (not env_off) and (
+        bool(env_spec)
+        or (file_enabled and (bool(file_spec) or (auto and bool(registry_path) and bool(cache_dir))))
+    )
     python_bin = (
         str(source_env.get("ANVIL_CONTEXT_PACK_PYTHON") or "").strip()
         or str(file_cfg.get("python") or "").strip()
@@ -564,7 +704,11 @@ def load_config(env: dict[str, str] | None = None, config_path: Path | None = No
     )
     return {
         "enabled": enabled,
+        "auto": auto,
         "specPath": spec_path,
+        "binary": binary,
+        "registryPath": registry_path,
+        "cacheDir": cache_dir,
         "strategy": strategy,
         "python": python_bin,
         "pythonpath": pythonpath,
@@ -652,33 +796,93 @@ def _minimal_env(cfg: dict[str, Any]) -> dict[str, str]:
     return env
 
 
-def _run_lookup(question: str, cfg: dict[str, Any]) -> dict[str, Any]:
+def _has_binary(cfg: dict[str, Any]) -> bool:
+    b = str(cfg.get("binary") or "")
+    return bool(b and os.path.isabs(b) and os.path.isfile(b) and os.access(b, os.X_OK))
+
+
+def _resolve_cwd() -> str:
+    return os.environ.get("TERMINAL_CWD") or os.getcwd()
+
+
+def _run_prepare(cwd: str, cfg: dict[str, Any]) -> dict[str, Any]:
+    reg = str(cfg.get("registryPath") or "")
+    cache = str(cfg.get("cacheDir") or "")
+    if not reg or not cache or not _has_binary(cfg):
+        return {"ok": False, "matched": False, "reason": "prepare_unavailable"}
+    timeout_s = _normalize_timeout_ms(cfg.get("timeoutMs")) / 1000.0
+    try:
+        proc = subprocess.run(
+            [str(cfg["binary"]), "prepare", "--cwd", cwd, "--registry", reg, "--cache-dir", cache],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout_s,
+            env=_minimal_env(cfg),
+            shell=False,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "matched": False, "reason": "timeout"}
+    except Exception:
+        return {"ok": False, "matched": False, "reason": "prepare_failed"}
+    if proc.returncode != 0 or not proc.stdout:
+        return {"ok": False, "matched": False, "reason": "prepare_failed"}
+    try:
+        parsed = json.loads(proc.stdout.decode("utf-8"))
+    except Exception:
+        return {"ok": False, "matched": False, "reason": "invalid_prepare_json"}
+    if isinstance(parsed, dict) and parsed.get("matched") is True and isinstance(parsed.get("spec"), str):
+        return {
+            "ok": True,
+            "matched": True,
+            "spec": parsed["spec"],
+            "elapsed_ms": int(parsed.get("elapsed_ms") or 0),
+        }
+    return {"ok": True, "matched": False, "reason": str(parsed.get("reason") or "unregistered_repo")}
+
+
+def _run_lookup(question: str, cfg: dict[str, Any], spec_override: str | None = None) -> dict[str, Any]:
     started = time.monotonic()
-    spec_path = str(cfg.get("specPath") or "")
-    python_bin = str(cfg.get("python") or DEFAULT_PYTHON)
+    spec_path = str(spec_override if spec_override is not None else (cfg.get("specPath") or ""))
     if not spec_path or not os.path.isabs(spec_path):
         return {"ok": False, "reason": "invalid_spec_path", "elapsed_ms": 0}
-    if not os.path.isfile(spec_path) or not os.path.exists(python_bin):
+    if not os.path.isfile(spec_path):
+        return {"ok": False, "reason": "missing_spec_or_python", "elapsed_ms": 0}
+    use_rust = _has_binary(cfg)
+    python_bin = str(cfg.get("python") or DEFAULT_PYTHON)
+    if not use_rust and not os.path.exists(python_bin):
         return {"ok": False, "reason": "missing_spec_or_python", "elapsed_ms": 0}
     timeout_s = _normalize_timeout_ms(cfg.get("timeoutMs")) / 1000.0
-    script = (
-        "import os, sys; "
-        "pp = os.environ.get('PYTHONPATH'); "
-        "pp and sys.path.insert(0, pp); "
-        "from anvil_serving.context_harness import main; "
-        "raise SystemExit(main(sys.argv[1:]))"
-    )
-    argv = [
-        python_bin,
-        "-c",
-        script,
-        "--spec",
-        spec_path,
-        "--strategy",
-        _normalize_strategy(cfg.get("strategy")),
-        "--question",
-        "-",
-    ]
+    if use_rust:
+        argv = [
+            str(cfg["binary"]),
+            "query",
+            "--spec",
+            spec_path,
+            "--strategy",
+            _normalize_strategy(cfg.get("strategy")),
+            "--question",
+            "-",
+        ]
+    else:
+        script = (
+            "import os, sys; "
+            "pp = os.environ.get('PYTHONPATH'); "
+            "pp and sys.path.insert(0, pp); "
+            "from anvil_serving.context_harness import main; "
+            "raise SystemExit(main(sys.argv[1:]))"
+        )
+        argv = [
+            python_bin,
+            "-c",
+            script,
+            "--spec",
+            spec_path,
+            "--strategy",
+            _normalize_strategy(cfg.get("strategy")),
+            "--question",
+            "-",
+        ]
     try:
         proc = subprocess.run(
             argv,
@@ -707,7 +911,14 @@ def _run_lookup(question: str, cfg: dict[str, Any]) -> dict[str, Any]:
     if formatted is None:
         return {"ok": False, "reason": "empty_or_oversized_pack", "elapsed_ms": elapsed_ms}
     block, count = formatted
-    return {"ok": True, "text": block, "record_count": count, "chars": len(block), "elapsed_ms": elapsed_ms}
+    return {
+        "ok": True,
+        "text": block,
+        "record_count": count,
+        "chars": len(block),
+        "engine": "rust" if use_rust else "python",
+        "elapsed_ms": elapsed_ms,
+    }
 
 
 def register(ctx: Any) -> None:
@@ -716,6 +927,11 @@ def register(ctx: Any) -> None:
     state: dict[str, Any] = load_config()
     state["last"] = None
     consumed: OrderedDict[str, bool] = OrderedDict()
+    session_specs: OrderedDict[str, str] = OrderedDict()
+
+    def _trim(mapping: OrderedDict[str, Any]) -> None:
+        while len(mapping) > MAX_TRACKED_SESSIONS:
+            mapping.popitem(last=False)
 
     def _mark_consumed(session_id: str) -> None:
         if not session_id:
@@ -723,18 +939,29 @@ def register(ctx: Any) -> None:
         with lock:
             consumed[session_id] = True
             consumed.move_to_end(session_id)
-            while len(consumed) > MAX_TRACKED_SESSIONS:
-                consumed.popitem(last=False)
+            _trim(consumed)
 
     def _on_session_start(session_id: str = "", **_: Any) -> None:
-        if session_id:
-            with lock:
-                consumed.pop(str(session_id), None)
+        sid = str(session_id or "")
+        with lock:
+            if sid:
+                consumed.pop(sid, None)
+                session_specs.pop(sid, None)
+            cfg = dict(state)
+        if cfg.get("enabled") and cfg.get("auto") and not cfg.get("specPath"):
+            prep = _run_prepare(_resolve_cwd(), cfg)
+            if sid and prep.get("matched") and prep.get("spec"):
+                with lock:
+                    session_specs[sid] = str(prep["spec"])
+                    session_specs.move_to_end(sid)
+                    _trim(session_specs)
 
     def _on_session_end(session_id: str = "", **_: Any) -> None:
-        if session_id:
+        sid = str(session_id or "")
+        if sid:
             with lock:
-                consumed.pop(str(session_id), None)
+                consumed.pop(sid, None)
+                session_specs.pop(sid, None)
 
     def _on_pre_llm_call(
         session_id: str = "",
@@ -747,14 +974,32 @@ def register(ctx: Any) -> None:
                 cfg = dict(state)
                 sid = str(session_id or "")
                 already_done = bool(sid and sid in consumed)
-            if not cfg.get("enabled") or not cfg.get("specPath"):
-                return None
-            if not is_first_turn or already_done:
+                spec = str(cfg.get("specPath") or session_specs.get(sid) or "")
+            if not cfg.get("enabled") or not is_first_turn or already_done:
                 return None
             prompt = _extract_prompt_text(user_message)
             if not prompt:
                 return None
-            outcome = _run_lookup(prompt, cfg)
+            if not spec and cfg.get("auto"):
+                prep = _run_prepare(_resolve_cwd(), cfg)
+                if not prep.get("matched") or not prep.get("spec"):
+                    _mark_consumed(sid)
+                    with lock:
+                        state["last"] = {
+                            "status": "skipped",
+                            "reason": prep.get("reason", "unregistered_repo"),
+                            "elapsed_ms": prep.get("elapsed_ms", 0),
+                        }
+                    return None
+                spec = str(prep["spec"])
+                if sid:
+                    with lock:
+                        session_specs[sid] = spec
+                        session_specs.move_to_end(sid)
+                        _trim(session_specs)
+            if not spec:
+                return None
+            outcome = _run_lookup(prompt, cfg, spec_override=spec)
             _mark_consumed(sid)
             with lock:
                 if not outcome.get("ok"):
@@ -767,6 +1012,7 @@ def register(ctx: Any) -> None:
                 state["last"] = {
                     "status": "injected",
                     "strategy": cfg["strategy"],
+                    "engine": outcome.get("engine", "python"),
                     "record_count": outcome["record_count"],
                     "chars": outcome["chars"],
                     "elapsed_ms": outcome["elapsed_ms"],
@@ -782,21 +1028,25 @@ def register(ctx: Any) -> None:
                 cfg = dict(state)
                 last = state.get("last")
                 tracked = len(consumed)
+            mode_label = (
+                "off" if not cfg.get("enabled") else ("auto" if cfg.get("auto") and not cfg.get("specPath") else "on")
+            )
+            eng_label = f"rust ({cfg.get('binary')})" if _has_binary(cfg) else f"python ({cfg.get('python')})"
             last_line = "last: none"
             if isinstance(last, dict):
                 if last.get("status") == "injected":
                     last_line = (
                         f"last: injected {last.get('record_count')} record(s), "
-                        f"{last.get('chars')} chars in {last.get('elapsed_ms')} ms"
+                        f"{last.get('chars')} chars via {last.get('engine')} in {last.get('elapsed_ms')} ms"
                     )
                 else:
                     last_line = f"last: skipped ({last.get('reason')}) in {last.get('elapsed_ms')} ms"
             return "\n".join([
-                f"anvil-context-pack: {'on' if cfg.get('enabled') else 'off'}",
+                f"anvil-context-pack: {mode_label}",
+                f"engine: {eng_label}",
                 f"strategy: {cfg.get('strategy')} (timeout: {cfg.get('timeoutMs')} ms, max pack: {MAX_PACK_CHARS} chars)",
-                f"spec: {cfg.get('specPath') or '(none — inert)'}",
-                f"python: {cfg.get('python')}",
-                f"pythonpath: {cfg.get('pythonpath') or '(default env)'}",
+                f"spec: {cfg.get('specPath') or '(auto / none)'}",
+                f"registry: {cfg.get('registryPath') or '(unset)'}",
                 f"tracked sessions: {tracked}",
                 last_line,
             ])
@@ -808,6 +1058,14 @@ def register(ctx: Any) -> None:
                 state["enabled"] = False
                 state["last"] = {"status": "skipped", "reason": "disabled_by_command", "elapsed_ms": 0}
             return "anvil-context-pack: off"
+        if cmd == "auto":
+            with lock:
+                if not state.get("registryPath") or not state.get("cacheDir"):
+                    return "anvil-context-pack: registryPath/cacheDir not configured in config.json"
+                state["specPath"] = ""
+                state["auto"] = True
+                state["enabled"] = True
+            return f"anvil-context-pack: auto (registry={state['registryPath']})"
         if cmd == "on":
             if not rest:
                 return "usage: /context-pack on <absolute-spec-path>"
@@ -818,7 +1076,7 @@ def register(ctx: Any) -> None:
                 state["specPath"] = target
                 state["enabled"] = True
             return f"anvil-context-pack: on (strategy={state['strategy']}, spec={target})"
-        return "usage: /context-pack [status | off | on <spec-path>]"
+        return "usage: /context-pack [status | auto | off | on <spec-path>]"
 
     ctx.register_hook("on_session_start", _on_session_start)
     ctx.register_hook("on_session_end", _on_session_end)
@@ -826,8 +1084,8 @@ def register(ctx: Any) -> None:
     ctx.register_command(
         "context-pack",
         _handle_command,
-        description="Opt-in turn-1 repository context pack: status | off | on <spec-path>",
-        args_hint="[status | off | on <spec-path>]",
+        description="Opt-in turn-1 repository context pack: status | auto | off | on <spec-path>",
+        args_hint="[status | auto | off | on <spec-path>]",
     )
 
 
@@ -925,7 +1183,7 @@ def _atomic_write_text(path: Path, text: str, *, mode: int) -> None:
         raise
 
 
-def _read_existing_config(path: Path) -> dict:
+def _read_existing_json(path: Path) -> dict:
     if not path.is_file():
         return {}
     try:
@@ -975,7 +1233,10 @@ def build_spec(
     max_files: int = DEFAULT_MAX_FILES,
     confirm: bool = False,
 ) -> dict:
-    """Preview or write a mode-0600 approved spec JSON pinned to a Git commit."""
+    """Preview or write a mode-0600 approved spec JSON pinned to a Git commit.
+
+    Skips files exceeding 256 KiB cleanly instead of failing with ``export_too_large``.
+    """
     repo_path = Path(repo).expanduser().resolve()
     out_path = Path(out).expanduser().resolve()
     if not repo_path.is_dir():
@@ -990,26 +1251,54 @@ def build_spec(
     else:
         resolved_rev = _git_stdout(repo_path, "rev-parse", f"{revision.strip()}^{{commit}}").decode("utf-8").strip()
     if not _FULL_SHA_RE.match(resolved_rev):
-        raise ContextPackInstallError("could not resolve a full 40-character Git commit SHA")
+        raise ContextPackInstallError("could not resolve a full Git commit SHA")
 
     clean_prefixes = [p.strip().strip("/") for p in prefixes if p.strip().strip("/")]
-    tree_args = ["ls-tree", "-r", "-z", "--name-only", resolved_rev, "--"]
+    tree_args = ["ls-tree", "-r", "-z", "-l", resolved_rev, "--"]
     if clean_prefixes:
         tree_args.extend(clean_prefixes)
-    raw_names = _git_stdout(repo_path, *tree_args)
-    candidates = [
-        name
-        for name in (entry.decode("utf-8", errors="ignore") for entry in raw_names.split(b"\x00"))
-        if name and _is_eligible_path(name)
-    ]
-    if not candidates:
-        raise ContextPackInstallError("no eligible tracked text files matched the requested scope")
-    if len(candidates) > max_files:
-        candidates = sorted(candidates)[:max_files]
-    else:
-        candidates = sorted(candidates)
+    raw_entries = _git_stdout(repo_path, *tree_args)
+    eligible: list[tuple[str, int]] = []
+    for raw in raw_entries.split(b"\x00"):
+        if not raw or b"\t" not in raw:
+            continue
+        meta_b, name_b = raw.split(b"\t", 1)
+        cols = meta_b.decode("utf-8", errors="ignore").split()
+        if len(cols) < 4:
+            continue
+        mode, kind, _, size_s = cols[0], cols[1], cols[2], cols[3]
+        if kind != "blob" or mode not in ("100644", "100755"):
+            continue
+        try:
+            size = int(size_s)
+        except ValueError:
+            continue
+        if size <= 0 or size > MAX_FILE_BYTES:
+            continue
+        name = name_b.decode("utf-8", errors="ignore")
+        if name and _is_eligible_path(name):
+            eligible.append((name, size))
 
-    col = collection.strip() if isinstance(collection, str) and collection.strip() else _SLUG_RE.sub("-", repo_path.name.lower()).strip("-") or "repository"
+    if not eligible:
+        raise ContextPackInstallError("no eligible tracked text files matched the requested scope")
+    eligible.sort(key=lambda item: item[0])
+    candidates: list[str] = []
+    total = 0
+    for name, size in eligible:
+        if len(candidates) >= max_files:
+            break
+        if total + size > MAX_TOTAL_BYTES:
+            continue
+        candidates.append(name)
+        total += size
+    if not candidates:
+        raise ContextPackInstallError("no eligible tracked text files fit within the 8 MiB spec limit")
+
+    col = (
+        collection.strip()
+        if isinstance(collection, str) and collection.strip()
+        else _SLUG_RE.sub("-", repo_path.name.lower()).strip("-") or "repository"
+    )
     try:
         prepared = prepare_candidate(
             repo_path,
@@ -1047,10 +1336,154 @@ def build_spec(
     return summary
 
 
+def _load_registry(registry_path: Path) -> dict:
+    raw = _read_existing_json(registry_path)
+    repos = raw.get("repos")
+    autos = raw.get("autoWorkspaces")
+    return {
+        "repos": dict(repos) if isinstance(repos, dict) else {},
+        "autoWorkspaces": [str(p) for p in autos if isinstance(p, str)] if isinstance(autos, list) else [],
+    }
+
+
+def _write_registry(registry_path: Path, data: dict) -> None:
+    _atomic_write_text(registry_path, json.dumps(data, indent=2, sort_keys=True) + "\n", mode=0o600)
+
+
+def registry_add_repo(
+    repo: str | Path,
+    *,
+    prefixes: Sequence[str] = (),
+    max_files: int = DEFAULT_MAX_FILES,
+    max_bytes: int | None = None,
+    collection: str | None = None,
+    registry_path: str | Path | None = None,
+    confirm: bool = False,
+) -> dict:
+    """Register or update a repository entry in the shared context-pack registry."""
+    repo_root = str(Path(repo).expanduser().resolve())
+    if not Path(repo_root).is_dir():
+        raise ContextPackInstallError(f"repository directory not found: {repo_root}")
+    if max_files < 1 or max_files > 2000:
+        raise ContextPackInstallError("max_files must be between 1 and 2000")
+    reg_file = Path(registry_path).expanduser().resolve() if registry_path else default_registry_path()
+    reg = _load_registry(reg_file)
+    rule: dict = {
+        "prefixes": [p.strip().strip("/") for p in prefixes if p.strip().strip("/")],
+        "maxFiles": int(max_files),
+    }
+    if max_bytes is not None:
+        if max_bytes < 1 or max_bytes > MAX_TOTAL_BYTES:
+            raise ContextPackInstallError(f"max_bytes must be between 1 and {MAX_TOTAL_BYTES}")
+        rule["maxBytes"] = int(max_bytes)
+    if collection and collection.strip():
+        rule["collection"] = collection.strip()
+    reg["repos"][repo_root] = rule
+    if confirm:
+        _write_registry(reg_file, reg)
+    return {
+        "ok": True,
+        "action": "repo-add",
+        "dry_run": not confirm,
+        "registry": str(reg_file),
+        "repo": repo_root,
+        "rule": rule,
+    }
+
+
+def registry_remove_repo(
+    repo: str | Path,
+    *,
+    registry_path: str | Path | None = None,
+    confirm: bool = False,
+) -> dict:
+    repo_root = str(Path(repo).expanduser().resolve())
+    reg_file = Path(registry_path).expanduser().resolve() if registry_path else default_registry_path()
+    reg = _load_registry(reg_file)
+    removed = reg["repos"].pop(repo_root, None) is not None
+    if confirm:
+        _write_registry(reg_file, reg)
+    return {
+        "ok": True,
+        "action": "repo-remove",
+        "dry_run": not confirm,
+        "registry": str(reg_file),
+        "repo": repo_root,
+        "removed": removed,
+    }
+
+
+def registry_add_auto_root(
+    directory: str | Path,
+    *,
+    registry_path: str | Path | None = None,
+    confirm: bool = False,
+) -> dict:
+    root_str = str(Path(directory).expanduser().resolve())
+    if not Path(root_str).is_dir():
+        raise ContextPackInstallError(f"workspace directory not found: {root_str}")
+    reg_file = Path(registry_path).expanduser().resolve() if registry_path else default_registry_path()
+    reg = _load_registry(reg_file)
+    if root_str not in reg["autoWorkspaces"]:
+        reg["autoWorkspaces"].append(root_str)
+        reg["autoWorkspaces"].sort()
+    if confirm:
+        _write_registry(reg_file, reg)
+    return {
+        "ok": True,
+        "action": "auto-root-add",
+        "dry_run": not confirm,
+        "registry": str(reg_file),
+        "autoWorkspaces": reg["autoWorkspaces"],
+    }
+
+
+def registry_remove_auto_root(
+    directory: str | Path,
+    *,
+    registry_path: str | Path | None = None,
+    confirm: bool = False,
+) -> dict:
+    root_str = str(Path(directory).expanduser().resolve())
+    reg_file = Path(registry_path).expanduser().resolve() if registry_path else default_registry_path()
+    reg = _load_registry(reg_file)
+    before = len(reg["autoWorkspaces"])
+    reg["autoWorkspaces"] = [p for p in reg["autoWorkspaces"] if p != root_str]
+    removed = len(reg["autoWorkspaces"]) != before
+    if confirm:
+        _write_registry(reg_file, reg)
+    return {
+        "ok": True,
+        "action": "auto-root-remove",
+        "dry_run": not confirm,
+        "registry": str(reg_file),
+        "dir": root_str,
+        "removed": removed,
+        "autoWorkspaces": reg["autoWorkspaces"],
+    }
+
+
+def registry_list(*, registry_path: str | Path | None = None) -> dict:
+    reg_file = Path(registry_path).expanduser().resolve() if registry_path else default_registry_path()
+    reg = _load_registry(reg_file)
+    return {
+        "ok": True,
+        "action": "repo-list",
+        "registry": str(reg_file),
+        "exists": reg_file.is_file(),
+        "repos": reg["repos"],
+        "autoWorkspaces": reg["autoWorkspaces"],
+    }
+
+
 def install_context_pack(
     harnesses: str | Sequence[str],
     *,
     spec_path: str = "",
+    auto: bool = False,
+    binary: str | None = None,
+    registry_path: str | Path | None = None,
+    cache_dir: str | Path | None = None,
     enable: bool = False,
     strategy: str = DEFAULT_STRATEGY,
     python_bin: str | None = None,
@@ -1066,11 +1499,13 @@ def install_context_pack(
         raise ContextPackInstallError("--target-dir requires a single --harness")
     strat = _normalize_strategy(strategy)
     tout = _normalize_timeout(timeout_ms)
-    resolved_spec = ""
-    if spec_path.strip():
-        resolved_spec = str(Path(spec_path).expanduser().resolve())
-    if enable and (not resolved_spec or not Path(resolved_spec).is_file()):
-        raise ContextPackInstallError("--enable requires an existing --spec file")
+    resolved_spec = str(Path(spec_path).expanduser().resolve()) if spec_path.strip() else ""
+    resolved_bin = str(Path(binary).expanduser().resolve()) if binary and binary.strip() else ""
+    reg_file = str(Path(registry_path).expanduser().resolve()) if registry_path else str(default_registry_path())
+    cache_path = str(Path(cache_dir).expanduser().resolve()) if cache_dir else str(default_cache_dir())
+
+    if enable and not auto and (not resolved_spec or not Path(resolved_spec).is_file()):
+        raise ContextPackInstallError("--enable requires an existing --spec file or --auto")
 
     py_bin = python_bin.strip() if python_bin and python_bin.strip() else sys.executable
     py_path = pythonpath.strip() if pythonpath is not None and pythonpath.strip() else _default_pythonpath()
@@ -1079,11 +1514,16 @@ def install_context_pack(
     for name in names:
         dest = resolve_harness_dir(name, target_dir=target_dir, env=env)
         cfg_path = dest / "config.json"
-        existing = _read_existing_config(cfg_path)
-        effective_spec = resolved_spec or str(existing.get("specPath") or "")
+        existing = _read_existing_json(cfg_path)
+        effective_spec = resolved_spec or ("" if auto else str(existing.get("specPath") or ""))
+        effective_bin = resolved_bin or str(existing.get("binary") or "")
         cfg = {
             "enabled": bool(enable),
+            "auto": bool(auto),
             "specPath": effective_spec,
+            "binary": effective_bin,
+            "registryPath": reg_file,
+            "cacheDir": cache_path,
             "strategy": strat,
             "python": py_bin,
             "pythonpath": py_path,
@@ -1099,6 +1539,8 @@ def install_context_pack(
             "dir": str(dest),
             "files": files_planned,
             "enabled": cfg["enabled"],
+            "auto": cfg["auto"],
+            "binary": cfg["binary"],
             "strategy": strat,
             "spec_path": effective_spec,
             "backup": None,
@@ -1132,6 +1574,8 @@ def set_context_pack_enabled(
     harnesses: str | Sequence[str],
     *,
     enabled: bool,
+    auto: bool | None = None,
+    binary: str | None = None,
     spec_path: str | None = None,
     target_dir: str | Path | None = None,
     confirm: bool = False,
@@ -1142,6 +1586,7 @@ def set_context_pack_enabled(
     if target_dir is not None and len(names) != 1:
         raise ContextPackInstallError("--target-dir requires a single --harness")
     explicit_spec = str(Path(spec_path).expanduser().resolve()) if spec_path and spec_path.strip() else None
+    explicit_bin = str(Path(binary).expanduser().resolve()) if binary and binary.strip() else None
 
     results: list[dict] = []
     for name in names:
@@ -1151,20 +1596,27 @@ def set_context_pack_enabled(
             raise ContextPackInstallError(
                 f"context-pack is not installed for {name} at {dest} (run install first)"
             )
-        cfg = _read_existing_config(cfg_path)
+        cfg = _read_existing_json(cfg_path)
         if explicit_spec is not None:
             cfg["specPath"] = explicit_spec
+        if explicit_bin is not None:
+            cfg["binary"] = explicit_bin
+        if auto is not None:
+            cfg["auto"] = bool(auto)
         if enabled:
+            is_auto = cfg.get("auto") is True
             current_spec = str(cfg.get("specPath") or "").strip()
-            if not current_spec or not Path(current_spec).is_file():
+            if not is_auto and (not current_spec or not Path(current_spec).is_file()):
                 raise ContextPackInstallError(
-                    f"enabling {name} requires an existing spec file via --spec or config.json"
+                    f"enabling {name} requires an existing spec file via --spec or --auto"
                 )
         cfg["enabled"] = bool(enabled)
         entry: dict = {
             "harness": name,
             "dir": str(dest),
             "enabled": bool(enabled),
+            "auto": bool(cfg.get("auto") is True),
+            "binary": str(cfg.get("binary") or ""),
             "spec_path": str(cfg.get("specPath") or ""),
             "backup": None,
         }
@@ -1200,13 +1652,18 @@ def context_pack_status(
         cfg_path = dest / "config.json"
         marker = dest / ("plugin.yaml" if name == "hermes" else "index.js")
         installed = cfg_path.is_file() and marker.is_file()
-        cfg = _read_existing_config(cfg_path) if cfg_path.is_file() else {}
+        cfg = _read_existing_json(cfg_path) if cfg_path.is_file() else {}
         spec = str(cfg.get("specPath") or "")
+        binary = str(cfg.get("binary") or "")
         items.append({
             "harness": name,
             "dir": str(dest),
             "installed": installed,
             "enabled": bool(cfg.get("enabled") is True) if installed else False,
+            "auto": bool(cfg.get("auto") is True) if installed else False,
+            "binary": binary,
+            "binary_exists": bool(binary and Path(binary).is_file()),
+            "registry_path": str(cfg.get("registryPath") or ""),
             "strategy": str(cfg.get("strategy") or DEFAULT_STRATEGY) if installed else "",
             "spec_path": spec,
             "spec_exists": bool(spec and Path(spec).is_file()),
@@ -1217,7 +1674,7 @@ def context_pack_status(
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="anvil-serving harness context-pack",
-        description="Prepare specs and install opt-in turn-1 repository context packs for Pi, OMP, and Hermes.",
+        description="Prepare specs, manage repo registry, and install opt-in turn-1 repository context packs for Pi, OMP, and Hermes.",
     )
     sub = parser.add_subparsers(dest="subcommand", required=True)
 
@@ -1234,7 +1691,11 @@ def _parser() -> argparse.ArgumentParser:
     p_inst = sub.add_parser("install", help="Preview or install the extension/plugin for Pi, OMP, and/or Hermes.")
     p_inst.add_argument("--harness", default="all", help="pi, omp, hermes, comma-separated list, or all.")
     p_inst.add_argument("--spec", default="", help="Optional absolute path to an approved spec JSON.")
-    p_inst.add_argument("--enable", action="store_true", help="Set enabled=true in config.json (requires existing --spec).")
+    p_inst.add_argument("--auto", action="store_true", help="Enable automatic workspace repo matching via registry.")
+    p_inst.add_argument("--binary", default=None, help="Optional path to native anvil-context Rust binary.")
+    p_inst.add_argument("--registry", default=None, help="Shared mode-0600 repos.json registry path.")
+    p_inst.add_argument("--cache-dir", default=None, help="Directory for cached auto-generated specs.")
+    p_inst.add_argument("--enable", action="store_true", help="Set enabled=true in config.json (requires --spec or --auto).")
     p_inst.add_argument("--strategy", default=DEFAULT_STRATEGY, choices=ALLOWED_STRATEGIES, help="Retrieval strategy (default: v5).")
     p_inst.add_argument("--python", dest="python_bin", default=None, help="Python interpreter path (default: current interpreter).")
     p_inst.add_argument("--pythonpath", default=None, help="PYTHONPATH containing anvil_serving (default: current package root).")
@@ -1245,9 +1706,35 @@ def _parser() -> argparse.ArgumentParser:
     for action in ("enable", "disable"):
         p_tog = sub.add_parser(action, help=f"{action.capitalize()} context-pack in installed harness config(s).")
         p_tog.add_argument("--harness", default="all", help="pi, omp, hermes, comma-separated list, or all.")
-        p_tog.add_argument("--spec", default=None, help="Spec JSON path (optional on disable; required on enable if unset).")
+        p_tog.add_argument("--spec", default=None, help="Spec JSON path.")
+        if action == "enable":
+            p_tog.add_argument("--auto", action="store_true", help="Enable automatic workspace repo matching.")
+            p_tog.add_argument("--binary", default=None, help="Optional path to native anvil-context Rust binary.")
         p_tog.add_argument("--target-dir", default=None, help="Override install directory (single --harness only).")
         p_tog.add_argument("--confirm", action="store_true", help="Update config.json (omit for dry-run preview).")
+
+    p_radd = sub.add_parser("repo-add", help="Register a repository in the shared registry.")
+    p_radd.add_argument("--repo", required=True)
+    p_radd.add_argument("--prefix", action="append", default=[])
+    p_radd.add_argument("--max-files", type=int, default=DEFAULT_MAX_FILES)
+    p_radd.add_argument("--max-bytes", type=int, default=None)
+    p_radd.add_argument("--collection", default=None)
+    p_radd.add_argument("--registry", default=None)
+    p_radd.add_argument("--confirm", action="store_true")
+
+    p_rrm = sub.add_parser("repo-remove", help="Remove a repository from the shared registry.")
+    p_rrm.add_argument("--repo", required=True)
+    p_rrm.add_argument("--registry", default=None)
+    p_rrm.add_argument("--confirm", action="store_true")
+
+    p_rls = sub.add_parser("repo-list", help="List registered repositories and auto-workspace roots.")
+    p_rls.add_argument("--registry", default=None)
+
+    for action in ("auto-root-add", "auto-root-remove"):
+        p_ar = sub.add_parser(action, help=f"{action} in the shared registry.")
+        p_ar.add_argument("--dir", required=True)
+        p_ar.add_argument("--registry", default=None)
+        p_ar.add_argument("--confirm", action="store_true")
 
     p_stat = sub.add_parser("status", help="Show read-only status for Pi, OMP, and/or Hermes.")
     p_stat.add_argument("--harness", default="all", help="pi, omp, hermes, comma-separated list, or all.")
@@ -1274,6 +1761,10 @@ def dispatch(argv: Sequence[str] | None = None) -> CommandResult:
             data = install_context_pack(
                 args.harness,
                 spec_path=args.spec,
+                auto=args.auto,
+                binary=args.binary,
+                registry_path=args.registry,
+                cache_dir=args.cache_dir,
                 enable=args.enable,
                 strategy=args.strategy,
                 python_bin=args.python_bin,
@@ -1286,6 +1777,8 @@ def dispatch(argv: Sequence[str] | None = None) -> CommandResult:
             data = set_context_pack_enabled(
                 args.harness,
                 enabled=True,
+                auto=True if args.auto else None,
+                binary=args.binary,
                 spec_path=args.spec,
                 target_dir=args.target_dir,
                 confirm=args.confirm,
@@ -1298,6 +1791,24 @@ def dispatch(argv: Sequence[str] | None = None) -> CommandResult:
                 target_dir=args.target_dir,
                 confirm=args.confirm,
             )
+        elif args.subcommand == "repo-add":
+            data = registry_add_repo(
+                args.repo,
+                prefixes=args.prefix,
+                max_files=args.max_files,
+                max_bytes=args.max_bytes,
+                collection=args.collection,
+                registry_path=args.registry,
+                confirm=args.confirm,
+            )
+        elif args.subcommand == "repo-remove":
+            data = registry_remove_repo(args.repo, registry_path=args.registry, confirm=args.confirm)
+        elif args.subcommand == "repo-list":
+            data = registry_list(registry_path=args.registry)
+        elif args.subcommand == "auto-root-add":
+            data = registry_add_auto_root(args.dir, registry_path=args.registry, confirm=args.confirm)
+        elif args.subcommand == "auto-root-remove":
+            data = registry_remove_auto_root(args.dir, registry_path=args.registry, confirm=args.confirm)
         else:
             data = context_pack_status(args.harness, target_dir=args.target_dir)
     except ContextPackInstallError as exc:

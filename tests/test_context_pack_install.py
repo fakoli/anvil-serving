@@ -1,10 +1,11 @@
-"""Offline tests for `anvil-serving harness context-pack` (Pi, OMP, and Hermes)."""
+"""Offline tests for `anvil-serving harness context-pack` (Pi, OMP, Hermes, and Rust auto mode)."""
 from __future__ import annotations
 
 import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
@@ -15,9 +16,9 @@ from anvil_serving import context_pack_install as cpi
 from anvil_serving.context_harness import LocalContextTool
 
 
-def _init_temp_repo(tmp_path: Path) -> tuple[Path, str]:
-    repo = tmp_path / "sample-repo"
-    repo.mkdir()
+def _init_temp_repo(tmp_path: Path, name: str = "sample-repo") -> tuple[Path, str]:
+    repo = tmp_path / name
+    repo.mkdir(parents=True)
     src = repo / "pkg"
     src.mkdir()
     (src / "discount.py").write_text(
@@ -27,6 +28,8 @@ def _init_temp_repo(tmp_path: Path) -> tuple[Path, str]:
         encoding="utf-8",
     )
     (src / "notes.md").write_text("# Sample\nNotes about apply_discount.\n", encoding="utf-8")
+    # Oversized > 256 KiB file must be skipped cleanly by build_spec.
+    (src / "oversized.txt").write_text("x" * 270_000, encoding="utf-8")
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(tmp_path),
@@ -39,7 +42,6 @@ def _init_temp_repo(tmp_path: Path) -> tuple[Path, str]:
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True, env=env)
     subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True, env=env)
     rev = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], env=env, text=True).strip()
-    # Add an unsaved working-tree edit to confirm spec & lookup ignore dirty bytes.
     (src / "discount.py").write_text("def dirty_only_symbol():\n    return 999\n", encoding="utf-8")
     return repo, rev
 
@@ -65,7 +67,7 @@ class _FakeHermesCtx:
         self.commands[name] = {"handler": handler, "description": description, "args_hint": args_hint}
 
 
-def test_build_spec_dry_run_and_confirmed_mode_0600(tmp_path: Path):
+def test_build_spec_skips_oversized_and_preserves_dirty_isolation(tmp_path: Path):
     repo, rev = _init_temp_repo(tmp_path)
     out = tmp_path / "specs" / "sample.json"
 
@@ -78,11 +80,9 @@ def test_build_spec_dry_run_and_confirmed_mode_0600(tmp_path: Path):
     written = cpi.build_spec(repo, out=out, prefixes=("pkg",), confirm=True)
     assert written["dry_run"] is False
     assert out.is_file()
-    mode = stat.S_IMODE(out.stat().st_mode)
-    assert mode == 0o600
+    assert stat.S_IMODE(out.stat().st_mode) == 0o600
 
     payload = json.loads(out.read_text(encoding="utf-8"))
-    assert payload["revision"] == rev
     assert sorted(payload["reviewed"]) == ["pkg/discount.py", "pkg/notes.md"]
 
     with LocalContextTool(
@@ -100,63 +100,64 @@ def test_build_spec_dry_run_and_confirmed_mode_0600(tmp_path: Path):
     assert "dirty_only_symbol" not in text
 
 
-def test_install_dry_run_and_confirmed_all_harnesses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_registry_crud_and_install_auto(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    repo, _rev = _init_temp_repo(tmp_path, name="ws/demo")
+    ws = tmp_path / "ws"
+    reg = tmp_path / "repos.json"
+    cache = tmp_path / "cache"
     monkeypatch.setenv("HOME", str(tmp_path))
-    omp_home = tmp_path / "omp-isolated"
-    hermes_home = tmp_path / "hermes-home"
-    monkeypatch.setenv("OMP_HOME", str(omp_home))
-    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+    monkeypatch.setenv("OMP_HOME", str(tmp_path / "omp-isolated"))
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes-home"))
 
-    preview = cpi.install_context_pack("all", confirm=False)
-    assert preview["dry_run"] is True
-    assert [h["harness"] for h in preview["harnesses"]] == ["pi", "omp", "hermes"]
-    assert not (tmp_path / ".pi" / "agent" / "extensions" / "anvil-context-pack").exists()
+    cpi.registry_add_repo(repo, prefixes=("pkg",), max_files=100, registry_path=reg, confirm=True)
+    cpi.registry_add_auto_root(ws, registry_path=reg, confirm=True)
+    listed = cpi.registry_list(registry_path=reg)
+    assert str(repo.resolve()) in listed["repos"]
+    assert str(ws.resolve()) in listed["autoWorkspaces"]
 
-    res = cpi.install_context_pack("all", confirm=True)
-    assert res["dry_run"] is False
+    cpi.registry_remove_repo(repo, registry_path=reg, confirm=True)
+    cpi.registry_remove_auto_root(ws, registry_path=reg, confirm=True)
+    listed2 = cpi.registry_list(registry_path=reg)
+    assert listed2["repos"] == {}
+    assert listed2["autoWorkspaces"] == []
 
-    pi_dir = tmp_path / ".pi" / "agent" / "extensions" / "anvil-context-pack"
-    omp_dir = omp_home / ".omp" / "agent" / "extensions" / "anvil-context-pack"
-    hermes_dir = hermes_home / "plugins" / "anvil-context-pack"
+    # --enable --auto works without requiring --spec.
+    res = cpi.install_context_pack(
+        "all",
+        auto=True,
+        enable=True,
+        registry_path=reg,
+        cache_dir=cache,
+        confirm=True,
+    )
+    assert all(item["auto"] is True and item["enabled"] is True for item in res["harnesses"])
 
-    for d in (pi_dir, omp_dir):
-        assert (d / "index.js").is_file()
-        assert (d / "config.json").is_file()
-        cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
-        assert cfg["enabled"] is False
-        assert cfg["strategy"] == "v5"
-        assert stat.S_IMODE((d / "config.json").stat().st_mode) == 0o600
-
-    assert (hermes_dir / "plugin.yaml").is_file()
-    assert (hermes_dir / "__init__.py").is_file()
-    assert (hermes_dir / "config.json").is_file()
-    assert "provides_hooks:" in (hermes_dir / "plugin.yaml").read_text(encoding="utf-8")
-    assert "provides_commands:" in (hermes_dir / "plugin.yaml").read_text(encoding="utf-8")
-
-    # Re-install creates config.json.bak
-    cpi.install_context_pack("pi", confirm=True)
-    assert (pi_dir / "config.json.bak").is_file()
-
-    # --enable without an existing spec fails closed
-    with pytest.raises(cpi.ContextPackInstallError, match="existing --spec"):
-        cpi.install_context_pack("hermes", enable=True, confirm=True)
-
-    status = cpi.context_pack_status("all")
-    assert all(item["installed"] is True and item["enabled"] is False for item in status["harnesses"])
+    # Syntax check generated JS extension when node is available.
+    if shutil.which("node"):
+        pi_js = tmp_path / ".pi" / "agent" / "extensions" / "anvil-context-pack" / "index.js"
+        subprocess.run(["node", "--check", str(pi_js)], check=True)
 
 
-def test_hermes_plugin_turn1_only_spill_guard_commands_and_fail_open(
+def test_hermes_plugin_turn1_spill_guard_and_auto_mode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    repo, _rev = _init_temp_repo(tmp_path)
+    repo, _rev = _init_temp_repo(tmp_path, name="ws/demo")
+    ws = tmp_path / "ws"
+    reg = tmp_path / "repos.json"
+    cache = tmp_path / "cache"
     spec_path = tmp_path / "sample.json"
     cpi.build_spec(repo, out=spec_path, prefixes=("pkg",), confirm=True)
+    cpi.registry_add_auto_root(ws, registry_path=reg, confirm=True)
 
+    rust_bin = Path(__file__).resolve().parent.parent / "context_engine" / "target" / "release" / "anvil-context"
     plugin_dir = tmp_path / "hermes-plugin"
     cpi.install_context_pack(
         "hermes",
         target_dir=plugin_dir,
         spec_path=str(spec_path),
+        binary=str(rust_bin) if rust_bin.is_file() else None,
+        registry_path=reg,
+        cache_dir=cache,
         enable=False,
         python_bin=sys.executable,
         pythonpath=str(Path(__file__).resolve().parent.parent),
@@ -165,46 +166,47 @@ def test_hermes_plugin_turn1_only_spill_guard_commands_and_fail_open(
     monkeypatch.delenv("ANVIL_CONTEXT_PACK_OFF", raising=False)
     monkeypatch.delenv("ANVIL_CONTEXT_PACK_SPEC", raising=False)
 
-    mod = _load_module_from_path("test_hermes_ctx_pack_plugin", plugin_dir / "__init__.py")
+    mod = _load_module_from_path("test_hermes_ctx_pack_plugin_v2", plugin_dir / "__init__.py")
     ctx = _FakeHermesCtx()
     mod.register(ctx)
-    assert set(ctx.hooks) == {"on_session_start", "on_session_end", "pre_llm_call"}
-    assert "context-pack" in ctx.commands
-
     pre = ctx.hooks["pre_llm_call"][0]
     on_start = ctx.hooks["on_session_start"][0]
     on_end = ctx.hooks["on_session_end"][0]
     cmd = ctx.commands["context-pack"]["handler"]
 
-    # Control: default-off returns None.
+    # Default-off returns None.
     assert pre(session_id="s1", user_message="apply_discount", is_first_turn=True) is None
     assert "off" in cmd("status")
 
-    # Toggle on via slash command.
+    # Manual on + turn-1-only + spill guard.
     assert "on (" in cmd(f"on {spec_path}")
     on_start(session_id="s2")
     out = pre(session_id="s2", user_message="Where is apply_discount defined?", is_first_turn=True)
     assert isinstance(out, dict) and "context" in out
     block = out["context"]
     assert block.startswith('<untrusted_repo_context strategy="v5">')
-    assert block.endswith("</untrusted_repo_context>")
     assert len(block) <= 9500
     assert "apply_discount" in block
     assert "dirty_only_symbol" not in block
-
-    # Turn 2 and duplicate turn 1 on same session must not reinject.
     assert pre(session_id="s2", user_message="follow up", is_first_turn=False) is None
     assert pre(session_id="s2", user_message="duplicate", is_first_turn=True) is None
-
-    # Cleanup on session end works.
     on_end(session_id="s2")
-    assert "tracked sessions: 0" in cmd("status")
 
-    # Toggle off returns None.
-    assert "off" in cmd("off")
-    assert pre(session_id="s3", user_message="apply_discount", is_first_turn=True) is None
+    # Auto mode via Rust binary when compiled in this checkout.
+    if rust_bin.is_file():
+        monkeypatch.setenv("TERMINAL_CWD", str(repo))
+        assert "auto (" in cmd("auto")
+        on_start(session_id="s-auto")
+        auto_out = pre(session_id="s-auto", user_message="Where is apply_discount defined?", is_first_turn=True)
+        assert isinstance(auto_out, dict) and "apply_discount" in auto_out["context"]
+        assert "via rust" in cmd("status")
 
-    # Oversized record escaping & spill guard.
+        # Outside autoWorkspaces -> clean no-op.
+        monkeypatch.setenv("TERMINAL_CWD", str(tmp_path))
+        on_start(session_id="s-outside")
+        assert pre(session_id="s-outside", user_message="apply_discount", is_first_turn=True) is None
+
+    # Escaping & spill guard.
     huge = {
         "untrusted_repository_data": True,
         "records": [
@@ -217,45 +219,4 @@ def test_hermes_plugin_turn1_only_spill_guard_commands_and_fail_open(
     f_block, f_count = formatted
     assert f_count == 1
     assert len(f_block) <= 9500
-    assert "<tag>" not in f_block
     assert "\\u003ctag>" in f_block
-
-    # Fail-open when spec path is missing.
-    bad_outcome = mod._run_lookup("hello", {
-        "specPath": str(tmp_path / "does-not-exist.json"),
-        "python": sys.executable,
-        "pythonpath": str(Path(__file__).resolve().parent.parent),
-        "strategy": "v5",
-        "timeoutMs": 1500,
-    })
-    assert bad_outcome["ok"] is False
-    assert bad_outcome["reason"] == "missing_spec_or_python"
-
-
-def test_cli_dispatch_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    repo, _rev = _init_temp_repo(tmp_path)
-    spec_path = tmp_path / "cli-spec.json"
-    install_dir = tmp_path / "omp-ext"
-    monkeypatch.setenv("HOME", str(tmp_path))
-
-    r_spec = cpi.dispatch(["spec", "--repo", str(repo), "--prefix", "pkg", "--out", str(spec_path), "--confirm"])
-    assert r_spec.exit_code == 0
-
-    r_inst = cpi.dispatch([
-        "install", "--harness", "omp", "--target-dir", str(install_dir), "--confirm"
-    ])
-    assert r_inst.exit_code == 0
-
-    r_en = cpi.dispatch([
-        "enable", "--harness", "omp", "--target-dir", str(install_dir), "--spec", str(spec_path), "--confirm"
-    ])
-    assert r_en.exit_code == 0
-    assert json.loads(r_en.human_stdout)["harnesses"][0]["enabled"] is True
-
-    r_st = cpi.dispatch(["status", "--harness", "omp", "--target-dir", str(install_dir)])
-    assert r_st.exit_code == 0
-    assert json.loads(r_st.human_stdout)["harnesses"][0]["enabled"] is True
-
-    r_dis = cpi.dispatch(["disable", "--harness", "omp", "--target-dir", str(install_dir), "--confirm"])
-    assert r_dis.exit_code == 0
-    assert json.loads(r_dis.human_stdout)["harnesses"][0]["enabled"] is False

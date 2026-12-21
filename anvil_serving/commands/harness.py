@@ -27,7 +27,7 @@ def commands() -> CommandNode:
             ),
             _node(
                 "context-pack",
-                "Prepare specs and manage opt-in turn-1 repository context packs for Pi, OMP, and Hermes.",
+                "Prepare specs, manage repo registry, and install opt-in turn-1 repository context packs for Pi, OMP, and Hermes.",
                 children=(
                     _node(
                         "spec",
@@ -62,7 +62,11 @@ def commands() -> CommandNode:
                         options=(
                             _option("--harness", summary="pi, omp, hermes, comma-separated list, or all.", value_name="NAME"),
                             _option("--spec", summary="Absolute path to an approved spec JSON.", value_name="PATH"),
-                            _option("--enable", summary="Set enabled=true in config.json (requires --spec)."),
+                            _option("--auto", summary="Enable automatic workspace repo matching via registry."),
+                            _option("--binary", summary="Path to native anvil-context Rust binary (optional).", value_name="PATH"),
+                            _option("--registry", summary="Shared mode-0600 repos.json registry path.", value_name="PATH"),
+                            _option("--cache-dir", summary="Directory for cached auto-generated specs.", value_name="PATH"),
+                            _option("--enable", summary="Set enabled=true in config.json (requires --spec or --auto)."),
                             _option("--strategy", summary="Retrieval strategy (v1, v3, v4, v5).", value_name="STRATEGY"),
                             _option("--python", summary="Python interpreter path.", value_name="PATH"),
                             _option("--pythonpath", summary="PYTHONPATH containing anvil_serving.", value_name="PATH"),
@@ -83,7 +87,9 @@ def commands() -> CommandNode:
                         ),
                         options=(
                             _option("--harness", summary="pi, omp, hermes, comma-separated list, or all.", value_name="NAME"),
-                            _option("--spec", summary="Spec JSON path (required if unset in config.json).", value_name="PATH"),
+                            _option("--spec", summary="Spec JSON path (required if neither --auto nor config spec is set).", value_name="PATH"),
+                            _option("--auto", summary="Enable automatic workspace repo matching via registry."),
+                            _option("--binary", summary="Optional path to native anvil-context Rust binary.", value_name="PATH"),
                             _option("--target-dir", summary="Override install directory (single --harness only).", value_name="PATH"),
                             _option("--confirm", summary="Write config.json.", requires_confirmation=True),
                         ),
@@ -103,6 +109,87 @@ def commands() -> CommandNode:
                             _option("--spec", summary="Optional spec JSON path to retain.", value_name="PATH"),
                             _option("--target-dir", summary="Override install directory (single --harness only).", value_name="PATH"),
                             _option("--confirm", summary="Write config.json.", requires_confirmation=True),
+                        ),
+                        mutation_class="mutate",
+                    ),
+                    _node(
+                        "repo-add",
+                        "Register a repository in the shared context-pack registry.",
+                        handler=_handler(
+                            "anvil_serving.context_pack_install",
+                            attribute="dispatch",
+                            argv_prefix=("repo-add",),
+                            forward_confirm_flag=True,
+                        ),
+                        options=(
+                            _option("--repo", summary="Path to the Git repository.", value_name="PATH"),
+                            _option("--prefix", summary="Tracked path prefix to include (repeatable).", value_name="PATH"),
+                            _option("--max-files", summary="Maximum tracked files.", value_name="N"),
+                            _option("--max-bytes", summary="Maximum total bytes.", value_name="N"),
+                            _option("--collection", summary="Optional collection slug.", value_name="NAME"),
+                            _option("--registry", summary="Shared repos.json registry path.", value_name="PATH"),
+                            _option("--confirm", summary="Write repos.json.", requires_confirmation=True),
+                        ),
+                        mutation_class="mutate",
+                    ),
+                    _node(
+                        "repo-remove",
+                        "Remove a repository from the shared context-pack registry.",
+                        handler=_handler(
+                            "anvil_serving.context_pack_install",
+                            attribute="dispatch",
+                            argv_prefix=("repo-remove",),
+                            forward_confirm_flag=True,
+                        ),
+                        options=(
+                            _option("--repo", summary="Path to the Git repository.", value_name="PATH"),
+                            _option("--registry", summary="Shared repos.json registry path.", value_name="PATH"),
+                            _option("--confirm", summary="Write repos.json.", requires_confirmation=True),
+                        ),
+                        mutation_class="mutate",
+                    ),
+                    _node(
+                        "repo-list",
+                        "List registered repositories and auto-workspace roots.",
+                        handler=_handler(
+                            "anvil_serving.context_pack_install",
+                            attribute="dispatch",
+                            argv_prefix=("repo-list",),
+                        ),
+                        options=(
+                            _option("--registry", summary="Shared repos.json registry path.", value_name="PATH"),
+                        ),
+                        mutation_class="read",
+                    ),
+                    _node(
+                        "auto-root-add",
+                        "Add a parent directory for automatic Git repo matching.",
+                        handler=_handler(
+                            "anvil_serving.context_pack_install",
+                            attribute="dispatch",
+                            argv_prefix=("auto-root-add",),
+                            forward_confirm_flag=True,
+                        ),
+                        options=(
+                            _option("--dir", summary="Parent workspace directory.", value_name="PATH"),
+                            _option("--registry", summary="Shared repos.json registry path.", value_name="PATH"),
+                            _option("--confirm", summary="Write repos.json.", requires_confirmation=True),
+                        ),
+                        mutation_class="mutate",
+                    ),
+                    _node(
+                        "auto-root-remove",
+                        "Remove a parent directory from automatic Git repo matching.",
+                        handler=_handler(
+                            "anvil_serving.context_pack_install",
+                            attribute="dispatch",
+                            argv_prefix=("auto-root-remove",),
+                            forward_confirm_flag=True,
+                        ),
+                        options=(
+                            _option("--dir", summary="Parent workspace directory.", value_name="PATH"),
+                            _option("--registry", summary="Shared repos.json registry path.", value_name="PATH"),
+                            _option("--confirm", summary="Write repos.json.", requires_confirmation=True),
                         ),
                         mutation_class="mutate",
                     ),

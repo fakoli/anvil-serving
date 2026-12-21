@@ -202,7 +202,7 @@ class LocalContextTool:
         if size > 8192:
             raise ContextError("invalid_tool_call")
         permit = self._authority.bind(self._caller, self._destination, self._collection)
-        result = search(permit, question, strategy=self._strategy)
+        result = search(permit, question, strategy=self._strategy, timeout=1.2, _max_timeout=1.2)
         result.verify(permit)
         for record in result.records:
             if any(marker in record.text or marker in record.label for marker in _MARKERS):

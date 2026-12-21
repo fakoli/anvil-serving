@@ -132,7 +132,29 @@ anvil-serving harness context-pack enable --harness hermes --spec /path/to/appro
 anvil-serving harness context-pack disable --harness hermes --confirm
 ```
 
-Inside any of the three harnesses, `/context-pack status`, `/context-pack on /path/to/approved-spec.json`, and `/context-pack off` toggle context packing for the current session. Set `ANVIL_CONTEXT_PACK_OFF=1` as an immediate shell kill switch or `ANVIL_CONTEXT_PACK_SPEC=/path/to/approved-spec.json` for a single-run opt-in.
+Inside any of the three harnesses, `/context-pack status`, `/context-pack on /path/to/approved-spec.json`, `/context-pack auto`, and `/context-pack off` toggle context packing for the current session. Set `ANVIL_CONTEXT_PACK_OFF=1` as an immediate shell kill switch or `ANVIL_CONTEXT_PACK_SPEC=/path/to/approved-spec.json` for a single-run opt-in.
+
+### Native Rust engine (`anvil-context`) and automatic workspace mode
+
+For low-latency multi-language AST retrieval (`Python`, `Rust`, `TypeScript`, `TSX`, `JavaScript`, `Go`) with zero background daemon, build `context_engine/` (`cargo build --release`) and pass `--binary /path/to/anvil-context --auto --enable`:
+
+```bash
+# Opt in to automatic Git repo matching under a workspace parent
+anvil-serving harness context-pack auto-root-add --dir /path/to/workspaces --confirm
+
+# Optionally pin source prefixes for large monorepos
+anvil-serving harness context-pack repo-add --repo /path/to/repo --prefix src --max-files 200 --confirm
+
+# Install with the Rust binary and workspace-open auto-preparation
+anvil-serving harness context-pack install \
+  --harness all \
+  --binary /path/to/anvil-context \
+  --auto \
+  --enable \
+  --confirm
+```
+
+On session open (`session_start` in Pi/OMP, `on_session_start` in Hermes), `anvil-context prepare` resolves the Git root, reuses the cached mode-`0600` spec when `HEAD` matches, or refreshes it atomically when `HEAD` advances. Non-repository folders and casual chats skip silently. If `binary` is absent, all three harnesses fall back cleanly to Python `v5`.
 
 ## Security boundaries and parked gateway scope
 

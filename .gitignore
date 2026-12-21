@@ -67,3 +67,4 @@ graphify-out/
 
 # Compiled Rust dataset batch engine artifacts
 dataset_engine/target/
+context_engine/target/
