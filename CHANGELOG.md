@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.7.1] - 2026-12-22
+
+### Added
+
+- Curated local TTS voice catalogs (`voice-catalog/v1`), per-call voice
+  selection (`<voice_id>`, `cycle`, `random`), and `GET /v1/audio/voices`
+  discovery across `audio_runtime`, `anvil-router`, and Voice Proxy (#968).
+- Reviewed `mlx-audio==0.6.13` (`mlx==0.33.0`) runtime pin, fail-closed
+  `GET /health` readiness endpoint, and public model-label aliasing on
+  `POST /v1/audio/speech` in `anvil_serving/voice/audio_runtime.py` (#969).
+- Bounded native `missing-incumbent-stop` router custody recovery phase
+  (`router-managed-incarnation/v4`) requiring explicit owner authorization,
+  Docker daemon absence proof for the anchored container ID, and complete host
+  `/proc` PID-namespace extinction proof.
+
 ## [3.7.0] - 2026-12-20
 
 ### Added
