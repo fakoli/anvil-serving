@@ -36,6 +36,7 @@ MLX_MEMORY_VERSION = "0.32.3"
 REVIEWED_PINS = {
     (MLX_AUDIO_VERSION, MLX_AUDIO_COMMIT): MLX_MEMORY_VERSION,
     ("0.6.10", "602f00a469c025b8f48d6d95565f593aa49e12b6"): "0.32.5",
+    ("0.6.13", "5dbdf617b5d130fc4187f0267d46ad18fd6096b7"): "0.33.0",
 }
 _MAX_CACHE_LIMIT_MIB = 1024 * 1024
 _SOURCE_URL = "https://github.com/Blaizzy/mlx-audio"
@@ -650,12 +651,14 @@ def _voice_routed_generate(generate, catalog: VoiceCatalog):
 
 
 class _VoiceCatalogASGI:
-    """Pure-stdlib ASGI wrapper exposing ``GET /v1/audio/voices`` and per-call voice resolution."""
+    """Pure-stdlib ASGI wrapper for ``GET /health``, public model aliasing, and optional voice catalogs."""
 
-    def __init__(self, app, catalog: VoiceCatalog, model: str):
+    def __init__(self, app, catalog: VoiceCatalog | None, model: str, *, is_ready=None):
         self._app = app
         self._catalog = catalog
         self._model = model
+        self._public_model = _public_model_label(model)
+        self._is_ready = is_ready
 
     def __getattr__(self, name):
         return getattr(self._app, name)
@@ -665,7 +668,25 @@ class _VoiceCatalogASGI:
             return await self._app(scope, receive, send)
         path = (scope.get("path") or "").rstrip("/")
         method = (scope.get("method") or "").upper()
-        if method == "GET" and path == "/v1/audio/voices":
+        if method == "GET" and path == "/health":
+            ready = True if self._is_ready is None else bool(self._is_ready())
+            status = 200 if ready else 503
+            body = json.dumps({
+                "status": "healthy" if ready else "starting",
+                "model": self._public_model,
+            }).encode("utf-8")
+            await send({
+                "type": "http.response.start",
+                "status": status,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"cache-control", b"no-store"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                ],
+            })
+            await send({"type": "http.response.body", "body": body, "more_body": False})
+            return
+        if method == "GET" and path == "/v1/audio/voices" and self._catalog is not None:
             body = json.dumps(self._catalog.public_payload(self._model)).encode("utf-8")
             await send({
                 "type": "http.response.start",
@@ -715,37 +736,44 @@ class _VoiceCatalogASGI:
                 parsed = json.loads(raw_body.decode("utf-8")) if raw_body else None
             except (UnicodeDecodeError, ValueError, RecursionError):
                 parsed = None
-            if isinstance(parsed, dict):
-                try:
-                    resolved_entry = self._catalog.resolve(parsed.get("voice"))
-                except UnknownVoiceError as exc:
-                    err = json.dumps({
-                        "error": {
-                            "type": "invalid_request_error",
-                            "message": str(exc),
-                            "available_voices": list(exc.available_voices),
-                        }
-                    }).encode("utf-8")
-                    await send({
-                        "type": "http.response.start",
-                        "status": 400,
-                        "headers": [
-                            (b"content-type", b"application/json"),
-                            (b"cache-control", b"no-store"),
-                            (b"content-length", str(len(err)).encode("ascii")),
-                        ],
-                    })
-                    await send({"type": "http.response.body", "body": err, "more_body": False})
-                    return
-                rewritten = dict(parsed)
-                rewritten["voice"] = resolved_entry.backend_value
-                forward_body = json.dumps(rewritten).encode("utf-8")
-                updated_headers = [
-                    (k, v) for k, v in scope.get("headers", ())
-                    if k.lower() not in (b"content-length", b"transfer-encoding")
-                ]
-                updated_headers.append((b"content-length", str(len(forward_body)).encode("ascii")))
-                scope = dict(scope, headers=updated_headers)
+            if isinstance(parsed, dict) and parsed.get("model") in (self._model, self._public_model):
+                rewritten: dict[str, object] | None = None
+                if parsed.get("model") == self._public_model and self._public_model != self._model:
+                    rewritten = dict(parsed)
+                    rewritten["model"] = self._model
+                if self._catalog is not None:
+                    try:
+                        resolved_entry = self._catalog.resolve(parsed.get("voice"))
+                    except UnknownVoiceError as exc:
+                        err = json.dumps({
+                            "error": {
+                                "type": "invalid_request_error",
+                                "message": str(exc),
+                                "available_voices": list(exc.available_voices),
+                            }
+                        }).encode("utf-8")
+                        await send({
+                            "type": "http.response.start",
+                            "status": 400,
+                            "headers": [
+                                (b"content-type", b"application/json"),
+                                (b"cache-control", b"no-store"),
+                                (b"content-length", str(len(err)).encode("ascii")),
+                            ],
+                        })
+                        await send({"type": "http.response.body", "body": err, "more_body": False})
+                        return
+                    if rewritten is None:
+                        rewritten = dict(parsed)
+                    rewritten["voice"] = resolved_entry.backend_value
+                if rewritten is not None:
+                    forward_body = json.dumps(rewritten).encode("utf-8")
+                    updated_headers = [
+                        (k, v) for k, v in scope.get("headers", ())
+                        if k.lower() not in (b"content-length", b"transfer-encoding")
+                    ]
+                    updated_headers.append((b"content-length", str(len(forward_body)).encode("ascii")))
+                    scope = dict(scope, headers=updated_headers)
 
             body_sent = False
 
@@ -839,9 +867,12 @@ def prepare_app(upstream, model, *, startup_timeout=600, stop_requested=lambda: 
             _LOGGER.info("real cached model is ready: %s", model)
             yield
     upstream.app.router.lifespan_context = managed_lifespan
-    if catalog is not None:
-        return _VoiceCatalogASGI(upstream.app, catalog, model)
-    return upstream.app
+    return _VoiceCatalogASGI(
+        upstream.app,
+        catalog,
+        model,
+        is_ready=lambda: model in getattr(upstream.model_provider, "models", ()),
+    )
 
 
 def _logging_config(log_dir):
