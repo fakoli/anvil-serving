@@ -45,7 +45,7 @@ def test_tts_stage_keeps_same_voice_within_turn_and_cycles_across_turns():
         yield b"\x01\x00\x02\x00\x03\x00\x04\x00"
 
     cfg = TTSStageConfig(
-        voice_pool=("brooklyn", "marlowe", "miles"),
+        voice_pool=("voice_a", "voice_b", "voice_c"),
         voice_selection="cycle",
     )
     stage = TTSStage(queue.Queue(), [], config=cfg, stream_fn=fake_stream)
@@ -62,16 +62,16 @@ def test_tts_stage_keeps_same_voice_within_turn_and_cycles_across_turns():
     list(stage.process(EndOfResponse(turn_id="t4", turn_revision=1, generation=4)))
 
     assert seen_voices == [
-        ("First sentence.", "brooklyn"),
-        ("Second sentence.", "brooklyn"),
-        ("Turn two.", "marlowe"),
-        ("Turn three.", "miles"),
-        ("Turn four.", "brooklyn"),
+        ("First sentence.", "voice_a"),
+        ("Second sentence.", "voice_a"),
+        ("Turn two.", "voice_b"),
+        ("Turn three.", "voice_c"),
+        ("Turn four.", "voice_a"),
     ]
 
 
 def test_tts_stage_random_voice_selection_uses_pool():
-    picks = ["miles", "brooklyn"]
+    picks = ["voice_c", "voice_a"]
     idx = [0]
 
     def chooser(voices):
@@ -85,22 +85,61 @@ def test_tts_stage_random_voice_selection_uses_pool():
         seen.append(cfg.voice_id)
         yield b"\x01\x00\x02\x00"
 
-    selector = VoicePoolSelector(("brooklyn", "marlowe", "miles"), mode="random", chooser=chooser)
+    selector = VoicePoolSelector(("voice_a", "voice_b", "voice_c"), mode="random", chooser=chooser)
     stage = TTSStage(
         queue.Queue(), [],
-        config=TTSStageConfig(voice_pool=("brooklyn", "marlowe", "miles"), voice_selection="random"),
+        config=TTSStageConfig(voice_pool=("voice_a", "voice_b", "voice_c"), voice_selection="random"),
         stream_fn=fake_stream,
         voice_selector=selector,
     )
     list(stage.process(TTSInput(turn_id="t1", turn_revision=1, generation=1, text="Chunk A.")))
     list(stage.process(TTSInput(turn_id="t1", turn_revision=1, generation=1, text="Chunk B.")))
     list(stage.process(TTSInput(turn_id="t2", turn_revision=1, generation=2, text="Turn 2.")))
-    assert seen == ["miles", "miles", "brooklyn"]
+    assert seen == ["voice_c", "voice_c", "voice_a"]
+
+
+def test_fixed_mode_preserves_explicit_voice_id_even_when_voice_pool_is_declared():
+    seen = []
+
+    def fake_stream(text, config, **kwargs):
+        seen.append(config.voice_id)
+        yield b"\x00\x00" * 160
+
+    stage = TTSStage(
+        queue.Queue(), [],
+        config=TTSStageConfig(
+            voice_id="voice_c",
+            voice_pool=("voice_a", "voice_b", "voice_c"),
+            voice_selection="fixed",
+        ),
+        stream_fn=fake_stream,
+    )
+    list(stage.process(TTSInput(turn_id="t1", turn_revision=1, generation=1, text="Hello.")))
+    assert seen == ["voice_c"]
+
+    # When voice_id is None and voice_pool is set in fixed mode, pool[0] is selected.
+    seen_default = []
+
+    def fake_stream_default(text, config, **kwargs):
+        seen_default.append(config.voice_id)
+        yield b"\x00\x00" * 160
+
+    stage_default = TTSStage(
+        queue.Queue(), [],
+        config=TTSStageConfig(
+            voice_id=None,
+            voice_pool=("voice_a", "voice_b"),
+            voice_selection="fixed",
+        ),
+        stream_fn=fake_stream_default,
+    )
+    list(stage_default.process(TTSInput(turn_id="t1", turn_revision=1, generation=1, text="Hi.")))
+    assert seen_default == ["voice_a"]
 
 
 def test_manifest_validation_and_cross_session_shared_selector():
     data = _base_manifest({
-        "voice_pool": ["brooklyn", "marlowe", "juniper"],
+        "voice_pool": ["voice_a", "voice_b", "voice_c"],
         "voice_selection": "cycle",
     })
     validate_manifest(data)
@@ -108,9 +147,13 @@ def test_manifest_validation_and_cross_session_shared_selector():
     p1 = factory()
     p2 = factory()
     assert p1.tts._voice_selector is p2.tts._voice_selector
-    assert p1.tts._voice_selector.next_voice() == "brooklyn"
-    assert p2.tts._voice_selector.next_voice() == "marlowe"
+    assert p1.tts._voice_selector.next_voice() == "voice_a"
+    assert p2.tts._voice_selector.next_voice() == "voice_b"
 
     bad = _base_manifest({"voice_selection": "cycle"})
     with pytest.raises(ConfigError, match="voice_pool"):
         validate_manifest(bad)
+
+    bad_mode_entry = _base_manifest({"voice_pool": ["voice_a", "cycle"], "voice_selection": "cycle"})
+    with pytest.raises(ConfigError, match="concrete voice ids"):
+        validate_manifest(bad_mode_entry)

@@ -443,12 +443,82 @@ def test_front_door_tts_forwards_voice_returns_resolved_voice_and_lists_voices()
         outbound = json.loads(transport.calls[-1]["data"].decode("utf-8"))
         assert outbound["voice"] == "random"
 
-        # Malformed voice (path traversal) is rejected with 400 before hitting upstream
+        # Malformed voice (path traversal, bare dot segments) rejected with 400 before upstream
         before = len(transport.calls)
-        bad_status, _, _ = post(host, port, "/v1/audio/speech", {
-            "purpose": "tts", "input": "hello", "response_format": "pcm16", "voice": "../etc/passwd",
-        })
-        assert bad_status == 400 and len(transport.calls) == before
+        for bad_voice in ("../etc/passwd", ".", "..", "a..b"):
+            bad_status, _, _ = post(host, port, "/v1/audio/speech", {
+                "purpose": "tts", "input": "hello", "response_format": "pcm16", "voice": bad_voice,
+            })
+            assert bad_status == 400 and len(transport.calls) == before
+
+        # POST /v1/audio/voices returns 405 with Allow: GET
+        st_405, hdrs_405, _ = post(host, port, "/v1/audio/voices", {})
+        assert st_405 == 405
+        assert hdrs_405.get("allow") == "GET"
+
+        # /healthz advertises /v1/audio/voices when TTS is configured
+        st_hz, hz_body = get(host, port, "/healthz")
+        assert st_hz == 200 and "/v1/audio/voices" in hz_body["routes"]
+
+
+def test_public_route_model_strips_windows_and_posix_paths():
+    from anvil_serving.router.audio import _public_route_model
+
+    assert _public_route_model(r"C:\Users\alice\hub\models--org--demo-tts\snapshots\abc") == "org/demo-tts"
+    assert _public_route_model(r"C:\Users\alice\custom\my-tts") == "my-tts"
+    assert _public_route_model("/operator/models/hub/models--org--demo-tts/snapshots/abc") == "org/demo-tts"
+    assert _public_route_model("demo-tts") == "demo-tts"
+
+
+def test_deadline_transport_400_enforces_deadline_and_voice_attribution():
+    from anvil_serving.router.audio import _AudioDeadlineExceeded, _AudioUpstreamBadRequest, _deadline_transport
+    import http.server
+
+    class SlowOrVoice400(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            if length:
+                self.rfile.read(length)
+            if self.path == "/voice400":
+                body = b'{"error": {"message": "unknown voice"}}'
+                self.send_response(400)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path == "/other400":
+                body = b'{"error": {"message": "input too long"}}'
+                self.send_response(400)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self.send_response(400)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                time.sleep(0.3)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SlowOrVoice400)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    host, port = srv.server_address
+    try:
+        with pytest.raises(_AudioUpstreamBadRequest) as e1:
+            _deadline_transport(f"http://{host}:{port}/voice400", data=b"{}", headers={}, timeout=2.0)
+        assert e1.value.voice_error is True
+
+        with pytest.raises(_AudioUpstreamBadRequest) as e2:
+            _deadline_transport(f"http://{host}:{port}/other400", data=b"{}", headers={}, timeout=2.0)
+        assert e2.value.voice_error is False
+
+        with pytest.raises(_AudioDeadlineExceeded):
+            _deadline_transport(f"http://{host}:{port}/slow400", data=b"{}", headers={}, timeout=0.08)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=5)
 
 
 def test_front_door_audio_voices_normalizes_kokoro_shape_and_enforces_device_grant(tmp_path):

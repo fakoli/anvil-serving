@@ -47,7 +47,7 @@ _MAX_VOICE_ENTRIES = 256
 _MAX_SPEECH_REQUEST_BYTES = 2 * 1024**2
 _VOICE_CATALOG_SCHEMA = "voice-catalog/v1"
 _VOICE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}\Z")
-_VOICE_ALIAS_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}\Z")
+_VOICE_ALIAS_RE = re.compile(r"^(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9._-]{0,63}\Z")
 _RESERVED_VOICE_MODES = frozenset({"default", "cycle", "random"})
 _SUPPORTED_VOICE_MODES = ("fixed", "cycle", "random")
 _ALLOWED_VOICE_FILE_SUFFIXES = (".safetensors", ".wav")
@@ -196,18 +196,20 @@ class VoiceCatalog:
 
 def _public_model_label(model: str) -> str:
     """Return a caller-safe model identifier without exposing absolute local paths."""
+    from pathlib import PurePosixPath, PureWindowsPath
+
     cleaned = str(model or "").strip()
     if not cleaned:
         return ""
-    # Extract HF repo id from cache paths like .../models--org--repo/snapshots/<sha>.
-    parts = Path(cleaned).parts
-    for part in parts:
+    is_win = "\\" in cleaned or (len(cleaned) >= 2 and cleaned[1] == ":" and cleaned[0].isalpha())
+    pure = PureWindowsPath(cleaned) if is_win else PurePosixPath(cleaned)
+    for part in pure.parts:
         if part.startswith("models--"):
             segments = part.removeprefix("models--").split("--")
             if len(segments) >= 2:
                 return "/".join(segments)
-    if os.path.isabs(cleaned) or "\\" in cleaned:
-        return Path(cleaned).name or "local-model"
+    if is_win or os.path.isabs(cleaned) or cleaned.startswith("/"):
+        return pure.name or "local-model"
     return cleaned
 
 
@@ -740,7 +742,7 @@ class _VoiceCatalogASGI:
                 forward_body = json.dumps(rewritten).encode("utf-8")
                 updated_headers = [
                     (k, v) for k, v in scope.get("headers", ())
-                    if k.lower() != b"content-length"
+                    if k.lower() not in (b"content-length", b"transfer-encoding")
                 ]
                 updated_headers.append((b"content-length", str(len(forward_body)).encode("ascii")))
                 scope = dict(scope, headers=updated_headers)
@@ -755,7 +757,11 @@ class _VoiceCatalogASGI:
                 return await receive()
 
             async def wrapped_send(message):
-                if resolved_entry is not None and message.get("type") == "http.response.start":
+                if (
+                    resolved_entry is not None
+                    and message.get("type") == "http.response.start"
+                    and 200 <= int(message.get("status", 0)) < 300
+                ):
                     headers = [
                         (k, v) for k, v in message.get("headers", ())
                         if k.lower() != b"x-anvil-voice-id"

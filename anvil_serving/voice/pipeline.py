@@ -399,7 +399,9 @@ def real_pipeline_factory_from_manifest(
     """
     kwargs = real_pipeline_kwargs_from_manifest(data, vad_config=vad_config, vad_model=vad_model)
     tts_cfg = kwargs.get("tts_config")
-    if tts_cfg is not None and tts_cfg.voice_pool:
+    if tts_cfg is not None and tts_cfg.voice_pool and (
+        tts_cfg.voice_selection in ("cycle", "random") or tts_cfg.voice_id is None
+    ):
         kwargs["tts_voice_selector"] = VoicePoolSelector(tts_cfg.voice_pool, mode=tts_cfg.voice_selection)
 
     def factory() -> VoicePipeline:

@@ -1930,13 +1930,14 @@ def _make_handler(backend: Backend, timeout: Optional[float],
             )
 
         def _error(self, status: int, etype: str, message: str,
-                   dialect: Optional[Dialect] = None) -> None:
+                   dialect: Optional[Dialect] = None,
+                   extra_headers: Optional[Mapping[str, str]] = None) -> None:
             # Errors raised once a dialect is known speak that dialect's native
             # error envelope; pre-routing/transport errors use a generic shape.
             if dialect is not None:
-                self._json(status, dialect.render_error(status, etype, message))
+                self._json(status, dialect.render_error(status, etype, message), extra_headers=extra_headers)
             else:
-                self._json(status, {"error": {"type": etype, "message": message}})
+                self._json(status, {"error": {"type": etype, "message": message}}, extra_headers=extra_headers)
 
         def _backend_client_error(
             self, error: BackendClientError, dialect: Dialect
@@ -1954,7 +1955,8 @@ def _make_handler(backend: Backend, timeout: Optional[float],
 
         def _fail_framing(self, status: int, etype: str, message: str,
                           drainable: bool, n: int,
-                          dialect: Optional[Dialect] = None) -> None:
+                          dialect: Optional[Dialect] = None,
+                          extra_headers: Optional[Mapping[str, str]] = None) -> None:
             """Respond to a pre-body framing/routing error WITHOUT desyncing a
             pooled keep-alive socket (RFC 7230 3.3.3/6.6).
 
@@ -1979,7 +1981,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                     self.close_connection = True
             else:
                 self.close_connection = True
-            self._error(status, etype, message, dialect=dialect)
+            self._error(status, etype, message, dialect=dialect, extra_headers=extra_headers)
 
         def _respond_after_release(self, slot, handle) -> None:
             """Run ``handle`` under an acquired ``slot``; free it before the reply leaves.
@@ -2671,6 +2673,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                                TIER_HEALTH_ENDPOINT]
                             + (list(_PURPOSE_PATHS) if purpose is not None else [])
                             + (list(audio.paths) if audio is not None else [])
+                            + ([VOICES_PATH] if audio is not None and audio.has_purpose(AUDIO_TTS) else [])
                             + ([REALTIME_PATH] if realtime else [])
                         ),
                     })
@@ -3327,7 +3330,8 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 dialect = _OPENAI_DIALECT
             if path == VOICES_PATH and audio is not None and audio.has_purpose(AUDIO_TTS):
                 self._fail_framing(405, "method_not_allowed", "this route only accepts GET requests",
-                                   drainable, n, dialect=_OPENAI_DIALECT)
+                                   drainable, n, dialect=_OPENAI_DIALECT,
+                                   extra_headers={"Allow": "GET"})
                 return
             if (
                 dialect is None and not is_transition and not is_route_update and not is_memory

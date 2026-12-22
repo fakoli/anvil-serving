@@ -54,7 +54,7 @@ _AUDIO_PATHS = {
     TRANSCRIPTIONS_PATH: AUDIO_STT,
     SPEECH_PATH: AUDIO_TTS,
 }
-_SAFE_VOICE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}\Z")
+_SAFE_VOICE_RE = re.compile(r"^(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9._-]{0,63}\Z")
 _VOICE_MODES = frozenset({"default", "cycle", "random"})
 _MAX_VOICES_LIST = 512
 
@@ -109,18 +109,20 @@ def _transport_accepts_method(transport: Callable[..., Any]) -> bool:
 def _public_route_model(model: str) -> str:
     """Strip absolute local filesystem paths from public voice-catalog model labels."""
     import os
-    from pathlib import Path
+    from pathlib import PurePosixPath, PureWindowsPath
 
     cleaned = str(model or "").strip()
     if not cleaned:
         return ""
-    for part in Path(cleaned).parts:
+    is_win = "\\" in cleaned or (len(cleaned) >= 2 and cleaned[1] == ":" and cleaned[0].isalpha())
+    pure = PureWindowsPath(cleaned) if is_win else PurePosixPath(cleaned)
+    for part in pure.parts:
         if part.startswith("models--"):
             segments = part.removeprefix("models--").split("--")
             if len(segments) >= 2:
                 return "/".join(segments)
-    if os.path.isabs(cleaned) or "\\" in cleaned:
-        return Path(cleaned).name or "local-model"
+    if is_win or os.path.isabs(cleaned) or cleaned.startswith("/"):
+        return pure.name or "local-model"
     return cleaned
 
 
@@ -183,8 +185,16 @@ def _deadline_transport(
             connection.sock.settimeout(remaining())
         response = connection.getresponse()
         if response.status == 400:
+            err_sample = b""
             try:
-                err_sample = response.read(4096)
+                if connection.sock is not None:
+                    connection.sock.settimeout(remaining())
+                err_sample = response.read1(4096)
+                remaining()
+            except _AudioDeadlineExceeded:
+                raise
+            except (socket.timeout, TimeoutError):
+                raise _AudioDeadlineExceeded() from None
             except Exception:  # noqa: BLE001
                 err_sample = b""
             raise _AudioUpstreamBadRequest(
