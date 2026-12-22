@@ -101,9 +101,10 @@ def validate(record):
     from .usage_store import RunOwner, _id, _uuid
     require(type(record) is dict and set(record) == {'schema', 'phase', 'anchor', 'sequence', 'death', 'transfer'}
             and record['schema'] in {'router-managed-incarnation/v1', 'router-managed-incarnation/v2',
-                                      'router-managed-incarnation/v3'})
+                                      'router-managed-incarnation/v3', 'router-managed-incarnation/v4'})
     reboot = record['schema'] == 'router-managed-incarnation/v2'
     same_boot = record['schema'] == 'router-managed-incarnation/v3'
+    missing_incumbent = record['schema'] == 'router-managed-incarnation/v4'
     a = record['anchor']
     require(type(a) is dict and set(a) == {'owner_backend', 'owner_id', 'domain_id', 'run_id', 'run_owner',
                                          'store_binding_sha256', 'configuration_revision', 'roster_revision',
@@ -123,13 +124,18 @@ def validate(record):
             and all(type(view[k]) is type(v) and view[k] == v for k, v in expected.items())
             and type(view['container_init_start_ticks']) is int and view['container_init_start_ticks'] > 0)
     phase, seq, dead, transfer = (record[k] for k in ('phase', 'sequence', 'death', 'transfer'))
-    require(not (reboot or same_boot) or phase in {'dead-pending', 'ready', 'transferred'})
+    require(not (reboot or same_boot or missing_incumbent) or phase in {'dead-pending', 'ready', 'transferred'})
     require(type(seq) is int and ((phase in {'live-pending', 'live'} and seq == 0 and dead is None and transfer is None)
             or (phase == 'dead-pending' and seq == 0 and dead is not None and transfer is None)
             or (phase == 'ready' and seq == 1 and dead is not None and transfer is None)
             or (phase == 'transferred' and seq == 2 and dead is not None and transfer is not None)))
     if dead is not None:
-        extra = {'reboot'} if reboot else {'same_boot_restart'} if same_boot else set()
+        extra = (
+            {'reboot'} if reboot else
+            {'same_boot_restart'} if same_boot else
+            {'missing_incumbent'} if missing_incumbent else
+            set()
+        )
         require(type(dead) is dict and set(dead) == {'anchor_sha256', 'closure_sha256', 'closure_generation',
                 'closure_consumed', 'stopped', 'implementation_sha256'} | extra)
         require(dead['anchor_sha256'] == digest(a))
@@ -138,33 +144,56 @@ def validate(record):
         generation, consumed = dead['closure_generation'], dead['closure_consumed']
         require((generation is None and consumed is None) or
                 (type(generation) is int and 1 <= generation < 2**53 and type(consumed) is bool))
-        docker_identity(dead['stopped'], stopped=True)
-        if reboot or same_boot:
-            proof = dead['reboot'] if reboot else dead['same_boot_restart']
-            expected_keys = {'boot_id', 'prior_record_sha256', 'sidecar_snapshot_sha256',
-                             'ledger_snapshot_sha256', 'intent_sha256', 'acknowledged_at'}
-            if same_boot:
-                expected_keys |= {'extinction'}
+        if missing_incumbent:
+            require(dead['stopped'] is None)
+            proof = dead['missing_incumbent']
+            expected_keys = {
+                'boot_id', 'daemon_id', 'missing_container_id', 'prior_record_sha256',
+                'sidecar_snapshot_sha256', 'ledger_snapshot_sha256', 'intent_sha256',
+                'acknowledged_at', 'extinction',
+            }
             require(type(proof) is dict and set(proof) == expected_keys)
             _uuid(proof['boot_id'])
-            if reboot:
-                require(proof['boot_id'] != a['run_owner']['boot_id'])
-            else:
-                require(proof['boot_id'] == a['run_owner']['boot_id'])
-                from .startup_abort import _scan as validate_extinction
-                validate_extinction(proof['extinction'], owner)
+            require(proof['boot_id'] == a['run_owner']['boot_id']
+                    and proof['daemon_id'] == a['docker']['daemon_id'])
+            hex_id(proof['missing_container_id'])
+            require(proof['missing_container_id'] == a['docker']['container_id'])
+            from .startup_abort import _scan as validate_extinction
+            validate_extinction(proof['extinction'], owner)
             require(type(proof['acknowledged_at']) is int and proof['acknowledged_at'] > 0)
             for k in ('prior_record_sha256', 'sidecar_snapshot_sha256', 'ledger_snapshot_sha256', 'intent_sha256'):
                 hex_id(proof[k])
             prior = {**record, 'schema': 'router-managed-incarnation/v1', 'phase': 'live',
                      'sequence': 0, 'death': None, 'transfer': None}
-            require(proof['prior_record_sha256'] == digest(prior)
-                    and dead['stopped']['started_at'] != a['docker']['started_at']
-                    and dead['stopped']['restart_count'] > a['docker']['restart_count']
-                    and all(dead['stopped'][k] == v for k, v in a['docker'].items()
-                            if k not in {'started_at', 'restart_count'}))
+            require(proof['prior_record_sha256'] == digest(prior))
         else:
-            require(all(dead['stopped'][k] == v for k, v in a['docker'].items()))
+            docker_identity(dead['stopped'], stopped=True)
+            if reboot or same_boot:
+                proof = dead['reboot'] if reboot else dead['same_boot_restart']
+                expected_keys = {'boot_id', 'prior_record_sha256', 'sidecar_snapshot_sha256',
+                                 'ledger_snapshot_sha256', 'intent_sha256', 'acknowledged_at'}
+                if same_boot:
+                    expected_keys |= {'extinction'}
+                require(type(proof) is dict and set(proof) == expected_keys)
+                _uuid(proof['boot_id'])
+                if reboot:
+                    require(proof['boot_id'] != a['run_owner']['boot_id'])
+                else:
+                    require(proof['boot_id'] == a['run_owner']['boot_id'])
+                    from .startup_abort import _scan as validate_extinction
+                    validate_extinction(proof['extinction'], owner)
+                require(type(proof['acknowledged_at']) is int and proof['acknowledged_at'] > 0)
+                for k in ('prior_record_sha256', 'sidecar_snapshot_sha256', 'ledger_snapshot_sha256', 'intent_sha256'):
+                    hex_id(proof[k])
+                prior = {**record, 'schema': 'router-managed-incarnation/v1', 'phase': 'live',
+                         'sequence': 0, 'death': None, 'transfer': None}
+                require(proof['prior_record_sha256'] == digest(prior)
+                        and dead['stopped']['started_at'] != a['docker']['started_at']
+                        and dead['stopped']['restart_count'] > a['docker']['restart_count']
+                        and all(dead['stopped'][k] == v for k, v in a['docker'].items()
+                                if k not in {'started_at', 'restart_count'}))
+            else:
+                require(all(dead['stopped'][k] == v for k, v in a['docker'].items()))
     if transfer is not None:
         require(type(transfer) is dict and set(transfer) == {'successor_run_id', 'successor_roster_revision',
                                                            'successor_configuration_revision', 'successor_generation'})
@@ -362,9 +391,18 @@ def stopped_record(usage, stopped):
     record = read(usage.key_store, row, revision)
     require(record['phase'] in {'live', 'dead-pending', 'ready'})
     recovered = record['schema'] in {'router-managed-incarnation/v2', 'router-managed-incarnation/v3'}
+    missing_incumbent = record['schema'] == 'router-managed-incarnation/v4'
     if recovered:
         # Only the separately fenced recovery transaction may mint this proof.
         require(record['phase'] == 'ready' and stopped == record['death']['stopped'])
+    elif missing_incumbent:
+        # Only the separately fenced missing-incumbent transaction may mint this proof.
+        # An unanchored exited replacement container on the same daemon may exist before `router up`.
+        require(record['phase'] == 'ready'
+                and stopped['container_id'] != record['anchor']['docker']['container_id']
+                and stopped['daemon_id'] == record['death']['missing_incumbent']['daemon_id']
+                and stopped['compose_project'] == record['anchor']['docker']['compose_project']
+                and stopped['compose_service'] == record['anchor']['docker']['compose_service'])
     else:
         require(all(stopped[k] == v for k, v in record['anchor']['docker'].items()))
     from .usage_store import observe_run
@@ -373,11 +411,14 @@ def stopped_record(usage, stopped):
     require(c is None or (c['configuration_revision'] == revision and c['roster_revision'] == record['anchor']['roster_revision']))
     dead = {'anchor_sha256': digest(record['anchor']), 'closure_sha256': digest(state),
             'closure_generation': c['generation'] if c else None, 'closure_consumed': c['consumed'] if c else None,
-            'stopped': stopped, 'implementation_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
+            'stopped': None if missing_incumbent else stopped,
+            'implementation_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     if record['schema'] == 'router-managed-incarnation/v2':
         dead['reboot'] = record['death']['reboot']
     elif record['schema'] == 'router-managed-incarnation/v3':
         dead['same_boot_restart'] = record['death']['same_boot_restart']
+    elif missing_incumbent:
+        dead['missing_incumbent'] = record['death']['missing_incumbent']
     if record['phase'] == 'ready':
         # The implementation hash belongs to the original proof. Revalidate
         # its exact death and current closure without replacing that history.

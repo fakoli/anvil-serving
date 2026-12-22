@@ -185,13 +185,15 @@ def authorization(value, *, at=None):
     current = type(value) is dict and value.get('phase') == 'current-instrumented-stop'
     reboot = type(value) is dict and value.get('phase') == 'reboot-stop'
     same_boot = type(value) is dict and value.get('phase') == 'same-boot-restart-stop'
-    if current or reboot or same_boot: fields |= {'successor'}
-    if reboot or same_boot: fields |= {'boot_id', 'sidecar_snapshot_sha256'}
+    missing = type(value) is dict and value.get('phase') == 'missing-incumbent-stop'
+    if current or reboot or same_boot or missing: fields |= {'successor'}
+    if reboot or same_boot or missing: fields |= {'boot_id', 'sidecar_snapshot_sha256'}
     require(type(value) is dict and set(value)==fields
             and value['schema']==('router-reboot-authorization/v1' if reboot else
                 'router-same-boot-restart-authorization/v1' if same_boot else
+                'router-missing-incumbent-authorization/v1' if missing else
                 'router-current-stop-authorization/v1' if current else 'router-maintenance-authorization/v1')
-            and value['phase'] in {'legacy-stop','successor-readmit','current-instrumented-stop','reboot-stop','same-boot-restart-stop'}
+            and value['phase'] in {'legacy-stop','successor-readmit','current-instrumented-stop','reboot-stop','same-boot-restart-stop','missing-incumbent-stop'}
             and type(value['expires_at']) is int)
     now = int(time.time()) if at is None else at
     require(type(now) is int and now < value['expires_at'] <= now + 900)
@@ -200,6 +202,7 @@ def authorization(value, *, at=None):
     if current: expected = ('remote-memory-terminal-only', 'closed-generation-exact-container-stop')
     if reboot: expected = ('remote-memory-terminal-only', 'previous-boot-exact-container-stop')
     if same_boot: expected = ('remote-memory-terminal-only', 'same-boot-restarted-exact-container-stop')
+    if missing: expected = ('remote-memory-terminal-only', 'missing-incumbent-extinction-proof')
     require((value['acknowledge_uncertainty'], value['ingress_barrier']) == expected)
     for name in ('operation_id','authorization_sha256','expected_container_id','expected_configuration_revision'):
         require(type(value[name]) is str and re.fullmatch('[0-9a-f]{64}',value[name]) is not None)
@@ -208,12 +211,12 @@ def authorization(value, *, at=None):
     image=value['expected_image_id']
     require(type(image) is str and re.fullmatch('sha256:[0-9a-f]{64}',image) is not None)
     if value['phase']=='successor-readmit' or current:require(value['legacy_receipt_sha256'] is not None)
-    if reboot or same_boot:
+    if reboot or same_boot or missing:
         from .usage_store import _uuid
         from .container_owner import hex_id
         _uuid(value['boot_id']); hex_id(value['sidecar_snapshot_sha256'])
         require(value['preview_sha256'] is None or value['legacy_receipt_sha256'] is not None)
-    if current or reboot or same_boot:
+    if current or reboot or same_boot or missing:
         successor = value['successor']
         require(type(successor) is dict and set(successor) == {'image_id', 'configuration_revision', 'compose', 'compose_sha256'})
         require(type(successor['image_id']) is str and re.fullmatch('sha256:[a-f0-9]{64}', successor['image_id']) is not None)
@@ -221,7 +224,7 @@ def authorization(value, *, at=None):
             require(type(successor[name]) is str and re.fullmatch('[a-f0-9]{64}', successor[name]) is not None)
         require(type(successor['compose']) is str and Path(successor['compose']).is_absolute()
                 and '..' not in Path(successor['compose']).parts)
-        if reboot or same_boot:
+        if reboot or same_boot or missing:
             require(successor['configuration_revision'] == value['expected_configuration_revision'])
     return value
 
@@ -703,6 +706,9 @@ def run(config, *, confirm=False, preview_out=None, _run=None):
     elif type(auth_value) is dict and auth_value.get('phase') == 'same-boot-restart-stop':
         from .same_boot_restart import retained_intent
         pending = retained_intent(values, auth_value)
+    elif type(auth_value) is dict and auth_value.get('phase') == 'missing-incumbent-stop':
+        from .missing_incumbent import retained_intent
+        pending = retained_intent(values, auth_value)
     elif type(auth_value) is dict and auth_value.get('phase') == 'current-instrumented-stop':
         pending = _current_retained_stop(values, auth_value)
     auth=authorization(auth_value, at=pending['acknowledged_at'] if pending else None)
@@ -715,6 +721,9 @@ def run(config, *, confirm=False, preview_out=None, _run=None):
             return run(values, auth, config, confirm=confirm, preview_out=preview_out, _run=native)
         if auth['phase'] == 'same-boot-restart-stop':
             from .same_boot_restart import run
+            return run(values, auth, config, confirm=confirm, preview_out=preview_out, _run=native)
+        if auth['phase'] == 'missing-incumbent-stop':
+            from .missing_incumbent import run
             return run(values, auth, config, confirm=confirm, preview_out=preview_out, _run=native)
         if auth['phase'] == 'current-instrumented-stop':
             with _current_environment(values, confirm=confirm) as (env_file, execution_env):
