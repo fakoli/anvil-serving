@@ -49,6 +49,7 @@ _POST_PATHS = frozenset({
     "/v1/audio/transcriptions", "/v1/audio/speech",
 })
 _MODELS_PATH = "/v1/models"
+_VOICES_PATH = "/v1/audio/voices"
 _REALTIME_PATH = "/v1/realtime"  # GET WebSocket upgrade (ADR-0050); also needs the route id as a model grant
 _EXACT_CASE_PATHS = frozenset({
     "/v1/embeddings", "/v1/rerank",
@@ -209,6 +210,8 @@ class Principal:
         if method.upper() == "GET":
             if clean == _REALTIME_PATH:
                 return _REALTIME_PATH in self.paths
+            if clean == _VOICES_PATH:
+                return "/v1/audio/speech" in self.paths
             return clean in _CATALOG_PATHS and _MODELS_PATH in self.paths
         return method.upper() == "POST" and clean in self.paths and clean in _POST_PATHS
 
@@ -230,7 +233,7 @@ def _audit_method(value: str) -> str:
 
 def _audit_path(value: str) -> str:
     value = value.split("?", 1)[0]
-    return value if value in _POST_PATHS | _CATALOG_PATHS | {_REALTIME_PATH} else "[other]"
+    return value if value in _POST_PATHS | _CATALOG_PATHS | {_REALTIME_PATH, _VOICES_PATH} else "[other]"
 
 
 def _link_or_reparse(info: os.stat_result) -> bool:
