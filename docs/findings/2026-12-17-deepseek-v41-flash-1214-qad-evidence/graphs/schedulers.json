@@ -1,0 +1,316 @@
+{
+  "charts": [
+    {
+      "metric": "metrics.decode_tok_s_p50",
+      "series": [
+        {
+          "label": "Balanced",
+          "points": [
+            {
+              "artifact": "raw/scout/base.0.1.json",
+              "artifact_sha256": "5862e845faaac5da0a99e56db4c6d22f97f2c2bf9de20fa3f9c5c683a4a5c295",
+              "value": 220.80257687565972,
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/base.1.1.json",
+              "artifact_sha256": "3a47accd51358e6823b593ff1f0cf0a49831cf1cae90fb9382efc5ab325b802b",
+              "value": 226.2995511226052,
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/base.2.1.json",
+              "artifact_sha256": "2f09a5ad7885287440a2974f79504880da03a6f800cc7d608c32bb21f47d94a3",
+              "value": 234.6170060134794,
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Throughput",
+          "points": [
+            {
+              "artifact": "raw/scout/throughput.0.1.json",
+              "artifact_sha256": "80907fe8d5dcd3d67d37260e4c0f75bc598441702fa4cbc82de16dfbdcb3e036",
+              "value": 233.55567026861544,
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/throughput.1.1.json",
+              "artifact_sha256": "ededdfc1c15bd9f40aa8b571902f236f96dc47a693ba9ceb3020016a57954826",
+              "value": 219.51740218293116,
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/throughput.2.1.json",
+              "artifact_sha256": "b8da3719d398a5f88f73bd1307422c0265307010ac99aa0d681bcd784f99f7e7",
+              "value": 231.07136838640807,
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Balanced reload",
+          "points": [
+            {
+              "artifact": "raw/scout/restore.0.1.json",
+              "artifact_sha256": "c8c70140acfe847377bd9b15adbda708e7e7ece9c5200cf2be86313915b09aa9",
+              "value": 192.6716157355984,
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/restore.1.1.json",
+              "artifact_sha256": "0aebf937e9fd32fb03753e5cd602b37eba1f216974b1756f84c627ed65435308",
+              "value": 229.13039993951165,
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/restore.2.1.json",
+              "artifact_sha256": "12cbea0a5474686d0262fa424020d9089c9f1a001a8c5334ec467c8fe2a18011",
+              "value": 221.28594483007174,
+              "x": "3"
+            }
+          ]
+        }
+      ],
+      "title": "C1 decode \u00b7 p50",
+      "x_label": "Block",
+      "y_label": "Tokens per second"
+    },
+    {
+      "metric": "metrics.ttft_p50_ms",
+      "series": [
+        {
+          "label": "Balanced",
+          "points": [
+            {
+              "artifact": "raw/scout/base.0.1.json",
+              "artifact_sha256": "5862e845faaac5da0a99e56db4c6d22f97f2c2bf9de20fa3f9c5c683a4a5c295",
+              "value": 729.6788539970294,
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/base.1.1.json",
+              "artifact_sha256": "3a47accd51358e6823b593ff1f0cf0a49831cf1cae90fb9382efc5ab325b802b",
+              "value": 256.19295801152475,
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/base.2.1.json",
+              "artifact_sha256": "2f09a5ad7885287440a2974f79504880da03a6f800cc7d608c32bb21f47d94a3",
+              "value": 1032.7317210030742,
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Throughput",
+          "points": [
+            {
+              "artifact": "raw/scout/throughput.0.1.json",
+              "artifact_sha256": "80907fe8d5dcd3d67d37260e4c0f75bc598441702fa4cbc82de16dfbdcb3e036",
+              "value": 653.5852990054991,
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/throughput.1.1.json",
+              "artifact_sha256": "ededdfc1c15bd9f40aa8b571902f236f96dc47a693ba9ceb3020016a57954826",
+              "value": 526.2429150170647,
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/throughput.2.1.json",
+              "artifact_sha256": "b8da3719d398a5f88f73bd1307422c0265307010ac99aa0d681bcd784f99f7e7",
+              "value": 853.1585430027917,
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Balanced reload",
+          "points": [
+            {
+              "artifact": "raw/scout/restore.0.1.json",
+              "artifact_sha256": "c8c70140acfe847377bd9b15adbda708e7e7ece9c5200cf2be86313915b09aa9",
+              "value": 668.4383880055975,
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/restore.1.1.json",
+              "artifact_sha256": "0aebf937e9fd32fb03753e5cd602b37eba1f216974b1756f84c627ed65435308",
+              "value": 417.1317490108777,
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/restore.2.1.json",
+              "artifact_sha256": "12cbea0a5474686d0262fa424020d9089c9f1a001a8c5334ec467c8fe2a18011",
+              "value": 822.6425860193558,
+              "x": "3"
+            }
+          ]
+        }
+      ],
+      "title": "C1 first visible text \u00b7 p50",
+      "x_label": "Block",
+      "y_label": "Milliseconds"
+    },
+    {
+      "metric": "metrics.throughput_tok_s",
+      "series": [
+        {
+          "label": "Balanced",
+          "points": [
+            {
+              "artifact": "raw/scout/base.0.8.json",
+              "artifact_sha256": "ae973204efe3bd1289806a8cda020f44a3103786497d8159babd6abb23c075d6",
+              "value": 323.6585770944719,
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/base.1.8.json",
+              "artifact_sha256": "0ef6f32a0e8c5ee45a6faa5b3bf44891cc13f5620c556f9a42c998631fdf33ac",
+              "value": 521.7041107627716,
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/base.2.8.json",
+              "artifact_sha256": "ef0c7478dd0b99a697f0b384c8fda2d09dac868a91cf5c36ad686aea4966e6ab",
+              "value": 307.81502143921597,
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Throughput",
+          "points": [
+            {
+              "artifact": "raw/scout/throughput.0.8.json",
+              "artifact_sha256": "3afa15580b60beaf8fbd1a1380ac08a321b775b192d80789beafc8d87c9f446f",
+              "value": 360.00093850031715,
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/throughput.1.8.json",
+              "artifact_sha256": "69815c41a3f62b364612037c31bb2a66feb5a5c8aa7f4af844ac13f79f1f2235",
+              "value": 555.8168819076228,
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/throughput.2.8.json",
+              "artifact_sha256": "3ccb38fd33bec0eac15c8828548f2775e5c43d701c0807a0608c8664d321e712",
+              "value": 344.21243874898664,
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Balanced reload",
+          "points": [
+            {
+              "artifact": "raw/scout/restore.0.8.json",
+              "artifact_sha256": "1efa4acffcbe6f4314cf1cba3669170f4d64a9329d5282416e4e915ee4db7b21",
+              "value": 312.25313251469714,
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/restore.1.8.json",
+              "artifact_sha256": "ab5e2d5092343eaaeb79b925d15381fa38bae17c1db4aa12273cf92867e6b3b6",
+              "value": 505.908480655604,
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/restore.2.8.json",
+              "artifact_sha256": "e0d55930ca5fef60e1255dfa514b90135f1d49d46d861ea708437ed6de9887fd",
+              "value": 321.7938791062826,
+              "x": "3"
+            }
+          ]
+        }
+      ],
+      "title": "C8 aggregate output",
+      "x_label": "Block",
+      "y_label": "Tokens per second"
+    },
+    {
+      "metric": "metrics.throughput_tok_s",
+      "series": [
+        {
+          "label": "Balanced",
+          "points": [
+            {
+              "artifact": "raw/scout/base.0.16.json",
+              "artifact_sha256": "64589d3c41f641d4740a0154a2be65d1414235637bd392d260f5cf420dec76b3",
+              "value": 442.0193436032884,
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/base.1.16.json",
+              "artifact_sha256": "c5fd603f6a4dcc2aec237301f4052c2271ebbc851a502197f4fef3145fc1da51",
+              "value": 373.0697356750433,
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/base.2.16.json",
+              "artifact_sha256": "e6350a004f606a8c5bad1a2346a926e4241bd22949301c7aad9686580c7c60ca",
+              "value": 505.9069103108601,
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Throughput",
+          "points": [
+            {
+              "artifact": "raw/scout/throughput.0.16.json",
+              "artifact_sha256": "e73b0099e65507aba4bae0905b9438b46dac30683236e12fc784d205be14cb2a",
+              "value": 433.739220280441,
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/throughput.1.16.json",
+              "artifact_sha256": "74430d9d810af577c74d5c508b337af0b84f42d0ffde1abead1fc9f1c0ea2d90",
+              "value": 369.75255953759876,
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/throughput.2.16.json",
+              "artifact_sha256": "84f9bf65d3328edad4f262c5be1cecef4298998a9b193e2c4af94fd531ac4b4e",
+              "value": 427.3463774930202,
+              "x": "3"
+            }
+          ]
+        },
+        {
+          "label": "Balanced reload",
+          "points": [
+            {
+              "artifact": "raw/scout/restore.0.16.json",
+              "artifact_sha256": "2a75876cd3dccd715f4c51e76aa387838ec808445e71fc251659895935b707e2",
+              "value": 499.7239499377558,
+              "x": "1"
+            },
+            {
+              "artifact": "raw/scout/restore.1.16.json",
+              "artifact_sha256": "82e59b419aa22b28ee61c23cfd85332aa3571bbb60f7c180e2dbe3a6c6918282",
+              "value": 416.0919297462668,
+              "x": "2"
+            },
+            {
+              "artifact": "raw/scout/restore.2.16.json",
+              "artifact_sha256": "d687e7743479d5df7b55bffe1464201551c4e7b4f6d115ae927a74aebdc9c596",
+              "value": 493.0371468508495,
+              "x": "3"
+            }
+          ]
+        }
+      ],
+      "title": "C16 aggregate output",
+      "x_label": "Block",
+      "y_label": "Tokens per second"
+    }
+  ],
+  "metric_semantics": {},
+  "schema": "anvil-serving.benchmark-graph-data/v1",
+  "subtitle": "Natural summaries, mixed cache. Per block n=3 at C1, 8 at C8, 16 at C16. Diagnostic, not a ranking.",
+  "title": "Flash 1214 QAD \u00b7 scheduler screen"
+}

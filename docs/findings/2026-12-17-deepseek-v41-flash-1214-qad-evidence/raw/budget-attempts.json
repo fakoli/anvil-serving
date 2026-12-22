@@ -1,0 +1,843 @@
+{
+  "scope": "QAD only, 2026-12-17, direct endpoint, one request at a time. Low reasoning requested, temperature 0. Original file hashes precede redaction.",
+  "suite_sha256_before_final_newline": "a74cd742e3cebe37ef504fc95c12a48872ec689a232f2fdb9d24f3334fb1aebd",
+  "runs": [
+    {
+      "suite": "intelligence",
+      "max_tokens": 32768,
+      "source_sha256": "f2c4cbe62ab1fece40d0000c66ab3436517b4a7b4ed103e62cc54b22edc96177",
+      "checks": {
+        "unified_diff_timeout_edit": [
+          {
+            "attempt": 1,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 28,
+            "content_chars": 94,
+            "text_checks": [
+              {
+                "name": "diff_shape",
+                "passed": true
+              },
+              {
+                "name": "removes_old_timeout",
+                "passed": true
+              },
+              {
+                "name": "adds_new_timeout",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 75
+          },
+          {
+            "attempt": 2,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 34,
+            "content_chars": 94,
+            "text_checks": [
+              {
+                "name": "diff_shape",
+                "passed": true
+              },
+              {
+                "name": "removes_old_timeout",
+                "passed": true
+              },
+              {
+                "name": "adds_new_timeout",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 81
+          },
+          {
+            "attempt": 3,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 84,
+            "content_chars": 94,
+            "text_checks": [
+              {
+                "name": "diff_shape",
+                "passed": true
+              },
+              {
+                "name": "removes_old_timeout",
+                "passed": true
+              },
+              {
+                "name": "adds_new_timeout",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 131
+          }
+        ],
+        "parallel_timeout_triage": [
+          {
+            "attempt": 1,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 176,
+            "content_chars": 182,
+            "text_checks": [
+              {
+                "name": "identifies_budget_overrun",
+                "passed": true
+              },
+              {
+                "name": "offers_latency_fix",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 224
+          },
+          {
+            "attempt": 2,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 96,
+            "content_chars": 175,
+            "text_checks": [
+              {
+                "name": "identifies_budget_overrun",
+                "passed": true
+              },
+              {
+                "name": "offers_latency_fix",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 144
+          },
+          {
+            "attempt": 3,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 116,
+            "content_chars": 156,
+            "text_checks": [
+              {
+                "name": "identifies_budget_overrun",
+                "passed": true
+              },
+              {
+                "name": "offers_latency_fix",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 161
+          }
+        ]
+      }
+    },
+    {
+      "suite": "intelligence",
+      "max_tokens": 65536,
+      "source_sha256": "c1bfc110dff0e77a34faf74aed604a9df7b903653c3bdf44742379c5e9dc3384",
+      "checks": {
+        "unified_diff_timeout_edit": [
+          {
+            "attempt": 1,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 131,
+            "content_chars": 94,
+            "text_checks": [
+              {
+                "name": "diff_shape",
+                "passed": true
+              },
+              {
+                "name": "removes_old_timeout",
+                "passed": true
+              },
+              {
+                "name": "adds_new_timeout",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 178
+          },
+          {
+            "attempt": 2,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 617,
+            "content_chars": 94,
+            "text_checks": [
+              {
+                "name": "diff_shape",
+                "passed": true
+              },
+              {
+                "name": "removes_old_timeout",
+                "passed": true
+              },
+              {
+                "name": "adds_new_timeout",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 664
+          },
+          {
+            "attempt": 3,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 27,
+            "content_chars": 94,
+            "text_checks": [
+              {
+                "name": "diff_shape",
+                "passed": true
+              },
+              {
+                "name": "removes_old_timeout",
+                "passed": true
+              },
+              {
+                "name": "adds_new_timeout",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 74
+          }
+        ],
+        "parallel_timeout_triage": [
+          {
+            "attempt": 1,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 136,
+            "content_chars": 177,
+            "text_checks": [
+              {
+                "name": "identifies_budget_overrun",
+                "passed": true
+              },
+              {
+                "name": "offers_latency_fix",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 184
+          },
+          {
+            "attempt": 2,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 167,
+            "content_chars": 190,
+            "text_checks": [
+              {
+                "name": "identifies_budget_overrun",
+                "passed": true
+              },
+              {
+                "name": "offers_latency_fix",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 224
+          },
+          {
+            "attempt": 3,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 80,
+            "content_chars": 228,
+            "text_checks": [
+              {
+                "name": "identifies_budget_overrun",
+                "passed": true
+              },
+              {
+                "name": "offers_latency_fix",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 141
+          }
+        ]
+      }
+    },
+    {
+      "suite": "intelligence",
+      "max_tokens": 8192,
+      "source_sha256": "445e287ba5d839362d2c390f3dcc99b3b5d15e429d13641948de347fef0129a5",
+      "checks": {
+        "unified_diff_timeout_edit": [
+          {
+            "attempt": 1,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 155,
+            "content_chars": 94,
+            "text_checks": [
+              {
+                "name": "diff_shape",
+                "passed": true
+              },
+              {
+                "name": "removes_old_timeout",
+                "passed": true
+              },
+              {
+                "name": "adds_new_timeout",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 202
+          },
+          {
+            "attempt": 2,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 29,
+            "content_chars": 94,
+            "text_checks": [
+              {
+                "name": "diff_shape",
+                "passed": true
+              },
+              {
+                "name": "removes_old_timeout",
+                "passed": true
+              },
+              {
+                "name": "adds_new_timeout",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 76
+          },
+          {
+            "attempt": 3,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 147,
+            "content_chars": 94,
+            "text_checks": [
+              {
+                "name": "diff_shape",
+                "passed": true
+              },
+              {
+                "name": "removes_old_timeout",
+                "passed": true
+              },
+              {
+                "name": "adds_new_timeout",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 194
+          }
+        ],
+        "parallel_timeout_triage": [
+          {
+            "attempt": 1,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 185,
+            "content_chars": 199,
+            "text_checks": [
+              {
+                "name": "identifies_budget_overrun",
+                "passed": true
+              },
+              {
+                "name": "offers_latency_fix",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 239
+          },
+          {
+            "attempt": 2,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 135,
+            "content_chars": 190,
+            "text_checks": [
+              {
+                "name": "identifies_budget_overrun",
+                "passed": true
+              },
+              {
+                "name": "offers_latency_fix",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 187
+          },
+          {
+            "attempt": 3,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 136,
+            "content_chars": 201,
+            "text_checks": [
+              {
+                "name": "identifies_budget_overrun",
+                "passed": true
+              },
+              {
+                "name": "offers_latency_fix",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 196
+          }
+        ]
+      }
+    },
+    {
+      "suite": "qad-budget-reasoning",
+      "max_tokens": 65536,
+      "source_sha256": "333a7e6cf76917778450f6d5389526fcc09c08b7766cbd9f5d71be5e46c1f93f",
+      "checks": {
+        "subsequence": [
+          {
+            "attempt": 1,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 447,
+            "content_chars": 1,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 450,
+            "answer": "8"
+          },
+          {
+            "attempt": 2,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 446,
+            "content_chars": 1,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 449,
+            "answer": "8"
+          },
+          {
+            "attempt": 3,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 1055,
+            "content_chars": 1,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 1058,
+            "answer": "8"
+          }
+        ],
+        "scheduler": [
+          {
+            "attempt": 1,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 7998,
+            "content_chars": 2,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 8001,
+            "answer": "64"
+          },
+          {
+            "attempt": 2,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 3614,
+            "content_chars": 2,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 3617,
+            "answer": "64"
+          },
+          {
+            "attempt": 3,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 16861,
+            "content_chars": 2,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 16864,
+            "answer": "64"
+          }
+        ],
+        "interleavings": [
+          {
+            "attempt": 1,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 10201,
+            "content_chars": 3,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 10204,
+            "answer": "416"
+          },
+          {
+            "attempt": 2,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 11238,
+            "content_chars": 3,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 11241,
+            "answer": "416"
+          },
+          {
+            "attempt": 3,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 14134,
+            "content_chars": 3,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 14137,
+            "answer": "416"
+          }
+        ]
+      }
+    },
+    {
+      "suite": "qad-budget-reasoning",
+      "max_tokens": 8192,
+      "source_sha256": "06e31ebe99f59a71c90775f0b646bd1e5723ccb9e2eec298ea9ac5deb60bfab7",
+      "checks": {
+        "subsequence": [
+          {
+            "attempt": 1,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 1018,
+            "content_chars": 1,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 1021,
+            "answer": "8"
+          },
+          {
+            "attempt": 2,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 1078,
+            "content_chars": 1,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 1081,
+            "answer": "8"
+          },
+          {
+            "attempt": 3,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 1053,
+            "content_chars": 1,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 1056,
+            "answer": "8"
+          }
+        ],
+        "scheduler": [
+          {
+            "attempt": 1,
+            "status": "failed",
+            "finish_reason": "length",
+            "reasoning_tokens": 8192,
+            "content_chars": 0,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": false
+              }
+            ],
+            "completion_tokens": 8192,
+            "answer": ""
+          },
+          {
+            "attempt": 2,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 4837,
+            "content_chars": 2,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 4840,
+            "answer": "64"
+          },
+          {
+            "attempt": 3,
+            "status": "failed",
+            "finish_reason": "length",
+            "reasoning_tokens": 8192,
+            "content_chars": 0,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": false
+              }
+            ],
+            "completion_tokens": 8192,
+            "answer": ""
+          }
+        ],
+        "interleavings": [
+          {
+            "attempt": 1,
+            "status": "failed",
+            "finish_reason": "length",
+            "reasoning_tokens": 8192,
+            "content_chars": 0,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": false
+              }
+            ],
+            "completion_tokens": 8192,
+            "answer": ""
+          },
+          {
+            "attempt": 2,
+            "status": "failed",
+            "finish_reason": "length",
+            "reasoning_tokens": 8192,
+            "content_chars": 0,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": false
+              }
+            ],
+            "completion_tokens": 8192,
+            "answer": ""
+          },
+          {
+            "attempt": 3,
+            "status": "failed",
+            "finish_reason": "length",
+            "reasoning_tokens": 8192,
+            "content_chars": 0,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": false
+              }
+            ],
+            "completion_tokens": 8192,
+            "answer": ""
+          }
+        ]
+      }
+    },
+    {
+      "suite": "qad-budget-reasoning",
+      "max_tokens": 32768,
+      "source_sha256": "7800f44449bcb9c25db4e688e7268749143a8d0376827d1831c38b0603951fd5",
+      "checks": {
+        "subsequence": [
+          {
+            "attempt": 1,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 424,
+            "content_chars": 1,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 427,
+            "answer": "8"
+          },
+          {
+            "attempt": 2,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 548,
+            "content_chars": 1,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 551,
+            "answer": "8"
+          },
+          {
+            "attempt": 3,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 1157,
+            "content_chars": 1,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 1160,
+            "answer": "8"
+          }
+        ],
+        "scheduler": [
+          {
+            "attempt": 1,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 21783,
+            "content_chars": 2,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 21786,
+            "answer": "64"
+          },
+          {
+            "attempt": 2,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 4211,
+            "content_chars": 2,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 4214,
+            "answer": "64"
+          },
+          {
+            "attempt": 3,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 3650,
+            "content_chars": 2,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 3653,
+            "answer": "64"
+          }
+        ],
+        "interleavings": [
+          {
+            "attempt": 1,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 11586,
+            "content_chars": 3,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 11589,
+            "answer": "416"
+          },
+          {
+            "attempt": 2,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 13803,
+            "content_chars": 3,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 13806,
+            "answer": "416"
+          },
+          {
+            "attempt": 3,
+            "status": "passed",
+            "finish_reason": "stop",
+            "reasoning_tokens": 11707,
+            "content_chars": 3,
+            "text_checks": [
+              {
+                "name": "exact_answer",
+                "passed": true
+              }
+            ],
+            "completion_tokens": 11710,
+            "answer": "416"
+          }
+        ]
+      }
+    }
+  ]
+}

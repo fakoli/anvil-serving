@@ -1,9 +1,23 @@
 # Anvil Forge
 
-Anvil Forge turns local coding-agent trajectories, project documentation, and
-Anvil State task histories into curated FLARE SFT datasets, reproducible LoRA
-adapters, 3-arm A/B scorecards, and isolated candidate serve packages while
-preserving live serving custody and human promotion gates.
+Anvil Forge helps you change how a local model performs a task. It prepares
+examples from approved project material, trains a LoRA adapter and packages
+the result as a candidate for comparison with the original model.
+
+## Teach a repeated task or look up a fact?
+
+Imagine a model that consistently misses the verification step when it
+writes a change report. If you have permission to use examples of good
+reports, Forge can turn them into a training set. A small set of learned
+weights, called an adapter, lets you test the behavior separately from
+the original model.
+
+Hold back examples for [evaluation](evaluation-evidence.md) and compare
+the adapted model with the original before you [serve it](model-serving.md).
+If the missing information is which version shipped yesterday, keep that
+fact in [Anvil Memory](anvil-memory.md) where you can update it directly.
+
+[Explore all journeys](index.md)
 
 <!-- product-journey:anvil-forge -->
 

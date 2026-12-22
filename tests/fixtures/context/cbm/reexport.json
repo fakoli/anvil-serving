@@ -1,0 +1,8 @@
+{
+  "files": {
+    "alpha.py": "def choose(value):\n    return \"alpha\", value\n",
+    "beta.py": "def choose(value):\n    return \"beta\", value\n",
+    "facade.py": "from alpha import choose\n",
+    "invoke.py": "from facade import choose as indirect\n\ndef module_from(value):\n    return indirect(value)\n\nfrom alpha import choose as plain\n\ndef direct(value):\n    return plain(value)\n"
+  }
+}

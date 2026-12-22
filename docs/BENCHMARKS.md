@@ -1,5 +1,13 @@
 # Benchmark results
 
+## 2026-12-17 — Flash 1214 QAD upgrade and tuning
+
+The [paired comparison](findings/2026-12-17-deepseek-v41-flash-1214-qad.md) records the owner-selected QAD checkpoint and larger allocated KV pool. Speed changes varied by workload. RAM attribution explains the apparent container-memory reduction. A separate scheduler and adaptive-alpha screen retained the original balanced profile. Broad quality and controlled tuning finalists remain open.
+
+[Public LIL comparison](findings/2026-12-17-deepseek-v41-flash-1214-qad.md#public-local-inference-lab-comparison) · [Pre-QAD](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p) · [QAD](https://docker.local-inference-lab.ai/bench/runs/qPg-Mlm-bgnK). Single-stream decode gained 4.6–6.1% across the three contexts. At 16 streams, throughput stayed within 0.8% of pre-QAD.
+
+The [QAD output budget test](findings/2026-12-17-deepseek-v41-flash-1214-qad.md#qad-output-budgets) recorded five truncations at 8K and none at 32K or 64K across five prompts repeated three times per budget.
+
 ## 2026-12-15 — Flash 1214 with disk Engram and 16 slots
 
 The [upgrade campaign](findings/2026-12-15-deepseek-v41-flash-1214.md) selected Flash 1214 on two RTX PRO 6000 Max-Q GPUs with 256 GB host RAM. The [public standard run](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance) reached 791.8 aggregate tok/s at 16 streams with empty context. RAM Engram left less space for other work with little change in short throughput tests. Flash 1017 became the rollback option. The 4K answer-budget runs failed performance eligibility.

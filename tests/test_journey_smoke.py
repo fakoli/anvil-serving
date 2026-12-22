@@ -113,6 +113,8 @@ def test_owner_journeys_check_help_without_executing_sudo(monkeypatch) -> None:
     owner = [row for row in rows if row["family"] == "anvil-memory"]
     commands = {
         "inspect": "bank show",
+        "outbox": "outbox show",
+        "settle": "outbox settle",
         "check": "bank check",
         "publish": "notes publish",
         "enroll": "bank create",

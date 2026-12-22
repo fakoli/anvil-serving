@@ -8,6 +8,21 @@ plugin and the standalone cross-platform Anvil Scribe desktop app
 (Rust + GPUI). It consumes Anvil Voice speech-to-text and the gateway's chat
 aliases through one route-bound key.
 
+## Turn one recording into two different drafts
+
+After a project meeting, dictate what changed, what remains uncertain and
+who agreed to follow up. Use a task-list profile for your own checklist
+and an email profile for the people who missed the meeting. If a rewrite
+turns a suggestion into a commitment, compare it with the original transcript.
+
+[Anvil Voice](anvil-voice.md) handles transcription. The
+[Capability Gateway](capability-gateway.md) routes a rewrite to your
+selected model. Scribe keeps the versions together. Saving a memo in
+Scribe does not automatically share it with assistants through
+[Anvil Memory](anvil-memory.md).
+
+[Explore all journeys](index.md)
+
 <!-- product-journey:anvil-scribe -->
 
 !!! info "Coming soon on MemoMind glasses"

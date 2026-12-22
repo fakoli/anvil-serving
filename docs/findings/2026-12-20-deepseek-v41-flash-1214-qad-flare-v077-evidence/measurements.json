@@ -1,0 +1,40 @@
+{
+  "schema": "anvil-serving.benchmark-measurements/v1",
+  "comparison": "Flare v0.7.7 (patched ff8441ea) vs 0.7.5-lil-dcp (Dec 17) on DeepSeek V4.1 Flash 1214 QAD",
+  "sources": {
+    "v075": "../2026-12-17-deepseek-v41-flash-1214-qad-evidence/raw/qad-standard.json",
+    "v077": "raw/v077-standard.json",
+    "cache_patch_smoke": "raw/v077-cache-patch-smoke.json"
+  },
+  "capacity": {
+    "startup_seconds": 23.1,
+    "kv_cache_tokens_v075": 11141120,
+    "kv_cache_tokens_v077": 10252672,
+    "kv_cache_delta_pct": -7.97,
+    "cgroup_steady_gib": 77.73,
+    "cgroup_peak_gib": 77.77,
+    "oom_events": 0
+  },
+  "prefill": [
+    {"context": 32768, "samples": 11, "v075_tok_s": 22337.0, "v077_tok_s": 22488.0, "delta_pct": 0.68},
+    {"context": 131072, "samples": 4, "v075_tok_s": 22446.0, "v077_tok_s": 22605.0, "delta_pct": 0.71}
+  ],
+  "decode": [
+    {"concurrency": 1, "context": 0, "v075_tok_s": 191.90, "v077_tok_s": 197.74, "delta_pct": 3.04, "capacity_limited": false},
+    {"concurrency": 1, "context": 65536, "v075_tok_s": 191.93, "v077_tok_s": 196.17, "delta_pct": 2.20, "capacity_limited": false},
+    {"concurrency": 1, "context": 131072, "v075_tok_s": 194.49, "v077_tok_s": 193.70, "delta_pct": -0.41, "capacity_limited": false},
+    {"concurrency": 8, "context": 0, "v075_tok_s": 563.01, "v077_tok_s": 563.11, "delta_pct": 0.02, "capacity_limited": false},
+    {"concurrency": 8, "context": 65536, "v075_tok_s": 562.82, "v077_tok_s": 553.70, "delta_pct": -1.62, "capacity_limited": false},
+    {"concurrency": 8, "context": 131072, "v075_tok_s": 557.99, "v077_tok_s": 547.52, "delta_pct": -1.88, "capacity_limited": false},
+    {"concurrency": 16, "context": 0, "v075_tok_s": 795.17, "v077_tok_s": 800.84, "delta_pct": 0.71, "capacity_limited": false},
+    {"concurrency": 16, "context": 65536, "v075_tok_s": 773.30, "v077_tok_s": 786.74, "delta_pct": 1.74, "capacity_limited": false},
+    {"concurrency": 16, "context": 131072, "v075_tok_s": 783.73, "v077_tok_s": 779.46, "delta_pct": -0.55, "capacity_limited": false}
+  ],
+  "cache_patch_smoke": {
+    "cold_salt_a_cache_n": 0,
+    "warm_salt_a_cache_n": 6035,
+    "warm_salt_a_cache_gpu_n": 6035,
+    "warm_salt_a_cache_host_n": 0,
+    "isolated_salt_b_cache_n": 0
+  }
+}

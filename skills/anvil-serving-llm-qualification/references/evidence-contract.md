@@ -9,6 +9,32 @@
   context, KV dtype, maximum sequences, GPU UUID/name/memory, and topology.
 - Corpus schema/path/hash plus every media path, MIME, byte count, and SHA-256.
 
+## Quality output budget
+
+Default to **32,768 total output tokens per attempt** for new
+`anvil-serving eval benchmark quality` checks without a specified budget.
+The CLI supplies 256 visible tokens plus 32,512 reasoning tokens as a
+single shared cap. Omit both allocation flags for the default. Check
+`--dry-run` for the resolved allocations and `item_max_tokens` for suite
+overrides. On older clients that report zero default headroom, use
+`--visible-answer-tokens 256 --reasoning-headroom-tokens 32512` only when
+every check uses the default.
+
+Preserve user and per-item budgets, including legacy `max_tokens`. Global
+flags override item settings and apply to quality context probes. Run probes
+with a different budget separately. Leave fixed protocols, speed tests,
+preflight and serving limits unchanged.
+
+Check endpoint output limits, available context after input and margin, and
+the aggregate evaluation budget before requests. Record any smaller supported
+cap and keep compared runs matched. Verify each attempt's
+`budget.max_completion_tokens`, usage and finish reason. Report truncations
+separately from incorrect answers.
+
+In the [Flash 1214 QAD diagnostic](https://anvilserving.com/findings/2026-12-17-deepseek-v41-flash-1214-qad/#qad-output-budgets),
+five of 15 attempts exhausted 8K on reasoning. All 15 passed at each of 32K
+and 64K. Revisit the default if the workload still hits the cap.
+
 ## Required attempt evidence
 
 - Case/check ID, modality, repetition, sampling controls, concurrency and token

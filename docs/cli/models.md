@@ -159,6 +159,31 @@ anvil-serving models pull OWNER/REPO --revision 40_HEX_COMMIT \
   --cache-dir /operator/model-cache/hub --no-token --confirm --json
 ```
 
+For an archive-first native pull, configure `ANVIL_MODEL_ARCHIVE_CLIENT` with
+the absolute path to an operator-trusted executable. Add `--archive` to both
+commands above. Always use `--no-token`. This option excludes Docker, Xet and
+`--hf-executable`. Anvil does not fall back to the public Hub.
+
+The archive client is trusted to report complete metadata and access the
+archive. Install it only from a trusted source. The client inherits only
+`HOME`, `PATH`, `USERPROFILE`, `SYSTEMROOT`, `TEMP` and `TMP` when present.
+Use a user-owned configuration file for provider settings, including proxies
+and custom trust roots. Even a preview executes the client's
+read-only `inspect OWNER/REPO --revision COMMIT` operation with any include and
+exclude globs. Return one JSON object on stdout within 120 seconds and 16 MiB.
+It must contain `id` (repository), `sha` (commit), and Hub-compatible `siblings`
+with `rfilename`, `size`, and either `blobId` or `lfs` with `size` and `sha256`.
+A provider may look up upstream metadata on an archive miss.
+
+After confirmation and disk admission, Anvil runs the same client with
+`download OWNER/REPO --revision COMMIT --cache-dir PATH` and the same globs.
+The provider must check `ANVIL_ARCHIVE_SELECTION_SHA256` before transferring.
+This is the SHA-256 of Python's default `json.dumps` encoding of the selected
+`[path, byte_count, lowercase_digest]` rows sorted by path, encoded as UTF-8.
+Populate the archive on a miss and materialize the exact selection in the
+native hub cache. Anvil independently checks file bytes against the provider's
+inventory and retains its normal receipt. No model is loaded or promoted.
+
 For a public repository whose files require Xet, add `--xet`. This explicit
 native-only opt-in keeps Xet scratch under the declared cache filesystem for
 the one writer-held download and removes that owned scratch afterward. HTTP is

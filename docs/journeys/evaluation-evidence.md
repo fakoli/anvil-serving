@@ -9,6 +9,21 @@ compare later.
 Evidence informs a decision; it never makes one. A passing run does not change
 a serve, a route, or a promotion.
 
+## Decide whether a faster model is an upgrade
+
+A model can produce text quickly and still leave you waiting while it
+reads a large project. It can also answer a chat prompt correctly and
+fail to call the tool your editor needs. A single tokens-per-second
+figure hides both problems.
+
+Start a [candidate endpoint](model-serving.md) and replay a representative
+task with the same input and tool definitions. Check whether the tool call
+succeeded, how long the first response took and when the task finished.
+Keep the results alongside the model settings so you can explain a
+[promotion decision](../MODEL-PROMOTION.md) or revisit it later.
+
+[Explore all journeys](index.md)
+
 <!-- product-journey:evaluation-evidence -->
 
 ## Select your retained evidence
@@ -37,6 +52,7 @@ published findings instead, open [Benchmark results](../benchmarks/results.md).
 
 ## Go deeper
 
+- [AST code-section retrieval (`v5`)](../context-v5-retrieval.md) — visual walkthrough for the Rust `anvil-context` engine, automatic workspace mode across Pi/OMP/Hermes, offline/live evidence, and KV-preserving turn-1 packing
 - [Benchmark results](../benchmarks/results.md) — every published finding as one record, with charts
 - [Methodology and evidence rules](../benchmarks/methodology.md)
 - [Context, agentic, and SWE jobs](../benchmarks/context-agentic-swe.md)

@@ -412,6 +412,26 @@ class QualityPlan:
 
     suites: tuple[str, ...]
     context_targets: tuple[int, ...]
+    item_max_tokens: dict[str, int]
+
+    def prompt_cap(self, max_model_len, default_completion, margin):
+        # File-only runs may specify a smaller cap on every item.
+        largest = max(self.item_max_tokens.values(), default=0)
+        if any(suite != "voice" for suite in self.suites):
+            largest = max(largest, default_completion)
+        if not largest:
+            return None
+        try:
+            cap = ctx_cap(max_model_len, largest, margin)
+        except ValueError as exc:
+            raise ValueError(
+                f"Quality output budget ({largest}) plus context margin ({margin}) "
+                f"leaves no prompt space in {max_model_len} tokens. Reduce the item "
+                "budget or set --visible-answer-tokens and --reasoning-headroom-tokens."
+            ) from exc
+        if largest != default_completion and ("chat" in self.suites or "context" in self.suites):
+            return ctx_cap(max_model_len, default_completion, margin)
+        return cap
 
 
 def validate_eval_work_plan(args, suite_spec):
@@ -426,34 +446,36 @@ def validate_eval_work_plan(args, suite_spec):
         minimum = 1 if flag == "--max-tokens" else 0
         if not minimum <= value <= maximum:
             raise ValueError("%s must be from %d through %d" % (flag, minimum, maximum))
-    if ("chat" in selected or "context" in selected) and (
+    probes = len(context_targets) if "chat" in selected or "context" in selected else 0
+    if probes and (
             sum(context_targets) > _MAX_TOTAL_CONTEXT_TARGET_TOKENS):
         raise ValueError(
             "quality context plan exceeds %d aggregate prompt tokens"
             % _MAX_TOTAL_CONTEXT_TARGET_TOKENS
         )
-    budgets = []
-    if "intelligence" in selected:
-        budgets.extend(eval_budget({}, args) for _ in INTELLIGENCE_PROMPTS)
-    if "tool" in selected:
-        budgets.append(eval_budget({}, args))
-    if "session" in selected:
-        budgets.append(eval_budget({}, args))
-    if suite_spec:
-        budgets.extend(eval_budget(item, args) for item in suite_spec["evals"])
-    attempt_count = len(budgets) * args.eval_repetitions
+    default_completion = eval_budget({}, args)["max_completion_tokens"]
+    builtin_count = len(INTELLIGENCE_PROMPTS) if "intelligence" in selected else 0
+    builtin_count += sum(name in selected for name in ("tool", "session"))
+    item_max_tokens = {
+        item["id"]: eval_budget(item, args)["max_completion_tokens"]
+        for item in (suite_spec["evals"] if suite_spec else [])
+    }
+    # Chat and context share one probe per target, independent of repetitions.
+    attempt_count = (builtin_count + len(item_max_tokens)) * args.eval_repetitions + probes
     if attempt_count > _MAX_TOTAL_EVAL_ATTEMPTS:
         raise ValueError(
             "quality plan exceeds %d total attempts" % _MAX_TOTAL_EVAL_ATTEMPTS
         )
-    requested_tokens = sum(item["max_completion_tokens"] for item in budgets)
-    requested_tokens *= args.eval_repetitions
+    per_repeat = builtin_count * default_completion + sum(item_max_tokens.values())
+    requested_tokens = per_repeat * args.eval_repetitions + probes * default_completion
     if requested_tokens > _MAX_TOTAL_QUALITY_TOKENS:
         raise ValueError(
             "quality plan exceeds %d requested completion tokens"
             % _MAX_TOTAL_QUALITY_TOKENS
         )
-    return QualityPlan(tuple(selected), tuple(context_targets))
+    plan = QualityPlan(tuple(selected), tuple(context_targets), item_max_tokens)
+    plan.prompt_cap(args.max_model_len, default_completion, args.margin)
+    return plan
 
 # measured subagent ctx percentiles (from role_split): rough inverse-CDF sampler
 SUBAGENT_CTX = [
@@ -497,26 +519,20 @@ def run_bakeoff(
     # --suite-file alone runs ONLY the external suite: the default chat/context
     # probe must be opted into (--suite chat) so an unrelated probe failure can
     # never pollute external-suite evidence (or trip the notebook no_failures gate).
-    suites = list(
-        plan.suites
-        if plan is not None
-        else parse_csv(a.suite, default=[] if suite_spec else ["chat"])
-    )
+    if plan is None:
+        plan = validate_eval_work_plan(a, suite_spec)
+    suites = list(plan.suites)
     known_suites = {"chat", "context", "tool", "session", "intelligence", "voice"}
     unknown_suites = sorted(set(suites) - known_suites)
     if unknown_suites:
         raise ValueError("unknown quality suite(s): %s" % ", ".join(unknown_suites))
-    context_targets = list(
-        plan.context_targets
-        if plan is not None
-        else parse_context_targets(a.context_targets)
-    )
+    context_targets = list(plan.context_targets)
     max_model_len = a.max_model_len or detect_context_limit(
         a.base_url, a.model, api_key
     )
     quality_budget = eval_budget({}, a)
     completion_cap = quality_budget["max_completion_tokens"]
-    cap = ctx_cap(max_model_len, completion_cap, a.margin)
+    cap = plan.prompt_cap(max_model_len, completion_cap, a.margin)
     ctk, reasoning_effort, thinking_section = resolve_thinking_settings(a)
     control_kwargs = _request_control_kwargs(ctk, reasoning_effort)
     sampling_section = resolve_sampling_settings(a)
@@ -979,11 +995,8 @@ def run_bakeoff(
             "repetitions": a.eval_repetitions,
             "minimum_pass_rate": a.eval_min_pass_rate,
             "minimum_comparable_repetitions": _MIN_COMPARABLE_REPETITIONS,
-            "visible_answer_tokens": a.visible_answer_tokens or 256,
-            "reasoning_headroom_tokens": (
-                a.reasoning_headroom_tokens
-                if a.reasoning_headroom_tokens is not None else 0
-            ),
+            "visible_answer_tokens": quality_budget["visible_answer_tokens"],
+            "reasoning_headroom_tokens": quality_budget["reasoning_headroom_tokens"],
             "budget_semantics": (
                 "visible_answer_tokens plus reasoning_headroom_tokens are sent as one "
                 "max_tokens cap; the endpoint does not hard-partition the channels"

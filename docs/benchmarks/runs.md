@@ -1,5 +1,19 @@
 # Benchmark run catalog
 
+## 2026-12-20 DeepSeek V4.1 Flash QAD — Patched Flare v0.7.7
+
+| Capability | Measured configuration | Evidence | Decision | Reports |
+| --- | --- | --- | --- | --- |
+| Text, tools, vision, cache-salt | Flash 1214 QAD · Flare `v0.7.7` (`7af4768127` + `ff8441ea`) · non-DCP TP2 · 2× RTX PRO 6000 Max-Q · 256 GB host | `functional`, `capacity`, `quality` · LIL `standard/1` (`11/11`), `3×` `32K` quality (`9/9`), `cache_salt` smoke | `current`, `promoted` · `0.7.5-lil-dcp` `rollback` | [Dossier](models/deepseek-v41-flash.md) · [Finding](../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077.md) |
+
+## 2026-12-17 DeepSeek V4.1 Flash QAD
+
+| Capability | Measured configuration | Evidence | Decision | Reports |
+| --- | --- | --- | --- | --- |
+| Text, tools and vision | Flash 1214 QAD vs pre-QAD · non-DCP TP2 · 2× RTX PRO 6000 Max-Q · 256 GB host | `functional`, `capacity` · paired standard and diagnostic tuning | QAD `current`, `promoted` · tuning `no-promotion` | [Dossier](models/deepseek-v41-flash.md) · [Finding](../findings/2026-12-17-deepseek-v41-flash-1214-qad.md) |
+| Text performance | Flash 1214 · 2× RTX PRO 6000 Max-Q · TP2 | LIL `standard/1` · two public submissions | `no-promotion` · separate runs | [Dossier](models/deepseek-v41-flash.md) · [Public LIL comparison](../findings/2026-12-17-deepseek-v41-flash-1214-qad.md#public-local-inference-lab-comparison) · [Pre-QAD](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p) · [QAD](https://docker.local-inference-lab.ai/bench/runs/qPg-Mlm-bgnK) |
+| Text quality | Flash 1214 QAD only · 2× RTX PRO 6000 Max-Q | `quality` · 45 attempts across three output budgets | `no-promotion` · diagnostic | [Results](../findings/2026-12-17-deepseek-v41-flash-1214-qad.md#qad-output-budgets) |
+
 ## 2026-12-15 DeepSeek V4.1 Flash upgrade
 
 | Capability | Measured configuration | Evidence | Decision | Reports |

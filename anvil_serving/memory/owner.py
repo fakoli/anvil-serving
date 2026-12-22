@@ -111,11 +111,13 @@ def _grant_from(value):
 
 
 def _check_fleet_grant(snapshot, grant, *, existing=False):
-    """Keep fixed fleet access separate from short-lived borrowed bot access."""
+    """Keep fixed fleet access separate from explicit, revocable bot grants."""
     if grant.bank_id != "fleet-imported":
         return
-    if (grant.subject_kind != "bot" or grant.permanent or grant.expires_at is None
-            or (not existing and not timedelta(0) < grant.expires_at - grant.starts_at <= timedelta(hours=24))
+    if (grant.subject_kind != "bot"
+            or (grant.permanent and grant.expires_at is not None)
+            or (not grant.permanent and (grant.expires_at is None
+                or (not existing and not timedelta(0) < grant.expires_at - grant.starts_at <= timedelta(hours=24))))
             or not grant.operations or not grant.operations <= {"recall", "retain"}
             or not any(bank.bank_id == grant.bank_id and bank.owner_kind == "service" for bank in snapshot.banks)
             or not any(binding.subject == grant.subject and binding.home_bank != grant.bank_id

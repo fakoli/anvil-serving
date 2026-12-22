@@ -167,6 +167,31 @@ def _inventory(repo_id, revision, include, exclude, token, opener):
     except Exception as exc:
         # Transport exceptions can include credential-bearing request details.
         raise NativePullError("Hugging Face inventory request failed (%s)" % type(exc).__name__) from None
+    return _selection(data, endpoint, revision, include, exclude)
+
+
+def _archive_inventory(argv, env, revision, include, exclude):
+    # A configured provider is trusted to report the complete pinned inventory.
+    # It never receives an HF credential or a writable cache path during inspection.
+    try:
+        with tempfile.TemporaryFile() as output:
+            result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=output,
+                                    stderr=subprocess.DEVNULL, env=env, timeout=120)
+            output.seek(0)
+            raw = output.read(_MAX_METADATA_BYTES + 1)
+        if result.returncode or len(raw) > _MAX_METADATA_BYTES:
+            raise NativePullError("archive inspection failed or exceeded the metadata limit")
+        data = json.loads(raw)
+    except NativePullError:
+        raise
+    except (OSError, subprocess.TimeoutExpired, ValueError, RecursionError):
+        raise NativePullError("archive client did not return valid inventory") from None
+    if not isinstance(data, dict) or data.get("id") != argv[2]:
+        raise NativePullError("archive inventory did not match the requested repository")
+    return _selection(data, "archive", revision, include, exclude)
+
+
+def _selection(data, endpoint, revision, include, exclude):
     if not isinstance(data, dict) or data.get("sha") != revision:
         raise NativePullError("remote inventory did not resolve the exact pinned revision")
     siblings = data.get("siblings")
@@ -442,7 +467,7 @@ def _diagnostic(value: str, secrets: list[str]) -> str:
 
 def pull(repo_id, revision, cache_dir, *, hf_executable=None, include=None, exclude=None,
          token=None, no_token=False, headroom_bytes=5 * 1024**3, evidence_out=None,
-         dry_run=False, xet=False, _environ=None, _open=None, _run=None, _disk_usage=None):
+         dry_run=False, xet=False, archive=False, _environ=None, _open=None, _run=None, _disk_usage=None):
     """Return a machine-readable preview or retained, independently verified pull.
 
     Apply callers must supply the CLI's authorization gate. The native module
@@ -467,8 +492,16 @@ def pull(repo_id, revision, cache_dir, *, hf_executable=None, include=None, excl
     snapshot = repo / "snapshots" / revision
     opener = _open or urllib.request.urlopen
     usage = _disk_usage or shutil.disk_usage
+    if archive:
+        if not no_token or token or xet or hf_executable is not None:
+            raise NativePullError("archive acquisition requires --no-token and no HF downloader options")
+        client = environ.get("ANVIL_MODEL_ARCHIVE_CLIENT", "")
+        if not os.path.isabs(client) or not os.path.isfile(client) or not os.access(client, os.X_OK):
+            raise NativePullError("set ANVIL_MODEL_ARCHIVE_CLIENT to a trusted absolute executable path")
+        environ = {k: environ[k] for k in ("HOME", "PATH", "USERPROFILE", "SYSTEMROOT", "TEMP", "TMP")
+                   if k in environ}
     try:
-        executable = _executable(hf_executable, environ)
+        executable = str(Path(client).resolve()) if archive else _executable(hf_executable, environ)
     except NativePullError as refusal:
         if not dry_run:
             raise
@@ -484,19 +517,28 @@ def pull(repo_id, revision, cache_dir, *, hf_executable=None, include=None, excl
                                         else "native model pull filesystem operation failed")
         raise NativePullError(str(refusal), **details) from None
     receipt = _receipt_path(cache, encoded, revision, evidence_out)
-    argv = [executable, "download", repo_id, "--revision", revision, "--cache-dir", str(cache)]
+    filters = []
     if include:
-        argv += ["--include", include]
+        filters += ["--include", include]
     if exclude:
-        argv += ["--exclude", exclude]
-    inventory = _inventory(repo_id, revision, include, exclude,
-                           None if no_token or dry_run else token, opener)
+        filters += ["--exclude", exclude]
+    argv = [executable, "download", repo_id, "--revision", revision, "--cache-dir", str(cache), *filters]
+    identity = _executable_identity(executable) if archive else None
+    if archive:
+        inspect = [executable, "inspect", repo_id, "--revision", revision, *filters]
+        inventory = _archive_inventory(inspect, environ, revision, include, exclude)
+        # Bind apply to the admitted set even if the provider refreshes its catalog.
+        entries = [[f["path"], f["size_bytes"], f["expected_hash"]] for f in inventory["files"]]
+        environ["ANVIL_ARCHIVE_SELECTION_SHA256"] = hashlib.sha256(json.dumps(entries).encode()).hexdigest()
+    else:
+        inventory = _inventory(repo_id, revision, include, exclude,
+                               None if no_token or dry_run else token, opener)
     preflight = _preflight(cache, repo, snapshot, inventory, headroom_bytes, usage)
     result = {"schema_version": "native-model-pull/v1", "backend": "native",
               "status": "preview", "exit_code": 0, "repo_id": repo_id, "revision": revision,
               "cache_dir": str(cache), "snapshot_path": str(snapshot), "hf_argv": argv,
-              "transport": "xet" if xet else "http",
-              "downloader_identity": _executable_identity(executable),
+              "transport": "archive" if archive else "xet" if xet else "http",
+              "downloader_identity": identity or _executable_identity(executable),
               "inventory": inventory, "preflight": preflight,
               "token_mode": "disabled" if no_token else "declared_secret_reference",
               "verification": {"status": "deferred"}, "retained_result": None,
@@ -515,12 +557,13 @@ def pull(repo_id, revision, cache_dir, *, hf_executable=None, include=None, excl
         if token and not no_token:
             environ["HF_TOKEN"] = token
         environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1" if no_token or not token else "0"
-        environ["HF_ENDPOINT"] = "https://huggingface.co"
+        if not archive:
+            environ["HF_ENDPOINT"] = "https://huggingface.co"
         environ["HF_HUB_DISABLE_XET"] = "0" if xet else "1"
         environ["HF_HUB_DISABLE_UPDATE_CHECK"] = "1"
-        result["downloader_version"] = _downloader_version(executable, environ)
+        result["downloader_version"] = "archive/v1" if archive else _downloader_version(executable, environ)
         if result["downloader_identity"] != _executable_identity(executable):
-            raise NativePullError("hf executable changed before download")
+            raise NativePullError("downloader executable changed before download" if archive else "hf executable changed before download")
         with os.fdopen(_reserve_receipt(receipt), "r+b") as receipt_handle:
             receipt_descriptor = receipt_handle.fileno()
             _write_receipt(receipt, result, receipt_descriptor)
@@ -540,6 +583,8 @@ def pull(repo_id, revision, cache_dir, *, hf_executable=None, include=None, excl
                     })
                 kwargs = {"env": environ, "stdout": subprocess.PIPE, "stderr": errors,
                           "text": True, "encoding": "utf-8", "errors": "replace", "check": False}
+                if archive:
+                    kwargs.update(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 if os.name != "nt":
                     kwargs["pass_fds"] = (lock_descriptor,)
                 try:
@@ -547,7 +592,7 @@ def pull(repo_id, revision, cache_dir, *, hf_executable=None, include=None, excl
                     rc = int(completed.returncode)
                 except OSError as exc:
                     result.update(status="download_failed", exit_code=127,
-                                  error="could not execute installed hf (%s)" % type(exc).__name__)
+                                  error=("could not execute archive client (%s)" if archive else "could not execute installed hf (%s)") % type(exc).__name__)
                 else:
                     if rc:
                         errors.seek(0, os.SEEK_END)
@@ -555,7 +600,7 @@ def pull(repo_id, revision, cache_dir, *, hf_executable=None, include=None, excl
                         detail = errors.read().decode("utf-8", errors="replace")
                         detail += str(getattr(completed, "stderr", "") or "")[-4096:]
                         result.update(status="download_failed", exit_code=rc,
-                                      error="hf download failed; cache bytes retained for resumption",
+                                      error="archive transfer failed; check provider status" if archive else "hf download failed; cache bytes retained for resumption",
                                       downloader_error=_diagnostic(detail, secrets))
                     else:
                         try:

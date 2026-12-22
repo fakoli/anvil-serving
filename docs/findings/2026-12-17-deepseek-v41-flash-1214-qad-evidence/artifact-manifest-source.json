@@ -1,0 +1,260 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set-source/v1",
+  "output": "artifact-manifest.json",
+  "closed_inventory": true,
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 1 MiB",
+  "campaign": {
+    "id": "2026-12-17-deepseek-v41-flash-1214-qad",
+    "date": "2026-12-17",
+    "evidence_labels": [
+      "functional",
+      "capacity",
+      "quality"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "anvil-serving.benchmark/v1",
+    "lil-bench-result/1",
+    "anvil-serving.benchmark-decision-summary/v1",
+    "anvil-serving.benchmark-graph-manifest/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        "README.md"
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        "source-registry.json"
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        "workloads.json",
+        "graph-manifest.json",
+        "raw/budget-suite.json"
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        "run-plan.json",
+        "forecast.md",
+        "feasibility.json",
+        "coverage-and-gaps.md"
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        "configuration.json",
+        "provenance.json"
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        "raw/final-routed.json",
+        "raw/llm.auxiliary.json",
+        "raw/llm.primary.json",
+        "raw/old-core.json",
+        "raw/old-long.json",
+        "raw/old-multi.json",
+        "raw/old-quality.json",
+        "raw/old-single.json",
+        "raw/old-standard.json",
+        "raw/old-vision.json",
+        "raw/pretrial-counters.prom",
+        "raw/qad-core.json",
+        "raw/qad-long.json",
+        "raw/qad-multi.json",
+        "raw/qad-quality.json",
+        "raw/qad-single.json",
+        "raw/qad-standard.json",
+        "raw/qad-vision.json",
+        "raw/ram-attribution.json",
+        "raw/scout/base.0.1.json",
+        "raw/scout/base.0.1.telemetry.json",
+        "raw/scout/base.0.16.json",
+        "raw/scout/base.0.16.telemetry.json",
+        "raw/scout/base.0.8.json",
+        "raw/scout/base.0.8.telemetry.json",
+        "raw/scout/base.1.1.json",
+        "raw/scout/base.1.1.telemetry.json",
+        "raw/scout/base.1.16.json",
+        "raw/scout/base.1.16.telemetry.json",
+        "raw/scout/base.1.8.json",
+        "raw/scout/base.1.8.telemetry.json",
+        "raw/scout/base.2.1.json",
+        "raw/scout/base.2.1.telemetry.json",
+        "raw/scout/base.2.16.json",
+        "raw/scout/base.2.16.telemetry.json",
+        "raw/scout/base.2.8.json",
+        "raw/scout/base.2.8.telemetry.json",
+        "raw/scout/base.identity.json",
+        "raw/scout/base.preflight.json",
+        "raw/scout/interactive.0.1.json",
+        "raw/scout/interactive.0.1.telemetry.json",
+        "raw/scout/interactive.0.16.json",
+        "raw/scout/interactive.0.16.telemetry.json",
+        "raw/scout/interactive.0.8.json",
+        "raw/scout/interactive.0.8.telemetry.json",
+        "raw/scout/interactive.1.1.json",
+        "raw/scout/interactive.1.1.telemetry.json",
+        "raw/scout/interactive.1.16.json",
+        "raw/scout/interactive.1.16.telemetry.json",
+        "raw/scout/interactive.1.8.json",
+        "raw/scout/interactive.1.8.telemetry.json",
+        "raw/scout/interactive.2.1.json",
+        "raw/scout/interactive.2.1.telemetry.json",
+        "raw/scout/interactive.2.16.json",
+        "raw/scout/interactive.2.16.telemetry.json",
+        "raw/scout/interactive.2.8.json",
+        "raw/scout/interactive.2.8.telemetry.json",
+        "raw/scout/interactive.identity.json",
+        "raw/scout/interactive.preflight.json",
+        "raw/scout/long.0.1.json",
+        "raw/scout/long.0.1.telemetry.json",
+        "raw/scout/long.0.16.json",
+        "raw/scout/long.0.16.telemetry.json",
+        "raw/scout/long.0.8.json",
+        "raw/scout/long.0.8.telemetry.json",
+        "raw/scout/long.1.1.json",
+        "raw/scout/long.1.1.telemetry.json",
+        "raw/scout/long.1.16.json",
+        "raw/scout/long.1.16.telemetry.json",
+        "raw/scout/long.1.8.json",
+        "raw/scout/long.1.8.telemetry.json",
+        "raw/scout/long.2.1.json",
+        "raw/scout/long.2.1.telemetry.json",
+        "raw/scout/long.2.16.json",
+        "raw/scout/long.2.16.telemetry.json",
+        "raw/scout/long.2.8.json",
+        "raw/scout/long.2.8.telemetry.json",
+        "raw/scout/long.identity.json",
+        "raw/scout/long.preflight.json",
+        "raw/scout/no-draft-failure.txt",
+        "raw/scout/restore.0.1.json",
+        "raw/scout/restore.0.1.telemetry.json",
+        "raw/scout/restore.0.16.json",
+        "raw/scout/restore.0.16.telemetry.json",
+        "raw/scout/restore.0.8.json",
+        "raw/scout/restore.0.8.telemetry.json",
+        "raw/scout/restore.1.1.json",
+        "raw/scout/restore.1.1.telemetry.json",
+        "raw/scout/restore.1.16.json",
+        "raw/scout/restore.1.16.telemetry.json",
+        "raw/scout/restore.1.8.json",
+        "raw/scout/restore.1.8.telemetry.json",
+        "raw/scout/restore.2.1.json",
+        "raw/scout/restore.2.1.telemetry.json",
+        "raw/scout/restore.2.16.json",
+        "raw/scout/restore.2.16.telemetry.json",
+        "raw/scout/restore.2.8.json",
+        "raw/scout/restore.2.8.telemetry.json",
+        "raw/scout/restore.identity.json",
+        "raw/scout/restore.preflight.json",
+        "raw/scout/routed.json",
+        "raw/scout/short.0.1.json",
+        "raw/scout/short.0.1.telemetry.json",
+        "raw/scout/short.0.16.json",
+        "raw/scout/short.0.16.telemetry.json",
+        "raw/scout/short.0.8.json",
+        "raw/scout/short.0.8.telemetry.json",
+        "raw/scout/short.1.1.json",
+        "raw/scout/short.1.1.telemetry.json",
+        "raw/scout/short.1.16.json",
+        "raw/scout/short.1.16.telemetry.json",
+        "raw/scout/short.1.8.json",
+        "raw/scout/short.1.8.telemetry.json",
+        "raw/scout/short.2.1.json",
+        "raw/scout/short.2.1.telemetry.json",
+        "raw/scout/short.2.16.json",
+        "raw/scout/short.2.16.telemetry.json",
+        "raw/scout/short.2.8.json",
+        "raw/scout/short.2.8.telemetry.json",
+        "raw/scout/short.identity.json",
+        "raw/scout/short.preflight.json",
+        "raw/scout/throughput.0.1.json",
+        "raw/scout/throughput.0.1.telemetry.json",
+        "raw/scout/throughput.0.16.json",
+        "raw/scout/throughput.0.16.telemetry.json",
+        "raw/scout/throughput.0.8.json",
+        "raw/scout/throughput.0.8.telemetry.json",
+        "raw/scout/throughput.1.1.json",
+        "raw/scout/throughput.1.1.telemetry.json",
+        "raw/scout/throughput.1.16.json",
+        "raw/scout/throughput.1.16.telemetry.json",
+        "raw/scout/throughput.1.8.json",
+        "raw/scout/throughput.1.8.telemetry.json",
+        "raw/scout/throughput.2.1.json",
+        "raw/scout/throughput.2.1.telemetry.json",
+        "raw/scout/throughput.2.16.json",
+        "raw/scout/throughput.2.16.telemetry.json",
+        "raw/scout/throughput.2.8.json",
+        "raw/scout/throughput.2.8.telemetry.json",
+        "raw/scout/throughput.identity.json",
+        "raw/scout/throughput.preflight.json",
+        "raw/vision.general.json",
+        "raw/vision.ocr.json",
+        "graphs/schedulers.svg",
+        "graphs/schedulers.json",
+        "raw/budget-attempts.json"
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        "friction-log.md"
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        "restoration.json"
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        "summary.json",
+        "measurements.json",
+        "derive.py"
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "publication-summary",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No social or compact publication copy was requested. The dated finding is the public report."
+    }
+  ]
+}

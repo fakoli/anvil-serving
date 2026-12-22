@@ -341,3 +341,11 @@ retains its limits and failure but cannot satisfy that condition. Missing or
 non-measured required values must appear in `summary.json` and the coverage
 matrix, and limit the claim to the completed scope. Neither completion state
 authorizes a serve, route, client catalog, deployment, or promotion.
+
+For a mixed diagnostic campaign whose native reports must not form a combined
+capacity sweep, set `capacity_plot_exclusion_reason` to nonempty text in
+`summary.json`. The generated record retains artifact counts, failures,
+workloads, headline values and the reason, while the capacity explorer omits
+its points and selector entry. This does not rewrite native eligibility flags
+or affect the separate comparison-picker catalog. Omit the field for normal
+plot inclusion. An empty or non-text reason is an error.

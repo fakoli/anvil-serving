@@ -9,6 +9,32 @@ GPUs are unchanged. Every entry below dated before 2026-12-13 was measured with
 margins, including the 2026-12-05 `keep 128 GB` result, describe that earlier
 configuration and are not current limits. The following campaign used the larger memory.
 
+## 2026-12-20 — Flash 1214 QAD on patched Flare v0.7.7
+
+Measured on the same two 96 GB Max-Q GPUs at 300 W each with 256 GB host RAM.
+The [Flare v0.7.7 upgrade finding](../../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077.md)
+held checkpoint `41a528b8` fixed while moving from `0.7.5-lil-dcp` to patched
+`v0.7.7` (`7af4768127` + `ff8441ea`): LIL `standard/1` stayed within −1.9% to +3.0%
+(`11/11`, `0` errors), `9/9` `32K` quality passed, `cache_salt` isolation passed,
+and GPU KV pool moved from `11,141,120` to `10,252,672` tokens (−8.0%).
+[Model dossier](../models/deepseek-v41-flash.md).
+
+<!-- benchmark-records:metrics:2026-12-20-deepseek-v41-flash-1214-qad-flare-v077 -->
+
+## 2026-12-17 — Flash 1214 QAD comparison
+
+Measured on the same two 96 GB Max-Q GPUs at 300 W each with 256 GB host RAM.
+The [QAD finding](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md) separates sustained decode,
+completion diagnostics and scheduler screening. Host available RAM fell slightly
+even though container accounting fell sharply. No extra cache allocation followed.
+[Model dossier](../models/deepseek-v41-flash.md).
+
+[Public LIL comparison](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md#public-local-inference-lab-comparison) · [Pre-QAD](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p) · [QAD](https://docker.local-inference-lab.ai/bench/runs/qPg-Mlm-bgnK). Single-stream decode gained 4.6–6.1% across the three contexts. At 16 streams, throughput stayed within 0.8% of pre-QAD.
+
+The [QAD output budget test](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md#qad-output-budgets) recorded five truncations at 8K and none at 32K or 64K across five prompts repeated three times per budget.
+
+<!-- benchmark-records:metrics:2026-12-17-deepseek-v41-flash-1214-qad -->
+
 ## 2026-12-15 — Flash 1214 with 256 GB of host RAM
 
 Two 96 GB Max-Q GPUs shared the model over PCIe 5.0 x16 at 300 W per GPU.

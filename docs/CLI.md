@@ -138,7 +138,7 @@ required operands, choices, and defaults.
 | `init` | Scaffold the operational config home (or a single-model bring-up with --single-model). | `mutate` / `bounded` | - |
 | `models` | Manage model catalog, artifacts, and recipes. | `read` / `bounded` | - |
 | `models sync` | Sync the model catalog. | `mutate` / `bounded` | `--dry-run`<br>`--confirm` |
-| `models pull` | Pull a model artifact. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--native-stage`<br>`--cache-dir`<br>`--hf-executable`<br>`--evidence-out`<br>`--revision`<br>`--include`<br>`--exclude`<br>`--token-env`<br>`--token-file`<br>`--no-token`<br>`--headroom-gib`<br>`--xet`<br>`--volume`<br>`--image`<br>`--expected-bytes`<br>`--memory-mib`<br>`--memory-swap-mib` |
+| `models pull` | Pull a model artifact. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--native-stage`<br>`--cache-dir`<br>`--hf-executable`<br>`--evidence-out`<br>`--revision`<br>`--include`<br>`--exclude`<br>`--token-env`<br>`--token-file`<br>`--no-token`<br>`--headroom-gib`<br>`--xet`<br>`--archive`<br>`--volume`<br>`--image`<br>`--expected-bytes`<br>`--memory-mib`<br>`--memory-swap-mib` |
 | `models score` | Rank models from benchmark evidence. | `read` / `bounded` | - |
 | `models recipes` | Manage recorded serve recipes. | `read` / `bounded` | - |
 | `models recipes monitor-sync` | Register one verified running recipe with the local observer. MODEL is a required positional recipe selector. | `mutate` / `bounded` | `--dry-run`<br>`--confirm`<br>`--container`<br>`--registry` |
@@ -211,6 +211,17 @@ required operands, choices, and defaults.
 | `serves logs` | Read bounded model serve logs. | `read` / `bounded` | `--follow` |
 | `serves multiplex` | Run the single-resident model multiplexer. | `process` / `foreground` | - |
 | `router` | Manage the deployed router and its lifecycle. | `read` / `bounded` | - |
+| `router context-owner` | Manage one experimental local context owner (Linux only). | `read` / `bounded` | - |
+| `router context-owner preview` | Preview the reviewed view. | `read` / `bounded` | `--config`<br>`--directory` |
+| `router context-owner start` | Start the local owner. | `mutate` / `bounded` | `--config`<br>`--directory`<br>`--confirm` |
+| `router context-owner inspect` | Inspect owner state. | `read` / `bounded` | `--config`<br>`--directory` |
+| `router context-owner refresh` | Approve and publish the declared view. | `mutate` / `bounded` | `--config`<br>`--directory`<br>`--confirm` |
+| `router context-owner suspend` | Suspend the owner. | `mutate` / `bounded` | `--config`<br>`--directory`<br>`--confirm` |
+| `router context-owner revoke` | Revoke the active view. | `mutate` / `bounded` | `--config`<br>`--directory`<br>`--confirm` |
+| `router context-owner cleanup` | Stop and reclaim owner resources. | `mutate` / `bounded` | `--config`<br>`--directory`<br>`--confirm` |
+| `router context-local` | Prepare or test owner-local scoped context retrieval (POSIX only). | `read` / `foreground` | `--spec`<br>`--question`<br>`--strategy` |
+| `router context-compare` | Compare local context strategies against the selected router (POSIX only). | `mutate` / `foreground` | `--config`<br>`--collection`<br>`--question`<br>`--candidate`<br>`--confirm` |
+| `router context-lab` | Preview or run the local experimental context gateway (POSIX only). | `mutate` / `foreground` | `--config`<br>`--confirm` |
 | `router enroll-bot` | Verify a protected Hindsight bank before enabling its bot key. | `mutate` / `bounded` | `--bank`<br>`--provisioner`<br>`--prepared-tailscale`<br>`--confirm` |
 | `router startup-abort` | Abort one never-admitted failed startup while preserving retained accounting. | `mutate` / `bounded` | `--config`<br>`--preview-out`<br>`--confirm` |
 | `router recovery-status` | Inspect protected custody sidecars without authorizing recovery. | `read` / `bounded` | `--container`<br>`--ledger` |
@@ -275,6 +286,7 @@ required operands, choices, and defaults.
 | `eval benchmark campaign run` | Run one frozen arm with bounded C1 or C4 batches. | `mutate` / `bounded` | `--ownership-id`<br>`--arm`<br>`--confirm` |
 | `eval benchmark campaign report` | Report independent scores and matched populations. | `read` / `bounded` | `--ownership-id` |
 | `eval benchmark campaign cancel` | Persist cancellation and stop only campaign-owned children. | `mutate` / `bounded` | `--ownership-id`<br>`--confirm` |
+| `eval benchmark context-study` | Preview a frozen repository evidence study offline. | `read` / `bounded` | `--manifest`<br>`--stage` |
 | `eval benchmark speed` | Plan realistic SPEED-Bench workloads offline. | `read` / `bounded` | - |
 | `eval benchmark speed plan` | Validate prepared JSONL and print a deterministic offline plan. | `read` / `bounded` | `--manifest`<br>`--categories`<br>`--samples-per-category`<br>`--seed` |
 | `eval benchmark jev` | Replay selected evidence through a shadow Jev pilot. | `read` / `bounded` | `--config`<br>`--allow-export`<br>`--no-jev` |
@@ -417,6 +429,9 @@ required operands, choices, and defaults.
 | `agent run` | Run the loopback Anvil Agent service in the foreground. | `process` / `foreground` | `--config` |
 | `agent validate` | Check the Anvil Agent config and its references offline. | `read` / `bounded` | `--config` |
 | `memory` | Inspect banks and manage scoped memory access. | `read` / `bounded` | - |
+| `memory outbox` | Inspect and reconcile uncertain router receipts on the owner. | `read` / `bounded` | - |
+| `memory outbox show` | List unresolved send receipts without their content. | `read` / `bounded` | `--queue` |
+| `memory outbox settle` | Preview or confirm one reviewed outcome without sending. | `mutate` / `bounded` | `--queue`<br>`--receipt`<br>`--proof`<br>`--proof-sha256`<br>`--confirm` |
 | `memory bank` | Inspect and create memory banks and inspect operation receipts. | `read` / `bounded` | - |
 | `memory bank show` | Show bank status or an operation receipt. | `read` / `bounded` | `--bank`<br>`--receipt` |
 | `memory bank check` | Check a named set through a governed client. | `read` / `bounded` | `--set` |

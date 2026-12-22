@@ -6,6 +6,20 @@ teleprompter or ask you a question through one MCP tool. Speech goes through
 the gateway with a route-bound key, agent credentials stay on your host, and
 nothing is stored.
 
+## Answer a question while you’re away from the keyboard
+
+Imagine a documentation build finishing while you rehearse a presentation.
+Your agent can display a short question asking whether to publish. You
+can decline on the glasses and return to the full report at your desk.
+The assistant still needs permission to perform any requested action.
+
+Use [Anvil Voice](anvil-voice.md) for the speech part of the interaction.
+If you want to keep a record of your own words and edit it later, choose
+[Anvil Scribe](anvil-scribe.md). The [MemoMind guide](../MEMOMIND-GLASSES.md)
+shows both interfaces in the simulator while the plugins await publication.
+
+[Explore all journeys](index.md)
+
 <!-- product-journey:anvil-agent -->
 
 !!! info "Coming soon on MemoMind glasses"

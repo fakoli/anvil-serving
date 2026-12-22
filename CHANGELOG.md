@@ -6,6 +6,37 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-20
+
+### Added
+
+- Opt-in stdlib AST code-section retrieval (`v5` and `rrf-v5`) and `ADR-0052`
+  (client-only retrieval accepted; shared router context gateway kept on
+  `HOLD`), paired with the standalone zero-daemon Rust `anvil-context` engine
+  (`context_engine/`) and automatic workspace mode across Pi, OMP, and Hermes
+  (#953, #955, #956, #957, #958, #959).
+- Strict provider-only `"anvil"` fail-open gating across Pi, OMP, and Hermes
+  (`v1.4.0`), removing private `agent.*` imports and normalizing
+  `custom:<provider>` so `hermes plugins validate` passes with zero warnings
+  (#960, #961, #962).
+- Deferred authorized Anvil Memory write protection across primary inference
+  maintenance and explicit revocable permanent bot grants to the fleet bank
+  (#951, #952).
+- Published the [2026-12-20 DeepSeek V4.1 Flash 1214 QAD Flare `v0.7.7` finding](https://github.com/fakoli/anvil-serving/blob/v3.7.0/docs/findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077.md)
+  (#954).
+
+### Fixed
+
+- `anvil-serving router fleet-status` now treats only `2xx`, `401`, and `403`
+  responses as reachable (`HTTP 5xx` and other non-auth error responses report
+  `health_http_not_ready`), probes replica-tier members, surfaces healthy
+  `[router.unavailable_redirects]` fallbacks without false-failing, and
+  normalizes legacy `3.5.0` container probes on the host (#962, #963).
+- `anvil-context` now streams `git cat-file --batch` stdin concurrently on a
+  scoped writer thread (preventing a bidirectional pipe deadlock on large or
+  concurrent batches) and guards cold-cache `prepare` with kernel
+  `File::try_lock()` single-flight locking (#962).
+
 ## [3.6.0] - 2026-12-14
 
 ### Added

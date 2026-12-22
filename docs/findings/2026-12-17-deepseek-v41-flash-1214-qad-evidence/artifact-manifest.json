@@ -1,0 +1,907 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set/v1",
+  "campaign": {
+    "id": "2026-12-17-deepseek-v41-flash-1214-qad",
+    "date": "2026-12-17",
+    "evidence_labels": [
+      "functional",
+      "capacity",
+      "quality"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "anvil-serving.benchmark/v1",
+    "lil-bench-result/1",
+    "anvil-serving.benchmark-decision-summary/v1",
+    "anvil-serving.benchmark-graph-manifest/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "c0240c4758bb3e432102147165b1d4efee010734e250b950809204edf2704ba0",
+          "bytes": 3642
+        }
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        {
+          "path": "source-registry.json",
+          "sha256": "e103cbd57cffbc29c428e98d7dfd6112c3dd5b551c196bb6de2930ebcf0688e5",
+          "bytes": 2205
+        }
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        {
+          "path": "workloads.json",
+          "sha256": "d7dd4ab17065d62a6581483bacef0586e09707583111bbde64db2351a490d4b2",
+          "bytes": 2258
+        },
+        {
+          "path": "graph-manifest.json",
+          "sha256": "f76acb94a82fe33ea0ee55598767f174fbf12553f53d4552d0f7409a9ce486b2",
+          "bytes": 6022
+        },
+        {
+          "path": "raw/budget-suite.json",
+          "sha256": "4668ec689ac7dcf7a9be27fffc2a7bdf14b9996615de129c40b3b3912ab12848",
+          "bytes": 1671
+        }
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        {
+          "path": "run-plan.json",
+          "sha256": "73b4ad7b5387678ce753d25a3df9f21bcb10443b0973a4ae6179d5a914a237d9",
+          "bytes": 37223
+        },
+        {
+          "path": "forecast.md",
+          "sha256": "a642792873eeb185f5990a1e4cd6993abde4004e4bd19f8557bafe2115c3f0a6",
+          "bytes": 1804
+        },
+        {
+          "path": "feasibility.json",
+          "sha256": "abfa5a062be58b74519e8188a5e592d76034f1af3683b34a85c2bebbc2296c5e",
+          "bytes": 6388
+        },
+        {
+          "path": "coverage-and-gaps.md",
+          "sha256": "885e508e7fbc07779650250ff15d22ca4c3c6b4a9ee389d48dc87e8a938a6036",
+          "bytes": 5704
+        }
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        {
+          "path": "configuration.json",
+          "sha256": "408adc2d81cb28e514b0cd50be63be4839ea7bcf585bb2fcdf2aeb405d2d82da",
+          "bytes": 1945
+        },
+        {
+          "path": "provenance.json",
+          "sha256": "148b80ba1974d508934188ec0c83636559e94fd3536952da9117853af4cec862",
+          "bytes": 36758
+        }
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        {
+          "path": "raw/final-routed.json",
+          "sha256": "da61694d6e05d6e8763981fc6f7eeb681efc484c4f1416701b2787370c011644",
+          "bytes": 1470
+        },
+        {
+          "path": "raw/llm.auxiliary.json",
+          "sha256": "770ec90b4f84713619a138a86cc5bfec7d2c94642e2b1e0290e76df2a6f19ab3",
+          "bytes": 1425
+        },
+        {
+          "path": "raw/llm.primary.json",
+          "sha256": "5af3107bb9a0aa20a7d0f4deb87408b7703192d6f081ea832fc020fa67bf9b08",
+          "bytes": 6684
+        },
+        {
+          "path": "raw/old-core.json",
+          "sha256": "3d52b68664e6e74d9c54e40c76db7a2ab03e2fc969cfc3b1a2b5d1f49c9074cc",
+          "bytes": 16242
+        },
+        {
+          "path": "raw/old-long.json",
+          "sha256": "e06c7c1b54c22bcc77c1889cd85f654dfe918c6492f8519f0a14538bf5ca2b4a",
+          "bytes": 13265
+        },
+        {
+          "path": "raw/old-multi.json",
+          "sha256": "9dd19c5689a5a9077f1135021e26265f3c5bd3684b4d1cbe6f04c1dc867bf772",
+          "bytes": 25213
+        },
+        {
+          "path": "raw/old-quality.json",
+          "sha256": "fa0e57751f37a5892d455f3b4a65ab5dfdbb5ec304dbf4308cd22d26f71ead64",
+          "bytes": 13736
+        },
+        {
+          "path": "raw/old-single.json",
+          "sha256": "63f898f6cdff23e93e09d7359028fb97348c55a2949e447100c980d39ba9455d",
+          "bytes": 16309
+        },
+        {
+          "path": "raw/old-standard.json",
+          "sha256": "6beeacf54ddc50c146b8fa22cb726f4fc46a488dcf006d0fb50457f9b804c1d0",
+          "bytes": 76933
+        },
+        {
+          "path": "raw/old-vision.json",
+          "sha256": "cdf59a568f50bf17fb134abef599ebfbe4e95c00722e6f41c3f38299e4d220b6",
+          "bytes": 4213
+        },
+        {
+          "path": "raw/pretrial-counters.prom",
+          "sha256": "33cdc7a9e7b59de34bd0bbf76129f336ff512a3f6fc2c04825cd2bc251c7868b",
+          "bytes": 15976
+        },
+        {
+          "path": "raw/qad-core.json",
+          "sha256": "7f5c6ffc4a4cc4398ecce1cbbbc45e93409b17d4e6e6d6affdea6225b45309a7",
+          "bytes": 16009
+        },
+        {
+          "path": "raw/qad-long.json",
+          "sha256": "54115459de311fe68f676799d8bb62b6d4ccd527a9ccdce42e2a57df0f704fe6",
+          "bytes": 13563
+        },
+        {
+          "path": "raw/qad-multi.json",
+          "sha256": "c6b77f57ae77bb2200aa08fefb7c5153963b3675e19bed1fc277b1ea7af30522",
+          "bytes": 25478
+        },
+        {
+          "path": "raw/qad-quality.json",
+          "sha256": "71fc5a5534fd3dfaaa30200611b01b22b42895a67e6d0191a4fae8c6bc9be479",
+          "bytes": 13748
+        },
+        {
+          "path": "raw/qad-single.json",
+          "sha256": "a6b686df5cdac028cc2dfbe9436f21c6979cd79a09e0fa939515f3000b6ccfb8",
+          "bytes": 16305
+        },
+        {
+          "path": "raw/qad-standard.json",
+          "sha256": "a06c774d2727e5013ddd73ba9c9261fb1b5760bb720ae0069ca2e436ca491021",
+          "bytes": 77146
+        },
+        {
+          "path": "raw/qad-vision.json",
+          "sha256": "b6151d7cb9d222459e323fe7a270c6d416effe2b5cbd6f97cc06996eca8193ad",
+          "bytes": 4402
+        },
+        {
+          "path": "raw/ram-attribution.json",
+          "sha256": "5e11fb42a59bd5a4a157bde199be95dcc504a6a58ede0050be510660beee4803",
+          "bytes": 1529
+        },
+        {
+          "path": "raw/scout/base.0.1.json",
+          "sha256": "5862e845faaac5da0a99e56db4c6d22f97f2c2bf9de20fa3f9c5c683a4a5c295",
+          "bytes": 13041
+        },
+        {
+          "path": "raw/scout/base.0.1.telemetry.json",
+          "sha256": "d992d18cd821e2f9f31e68da581c87b051187439bc787c8d74164d6b213456c2",
+          "bytes": 45831
+        },
+        {
+          "path": "raw/scout/base.0.16.json",
+          "sha256": "64589d3c41f641d4740a0154a2be65d1414235637bd392d260f5cf420dec76b3",
+          "bytes": 22936
+        },
+        {
+          "path": "raw/scout/base.0.16.telemetry.json",
+          "sha256": "317ef18dc56a8f38f1b68bf81dd6d731a42af1dc385d15ce091704d4354b6f09",
+          "bytes": 103190
+        },
+        {
+          "path": "raw/scout/base.0.8.json",
+          "sha256": "ae973204efe3bd1289806a8cda020f44a3103786497d8159babd6abb23c075d6",
+          "bytes": 16813
+        },
+        {
+          "path": "raw/scout/base.0.8.telemetry.json",
+          "sha256": "e16b014e0907711edb02a4b88196c41a98f18195f99fd53b1d01ce546942293f",
+          "bytes": 68756
+        },
+        {
+          "path": "raw/scout/base.1.1.json",
+          "sha256": "3a47accd51358e6823b593ff1f0cf0a49831cf1cae90fb9382efc5ab325b802b",
+          "bytes": 13050
+        },
+        {
+          "path": "raw/scout/base.1.1.telemetry.json",
+          "sha256": "2c71d0e128651cdce1adc0712c9663ece1c1f5126d5da927581538d032040cc3",
+          "bytes": 34421
+        },
+        {
+          "path": "raw/scout/base.1.16.json",
+          "sha256": "c5fd603f6a4dcc2aec237301f4052c2271ebbc851a502197f4fef3145fc1da51",
+          "bytes": 22903
+        },
+        {
+          "path": "raw/scout/base.1.16.telemetry.json",
+          "sha256": "4d2bd1cdb378a0ef6084c6544532e3eb155d45e18702f0ea9c8050bda080df64",
+          "bytes": 97503
+        },
+        {
+          "path": "raw/scout/base.1.8.json",
+          "sha256": "0ef6f32a0e8c5ee45a6faa5b3bf44891cc13f5620c556f9a42c998631fdf33ac",
+          "bytes": 16856
+        },
+        {
+          "path": "raw/scout/base.1.8.telemetry.json",
+          "sha256": "e33eb72a52d845f9689589b612fe38e5423edbcefb01425d5143d8ae4f51c5fc",
+          "bytes": 45895
+        },
+        {
+          "path": "raw/scout/base.2.1.json",
+          "sha256": "2f09a5ad7885287440a2974f79504880da03a6f800cc7d608c32bb21f47d94a3",
+          "bytes": 13053
+        },
+        {
+          "path": "raw/scout/base.2.1.telemetry.json",
+          "sha256": "fd08316be57c67b5ca6f7236061034944a365c7e52ff0673be11fa4defee2988",
+          "bytes": 51669
+        },
+        {
+          "path": "raw/scout/base.2.16.json",
+          "sha256": "e6350a004f606a8c5bad1a2346a926e4241bd22949301c7aad9686580c7c60ca",
+          "bytes": 22923
+        },
+        {
+          "path": "raw/scout/base.2.16.telemetry.json",
+          "sha256": "8263f1375a4ef57bedb7cc74e3c964acd0f89218a525b9911325793c6a9e63c7",
+          "bytes": 97582
+        },
+        {
+          "path": "raw/scout/base.2.8.json",
+          "sha256": "ef0c7478dd0b99a697f0b384c8fda2d09dac868a91cf5c36ad686aea4966e6ab",
+          "bytes": 16855
+        },
+        {
+          "path": "raw/scout/base.2.8.telemetry.json",
+          "sha256": "e5ee6aea5fa45b8be4f185d413312b0300414a04358148ecc1230ed6923faf27",
+          "bytes": 68853
+        },
+        {
+          "path": "raw/scout/base.identity.json",
+          "sha256": "8241f7fd7b512fd3315e19b149391cc4f9c4603f70d876bb6f21d2c6f3f773e7",
+          "bytes": 453
+        },
+        {
+          "path": "raw/scout/base.preflight.json",
+          "sha256": "4b259041d58a0c51f2b1b5870ed45b0253b98868dabfd9e958b4747d2362e46d",
+          "bytes": 4307
+        },
+        {
+          "path": "raw/scout/interactive.0.1.json",
+          "sha256": "4267a18b4e48747e2ff61b794cbe21d8815ccf6a98978d0093b0313df0d24516",
+          "bytes": 13059
+        },
+        {
+          "path": "raw/scout/interactive.0.1.telemetry.json",
+          "sha256": "58637a4fa9f353e392806dde28d833038d42afd05ecf9e9d6359e6ee64b1323e",
+          "bytes": 32126
+        },
+        {
+          "path": "raw/scout/interactive.0.16.json",
+          "sha256": "a35de0ad6c77639deb6fc2243789c53a543d7004d4d5da8d307307541d95b8d8",
+          "bytes": 22889
+        },
+        {
+          "path": "raw/scout/interactive.0.16.telemetry.json",
+          "sha256": "5aa64d15626948f22fc21773f643055608fc0128f1586a74e6312477c5a791bd",
+          "bytes": 66599
+        },
+        {
+          "path": "raw/scout/interactive.0.8.json",
+          "sha256": "dac71c825d22b97be226e1525ef2c93ade577e3deae062e3c84eee2963a9bcfc",
+          "bytes": 16827
+        },
+        {
+          "path": "raw/scout/interactive.0.8.telemetry.json",
+          "sha256": "e4809a334dd41b0314e32f767672b027b7d2dee74ae7ab156f44f60d1721eb18",
+          "bytes": 43592
+        },
+        {
+          "path": "raw/scout/interactive.1.1.json",
+          "sha256": "871d68d28644f6ccbabdeb46de952e0278ef65071cb4d4c2f06b49abbe42b1d7",
+          "bytes": 13024
+        },
+        {
+          "path": "raw/scout/interactive.1.1.telemetry.json",
+          "sha256": "70c95de206e6b5923ba758d636cf1d6ddac4ca312184bd9dcb0cac648a18d826",
+          "bytes": 26755
+        },
+        {
+          "path": "raw/scout/interactive.1.16.json",
+          "sha256": "89e0d3ccece405579a638e0745a76ac50172e16344a632b9b4a4e4ff78548014",
+          "bytes": 22869
+        },
+        {
+          "path": "raw/scout/interactive.1.16.telemetry.json",
+          "sha256": "c91be8a71245be8266d6796803e38e7d77360a244f659be38fd080def01c009d",
+          "bytes": 84590
+        },
+        {
+          "path": "raw/scout/interactive.1.8.json",
+          "sha256": "6b7a8cb12a048c461206c08dacfa475e2c8f9742daa3710d3476262cfb6dadd4",
+          "bytes": 16835
+        },
+        {
+          "path": "raw/scout/interactive.1.8.telemetry.json",
+          "sha256": "ebe6ff1d0e5a0fc1191e497e44de6b5b0768675e43ca9d42a68ab4a6baad9dc3",
+          "bytes": 49073
+        },
+        {
+          "path": "raw/scout/interactive.2.1.json",
+          "sha256": "94190e5296c2418b645e4044df269757a13df2e71bfde9b321df5c54cc9a515e",
+          "bytes": 13041
+        },
+        {
+          "path": "raw/scout/interactive.2.1.telemetry.json",
+          "sha256": "e5b3eee0f026a6580c26124c40468283c3530e5785eeea8db2d6a874935f8549",
+          "bytes": 35783
+        },
+        {
+          "path": "raw/scout/interactive.2.16.json",
+          "sha256": "3008cf5bb4eeb98cc44e30f67bc57ec1c531252d375060f2d7de337eaf63428a",
+          "bytes": 22915
+        },
+        {
+          "path": "raw/scout/interactive.2.16.telemetry.json",
+          "sha256": "a3c55249f25b1df0f2c0e88bb8e0c0a03ba758392cfd750007d63fcc9a1b289b",
+          "bytes": 71513
+        },
+        {
+          "path": "raw/scout/interactive.2.8.json",
+          "sha256": "75cae3fefa7d2563e7b5ebbaea02bf67ceec8886791e51c8d29689b9e34d6656",
+          "bytes": 16830
+        },
+        {
+          "path": "raw/scout/interactive.2.8.telemetry.json",
+          "sha256": "ea5d7a751309576bcc5ed1c3303806fd32c1eb1d193c5f38508724e06cccdbd6",
+          "bytes": 49118
+        },
+        {
+          "path": "raw/scout/interactive.identity.json",
+          "sha256": "057e2deee6a8fb6d2cd86ec380d293275e9b86b08c99d90d000fffd897299a6b",
+          "bytes": 453
+        },
+        {
+          "path": "raw/scout/interactive.preflight.json",
+          "sha256": "a1b5e7affb8d17e25f2b0a6d91700210cf9719640de2ffadc2eab557323b7d1c",
+          "bytes": 4330
+        },
+        {
+          "path": "raw/scout/long.0.1.json",
+          "sha256": "aac547ed66929717373dc39955167dee7b34d73c25e5ee5912a16352dfdeef8f",
+          "bytes": 13003
+        },
+        {
+          "path": "raw/scout/long.0.1.telemetry.json",
+          "sha256": "a0e7dd6077d7104f2d06cd403e741ef78f33467b1c1843ef70d82baddb33fbb8",
+          "bytes": 19385
+        },
+        {
+          "path": "raw/scout/long.0.16.json",
+          "sha256": "52b098073ab5d160ef807adf2e4e916c8ff6a2abc79d9ff34be7d19044ad68c6",
+          "bytes": 22895
+        },
+        {
+          "path": "raw/scout/long.0.16.telemetry.json",
+          "sha256": "11abda6e98baf833084bf610e6a97c6af0cb83effafbef623476e12a4b0fe8a3",
+          "bytes": 58109
+        },
+        {
+          "path": "raw/scout/long.0.8.json",
+          "sha256": "c25f0385672d5a0cf7c995b19a6d8c48fac41ff7eba63994a14b6741ef1aa4ac",
+          "bytes": 16836
+        },
+        {
+          "path": "raw/scout/long.0.8.telemetry.json",
+          "sha256": "460008f4a238b911dd698393d1bba5aefd8a0b057e3ef4702f3ef20c7ec3c76e",
+          "bytes": 38439
+        },
+        {
+          "path": "raw/scout/long.1.1.json",
+          "sha256": "cc24d120711d3dca042c1d7066e6186dd9b136c18f847ca5ad479694468d8916",
+          "bytes": 13040
+        },
+        {
+          "path": "raw/scout/long.1.1.telemetry.json",
+          "sha256": "8beb085d740619c10bb40f377a3c07cebef7ff7b4e0adf785e08704159667939",
+          "bytes": 25492
+        },
+        {
+          "path": "raw/scout/long.1.16.json",
+          "sha256": "57655c30b98860ec29a92ac78c4723b872251f6e425b723905a534fc804fc0a9",
+          "bytes": 22900
+        },
+        {
+          "path": "raw/scout/long.1.16.telemetry.json",
+          "sha256": "fcf6cbaa3b7ec96d6204a2afcc12e52a14a3344167199a03a74bdcf6b76abf36",
+          "bytes": 76352
+        },
+        {
+          "path": "raw/scout/long.1.8.json",
+          "sha256": "e657b0a2080ac30ad95383c202650c18f23b4f0b7562edee980bf236f6c2e66e",
+          "bytes": 16834
+        },
+        {
+          "path": "raw/scout/long.1.8.telemetry.json",
+          "sha256": "a8b9aafa40484eb3d4129b52cde4ae33c56fcfa6c40a2e348fa1632a1c18c022",
+          "bytes": 29751
+        },
+        {
+          "path": "raw/scout/long.2.1.json",
+          "sha256": "2e15810f4148e2acdd40b7c1668acd809e051e8aced3411371c098d0bfa2deae",
+          "bytes": 13047
+        },
+        {
+          "path": "raw/scout/long.2.1.telemetry.json",
+          "sha256": "5a2bb81ce69284b9bf1b073fc58b0b83fb865f08b7fb680e7c252e4e65a6f772",
+          "bytes": 34086
+        },
+        {
+          "path": "raw/scout/long.2.16.json",
+          "sha256": "b0dc88cb15c6c6f55c64cbb29c760a8cd3d1d34abde8097999d5351255ff6d01",
+          "bytes": 22929
+        },
+        {
+          "path": "raw/scout/long.2.16.telemetry.json",
+          "sha256": "58a5a7a313c8ac0dcd4ead770930307340484822ea7e3f37516de0309ea0b54b",
+          "bytes": 63875
+        },
+        {
+          "path": "raw/scout/long.2.8.json",
+          "sha256": "88b61839f08105f7160bcf4a972b9597c3da2bdc4ab84cf45b9a169a07efcb8c",
+          "bytes": 16836
+        },
+        {
+          "path": "raw/scout/long.2.8.telemetry.json",
+          "sha256": "1e58f02b7eee921195350d72b7d900f5eae54940dfb946dca146e448a24766d6",
+          "bytes": 42526
+        },
+        {
+          "path": "raw/scout/long.identity.json",
+          "sha256": "dcb02eecca1d568978ef894d79a3720eccdb287a1001180050d0a718193a1772",
+          "bytes": 453
+        },
+        {
+          "path": "raw/scout/long.preflight.json",
+          "sha256": "e2c08e7d9dcaa3b55db43f745ee0bb675b54eefe68ee0d5c9d4704dad5c77683",
+          "bytes": 4378
+        },
+        {
+          "path": "raw/scout/no-draft-failure.txt",
+          "sha256": "47e050dc859f4bebc89879d9090723a1837f0c77d215cd2f3b9d64d0ada837b1",
+          "bytes": 302
+        },
+        {
+          "path": "raw/scout/restore.0.1.json",
+          "sha256": "c8c70140acfe847377bd9b15adbda708e7e7ece9c5200cf2be86313915b09aa9",
+          "bytes": 13011
+        },
+        {
+          "path": "raw/scout/restore.0.1.telemetry.json",
+          "sha256": "f5620b3bb44edb697d79b27d9bdc9b4994ac5fbfc8e93b31aaa128717fc371c7",
+          "bytes": 22155
+        },
+        {
+          "path": "raw/scout/restore.0.16.json",
+          "sha256": "2a75876cd3dccd715f4c51e76aa387838ec808445e71fc251659895935b707e2",
+          "bytes": 22920
+        },
+        {
+          "path": "raw/scout/restore.0.16.telemetry.json",
+          "sha256": "9cc81efc51cf2480f09e1102e89feeae716a9a582235212e48d74e524eda3e72",
+          "bytes": 70530
+        },
+        {
+          "path": "raw/scout/restore.0.8.json",
+          "sha256": "1efa4acffcbe6f4314cf1cba3669170f4d64a9329d5282416e4e915ee4db7b21",
+          "bytes": 16821
+        },
+        {
+          "path": "raw/scout/restore.0.8.telemetry.json",
+          "sha256": "823fc5d8fc8ab0e0d749aeb7418776e74df4a159006005e29d9fcc8d553e7691",
+          "bytes": 42993
+        },
+        {
+          "path": "raw/scout/restore.1.1.json",
+          "sha256": "0aebf937e9fd32fb03753e5cd602b37eba1f216974b1756f84c627ed65435308",
+          "bytes": 13044
+        },
+        {
+          "path": "raw/scout/restore.1.1.telemetry.json",
+          "sha256": "1b51ed8ec64d06986ba7cc0b267e96647450e1edfd56467ac033cb72e876ebc4",
+          "bytes": 25506
+        },
+        {
+          "path": "raw/scout/restore.1.16.json",
+          "sha256": "82e59b419aa22b28ee61c23cfd85332aa3571bbb60f7c180e2dbe3a6c6918282",
+          "bytes": 22939
+        },
+        {
+          "path": "raw/scout/restore.1.16.telemetry.json",
+          "sha256": "608a8d9ae0cfa19da016ad074b3179f1046ef6300bdd4187f2c70a35452b72ee",
+          "bytes": 76449
+        },
+        {
+          "path": "raw/scout/restore.1.8.json",
+          "sha256": "ab5e2d5092343eaaeb79b925d15381fa38bae17c1db4aa12273cf92867e6b3b6",
+          "bytes": 16841
+        },
+        {
+          "path": "raw/scout/restore.1.8.telemetry.json",
+          "sha256": "5ff38ce3aa934a63a8d9e0f87ffeb5ead5fe98629c1f546b8f31e09496755db4",
+          "bytes": 38283
+        },
+        {
+          "path": "raw/scout/restore.2.1.json",
+          "sha256": "12cbea0a5474686d0262fa424020d9089c9f1a001a8c5334ec467c8fe2a18011",
+          "bytes": 13034
+        },
+        {
+          "path": "raw/scout/restore.2.1.telemetry.json",
+          "sha256": "6e4d499c0242be29bb17bd88794d0642ea153f271f0629e5eacd75ad38311109",
+          "bytes": 44790
+        },
+        {
+          "path": "raw/scout/restore.2.16.json",
+          "sha256": "d687e7743479d5df7b55bffe1464201551c4e7b4f6d115ae927a74aebdc9c596",
+          "bytes": 22938
+        },
+        {
+          "path": "raw/scout/restore.2.16.telemetry.json",
+          "sha256": "8cae8750468c4f37e0c4c4c1303cc7af5c72909a58562448d3e978cb87c737f1",
+          "bytes": 73979
+        },
+        {
+          "path": "raw/scout/restore.2.8.json",
+          "sha256": "e0d55930ca5fef60e1255dfa514b90135f1d49d46d861ea708437ed6de9887fd",
+          "bytes": 16840
+        },
+        {
+          "path": "raw/scout/restore.2.8.telemetry.json",
+          "sha256": "7e6b9d6503e8b5a649047aa900d3825e4512ea9d936bdc64d7149c4a299a0696",
+          "bytes": 51085
+        },
+        {
+          "path": "raw/scout/restore.identity.json",
+          "sha256": "128555ab0b02cf219b57c4b10a70cd30da2d84a1769027117efcae7aa50fb1cd",
+          "bytes": 453
+        },
+        {
+          "path": "raw/scout/restore.preflight.json",
+          "sha256": "3791998537236b2312b9df0171cbc10ca5b0a038ce0120e14674d29924898e53",
+          "bytes": 4812
+        },
+        {
+          "path": "raw/scout/routed.json",
+          "sha256": "5b779c2082a9f0200564cffae032432a7f6d2ae0351cd6eb7d977adcbf1c6b3e",
+          "bytes": 4334
+        },
+        {
+          "path": "raw/scout/short.0.1.json",
+          "sha256": "852c9ed113518ba1c917397a941de7ef00f5c18194b1ef8f18e609d3aec92e3c",
+          "bytes": 13033
+        },
+        {
+          "path": "raw/scout/short.0.1.telemetry.json",
+          "sha256": "5a9cf9a697da02a547dffdf138625fa5a65e1142863d820f8e321c6f6393f9a3",
+          "bytes": 24927
+        },
+        {
+          "path": "raw/scout/short.0.16.json",
+          "sha256": "0544ff22c529ee9fff9e8261f1ef7d691c7828a3db12aa8da8f844937a927e10",
+          "bytes": 22883
+        },
+        {
+          "path": "raw/scout/short.0.16.telemetry.json",
+          "sha256": "7bcfcfb985b1d6992adf87cd5923763e8b73678e158e566c7e4c4ac8014f5f59",
+          "bytes": 71224
+        },
+        {
+          "path": "raw/scout/short.0.8.json",
+          "sha256": "b815db9f6fcc08da4784ef68806133fe4d3e036db12e6cdae3f948808805a8b4",
+          "bytes": 16811
+        },
+        {
+          "path": "raw/scout/short.0.8.telemetry.json",
+          "sha256": "f8a5b809cde6f9a39de717cd0d8eaa7031c17789ab0ca4c2947043627f918936",
+          "bytes": 42649
+        },
+        {
+          "path": "raw/scout/short.1.1.json",
+          "sha256": "ea3e44e7bde859ce2860fa04fc535b72cd15fc49bb950648b328f3890a209c82",
+          "bytes": 13017
+        },
+        {
+          "path": "raw/scout/short.1.1.telemetry.json",
+          "sha256": "7395684b7b0a8e4987ffbdf7bb5d744a088013d4111fff318f00f1ae4d47731e",
+          "bytes": 29759
+        },
+        {
+          "path": "raw/scout/short.1.16.json",
+          "sha256": "796b9a1d7e826bdf95d236ed9f20c0302cc6ab51be5de9faebe01ec364d3b556",
+          "bytes": 22900
+        },
+        {
+          "path": "raw/scout/short.1.16.telemetry.json",
+          "sha256": "6a1d4037069bbbb95fcb7d6388b60b9a14ccfab63fe7c71fa190babc1f2487d6",
+          "bytes": 76402
+        },
+        {
+          "path": "raw/scout/short.1.8.json",
+          "sha256": "66994e43cd5b57efabedc8b0e6fcc0f6e202b83cd7b70dd5c9cf2941e4f9a30f",
+          "bytes": 16823
+        },
+        {
+          "path": "raw/scout/short.1.8.telemetry.json",
+          "sha256": "e46db93a7b8eb4e40b19b8c03e5fb64e6046e029f3ec0fbc6a91dd71a7760ad0",
+          "bytes": 38286
+        },
+        {
+          "path": "raw/scout/short.2.1.json",
+          "sha256": "c185ee306d8705629046d972d9ef74467d89c12576f830cf21535d84d1dddf1f",
+          "bytes": 13068
+        },
+        {
+          "path": "raw/scout/short.2.1.telemetry.json",
+          "sha256": "48c2c402a02121e139e166a77481bbea5c667042589e834a151135397fda6077",
+          "bytes": 34122
+        },
+        {
+          "path": "raw/scout/short.2.16.json",
+          "sha256": "7e4904614b54050104b087fcf3bad6a773f3d1ecba4894baae0989e0675ef49d",
+          "bytes": 22914
+        },
+        {
+          "path": "raw/scout/short.2.16.telemetry.json",
+          "sha256": "21098d81566db64626a30031abc89015079346fe0e363fc33ce5bc788b778a5c",
+          "bytes": 55417
+        },
+        {
+          "path": "raw/scout/short.2.8.json",
+          "sha256": "b5233cb53ea585cdde4c12de9ce673f1cff150e50a548e026a8d4ee73c45479d",
+          "bytes": 16849
+        },
+        {
+          "path": "raw/scout/short.2.8.telemetry.json",
+          "sha256": "bef155d12a81eb297722a46d19769ef3c93a344ea0341d923108e0c26d1426ec",
+          "bytes": 55362
+        },
+        {
+          "path": "raw/scout/short.identity.json",
+          "sha256": "9841e40ab42f6b03daab45101de1ac7ec73886095b823cd2b2d314d15535ec56",
+          "bytes": 453
+        },
+        {
+          "path": "raw/scout/short.preflight.json",
+          "sha256": "f330f099e18a450c0988659c0fe676dbc2fd2545ed08febf787acc2f0c5e7e1a",
+          "bytes": 4320
+        },
+        {
+          "path": "raw/scout/throughput.0.1.json",
+          "sha256": "80907fe8d5dcd3d67d37260e4c0f75bc598441702fa4cbc82de16dfbdcb3e036",
+          "bytes": 13048
+        },
+        {
+          "path": "raw/scout/throughput.0.1.telemetry.json",
+          "sha256": "af3e44152f6cdf607764a6833d38415f1aa7147f60aa534156ae5f3e17edfe67",
+          "bytes": 24923
+        },
+        {
+          "path": "raw/scout/throughput.0.16.json",
+          "sha256": "e73b0099e65507aba4bae0905b9438b46dac30683236e12fc784d205be14cb2a",
+          "bytes": 22930
+        },
+        {
+          "path": "raw/scout/throughput.0.16.telemetry.json",
+          "sha256": "f9d8fc84ccbd2b6f570accdf1d455edbf6da78e2f14e22788d83342c493183ff",
+          "bytes": 61306
+        },
+        {
+          "path": "raw/scout/throughput.0.8.json",
+          "sha256": "3afa15580b60beaf8fbd1a1380ac08a321b775b192d80789beafc8d87c9f446f",
+          "bytes": 16819
+        },
+        {
+          "path": "raw/scout/throughput.0.8.telemetry.json",
+          "sha256": "fe6da0bdb2857bae69e5424c9a0d0d59b919cc045a79f0c8782e75fd23749465",
+          "bytes": 36652
+        },
+        {
+          "path": "raw/scout/throughput.1.1.json",
+          "sha256": "ededdfc1c15bd9f40aa8b571902f236f96dc47a693ba9ceb3020016a57954826",
+          "bytes": 13034
+        },
+        {
+          "path": "raw/scout/throughput.1.1.telemetry.json",
+          "sha256": "09328f91d32932d6af47746bd23350c79f442d637efc8210854a784086cd54e8",
+          "bytes": 29766
+        },
+        {
+          "path": "raw/scout/throughput.1.16.json",
+          "sha256": "74430d9d810af577c74d5c508b337af0b84f42d0ffde1abead1fc9f1c0ea2d90",
+          "bytes": 22916
+        },
+        {
+          "path": "raw/scout/throughput.1.16.telemetry.json",
+          "sha256": "d6cc84fb45bc11d5204697971411a22b92a4f5fa8a27ee02f4c101043c804343",
+          "bytes": 72175
+        },
+        {
+          "path": "raw/scout/throughput.1.8.json",
+          "sha256": "69815c41a3f62b364612037c31bb2a66feb5a5c8aa7f4af844ac13f79f1f2235",
+          "bytes": 16851
+        },
+        {
+          "path": "raw/scout/throughput.1.8.telemetry.json",
+          "sha256": "4fca82a894893f5a9197f8bdb7046a956e9bc3a55c365da4ab49530caff2b227",
+          "bytes": 38271
+        },
+        {
+          "path": "raw/scout/throughput.2.1.json",
+          "sha256": "b8da3719d398a5f88f73bd1307422c0265307010ac99aa0d681bcd784f99f7e7",
+          "bytes": 13036
+        },
+        {
+          "path": "raw/scout/throughput.2.1.telemetry.json",
+          "sha256": "5bfed80545b6fbe0a3b85388c60a39d5829c43f34c8c3fd804319832d1c5c5ef",
+          "bytes": 38366
+        },
+        {
+          "path": "raw/scout/throughput.2.16.json",
+          "sha256": "84f9bf65d3328edad4f262c5be1cecef4298998a9b193e2c4af94fd531ac4b4e",
+          "bytes": 22909
+        },
+        {
+          "path": "raw/scout/throughput.2.16.telemetry.json",
+          "sha256": "f5bc1f153f0ed7f4cdf72cd8a1b890e8a1d77afe904e2922b8d92f90569afb86",
+          "bytes": 68145
+        },
+        {
+          "path": "raw/scout/throughput.2.8.json",
+          "sha256": "3ccb38fd33bec0eac15c8828548f2775e5c43d701c0807a0608c8664d321e712",
+          "bytes": 16827
+        },
+        {
+          "path": "raw/scout/throughput.2.8.telemetry.json",
+          "sha256": "5a6f1fa36c108136f89f6891310c831fb09b98a541cdda7b5b698790b2d798ba",
+          "bytes": 55299
+        },
+        {
+          "path": "raw/scout/throughput.identity.json",
+          "sha256": "a648aa1c7c8d47d4211950ef33bd853214001a5013172dfe033ec1d58120a702",
+          "bytes": 453
+        },
+        {
+          "path": "raw/scout/throughput.preflight.json",
+          "sha256": "4fb5eeba5378d76f29c5a467c07967cdf471f2f2ccc01f51b6db8b7cc59b2476",
+          "bytes": 4647
+        },
+        {
+          "path": "raw/vision.general.json",
+          "sha256": "08f0646d23988edf02218f9132d81809c44fae71eb92a2520bb38941216fc2e7",
+          "bytes": 3145
+        },
+        {
+          "path": "raw/vision.ocr.json",
+          "sha256": "8ea0ce696c4cf9c62532fd3f04ff1dc0711bd5b1fce030c34dfd33b08fa752ac",
+          "bytes": 1904
+        },
+        {
+          "path": "graphs/schedulers.svg",
+          "sha256": "a5725fc4435bd2a7547a9f6bd300ca80e30ad056e4a924d1ab90c66a057c3c35",
+          "bytes": 13483
+        },
+        {
+          "path": "graphs/schedulers.json",
+          "sha256": "a5dceb0b823ae81cf36b2017a49863ce7c04c397b860719f4d83fca1fb05b53d",
+          "bytes": 11123
+        },
+        {
+          "path": "raw/budget-attempts.json",
+          "sha256": "2fc606e4a0bb8ad328fc34098d6f568be51745d69d5cc667658f2a57b6bd1c63",
+          "bytes": 22710
+        }
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        {
+          "path": "friction-log.md",
+          "sha256": "1d5ef38949d0e34cb9ac7db42d69538927682214f9a8849c6ed553e122613740",
+          "bytes": 1794
+        }
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        {
+          "path": "restoration.json",
+          "sha256": "7356ea900636d877127c35316519dbc7dbe59418a60f2048ca7468af776c84eb",
+          "bytes": 922
+        }
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        {
+          "path": "summary.json",
+          "sha256": "b3ad9e1cebd66c4aef8db4a4e3eb596cdcd883ca2fb135ae1e205ff8e498fdea",
+          "bytes": 4309
+        },
+        {
+          "path": "measurements.json",
+          "sha256": "e4cbe523fb2e39d95681833e11f3435e609e5fd4acd87158cfb3c17cf659ae16",
+          "bytes": 18938
+        },
+        {
+          "path": "derive.py",
+          "sha256": "a9ff2fb2c784487d5f4d39f439d41ae8d46ba0b7f54e00d614b993a82060559e",
+          "bytes": 6085
+        }
+      ],
+      "reason": "Retrospective public evidence, with limitations in coverage-and-gaps.md."
+    },
+    {
+      "role": "publication-summary",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No social or compact publication copy was requested. The dated finding is the public report."
+    }
+  ],
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 1 MiB",
+  "generated_from": "artifact-manifest-source.json"
+}

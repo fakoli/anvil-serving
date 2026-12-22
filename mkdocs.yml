@@ -83,6 +83,7 @@ nav:
       - Support matrix: SUPPORT-MATRIX.md
       - Troubleshooting: TROUBLESHOOTING.md
   - Journeys:
+      - All journeys: journeys/index.md
       - Model Serving:
           - Overview: journeys/model-serving.md
           - Catalog, artifacts, and recipes: MODEL-LIFECYCLE.md
@@ -101,6 +102,10 @@ nav:
           - Overview: journeys/evaluation-evidence.md
           - Methodology and evidence rules: benchmarks/methodology.md
           - Context, agentic, and SWE jobs: benchmarks/context-agentic-swe.md
+          - Repository context evaluation: design/repository-context-evaluation.md
+          - Local context harness: context-harness.md
+          - AST code-section retrieval (v5): context-v5-retrieval.md
+          - Experimental context lab: context-lab.md
           - Finding publication format: benchmarks/finding-format.md
           - External benchmarks: EXTERNAL-BENCHMARKS.md
           - SPEED-Bench integration: benchmarks/speed-bench.md
@@ -127,6 +132,11 @@ nav:
               - Decision record: adr/0049-anvil-agent-glasses-bridge.md
       - Anvil Memory:
           - Overview: journeys/anvil-memory.md
+          - Set up Hindsight: memory/hindsight.md
+          - Enroll a bot through Tailscale: memory/tailscale.md
+          - Connect ChatGPT: memory/chatgpt.md
+          - Share and revoke access: memory/access.md
+          - Troubleshoot a connection: memory/troubleshooting.md
       - Anvil Connect:
           - Overview: journeys/anvil-connect.md
           - Why Anvil Connect: CONNECT-OVERVIEW.md
@@ -155,6 +165,7 @@ nav:
           - Optional Jev assistance: JEV-ASSISTANCE.md
   - Training:
       - Training experiments: training/index.md
+      - Build a speech-capable Qwen: training/qwen4-live.md
       - Teaching a speech adapter to track a transfer: training/speech-projector.md
       - Try the four-answer listening test: training/transfer-exercise.md
   - Benchmarks:

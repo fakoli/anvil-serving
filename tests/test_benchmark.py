@@ -481,7 +481,10 @@ def test_suite_file_runs_external_evals_into_evidence(monkeypatch, tmp_path):
     assert evidence["tool"]["status"] == "passed"
     external = seen[-2:]
     assert external[0]["max_tokens"] == 64
-    assert external[1]["max_tokens"] == 256  # spec default
+    assert external[1]["max_tokens"] == 32768
+    assert seen[0]["max_tokens"] == 32768
+    assert evidence["evaluation_protocol"]["reasoning_headroom_tokens"] == 32512
+    assert section["checks"][1]["attempts"][0]["budget"]["max_completion_tokens"] == 32768
     assert external[1]["messages"] == [{"role": "user", "content": "Record zip 98101."}]
     assert external[1]["tools"][0]["function"]["name"] == "record_weather_zip"
 
@@ -638,6 +641,44 @@ def test_quality_dry_run_reports_exact_reasoning_control(capsys):
     ]) == 0
     plan = json.loads(capsys.readouterr().out)
     assert plan["workload"] == "quality"
+    assert plan["quality"]["visible_answer_tokens"] == 256
+    assert plan["quality"]["reasoning_headroom_tokens"] == 32512
     assert plan["thinking"]["reasoning_effort"] == "max"
     assert plan["thinking"]["control_mechanism"] == "reasoning_effort"
     assert plan["thinking"]["control_requested"] == "max"
+
+
+def test_quality_context_uses_selected_budgets(tmp_path, capsys):
+    spec = dict(_SUITE_SPEC, evals=[_SUITE_SPEC["evals"][0]])
+    argv = ["quality", "--base-url", "http://127.0.0.1:39015/v1", "--model", "candidate",
+            "--candidate-id", "candidate", "--config-id", "small", "--dry-run",
+            "--max-model-len", "4096", "--suite-file", _write_spec(tmp_path, spec)]
+    assert bm.main(argv) == 0
+    assert json.loads(capsys.readouterr().out)["quality"]["item_max_tokens"] == {"diff_edit": 64}
+    with pytest.raises(SystemExit) as error:
+        bm.main(argv + ["--suite", "intelligence"])
+    assert error.value.code == 2
+    assert "context margin" in capsys.readouterr().err
+    assert bm.main(argv + ["--suite", "intelligence", "--visible-answer-tokens", "512"]) == 0
+    assert json.loads(capsys.readouterr().out)["quality"]["reasoning_headroom_tokens"] == 0
+
+    assert bm.main(argv + ["--reasoning-headroom-tokens", "0"]) == 0
+    quality = json.loads(capsys.readouterr().out)["quality"]
+    assert quality["reasoning_headroom_tokens"] == 0
+    assert quality["item_max_tokens"] == {"diff_edit": 64}
+
+
+def test_quality_counts_context_probes_once_in_total_budget(tmp_path, capsys):
+    # 60 repeated checks plus one probe fit the 2M limit. Two probes do not.
+    suite = {"suite": "mixed", "evals": [
+        {"id": f"case{i}", "prompt": "p", "checks": _OK_CHECKS} for i in range(20)
+    ]}
+    argv = ["quality", "--base-url", "http://127.0.0.1:39015/v1", "--model", "fixture",
+            "--candidate-id", "fixture", "--config-id", "mixed", "--dry-run",
+            "--suite-file", _write_spec(tmp_path, suite), "--suite", "chat,context",
+            "--eval-repetitions", "3", "--context-targets"]
+    assert bm.main(argv + ["4096"]) == 0
+    with pytest.raises(SystemExit) as error:
+        bm.main(argv + ["4096,8192"])
+    assert error.value.code == 2
+    assert "requested completion tokens" in capsys.readouterr().err

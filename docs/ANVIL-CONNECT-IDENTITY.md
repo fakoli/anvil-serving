@@ -95,6 +95,19 @@ performs enrollment and the device's biometric/PIN prompt.
 1Password can store the site's passkey and offer it through its browser
 extension. See [1Password's instructions](https://support.1password.com/save-use-passkeys/).
 
+## Browser consent
+
+Set `authelia.skip_browser_consent` to `true` only when you trust the shared
+Connect gateway to verify identity for every browser service. This opts every
+user into [Authelia's implicit consent mode](https://www.authelia.com/configuration/identity-providers/openid-connect/clients/#consent_mode)
+for that confidential client and its single `openid` scope. Protect its client
+secret and review all registered callbacks before enabling it. Users lose the
+per-login opportunity to decline identity sharing with the gateway.
+
+Sign-in, MFA, PKCE, service grants and additional OIDC clients stay unchanged.
+Omit the setting or set it to `false` to restore Authelia's default consent
+behavior. Apply the manifest through the managed deployment workflow.
+
 ## Auth portal landing
 
 Set optional `authelia.landing_resource` to the ID of a declared browser resource

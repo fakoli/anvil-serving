@@ -5,6 +5,20 @@ host owns which resource; the controller and MCP tools dispatch bounded,
 typed operations to that owner; and fleet commands report versions and state
 across every host. SSH is a recovery path, not the normal way to operate.
 
+## Find the machine behind a slow request
+
+Your editor runs on a laptop, the model runs on a GPU server and a video
+job may be using the same hardware. Restarting the editor tells you
+little about the delay. Start with the [gateway route](capability-gateway.md)
+to identify the selected endpoint, then check the host that owns it.
+
+Compare active requests with [model reservations](model-serving.md)
+and [media jobs](anvil-media.md). A loaded model can occupy memory
+while idle. Checking actual work before changing a service helps you
+avoid interrupting another person's session.
+
+[Explore all journeys](index.md)
+
 <!-- product-journey:control-plane-fleet -->
 
 ## When to use it

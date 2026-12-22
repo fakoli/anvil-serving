@@ -8,11 +8,19 @@ working recipe lives.
 
 ## Decode, prefill and cache capacity
 
-Read each set of cards within its workload. The first run holds streams open for
-30 seconds. The second measures natural answers to the same prompts across two
-models. Only the matched cells within that second test support a model comparison.
+Read each set of cards within its workload. The DeepSeek runs hold streams open
+for 30 seconds. The Sage comparison measures natural answers to matched prompts.
+Do not rank models across those protocols.
 
-### DeepSeek V4.1 Flash 1214 · Flare TP2
+### DeepSeek V4.1 Flash 1214 QAD · non-DCP TP2
+
+[Paired pre-QAD/QAD comparison](../findings/2026-12-17-deepseek-v41-flash-1214-qad.md)
+includes RAM attribution and the separate scheduler screen. These cards show
+QAD's standard run. Weights and runtime changed together.
+
+<!-- benchmark-records:metrics:2026-12-17-deepseek-v41-flash-1214-qad -->
+
+### Earlier pre-QAD Flash 1214 · December 15
 
 [Local Inference Lab benchmark](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance) · [Disk and RAM trials](../findings/2026-12-15-deepseek-v41-flash-1214.md)
 

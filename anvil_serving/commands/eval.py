@@ -417,6 +417,16 @@ def commands() -> CommandNode:
                 children=(
                     _campaign(),
                     _node(
+                        "context-study",
+                        "Preview a frozen repository evidence study offline.",
+                        handler=_handler("anvil_serving.benchmarking.context_study_runner", argv_prefix=()),
+                        options=(
+                            _option("--manifest", summary="Private study registration JSON.", value_name="PATH"),
+                            _option("--stage", summary="Calibration, decision or replication.", value_name="STAGE"),
+                        ),
+                        docs_anchor="docs/design/repository-context-evaluation.md",
+                    ),
+                    _node(
                         "speed",
                         "Plan realistic SPEED-Bench workloads offline.",
                         children=(

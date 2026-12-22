@@ -1,0 +1,17 @@
+{
+  "schema": "anvil-serving.restoration/v1",
+  "recorded_at": "2026-12-20",
+  "runtime_upgrade": "Owner-authorized upgrade from Flare 0.7.5-lil-dcp (8fee68f4) to patched Flare v0.7.7 (7af4768127 + ff8441ea) on unchanged QAD checkpoint 41a528b8.",
+  "rollback_preserved": true,
+  "model_identity_matches_start": true,
+  "router": {
+    "tier_id": "primary-local",
+    "expected_model": "DeepSeek-V4.1-Flash",
+    "observed_model": "DeepSeek-V4.1-Flash",
+    "state": "admitting",
+    "ready": true,
+    "route_revision": 8
+  },
+  "routed_acceptance": "pass (llm.primary smoke, JSON, 20/20 tool batch, unknown alias HTTP 404)",
+  "state_scope": "Historical acceptance receipt. Publication does not establish present live state."
+}

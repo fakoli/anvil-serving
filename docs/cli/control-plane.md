@@ -43,6 +43,7 @@ authority.
 | `harness sync openclaw` | Render, merge, or apply the OpenClaw provider integration. |
 | `harness sync clients` | Reconcile local OpenClaw, isolated Hermes profiles, and Pi limits from authenticated router metadata. |
 | `harness sync hermes-media` | Reconcile the packaged Anvil media skill and media-only MCP server for selected Hermes profiles. |
+| `harness context-pack` | Prepare commit-pinned specs, manage the shared repo registry, and install/toggle opt-in turn-1 `v5` context packs for Pi, OMP, and Hermes (`spec`, `install`, `enable`, `disable`, `repo-add`, `repo-remove`, `repo-list`, `auto-root-add`, `auto-root-remove`, `status`). |
 | `harness restart openclaw` | Restart one local or remote OpenClaw gateway. |
 | `harness status openclaw` | Read bounded OpenClaw gateway status. |
 

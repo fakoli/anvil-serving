@@ -12,6 +12,20 @@ switch is one you declare: an
 [unavailable redirect](../CONFIGURATION.md#unavailable-redirects) names one
 other alias for one alias, and the response says which alias answered.
 
+## Keep the same model name in different tools
+
+Suppose you use one editor for a quick fix and a terminal assistant for a
+longer refactor. Both can ask for `llm.primary` even if they speak different
+API formats. Give each client its own scoped credential so you can retire
+one without interrupting the other.
+
+When you replace the model, [start the new endpoint](model-serving.md)
+and [test it](evaluation-evidence.md) first. Then change the mapping in
+one place. If a client gets an unexpected answer, check which alias
+served the request before editing either client's settings.
+
+[Explore all journeys](index.md)
+
 <!-- product-journey:capability-gateway -->
 
 ## When to use it
