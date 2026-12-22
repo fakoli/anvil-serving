@@ -464,8 +464,8 @@ def test_front_door_tts_forwards_voice_returns_resolved_voice_and_lists_voices()
 def test_public_route_model_strips_windows_and_posix_paths():
     from anvil_serving.router.audio import _public_route_model
 
-    assert _public_route_model(r"C:\Users\alice\hub\models--org--demo-tts\snapshots\abc") == "org/demo-tts"
-    assert _public_route_model(r"C:\Users\alice\custom\my-tts") == "my-tts"
+    assert _public_route_model(r"D:\models\hub\models--org--demo-tts\snapshots\abc") == "org/demo-tts"
+    assert _public_route_model(r"D:\models\custom\my-tts") == "my-tts"
     assert _public_route_model("/operator/models/hub/models--org--demo-tts/snapshots/abc") == "org/demo-tts"
     assert _public_route_model("demo-tts") == "demo-tts"
 

@@ -1931,7 +1931,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
 
         def _error(self, status: int, etype: str, message: str,
                    dialect: Optional[Dialect] = None,
-                   extra_headers: Optional[Mapping[str, str]] = None) -> None:
+                   extra_headers: Optional[dict[str, str]] = None) -> None:
             # Errors raised once a dialect is known speak that dialect's native
             # error envelope; pre-routing/transport errors use a generic shape.
             if dialect is not None:
@@ -1956,7 +1956,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
         def _fail_framing(self, status: int, etype: str, message: str,
                           drainable: bool, n: int,
                           dialect: Optional[Dialect] = None,
-                          extra_headers: Optional[Mapping[str, str]] = None) -> None:
+                          extra_headers: Optional[dict[str, str]] = None) -> None:
             """Respond to a pre-body framing/routing error WITHOUT desyncing a
             pooled keep-alive socket (RFC 7230 3.3.3/6.6).
 
