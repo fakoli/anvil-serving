@@ -109,7 +109,8 @@ evidence.
   - Pass optional `"voice": "<voice_id> | cycle | random"` on
     `POST /v1/audio/speech` (direct or routed); inspect `X-Anvil-Voice-Id`
     (direct) or JSON `"voice"` (routed) to confirm the selected voice. Unknown
-    IDs fail closed with HTTP 400 and `available_voices`.
+    IDs fail closed with HTTP 400 (with `available_voices` directly on the
+    runtime, and a pointer to `GET /v1/audio/voices` through the router).
   - For realtime voice sessions (`[voice.tts]`), configure
     `voice_pool = ["<id1>", "<id2>", ...]` and
     `voice_selection = "fixed" | "cycle" | "random"` so each assistant turn

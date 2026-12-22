@@ -131,6 +131,11 @@ class VoiceCatalog:
                 if existing is not None and existing is not entry:
                     raise AudioRuntimeError(f"voice catalog contains duplicate voice identifier or alias {key!r}")
                 self._lookup[key] = entry
+            existing_backend = self._backend_values.get(entry.backend_value)
+            if existing_backend is not None and existing_backend is not entry:
+                raise AudioRuntimeError(
+                    f"voice catalog contains duplicate voice target for {entry.id!r}"
+                )
             self._backend_values[entry.backend_value] = entry
         default_key = default_voice.strip().lower()
         if default_key not in {"cycle", "random"} and default_key not in self._lookup:
@@ -182,11 +187,28 @@ class VoiceCatalog:
     def public_payload(self, model: str) -> dict[str, object]:
         return {
             "object": "list",
-            "model": model,
+            "model": _public_model_label(model),
             "default_voice": self.default_voice,
             "modes": list(_SUPPORTED_VOICE_MODES),
             "data": [entry.public_dict() for entry in self.voices],
         }
+
+
+def _public_model_label(model: str) -> str:
+    """Return a caller-safe model identifier without exposing absolute local paths."""
+    cleaned = str(model or "").strip()
+    if not cleaned:
+        return ""
+    # Extract HF repo id from cache paths like .../models--org--repo/snapshots/<sha>.
+    parts = Path(cleaned).parts
+    for part in parts:
+        if part.startswith("models--"):
+            segments = part.removeprefix("models--").split("--")
+            if len(segments) >= 2:
+                return "/".join(segments)
+    if os.path.isabs(cleaned) or "\\" in cleaned:
+        return Path(cleaned).name or "local-model"
+    return cleaned
 
 
 def _regular_file(path: Path, *, label: str):
@@ -209,15 +231,26 @@ def load_voice_catalog(catalog_path: str, *, chooser=None) -> VoiceCatalog:
     path, info = _regular_file(Path(os.path.abspath(catalog_path)), label="voice catalog")
     if info.st_size > _MAX_CONFIG_BYTES:
         raise AudioRuntimeError("voice catalog exceeds the runtime metadata limit")
-    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    descriptor: int | None = None
     try:
-        with os.fdopen(descriptor, "rb") as handle:
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        handle = os.fdopen(descriptor, "rb")
+        descriptor = None
+        with handle:
             opened = os.fstat(handle.fileno())
             if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
                 raise AudioRuntimeError("voice catalog changed during validation")
             payload = json.loads(handle.read(_MAX_CONFIG_BYTES + 1))
-    except (ValueError, OSError):
+    except AudioRuntimeError:
+        raise
+    except (ValueError, OSError, RecursionError):
         raise AudioRuntimeError("voice catalog is not readable JSON") from None
+    finally:
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
     if not isinstance(payload, dict):
         raise AudioRuntimeError("voice catalog must be a JSON object")
     if payload.get("schema_version") != _VOICE_CATALOG_SCHEMA:
@@ -574,12 +607,43 @@ def _traced_generate(generate, memory_api, *, worker_thread=None):
 
 def _voice_routed_generate(generate, catalog: VoiceCatalog):
     """Resolve voice ids/cycle/random on direct or broker-dispatched generate calls."""
+    import inspect
+
+    try:
+        sig = inspect.signature(generate)
+        params = list(sig.parameters.values())
+        accepts_voice_kw = any(
+            p.kind == inspect.Parameter.VAR_KEYWORD or p.name == "voice"
+            for p in params
+        )
+        positional_names = [
+            p.name
+            for p in params
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        ]
+        voice_pos_idx = positional_names.index("voice") if "voice" in positional_names else None
+    except (TypeError, ValueError):
+        accepts_voice_kw = True
+        voice_pos_idx = None
+
     @wraps(generate)
     def routed(*args, **kwargs):
-        entry = catalog.resolve_for_generate(kwargs.get("voice"))
-        updated = dict(kwargs)
-        updated["voice"] = entry.backend_value
-        return generate(*args, **updated)
+        if "voice" in kwargs:
+            entry = catalog.resolve_for_generate(kwargs.get("voice"))
+            updated = dict(kwargs)
+            updated["voice"] = entry.backend_value
+            return generate(*args, **updated)
+        if voice_pos_idx is not None and len(args) > voice_pos_idx:
+            entry = catalog.resolve_for_generate(args[voice_pos_idx])
+            updated_args = list(args)
+            updated_args[voice_pos_idx] = entry.backend_value
+            return generate(*updated_args, **kwargs)
+        if accepts_voice_kw:
+            entry = catalog.resolve_for_generate(None)
+            updated = dict(kwargs)
+            updated["voice"] = entry.backend_value
+            return generate(*args, **updated)
+        return generate(*args, **kwargs)
     return routed
 
 
@@ -647,7 +711,7 @@ class _VoiceCatalogASGI:
             forward_body = raw_body
             try:
                 parsed = json.loads(raw_body.decode("utf-8")) if raw_body else None
-            except (UnicodeDecodeError, ValueError):
+            except (UnicodeDecodeError, ValueError, RecursionError):
                 parsed = None
             if isinstance(parsed, dict):
                 try:

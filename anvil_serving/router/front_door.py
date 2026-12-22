@@ -2930,6 +2930,8 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                         self._error(503, "server_busy", "audio gateway busy; try again later", dialect=_OPENAI_DIALECT)
                         return
                     try:
+                        if not self._admit_router("audio"):
+                            return
                         self._start_request_correlation()
                         correlation = dict(getattr(self, "_anvil_correlation", None) or {})
                         payload = audio.dispatch_voices(selector, correlation=correlation)

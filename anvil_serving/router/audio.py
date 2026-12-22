@@ -83,6 +83,46 @@ class _AudioResponseLimitExceeded(Exception):
 class _AudioUpstreamBadRequest(RelayBackendError):
     """The configured audio serve rejected the caller's request with HTTP 400."""
 
+    def __init__(
+        self,
+        message: str = "audio upstream rejected request parameters",
+        *,
+        voice_error: bool = True,
+    ):
+        super().__init__(message)
+        self.voice_error = voice_error
+
+
+def _transport_accepts_method(transport: Callable[..., Any]) -> bool:
+    import inspect
+
+    try:
+        params = inspect.signature(transport).parameters.values()
+    except (TypeError, ValueError):
+        return True
+    return any(
+        p.kind == inspect.Parameter.VAR_KEYWORD or p.name == "method"
+        for p in params
+    )
+
+
+def _public_route_model(model: str) -> str:
+    """Strip absolute local filesystem paths from public voice-catalog model labels."""
+    import os
+    from pathlib import Path
+
+    cleaned = str(model or "").strip()
+    if not cleaned:
+        return ""
+    for part in Path(cleaned).parts:
+        if part.startswith("models--"):
+            segments = part.removeprefix("models--").split("--")
+            if len(segments) >= 2:
+                return "/".join(segments)
+    if os.path.isabs(cleaned) or "\\" in cleaned:
+        return Path(cleaned).name or "local-model"
+    return cleaned
+
 
 @dataclass(frozen=True)
 class _AudioResponse:
@@ -143,7 +183,14 @@ def _deadline_transport(
             connection.sock.settimeout(remaining())
         response = connection.getresponse()
         if response.status == 400:
-            raise _AudioUpstreamBadRequest("audio upstream rejected request parameters")
+            try:
+                err_sample = response.read(4096)
+            except Exception:  # noqa: BLE001
+                err_sample = b""
+            raise _AudioUpstreamBadRequest(
+                "audio upstream rejected request parameters",
+                voice_error=(b"voice" in err_sample.lower()),
+            )
         if not 200 <= response.status < 300:
             raise RelayBackendError("audio upstream returned an unsuccessful HTTP status")
         content_type = response.getheader("Content-Type", "").split(";", 1)[0].lower()
@@ -652,7 +699,7 @@ class AudioGateway:
         result: Dict[str, Any] = {
             "object": "list",
             "route": route.id,
-            "model": route.model,
+            "model": _public_route_model(route.model),
             "data": normalized["data"],
             "request_id": request_id,
             "latency_ms": elapsed,
@@ -767,30 +814,13 @@ class AudioGateway:
             "timeout": timeout,
             "max_bytes": self._max_output_bytes,
         }
-        if method != "POST":
+        if method != "POST" and _transport_accepts_method(self._transport):
             transport_kwargs["method"] = method
         try:
             result = self._transport(
                 route.base_url.rstrip("/") + suffix,
                 **transport_kwargs,
             )
-        except TypeError:
-            if method != "POST":
-                # Compatibility with injected test transports that omit ``method``.
-                transport_kwargs.pop("method", None)
-                try:
-                    result = self._transport(
-                        route.base_url.rstrip("/") + suffix,
-                        **transport_kwargs,
-                    )
-                except Exception:  # noqa: BLE001
-                    raise AudioGatewayError(
-                        502, "upstream_error", "configured audio serve failed; see router logs"
-                    ) from None
-            else:
-                raise AudioGatewayError(
-                    502, "upstream_error", "configured audio serve failed; see router logs"
-                ) from None
         except _AudioDeadlineExceeded:
             raise AudioGatewayError(
                 504, "upstream_timeout", "configured audio serve exceeded its deadline"
@@ -803,8 +833,12 @@ class AudioGateway:
                 response_bytes=exc.observed_bytes,
             ) from None
         except _AudioUpstreamBadRequest as exc:
-            if bad_request_message is not None:
+            if bad_request_message is not None and exc.voice_error:
                 raise AudioGatewayError(400, "invalid_request_error", bad_request_message) from exc
+            if bad_request_message is not None:
+                raise AudioGatewayError(
+                    400, "invalid_request_error", "audio upstream rejected request parameters"
+                ) from exc
             raise AudioGatewayError(
                 502, "upstream_error", "configured audio serve failed; see router logs"
             ) from exc

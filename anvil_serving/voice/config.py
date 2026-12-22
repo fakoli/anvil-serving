@@ -814,6 +814,12 @@ def _validate_endpoint(
             ):
                 raise ConfigError("voice.tts.voice_pool must be a non-empty list of non-empty strings")
             voice_pool = [item.strip() for item in raw_pool]
+            reserved = [v for v in voice_pool if v.lower() in {"cycle", "random", "default"}]
+            if reserved:
+                raise ConfigError(
+                    "voice.tts.voice_pool entries must be concrete voice ids, not selection modes: %s"
+                    % ", ".join(reserved)
+                )
         if "voice_selection" in table:
             mode = _string(table, "voice_selection")
             if mode not in {"fixed", "cycle", "random"}:

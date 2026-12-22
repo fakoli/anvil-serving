@@ -488,7 +488,7 @@ class TTSStage(BaseStage):
         self._pre_audio_stream_retry_attempts = _PRE_AUDIO_STREAM_RETRY_ATTEMPTS
         if voice_selector is not None:
             self._voice_selector: Optional[VoicePoolSelector] = voice_selector
-        elif self.config.voice_pool and self.config.voice_selection in ("cycle", "random"):
+        elif self.config.voice_pool:
             self._voice_selector = VoicePoolSelector(
                 self.config.voice_pool, mode=self.config.voice_selection
             )
