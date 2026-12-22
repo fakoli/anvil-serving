@@ -436,3 +436,96 @@ def test_voice_catalog_cli_flag_reaches_run(monkeypatch, capsys):
     with pytest.raises(SystemExit):
         runtime().main(["--help"])
     assert "--voice-catalog" in capsys.readouterr().out
+
+
+def test_0613_reviewed_pin_and_health_and_public_model_alias(tmp_path, monkeypatch):
+    commit_0613 = "5dbdf617b5d130fc4187f0267d46ad18fd6096b7"
+    dist = types.SimpleNamespace(version="0.6.13", read_text=lambda name: json.dumps({
+        "url": "https://github.com/Blaizzy/mlx-audio.git",
+        "vcs_info": {"vcs": "git", "commit_id": commit_0613},
+    }))
+    assert runtime().verify_runtime_pin("0.6.13", commit_0613, _distribution=lambda name: dist)["version"] == "0.6.13"
+    monkeypatch.setattr(runtime().importlib.metadata, "version", lambda name: "0.33.0")
+    runtime()._verify_memory_runtime(runtime().REVIEWED_PINS[("0.6.13", commit_0613)])
+
+    catalog_path, v1, _v2 = _make_voice_catalog_file(tmp_path, default_voice="cycle")
+    received_speech = []
+
+    def fake_generate(text, voice=None):
+        yield b"\x00\x00"
+
+    model = types.SimpleNamespace(generate=fake_generate)
+    module = upstream(loaded_model=model)
+
+    async def inner_asgi(scope, receive, send):
+        msg = await receive()
+        payload = json.loads(msg["body"].decode("utf-8"))
+        received_speech.append(payload)
+        loaded = module.model_provider.load_model(payload["model"])
+        list(loaded.generate(payload["input"], voice=payload.get("voice")))
+        await send({
+            "type": "http.response.start",
+            "status": 200,
+            "headers": [(b"content-type", b"audio/pcm")],
+        })
+        await send({"type": "http.response.body", "body": b"\x01\x00", "more_body": False})
+
+    inner_asgi.router = module.app.router
+    module.app = inner_asgi
+    snap = snapshot(tmp_path)
+    app = runtime().prepare_app(module, str(snap), voice_catalog=str(catalog_path))
+
+    async def call_asgi(method, path, body=None):
+        sent = []
+        raw = json.dumps(body).encode("utf-8") if body is not None else b""
+        done = False
+        async def receive():
+            nonlocal done
+            if not done:
+                done = True
+                return {"type": "http.request", "body": raw, "more_body": False}
+            return {"type": "http.disconnect"}
+        async def send(event):
+            sent.append(event)
+        await app({"type": "http", "method": method, "path": path, "headers": []}, receive, send)
+        start = next(e for e in sent if e["type"] == "http.response.start")
+        headers = {k.decode().lower(): v.decode() for k, v in start.get("headers", [])}
+        resp_body = b"".join(e.get("body", b"") for e in sent if e["type"] == "http.response.body")
+        return start["status"], headers, resp_body
+
+    async def run_all():
+        # Before preload, /health reports 503 starting without leaking snapshot paths.
+        s0, h0, b0 = await call_asgi("GET", "/health")
+        assert s0 == 503 and h0["cache-control"] == "no-store"
+        assert json.loads(b0) == {"status": "starting", "model": "org/audio"}
+        assert str(snap) not in b0.decode()
+
+        async with app.router.lifespan_context(app):
+            s1, _, b1 = await call_asgi("GET", "/health")
+            assert s1 == 200 and json.loads(b1) == {"status": "healthy", "model": "org/audio"}
+
+            # Public model label is rewritten to exact pinned snapshot path before inner ASGI.
+            s2, h2, _ = await call_asgi("POST", "/v1/audio/speech", {
+                "model": "org/audio",
+                "input": "hello",
+            })
+            assert s2 == 200 and h2["x-anvil-voice-id"] == "alpha"
+            assert received_speech[-1]["model"] == str(snap)
+            assert received_speech[-1]["voice"] == str(v1)
+
+            # Unrelated model is not rewritten and does not advance the cycle cursor.
+            with pytest.raises(runtime().AudioRuntimeError, match="exact pinned"):
+                await call_asgi("POST", "/v1/audio/speech", {
+                    "model": "other/model",
+                    "input": "hello",
+                    "voice": "cycle",
+                })
+            # Next valid call still receives beta (cursor did not advance on rejected model).
+            s3, h3, _ = await call_asgi("POST", "/v1/audio/speech", {
+                "model": "org/audio",
+                "input": "hello again",
+                "voice": "cycle",
+            })
+            assert s3 == 200 and h3["x-anvil-voice-id"] == "beta"
+
+    asyncio.run(run_all())
