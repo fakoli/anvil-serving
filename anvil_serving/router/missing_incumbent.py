@@ -353,16 +353,18 @@ def _replacement_state(container_name, expected_container_id, _run):
         return None
     custody.require(len(inspected.stdout or '') <= 4096)
     state = strict_json(inspected.stdout)
+    custody.require(type(state) is dict)
+    custody.hex_id(state.get('id'))
     custody.require(
-        type(state) is dict
-        and state.get('id') != expected_container_id
+        state['id'] != expected_container_id
         and state.get('project') == DEFAULT_COMPOSE_PROJECT
         and state.get('service') == DEFAULT_SERVICE
         and state.get('running') is False
         and state.get('paused') is False
         and state.get('restarting') is False
-        and state.get('status') in {'exited', 'dead', 'created'}
-        and state.get('pid') == 0
+        and state.get('status') in {'exited', 'created'}
+        and type(state.get('pid')) is int
+        and state['pid'] == 0
     )
     return state
 
@@ -385,28 +387,34 @@ def _compose_helper_mounts(compose_path, expected_revision, read_config, _run):
     )
     custody.require(result.returncode == 0 and len(result.stdout or '') <= 2 * 1024**2)
     rendered = strict_json(result.stdout)
-    custody.require(type(rendered) is dict and rendered.get('name') == router_manage.DEFAULT_COMPOSE_PROJECT)
-    service = rendered.get('services', {}).get(router_manage.DEFAULT_SERVICE, {})
-    custody.require(service.get('container_name') == router_manage.DEFAULT_CONTAINER)
+    custody.require(
+        type(rendered) is dict
+        and rendered.get('name') == router_manage.DEFAULT_COMPOSE_PROJECT
+        and type(rendered.get('services')) is dict
+        and type(rendered.get('volumes', {})) is dict
+    )
+    service = rendered['services'].get(router_manage.DEFAULT_SERVICE)
+    custody.require(type(service) is dict and service.get('container_name') == router_manage.DEFAULT_CONTAINER)
     user = service.get('user')
     custody.require(type(user) is str and re.fullmatch('[1-9][0-9]*:[1-9][0-9]*', user) is not None)
     volumes = service.get('volumes')
     custody.require(type(volumes) is list and all(type(v) is dict for v in volumes))
 
     normalized = []
-    declared_volumes = rendered.get('volumes') or {}
+    declared_volumes = rendered.get('volumes', {})
     for item in volumes:
         mtype = item.get('type')
         target = item.get('target')
         source = item.get('source')
-        read_only = bool(item.get('read_only', False))
-        if mtype == 'bind' and type(source) is str and type(target) is str:
+        read_only = item.get('read_only', False)
+        custody.require(type(read_only) is bool)
+        if mtype == 'bind' and type(source) is str and source and type(target) is str and target:
             normalized.append({'type': 'bind', 'source': source, 'destination': target, 'read_only': read_only})
-        elif mtype == 'volume' and type(source) is str and type(target) is str:
-            spec = declared_volumes.get(source) if type(declared_volumes) is dict else None
-            actual_name = spec.get('name') if type(spec) is dict and type(spec.get('name')) is str else (
-                f"{router_manage.DEFAULT_COMPOSE_PROJECT}_{source}"
-            )
+        elif mtype == 'volume' and type(source) is str and source and type(target) is str and target:
+            spec = declared_volumes.get(source)
+            custody.require(type(spec) is dict)
+            actual_name = spec.get('name')
+            custody.require(type(actual_name) is str and bool(actual_name))
             normalized.append({'type': 'volume', 'name': actual_name, 'destination': target, 'read_only': read_only})
 
     mounted = [m for m in normalized if m['destination'] == router_manage.DEFAULT_INSTALLED_CONFIG]

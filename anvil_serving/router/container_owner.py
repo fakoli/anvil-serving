@@ -400,7 +400,9 @@ def stopped_record(usage, stopped):
         # An unanchored exited replacement container on the same daemon may exist before `router up`.
         require(record['phase'] == 'ready'
                 and stopped['container_id'] != record['anchor']['docker']['container_id']
-                and stopped['daemon_id'] == record['death']['missing_incumbent']['daemon_id'])
+                and stopped['daemon_id'] == record['death']['missing_incumbent']['daemon_id']
+                and stopped['compose_project'] == record['anchor']['docker']['compose_project']
+                and stopped['compose_service'] == record['anchor']['docker']['compose_service'])
     else:
         require(all(stopped[k] == v for k, v in record['anchor']['docker'].items()))
     from .usage_store import observe_run

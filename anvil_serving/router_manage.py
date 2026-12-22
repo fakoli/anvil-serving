@@ -2353,11 +2353,22 @@ def _offline_compose_roster(compose, service, container, *, _run, env_file=None,
             _verify_compose_target(compose, service, custody, _run=_run, env_file=env_file, execution_env=execution_env,
                                    exclude_oneoff=helper_id)
     else:
-        selected_ids = read([*_compose_argv(compose, env_file=env_file), 'ps', '--all', '--quiet', service]).split()
-        if helper_id is not None:
-            if selected_ids.count(helper_id) != 1:
-                raise ValueError('router_offline_helper_unknown')
-            selected_ids.remove(helper_id)
+        if _metadata_only:
+            selected_ids = read([
+                'docker', 'ps', '--all', '--quiet', '--no-trunc',
+                '--filter', 'label=com.docker.compose.project=' + DEFAULT_COMPOSE_PROJECT,
+                '--filter', 'label=com.docker.compose.service=' + service,
+            ]).split()
+            if helper_id is not None and _reboot_helper is None:
+                if selected_ids.count(helper_id) != 1:
+                    raise ValueError('router_offline_helper_unknown')
+                selected_ids.remove(helper_id)
+        else:
+            selected_ids = read([*_compose_argv(compose, env_file=env_file), 'ps', '--all', '--quiet', service]).split()
+            if helper_id is not None:
+                if selected_ids.count(helper_id) != 1:
+                    raise ValueError('router_offline_helper_unknown')
+                selected_ids.remove(helper_id)
         if selected_ids:
             raise ValueError('router_offline_target_mismatch')
     result = {'rendered': rendered, 'roster': rows, 'target': custody}
