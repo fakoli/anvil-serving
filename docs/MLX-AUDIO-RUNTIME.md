@@ -139,3 +139,45 @@ is a guideline that can continue using available RAM and swap. Cache changes
 also do not change generation length. Preserve and record request-side token
 limits independently, and treat cap-hit audio as incomplete until independently
 checked for truncation or repetition.
+
+## Curated voice catalog and per-call voice selection
+
+For TTS models that support per-call voice selection (such as Phonon 31M
+`.safetensors` embeddings or named built-in speakers), pass
+`--voice-catalog /operator/voices/voice-catalog.json` with a `voice-catalog/v1`
+JSON document:
+
+```json
+{
+  "schema_version": "voice-catalog/v1",
+  "default_voice": "cycle",
+  "voices": [
+    {
+      "id": "voice-a",
+      "name": "Voice A",
+      "locale": "en-US",
+      "gender": "female",
+      "file": "/operator/voices/voice-a.safetensors"
+    }
+  ]
+}
+```
+
+- `GET /v1/audio/voices` returns the sanitized voice catalog offline (IDs,
+  display names, optional `locale`/`gender`/`source_id`, `default_voice`, and
+  supported `modes`: `fixed`, `cycle`, `random`) without exposing local paths.
+- `POST /v1/audio/speech` accepts `"voice": "<id>"` (or a declared `source_id`
+  / alias), `"cycle"` (thread-safe round-robin), `"random"`, or omitted/`"default"`
+  (delegates to `default_voice`), and returns `X-Anvil-Voice-Id` with the
+  selected voice ID. Unknown voice IDs fail closed with HTTP 400 and the list
+  of available IDs.
+- Every declared `file` must be an absolute, nonempty, regular `.safetensors`
+  or `.wav` file with no symlinked directories; `backend_voice` may be used
+  instead for built-in named speakers.
+- The Capability Gateway router mirrors this contract: `GET /v1/audio/voices`
+  lists the active TTS route's voices under the same bearer/device-key grant as
+  `POST /v1/audio/speech`, and `POST /v1/audio/speech` forwards optional `voice`
+  and surfaces the resolved voice ID in its JSON response. For realtime voice
+  sessions, `[voice.tts]` also supports `voice_pool = [...]` and
+  `voice_selection = "fixed" | "cycle" | "random"` so each turn keeps one
+  consistent voice across all streamed sentence chunks.

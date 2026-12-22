@@ -257,3 +257,182 @@ def test_provider_traces_cached_serial_model_once_with_separate_request_peaks(tm
     assert [(record["request_index"], record["phase"]) for record in records] == [
         (1, "start"), (1, "end"), (2, "start"), (2, "end")]
     assert sum(item[0] == "reset_peak" for item in memory.events) == 2
+
+
+def _make_voice_catalog_file(tmp_path, *, default_voice="cycle"):
+    voices_dir = tmp_path / "voices"
+    voices_dir.mkdir()
+    v1 = voices_dir / "alpha.safetensors"
+    v2 = voices_dir / "beta.safetensors"
+    v1.write_bytes(b"synthetic-voice-1")
+    v2.write_bytes(b"synthetic-voice-2")
+    catalog_path = tmp_path / "voice-catalog.json"
+    catalog_path.write_text(json.dumps({
+        "schema_version": "voice-catalog/v1",
+        "default_voice": default_voice,
+        "voices": [
+            {
+                "id": "alpha",
+                "name": "Alpha",
+                "locale": "en-US",
+                "gender": "female",
+                "source_id": "SrcAlpha1",
+                "file": str(v1),
+            },
+            {
+                "id": "beta",
+                "name": "Beta",
+                "locale": "en-US",
+                "gender": "male",
+                "source_id": "SrcBeta2",
+                "file": str(v2),
+            },
+        ],
+    }))
+    return catalog_path, v1, v2
+
+
+def test_voice_catalog_fixed_cycle_random_and_validation(tmp_path):
+    catalog_path, v1, v2 = _make_voice_catalog_file(tmp_path, default_voice="cycle")
+    chosen = []
+    catalog = runtime().load_voice_catalog(
+        str(catalog_path),
+        chooser=lambda items: chosen.append(items[-1].id) or items[-1],
+    )
+    assert catalog.voice_ids == ("alpha", "beta")
+    # Default is cycle: wraps around cleanly
+    assert [catalog.resolve(None).id for _ in range(3)] == ["alpha", "beta", "alpha"]
+    # Explicit lookup by id (case-insensitive) and by source_id
+    assert catalog.resolve("BETA").backend_value == str(v2)
+    assert catalog.resolve("SrcAlpha1").id == "alpha"
+    # Random delegates to chooser
+    assert catalog.resolve("random").id == "beta"
+    assert chosen == ["beta"]
+    # Unknown voice fails closed
+    with pytest.raises(runtime().UnknownVoiceError) as err:
+        catalog.resolve("nonexistent")
+    assert err.value.available_voices == ("alpha", "beta")
+    # Public payload omits local filesystem paths
+    pub = catalog.public_payload("/synthetic/model")
+    assert pub["default_voice"] == "cycle"
+    assert pub["modes"] == ["fixed", "cycle", "random"]
+    assert "file" not in json.dumps(pub) and str(v1) not in json.dumps(pub)
+
+    # Validation refuses symlinks, reserved ids, and invalid defaults
+    link = tmp_path / "link.safetensors"
+    link.symlink_to(v1)
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({
+        "schema_version": "voice-catalog/v1",
+        "voices": [{"id": "alpha", "file": str(link)}],
+    }))
+    with pytest.raises(runtime().AudioRuntimeError, match="regular local file"):
+        runtime().load_voice_catalog(str(bad))
+
+    bad_reserved = tmp_path / "bad-reserved.json"
+    bad_reserved.write_text(json.dumps({
+        "schema_version": "voice-catalog/v1",
+        "voices": [{"id": "random", "backend_voice": "v1"}],
+    }))
+    with pytest.raises(runtime().AudioRuntimeError, match="invalid voice id"):
+        runtime().load_voice_catalog(str(bad_reserved))
+
+
+def test_voice_catalog_asgi_lists_voices_routes_speech_and_rejects_unknown(tmp_path):
+    catalog_path, v1, v2 = _make_voice_catalog_file(tmp_path, default_voice="cycle")
+    received_speech = []
+    generated_voices = []
+
+    def fake_generate(text, voice=None):
+        generated_voices.append(voice)
+        yield b"\x00\x00"
+
+    model = types.SimpleNamespace(generate=fake_generate)
+    module = upstream(loaded_model=model)
+
+    async def inner_asgi(scope, receive, send):
+        msg = await receive()
+        payload = json.loads(msg["body"].decode("utf-8"))
+        received_speech.append(payload)
+        loaded = module.model_provider.load_model(payload["model"])
+        list(loaded.generate(payload["input"], voice=payload.get("voice")))
+        await send({
+            "type": "http.response.start",
+            "status": 200,
+            "headers": [(b"content-type", b"audio/pcm")],
+        })
+        await send({"type": "http.response.body", "body": b"\x01\x00\x02\x00", "more_body": False})
+
+    inner_asgi.router = module.app.router
+    module.app = inner_asgi
+    snap = snapshot(tmp_path)
+    app = runtime().prepare_app(module, str(snap), voice_catalog=str(catalog_path))
+
+    async def call_asgi(method, path, body=None):
+        sent = []
+        raw = json.dumps(body).encode("utf-8") if body is not None else b""
+        done = False
+        async def receive():
+            nonlocal done
+            if not done:
+                done = True
+                return {"type": "http.request", "body": raw, "more_body": False}
+            return {"type": "http.disconnect"}
+        async def send(event):
+            sent.append(event)
+        await app({"type": "http", "method": method, "path": path, "headers": []}, receive, send)
+        start = next(e for e in sent if e["type"] == "http.response.start")
+        headers = {k.decode().lower(): v.decode() for k, v in start.get("headers", [])}
+        resp_body = b"".join(e.get("body", b"") for e in sent if e["type"] == "http.response.body")
+        return start["status"], headers, resp_body
+
+    async def run_all():
+        async with app.router.lifespan_context(app):
+            status, headers, raw = await call_asgi("GET", "/v1/audio/voices")
+            assert status == 200 and headers["cache-control"] == "no-store"
+            listing = json.loads(raw)
+            assert [v["id"] for v in listing["data"]] == ["alpha", "beta"]
+            assert listing["default_voice"] == "cycle"
+            assert str(v1) not in raw.decode()
+
+            # Omitted voice uses catalog default (cycle): alpha then beta without double-cycling
+            s1, h1, _ = await call_asgi("POST", "/v1/audio/speech", {"model": str(snap), "input": "hi"})
+            s2, h2, _ = await call_asgi("POST", "/v1/audio/speech", {"model": str(snap), "input": "hi"})
+            assert s1 == 200 and h1["x-anvil-voice-id"] == "alpha"
+            assert s2 == 200 and h2["x-anvil-voice-id"] == "beta"
+            assert received_speech[0]["voice"] == str(v1)
+            assert received_speech[1]["voice"] == str(v2)
+            assert generated_voices == [str(v1), str(v2)]
+
+            # Explicit voice by source_id
+            s3, h3, _ = await call_asgi("POST", "/v1/audio/speech", {
+                "model": str(snap), "input": "hi", "voice": "SrcBeta2",
+            })
+            assert s3 == 200 and h3["x-anvil-voice-id"] == "beta"
+
+            # Random mode picks a valid voice
+            s4, h4, _ = await call_asgi("POST", "/v1/audio/speech", {
+                "model": str(snap), "input": "hi", "voice": "random",
+            })
+            assert s4 == 200 and h4["x-anvil-voice-id"] in {"alpha", "beta"}
+
+            # Unknown voice is rejected with 400 before hitting inner app
+            before_calls = len(received_speech)
+            s5, _, err_raw = await call_asgi("POST", "/v1/audio/speech", {
+                "model": str(snap), "input": "hi", "voice": "ghost",
+            })
+            assert s5 == 400 and len(received_speech) == before_calls
+            err = json.loads(err_raw)["error"]
+            assert err["available_voices"] == ["alpha", "beta"]
+
+    asyncio.run(run_all())
+
+
+def test_voice_catalog_cli_flag_reaches_run(monkeypatch, capsys):
+    seen = {}
+    monkeypatch.setattr(runtime(), "run", lambda model, **kwargs: seen.update(model=model, **kwargs) or 0)
+    assert runtime().main(["--model", "/synthetic/snapshot", "--voice-catalog", "/synthetic/voices.json"]) == 0
+    assert seen["voice_catalog"] == "/synthetic/voices.json"
+    with pytest.raises(SystemExit):
+        runtime().main(["--help"])
+    assert "--voice-catalog" in capsys.readouterr().out

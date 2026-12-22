@@ -25,6 +25,7 @@ import http.client
 import io
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -32,7 +33,7 @@ import time
 import urllib.parse
 import uuid
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
 from .backends.relay import RelayBackendError, Transport
@@ -48,10 +49,14 @@ from .decision_log import (
 
 TRANSCRIPTIONS_PATH = "/v1/audio/transcriptions"
 SPEECH_PATH = "/v1/audio/speech"
+VOICES_PATH = "/v1/audio/voices"
 _AUDIO_PATHS = {
     TRANSCRIPTIONS_PATH: AUDIO_STT,
     SPEECH_PATH: AUDIO_TTS,
 }
+_SAFE_VOICE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}\Z")
+_VOICE_MODES = frozenset({"default", "cycle", "random"})
+_MAX_VOICES_LIST = 512
 
 _STT_FORMATS: Mapping[str, Tuple[str, str]] = {
     "wav": ("audio/wav", "audio.wav"),
@@ -75,23 +80,29 @@ class _AudioResponseLimitExceeded(Exception):
         self.observed_bytes = observed_bytes
 
 
+class _AudioUpstreamBadRequest(RelayBackendError):
+    """The configured audio serve rejected the caller's request with HTTP 400."""
+
+
 @dataclass(frozen=True)
 class _AudioResponse:
-    """Bounded upstream bytes plus the one header needed for TTS validation."""
+    """Bounded upstream bytes plus safe response metadata."""
 
     body: bytes
     content_type: str
+    headers: Mapping[str, str] = field(default_factory=dict)
 
 
 def _deadline_transport(
     url: str,
     *,
-    data: bytes,
+    data: Optional[bytes] = None,
     headers: Mapping[str, str],
     timeout: float,
     max_bytes: Optional[int] = None,
+    method: str = "POST",
 ) -> _AudioResponse:
-    """POST with a true monotonic deadline, no proxy discovery or redirects.
+    """Issue a bounded HTTP request with a true monotonic deadline, no proxy discovery or redirects.
 
     ``urllib`` follows redirects and only applies a socket-inactivity timeout,
     either of which could move private raw audio outside the configured Dark
@@ -120,17 +131,26 @@ def _deadline_transport(
         connection.connect()
         if connection.sock is not None:
             connection.sock.settimeout(remaining())
-        connection.putrequest("POST", path, skip_accept_encoding=True)
+        connection.putrequest(method, path, skip_accept_encoding=True)
         for name, value in headers.items():
             connection.putheader(name, value)
-        connection.putheader("Content-Length", str(len(data)))
-        connection.endheaders(data)
+        if data is not None:
+            connection.putheader("Content-Length", str(len(data)))
+            connection.endheaders(data)
+        else:
+            connection.endheaders()
         if connection.sock is not None:
             connection.sock.settimeout(remaining())
         response = connection.getresponse()
+        if response.status == 400:
+            raise _AudioUpstreamBadRequest("audio upstream rejected request parameters")
         if not 200 <= response.status < 300:
             raise RelayBackendError("audio upstream returned an unsuccessful HTTP status")
         content_type = response.getheader("Content-Type", "").split(";", 1)[0].lower()
+        safe_headers: Dict[str, str] = {}
+        voice_header = response.getheader("X-Anvil-Voice-Id")
+        if isinstance(voice_header, str) and _SAFE_VOICE_RE.fullmatch(voice_header.strip()):
+            safe_headers["x-anvil-voice-id"] = voice_header.strip()
         chunks: list[bytes] = []
         size = 0
         while True:
@@ -149,7 +169,7 @@ def _deadline_transport(
                 raise _AudioResponseLimitExceeded(size)
             chunks.append(chunk)
         remaining()  # fail if EOF arrived just after the deadline
-        return _AudioResponse(b"".join(chunks), content_type)
+        return _AudioResponse(b"".join(chunks), content_type, safe_headers)
     except _AudioDeadlineExceeded:
         raise
     except _AudioResponseLimitExceeded:
@@ -488,22 +508,32 @@ class AudioGateway:
                 "invalid_request_error",
                 "response_format must be pcm16",
             )
+        requested_voice = body.get("voice")
+        if requested_voice is not None:
+            if not isinstance(requested_voice, str) or not _SAFE_VOICE_RE.fullmatch(requested_voice):
+                raise AudioGatewayError(
+                    400,
+                    "invalid_request_error",
+                    "voice must be a valid voice id, 'cycle', or 'random'",
+                )
 
-        data = json.dumps(
-            {
-                "model": route.model,
-                "input": text,
-                # Kokoro's own "pcm16" spelling: "pcm".
-                "response_format": "pcm",
-            }
-        ).encode("utf-8")
+        upstream_payload: Dict[str, Any] = {
+            "model": route.model,
+            "input": text,
+            # Kokoro's own "pcm16" spelling: "pcm".
+            "response_format": "pcm",
+        }
+        if requested_voice is not None:
+            upstream_payload["voice"] = requested_voice
+        data = json.dumps(upstream_payload).encode("utf-8")
         started = self._monotonic()
         request_id = self._request_id(correlation)
         audit_correlation = dict(correlation or {})
         audit_correlation["request_id"] = request_id
         raw = b""
+        response_headers: Mapping[str, str] = {}
         try:
-            raw = self._request(
+            raw, response_headers = self._request_with_headers(
                 route,
                 "/audio/speech",
                 data,
@@ -511,6 +541,11 @@ class AudioGateway:
                 started,
                 correlation=audit_correlation, invocation=invocation,
                 expected_audio_format=requested_format,
+                bad_request_message=(
+                    "requested voice is unavailable on this TTS route; call GET /v1/audio/voices"
+                    if requested_voice is not None
+                    else None
+                ),
             )
         except AudioGatewayError as exc:
             self._record(
@@ -549,7 +584,7 @@ class AudioGateway:
             response_bytes=len(output), started=started, correlation=audit_correlation,
         )
         encoded_output = base64.b64encode(output).decode("ascii")
-        return {
+        response_body: Dict[str, Any] = {
             "audio_b64": encoded_output,
             "format": requested_format,
             "sample_rate": route.source_sample_rate,
@@ -557,6 +592,76 @@ class AudioGateway:
             "request_id": request_id,
             "latency_ms": self._elapsed_ms(started),
         }
+        resolved_voice = response_headers.get("x-anvil-voice-id")
+        if resolved_voice and _SAFE_VOICE_RE.fullmatch(resolved_voice):
+            response_body["voice"] = resolved_voice
+        elif requested_voice is not None and requested_voice.lower() not in _VOICE_MODES:
+            response_body["voice"] = requested_voice
+        return response_body
+
+    @owned_dispatch("audio")
+    def dispatch_voices(
+        self,
+        body: Optional[Mapping[str, Any]] = None,
+        *,
+        correlation: Optional[Mapping[str, str]] = None,
+        invocation=None,
+    ) -> Dict[str, Any]:
+        """List available voice IDs from the configured TTS route."""
+        selector = dict(body or {})
+        if "route" not in selector and "purpose" not in selector:
+            selector["purpose"] = AUDIO_TTS
+        route = self._resolve(AUDIO_TTS, selector)
+        started = self._monotonic()
+        request_id = self._request_id(correlation)
+        audit_correlation = dict(correlation or {})
+        audit_correlation["request_id"] = request_id
+        raw = b""
+        try:
+            raw, _headers = self._request_with_headers(
+                route,
+                "/audio/voices",
+                None,
+                {"Accept": "application/json"},
+                started,
+                correlation=audit_correlation,
+                invocation=invocation,
+                expected_content_types=("application/json",),
+                method="GET",
+            )
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+                raise AudioGatewayError(
+                    502, "upstream_error", "configured TTS serve returned malformed voice catalog JSON"
+                ) from exc
+            normalized = _normalize_voices_payload(payload)
+        except AudioGatewayError as exc:
+            self._record(
+                AUDIO_TTS, route, outcome="error", request_bytes=0,
+                response_bytes=max(len(raw), exc.response_bytes),
+                started=started, correlation=audit_correlation,
+            )
+            self._stderr_error(AUDIO_TTS, route, exc)
+            raise
+        elapsed = self._elapsed_ms(started)
+        self._record(
+            AUDIO_TTS, route, outcome="served", request_bytes=0,
+            response_bytes=len(raw), started=started, correlation=audit_correlation,
+        )
+        result: Dict[str, Any] = {
+            "object": "list",
+            "route": route.id,
+            "model": route.model,
+            "data": normalized["data"],
+            "request_id": request_id,
+            "latency_ms": elapsed,
+        }
+        if normalized.get("default_voice") is not None:
+            result["default_voice"] = normalized["default_voice"]
+        if normalized.get("modes") is not None:
+            result["modes"] = normalized["modes"]
+        return result
 
     def route_id(self, purpose: str, body: Mapping[str, Any]) -> Optional[str]:
         """The route id this body selects, or None when dispatch would reject it.
@@ -608,6 +713,33 @@ class AudioGateway:
         expected_audio_format: Optional[str] = None,
         expected_content_types: Optional[Sequence[str]] = None,
     ) -> bytes:
+        raw, _headers = self._request_with_headers(
+            route,
+            suffix,
+            data,
+            headers,
+            started,
+            correlation=correlation,
+            invocation=invocation,
+            expected_audio_format=expected_audio_format,
+            expected_content_types=expected_content_types,
+        )
+        return raw
+
+    def _request_with_headers(
+        self,
+        route: AudioRoute,
+        suffix: str,
+        data: Optional[bytes],
+        headers: Mapping[str, str],
+        started: float,
+        correlation: Optional[Mapping[str, str]] = None,
+        invocation=None,
+        expected_audio_format: Optional[str] = None,
+        expected_content_types: Optional[Sequence[str]] = None,
+        method: str = "POST",
+        bad_request_message: Optional[str] = None,
+    ) -> Tuple[bytes, Mapping[str, str]]:
         timeout = route.timeout if route.timeout is not None else self._default_timeout
         outbound_headers = dict(headers)
         if expected_audio_format is not None:
@@ -629,14 +761,36 @@ class AudioGateway:
                 raise ValueError("invalid accounting invocation")
             invocation.route = RouteAssociation(route_id=route.id, backend_id=route.id)
             invocation.dispatch()
+        transport_kwargs: Dict[str, Any] = {
+            "data": data,
+            "headers": outbound_headers,
+            "timeout": timeout,
+            "max_bytes": self._max_output_bytes,
+        }
+        if method != "POST":
+            transport_kwargs["method"] = method
         try:
             result = self._transport(
                 route.base_url.rstrip("/") + suffix,
-                data=data,
-                headers=outbound_headers,
-                timeout=timeout,
-                max_bytes=self._max_output_bytes,
+                **transport_kwargs,
             )
+        except TypeError:
+            if method != "POST":
+                # Compatibility with injected test transports that omit ``method``.
+                transport_kwargs.pop("method", None)
+                try:
+                    result = self._transport(
+                        route.base_url.rstrip("/") + suffix,
+                        **transport_kwargs,
+                    )
+                except Exception:  # noqa: BLE001
+                    raise AudioGatewayError(
+                        502, "upstream_error", "configured audio serve failed; see router logs"
+                    ) from None
+            else:
+                raise AudioGatewayError(
+                    502, "upstream_error", "configured audio serve failed; see router logs"
+                ) from None
         except _AudioDeadlineExceeded:
             raise AudioGatewayError(
                 504, "upstream_timeout", "configured audio serve exceeded its deadline"
@@ -648,6 +802,12 @@ class AudioGateway:
                 "audio upstream exceeded the configured size limit",
                 response_bytes=exc.observed_bytes,
             ) from None
+        except _AudioUpstreamBadRequest as exc:
+            if bad_request_message is not None:
+                raise AudioGatewayError(400, "invalid_request_error", bad_request_message) from exc
+            raise AudioGatewayError(
+                502, "upstream_error", "configured audio serve failed; see router logs"
+            ) from exc
         except RelayBackendError as exc:
             raise AudioGatewayError(
                 502, "upstream_error", "configured audio serve failed; see router logs"
@@ -657,9 +817,11 @@ class AudioGateway:
                 502, "upstream_error", "configured audio serve failed; see router logs"
             ) from None
         has_response_metadata = isinstance(result, _AudioResponse)
+        response_headers: Mapping[str, str] = {}
         if has_response_metadata:
             raw = result.body
             content_type = result.content_type
+            response_headers = result.headers or {}
             if not isinstance(raw, bytes) or not isinstance(content_type, str):
                 raise AudioGatewayError(
                     502,
@@ -705,7 +867,7 @@ class AudioGateway:
                 "synthesized audio exceeds the configured size limit",
                 response_bytes=len(raw),
             )
-        return raw
+        return raw, response_headers
 
     @staticmethod
     def _request_id(correlation: Optional[Mapping[str, str]]) -> str:
@@ -769,6 +931,58 @@ class AudioGateway:
             file=sys.stderr,
             flush=True,
         )
+
+
+def _normalize_voices_payload(payload: Any) -> Dict[str, Any]:
+    """Normalize OpenAI/MLX-Audio and Kokoro-FastAPI voice list payloads without leaking paths."""
+    if not isinstance(payload, Mapping):
+        raise AudioGatewayError(
+            502, "upstream_error", "configured TTS serve returned an invalid voice catalog"
+        )
+    raw_items = payload.get("data")
+    if raw_items is None:
+        raw_items = payload.get("voices")
+    if not isinstance(raw_items, list):
+        raise AudioGatewayError(
+            502, "upstream_error", "configured TTS serve returned an invalid voice catalog"
+        )
+    normalized: list[Dict[str, str]] = []
+    seen: set[str] = set()
+    for item in raw_items[:_MAX_VOICES_LIST]:
+        if isinstance(item, str):
+            vid = item.strip()
+            if not _SAFE_VOICE_RE.fullmatch(vid) or vid in seen:
+                continue
+            seen.add(vid)
+            normalized.append({"id": vid, "name": vid})
+        elif isinstance(item, Mapping):
+            vid = item.get("id")
+            if not isinstance(vid, str):
+                continue
+            vid = vid.strip()
+            if not _SAFE_VOICE_RE.fullmatch(vid) or vid in seen:
+                continue
+            seen.add(vid)
+            name = item.get("name")
+            entry: Dict[str, str] = {
+                "id": vid,
+                "name": name.strip() if isinstance(name, str) and name.strip() and len(name) <= 128 else vid,
+            }
+            for field_name in ("locale", "gender", "source_id"):
+                val = item.get(field_name)
+                if isinstance(val, str) and val.strip() and len(val) <= 64:
+                    entry[field_name] = val.strip()
+            normalized.append(entry)
+    out: Dict[str, Any] = {"data": normalized}
+    default_voice = payload.get("default_voice")
+    if isinstance(default_voice, str) and _SAFE_VOICE_RE.fullmatch(default_voice.strip()):
+        out["default_voice"] = default_voice.strip()
+    raw_modes = payload.get("modes")
+    if isinstance(raw_modes, list):
+        modes = [m for m in raw_modes if isinstance(m, str) and m in {"fixed", "cycle", "random"}]
+        if modes:
+            out["modes"] = modes
+    return out
 
 
 def _valid_tts_audio(audio: bytes, requested_format: str) -> bool:

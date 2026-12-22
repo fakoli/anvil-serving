@@ -97,6 +97,24 @@ evidence.
   and candidate benchmarks, keep Mini model-free and select Dark-host audio or
   a Mini-side proxy to Dark. Use `mini-audio` only when explicitly testing the
   optional same-host/local-audio mode.
+- Curated TTS voice catalog, discovery, and per-call voice selection:
+  - Pass `--voice-catalog <abs-path-to-voice-catalog.json>` (`voice-catalog/v1`)
+    to `anvil_serving/voice/audio_runtime.py` to expose an approved offline set
+    of local `.safetensors`/`.wav` voices (or built-in `backend_voice` names)
+    with `default_voice` set to a voice ID, `"cycle"`, or `"random"`.
+  - Query `GET /v1/audio/voices` (directly on the TTS serve or authenticated
+    through the Capability Gateway router, optionally with `?route=<route_id>`)
+    to discover available voice IDs, `default_voice`, and supported `modes`
+    (`fixed`, `cycle`, `random`) without exposing local paths.
+  - Pass optional `"voice": "<voice_id> | cycle | random"` on
+    `POST /v1/audio/speech` (direct or routed); inspect `X-Anvil-Voice-Id`
+    (direct) or JSON `"voice"` (routed) to confirm the selected voice. Unknown
+    IDs fail closed with HTTP 400 and `available_voices`.
+  - For realtime voice sessions (`[voice.tts]`), configure
+    `voice_pool = ["<id1>", "<id2>", ...]` and
+    `voice_selection = "fixed" | "cycle" | "random"` so each assistant turn
+    keeps one consistent voice across all streamed sentence chunks while
+    rotating/randomizing across turns and sessions.
 - Mini-to-Dark audio bridge:
   `anvil-serving voice proxy bridge --topology <topology> --config <manifest>
   --profile mini-dark-audio-proxy --dry-run` first. Run it on Mini. Require

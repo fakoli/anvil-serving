@@ -51,10 +51,13 @@ api_key_env = "ANVIL_VOICE_STT_TOKEN"   # optional; omit if the serve is unauthe
 # log_file = "/tmp/anvil-voice/stt.log"
 # ready_timeout = 60.0
 
-# Out-of-process TTS serve (e.g. Kokoro-FastAPI /v1/audio/speech).
+# Out-of-process TTS serve (e.g. Kokoro-FastAPI or MLX-Audio /v1/audio/speech).
 [voice.tts]
 base_url = "http://127.0.0.1:8091/v1"
 model = "kokoro-82m"
+# voice_id = "default"                  # explicit voice ID, "cycle", or "random"
+# voice_pool = ["voice_a", "voice_b"]   # optional allowlist for client-side rotation
+# voice_selection = "fixed"             # "fixed" | "cycle" | "random"
 api_key_env = "ANVIL_VOICE_TTS_TOKEN"   # optional; omit if the serve is unauthenticated
 
 # OPTIONAL: how the Realtime voice PROXY itself is run. Absent by default -- the

@@ -62,9 +62,10 @@ from .audio import (
     AudioGatewayError,
     SPEECH_PATH,
     TRANSCRIPTIONS_PATH,
+    VOICES_PATH,
     audio_purpose_for_path,
 )
-from .config import PURPOSE_EMBEDDING, PURPOSE_RERANK
+from .config import AUDIO_TTS, PURPOSE_EMBEDDING, PURPOSE_RERANK
 from .front_door_runtime import ClientAdmission, DeliveryWorker
 from .model_metadata import device_model_capabilities, device_router_status
 from .request_control import RequestControl, RequestControlError, RequestDeadlineExceeded
@@ -2912,6 +2913,39 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                         payload = {**payload, "data": [entry for entry in payload["data"]
                             if catalog_device.allows_model(entry["id"])]}
                     self._json(200, payload, extra_headers={"Cache-Control": "no-store"})
+                elif route == VOICES_PATH and audio is not None and audio.has_purpose(AUDIO_TTS):
+                    query = urllib.parse.parse_qs(
+                        urllib.parse.urlparse(self.path).query,
+                        keep_blank_values=True,
+                    )
+                    route_values = query.get("route")
+                    if route_values is not None and (len(route_values) != 1 or not route_values[0]):
+                        self._error(400, "invalid_request_error", "route query parameter must be a single non-empty string", dialect=_OPENAI_DIALECT)
+                        return
+                    selector = {"route": route_values[0]} if route_values else {"purpose": AUDIO_TTS}
+                    target_route = audio.route_id(AUDIO_TTS, selector)
+                    if not self._device_model_allowed(target_route, normalize=False):
+                        return
+                    if not audio.acquire():
+                        self._error(503, "server_busy", "audio gateway busy; try again later", dialect=_OPENAI_DIALECT)
+                        return
+                    try:
+                        self._start_request_correlation()
+                        correlation = dict(getattr(self, "_anvil_correlation", None) or {})
+                        payload = audio.dispatch_voices(selector, correlation=correlation)
+                        self._json(200, payload, extra_headers={"Cache-Control": "no-store"})
+                    except AudioGatewayError as exc:
+                        self._error(exc.status, exc.etype, exc.message, dialect=_OPENAI_DIALECT)
+                    except Exception as exc:  # noqa: BLE001
+                        print(
+                            f"[anvil] 500 audio gateway voices error: "
+                            f"{type(exc).__name__} gateway_request_id="
+                            f"{(getattr(self, '_anvil_correlation', None) or {}).get('gateway_request_id', '-')}",
+                            file=sys.stderr, flush=True,
+                        )
+                        self._error(500, "internal_error", "internal audio gateway error", dialect=_OPENAI_DIALECT)
+                    finally:
+                        audio.release()
                 elif route == DECISION_SUMMARY_ENDPOINT:
                     query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                     raw_limit = (query.get("limit") or ["20"])[0]
@@ -3289,6 +3323,10 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 dialect = _OPENAI_DIALECT
             if dialect is None and audio_kind is not None:
                 dialect = _OPENAI_DIALECT
+            if path == VOICES_PATH and audio is not None and audio.has_purpose(AUDIO_TTS):
+                self._fail_framing(405, "method_not_allowed", "this route only accepts GET requests",
+                                   drainable, n, dialect=_OPENAI_DIALECT)
+                return
             if (
                 dialect is None and not is_transition and not is_route_update and not is_memory
             ):

@@ -388,3 +388,104 @@ def test_front_door_audio_route_with_unset_credential_is_404_not_a_fallback(caps
         })
     assert status == 404 and transport.calls == []
     assert "ANVIL_MISSING_TOKEN" in capsys.readouterr().err
+
+
+def test_front_door_tts_forwards_voice_returns_resolved_voice_and_lists_voices():
+    voices_json = json.dumps({
+        "object": "list",
+        "default_voice": "cycle",
+        "modes": ["fixed", "cycle", "random"],
+        "data": [
+            {"id": "voice_a", "name": "Voice A", "locale": "en-US", "gender": "female", "file": "/secret/path"},
+            {"id": "voice_b", "name": "Voice B", "locale": "en-US", "gender": "male"},
+        ],
+    }).encode("utf-8")
+
+    class VoiceAwareTransport:
+        def __init__(self):
+            self.calls = []
+            self.reply_voice = "voice_a"
+
+        def __call__(self, url, *, data=None, headers=None, timeout=3.0, max_bytes=None, method="POST"):
+            self.calls.append({"method": method, "url": url, "data": data, "headers": dict(headers or {})})
+            if url.endswith("/audio/voices"):
+                return _AudioResponse(voices_json, "application/json")
+            return _AudioResponse(b"\x01\x00\x02\x00", "audio/pcm", {"x-anvil-voice-id": self.reply_voice})
+
+    transport = VoiceAwareTransport()
+    gw = gateway(transport)
+    with audio_server(gw) as (host, port):
+        # GET /v1/audio/voices requires auth
+        unauth_status, _ = get(host, port, "/v1/audio/voices", token=None)
+        assert unauth_status == 401
+
+        # GET /v1/audio/voices returns sanitized voice catalog (no local file path)
+        v_status, v_body = get(host, port, "/v1/audio/voices")
+        assert v_status == 200
+        assert v_body["route"] == "dark-tts"
+        assert v_body["default_voice"] == "cycle"
+        assert v_body["modes"] == ["fixed", "cycle", "random"]
+        assert [v["id"] for v in v_body["data"]] == ["voice_a", "voice_b"]
+        assert "/secret/path" not in json.dumps(v_body)
+        assert transport.calls[-1]["method"] == "GET"
+
+        # POST /v1/audio/voices is 405
+        m_status, _, _ = post(host, port, "/v1/audio/voices", {})
+        assert m_status == 405
+
+        # POST /v1/audio/speech forwards explicit voice / cycle / random and surfaces resolved voice
+        transport.reply_voice = "miles"
+        s_status, _, s_body = post(host, port, "/v1/audio/speech", {
+            "purpose": "tts", "input": "hello", "response_format": "pcm16", "voice": "random",
+        })
+        assert s_status == 200
+        assert s_body["voice"] == "miles"
+        outbound = json.loads(transport.calls[-1]["data"].decode("utf-8"))
+        assert outbound["voice"] == "random"
+
+        # Malformed voice (path traversal) is rejected with 400 before hitting upstream
+        before = len(transport.calls)
+        bad_status, _, _ = post(host, port, "/v1/audio/speech", {
+            "purpose": "tts", "input": "hello", "response_format": "pcm16", "voice": "../etc/passwd",
+        })
+        assert bad_status == 400 and len(transport.calls) == before
+
+
+def test_front_door_audio_voices_normalizes_kokoro_shape_and_enforces_device_grant(tmp_path):
+    from anvil_serving.router.config import ServerConfig
+    from anvil_serving.router.keys import KeyStore
+
+    kokoro_json = json.dumps({"voices": [{"id": "af_heart", "name": "af_heart"}, {"id": "am_fenrir"}]}).encode()
+
+    class KokoroVoicesTransport:
+        def __call__(self, url, *, data=None, headers=None, timeout=3.0, max_bytes=None, method="POST"):
+            return _AudioResponse(kokoro_json, "application/json")
+
+    key_dir = tmp_path / "keys"
+    key_dir.mkdir(mode=0o700)
+    db_path = str(key_dir / "keys.sqlite3")
+    ks = KeyStore.initialize(db_path)
+    _, allowed_key = ks.create("tts-client", ["dark-tts"], ["/v1/audio/speech"])
+    _, denied_key = ks.create("chat-only", ["chat"], ["/v1/chat/completions"])
+    _, wrong_route_key = ks.create("stt-only", ["dark-stt"], ["/v1/audio/speech"])
+
+    gw = gateway(KokoroVoicesTransport())
+    srv_cfg = ServerConfig(api_keys_path=db_path)
+    httpd = make_server(
+        "127.0.0.1", 0, StaticBackend("chat"),
+        auth_token="router-token", audio=gw, server_config=srv_cfg,
+    )
+    host, port = httpd.server_address[:2]
+    thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+    thread.start()
+    try:
+        st_ok, body_ok = get(host, port, "/v1/audio/voices", token=allowed_key)
+        assert st_ok == 200 and [v["id"] for v in body_ok["data"]] == ["af_heart", "am_fenrir"]
+        st_denied, _ = get(host, port, "/v1/audio/voices", token=denied_key)
+        assert st_denied == 403
+        st_wrong, _ = get(host, port, "/v1/audio/voices", token=wrong_route_key)
+        assert st_wrong == 403
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
