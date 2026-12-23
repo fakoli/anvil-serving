@@ -4,16 +4,18 @@
 
 ## Current status and review date
 
-!!! info "Decision snapshot · 2026-12-20"
+!!! info "Decision snapshot · 2026-12-23"
 
-    - **Product role** — Flash 1214 QAD on patched Flare `v0.7.7` replaced `0.7.5-lil-dcp` for the primary deployment.
-    - **Selected configuration** — Patched Flare `v0.7.7` (`7af4768127` + `ff8441ea` `cache_gpu_n`/`cache_host_n` timing patch), non-DCP TP2, disk Engram `64G`, host prefix cache `64G`, balanced scheduler, adaptive MTP-7, and 16 slots on two RTX PRO 6000 Max-Q GPUs with 256 GB host RAM.
-    - **Evidence and bounded result** — Matched LIL `standard/1` (−1.9% to +3.0% vs Dec 17, `11/11`, `0` errors), `9/9` repeated `32K` quality, and `cache_salt` + `cache_gpu_n`/`cache_host_n` isolation smoke. GPU KV pool is `10,252,672` tokens (−8.0% vs `0.7.5-lil-dcp`).
-    - **Decision** — Patched Flare `v0.7.7` `current`, `promoted` with owner approval; `0.7.5-lil-dcp` retained as `rollback`.
-    - **Important limitation** — Single `standard/1` run per runtime build; upstream `#1277` lacks HTTP response-stream write/idle timeout (mitigated by loopback-only router); fleet provisioning remains `harness_convergence_pending`.
-    - **Evidence cutoff and review date** — 2026-12-20.
+    - **Product role** — `eidonix` Flash 1214 `BVT v3.1` (`2.42 bpw`) on patched Flare `v0.7.10` replaced `TrellisMX 2.35 bpw` QAD on Flare `v0.7.7` for the primary deployment.
+    - **Selected configuration** — Patched Flare `v0.7.10` (`94820e10a3` + `22ca7b2d8b` `cache_gpu_n`/`cache_host_n` timing patch), `eidonix` BVT3 (`0964e5b4`, `DCP=2` TP2), `C=32`, `--kv-cache-limit memory --kv-cache-extend off`, disk Engram `64G` (`4` workers, resident scales), host prefix cache `64G`, balanced scheduler, and adaptive MTP-7 on two RTX PRO 6000 Max-Q GPUs with 256 GB host RAM.
+    - **Evidence and bounded result** — Matched LIL `standard/1` (`C=1` `+9.0%` to `+12.3%`, `C=8`/`C=16` `+34.7%` to `+40.1%` vs Dec 20 `v0.7.7`, `11/11`, `0` errors), `C=32` sustained decode (`1,525.3 / 1,502.0 / 1,500.2 tok/s` at `0K/64K/128K`), `+84.9%` pure-VRAM KV (`18,961,664` tokens), `9/9` repeated `32K` quality, vision/OCR, and `cache_salt` + `cache_gpu_n`/`cache_host_n` isolation smoke. Closes upstream `#1277`.
+    - **Decision** — `eidonix` BVT3 on patched Flare `v0.7.10` `current`, `promoted` with owner approval; Dec 20 `v0.7.7` QAD retained as `rollback`; `WARMIND` BVT3.1 DUO v3.5 retained as `challenger`, `no-promotion`.
+    - **Important limitation** — Single `standard/1` run per arm; LIL `standard/1`, `C=32`, and `3× 32K` quality ran on stock `v0.7.10` before rebasing the 14-line timing patch (validated via unit tests and live smoke); broad coding/SWE benchmarks were not re-run in this window; fleet provisioning remains `harness_convergence_pending`.
+    - **Evidence cutoff and review date** — 2026-12-23.
 
-[Flare v0.7.7 upgrade](../../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077.md) · [QAD comparison](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md) · [Earlier 1214 campaign](../../findings/2026-12-15-deepseek-v41-flash-1214.md)
+[Flare v0.7.10 BVT3 comparison](../../findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710.md) · [Flare v0.7.7 upgrade](../../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077.md) · [QAD comparison](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md) · [Earlier 1214 campaign](../../findings/2026-12-15-deepseek-v41-flash-1214.md)
+
+<!-- benchmark-records:metrics:2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710 -->
 
 <!-- benchmark-records:metrics:2026-12-20-deepseek-v41-flash-1214-qad-flare-v077 -->
 
@@ -27,12 +29,15 @@ The [QAD output budget test](../../findings/2026-12-17-deepseek-v41-flash-1214-q
 
 This dossier is distinct from the historical [DeepSeek V4 Flash 0731](deepseek-v4-flash.md) dossier. It tracks these trials on `Primary Node`'s dual RTX PRO 6000 Blackwell Max-Q pair:
 
-1. **2026-12-20 Patched Flare `v0.7.7` runtime upgrade.** Held checkpoint `41a528b8` fixed while moving from `0.7.5-lil-dcp` to `v0.7.7` (`7af4768127` + `ff8441ea`). Matched LIL `standard/1` stayed within −1.9% to +3.0%, `9/9` `32K` quality passed, `cache_salt` isolation passed, and `0.7.5-lil-dcp` remained retained for rollback. [See the results](../../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077.md).
-2. **2026-12-15 Flash 1214.** After testing both Engram storage modes and two slot limits, we kept the larger prefix cache and disk-backed tables. [See the results](../../findings/2026-12-15-deepseek-v41-flash-1214.md).
-2. **2026-12-05 FLARE TrellisMX 2.35 bpw TP2 (promoted):** Solved the 128 GB host-RAM constraint cleanly via NVMe `O_DIRECT+io_uring` Engram with resident RAM scales (`5.72 GiB`) and a bounded row cache (`1 GiB` in Phase 1 validation, `32 GiB` in Phase 2 qualification and promotion), eliminating Selene shared-memory staging and leaving `47.36–50.11 GiB` free host RAM while qualifying `1,035,640` actual context tokens and `C=16` native concurrency. See [the 2026-12-05 finding](../../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark.md).
-3. **2026-10-15 EXL3 2.7 bpw diagnostics (historical, rejected/unqualified):** Earlier EXL3 diagnostics (`sudoingx/DeepSeek-V4.1-Flash-EXL3-2.7bpw@f7451e96`) retained compatibility-only Stage 2, bounded Stage 3 dummy-path (`r12`), Stage 4 checksum/basic diagnostics (`r7/r8`), full-role `r2/r3` resource-policy failures, and `r4` first-round Oracle8 failure. See [the 2026-10-15 replacement evaluation](../../findings/2026-10-15-replacement-evaluation.md).
+1. **2026-12-23 BVT v3.1 (`2.42 bpw`) & patched Flare `v0.7.10` upgrade.** Evaluated `eidonix` BVT3 (`0964e5b4`, `DCP=2`, `C=32`) and `WARMIND` BVT3.1 DUO v3.5 (`23445530`, `DCP=1`, `C=16`) back-to-back on Flare `v0.7.10`. `eidonix` raised `C=8`/`C=16` decode `+34.7%` to `+40.1%`, added `C=32` (`1,500–1,525 tok/s`), and expanded pure-VRAM KV `+84.9%` (`18.96M` tokens), passing vision/OCR, `9/9` `32K` quality, and `cache_salt` timing smoke on patched `v0.7.10` (`22ca7b2d8b`). Promoted `eidonix` with Dec 20 `v0.7.7` QAD retained for rollback; `WARMIND` remains a qualified `C=16` challenger. [See the results](../../findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710.md).
+2. **2026-12-20 Patched Flare `v0.7.7` runtime upgrade.** Held checkpoint `41a528b8` fixed while moving from `0.7.5-lil-dcp` to `v0.7.7` (`7af4768127` + `ff8441ea`). Matched LIL `standard/1` stayed within −1.9% to +3.0%, `9/9` `32K` quality passed, `cache_salt` isolation passed, and `0.7.5-lil-dcp` remained retained for rollback. [See the results](../../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077.md).
+3. **2026-12-15 Flash 1214.** After testing both Engram storage modes and two slot limits, we kept the larger prefix cache and disk-backed tables. [See the results](../../findings/2026-12-15-deepseek-v41-flash-1214.md).
+4. **2026-12-05 FLARE TrellisMX 2.35 bpw TP2 (promoted):** Solved the 128 GB host-RAM constraint cleanly via NVMe `O_DIRECT+io_uring` Engram with resident RAM scales (`5.72 GiB`) and a bounded row cache (`1 GiB` in Phase 1 validation, `32 GiB` in Phase 2 qualification and promotion), eliminating Selene shared-memory staging and leaving `47.36–50.11 GiB` free host RAM while qualifying `1,035,640` actual context tokens and `C=16` native concurrency. See [the 2026-12-05 finding](../../findings/2026-12-05-deepseek-v41-flash-1017-flare-tp2-benchmark.md).
+5. **2026-10-15 EXL3 2.7 bpw diagnostics (historical, rejected/unqualified):** Earlier EXL3 diagnostics (`sudoingx/DeepSeek-V4.1-Flash-EXL3-2.7bpw@f7451e96`) retained compatibility-only Stage 2, bounded Stage 3 dummy-path (`r12`), Stage 4 checksum/basic diagnostics (`r7/r8`), full-role `r2/r3` resource-policy failures, and `r4` first-round Oracle8 failure. See [the 2026-10-15 replacement evaluation](../../findings/2026-10-15-replacement-evaluation.md).
 
 ## Immutable identity
+
+**2026-12-23** · `eidonix/DeepSeek-V4.1-Flash-1214-BVT3-2.42bpw-TP2-FLARE` (`@gb202`, revision `0964e5b4d8fcbe3d648a5b34a80aaf27cc3e2fdb`), patched Flare `v0.7.10` (`94820e10a3` + `22ca7b2d8b`, `sha256:449388c69037f4673e18af0ba6d7b8fed07d02aa9fe35acc01c221cd88d579e1`); challenger `jcartu/WARMIND-1214-BVT31-DUO-v3.5-TP2-FLARE-gb202` (`23445530`, stock `v0.7.10` `sha256:e5072b3e81b8f068475045ea73ca7a4eab9cfe00c775d7468f153a05c1a1293e`). [Full digests and flag deltas](../../findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710-evidence/configuration.json).
 
 **2026-12-20** · Flash 1214 QAD revision `41a528b85c6770efbc7ac4ad46d53ba7a280fc6c`, patched Flare `v0.7.7` (`7af4768127` + `ff8441ea`, `sha256:23a76db867cb6a626d58ee79f611bd77929adacb233b1c28a37527f90a944c63`). [Full digests and flag deltas](../../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077-evidence/configuration.json).
 
@@ -61,6 +66,10 @@ Flash 1214 used two 96 GB Max-Q GPUs in TP2 with 256 GB of host RAM. See the [RT
 
 ## Engine, quantization, KV, context, and concurrency recipe
 
+**BVT v3.1 (`2.42 bpw`), December 23 (current)** · Patched Flare `v0.7.10` (`94820e10a3` + `22ca7b2d8b`), `eidonix` BVT3 (`0964e5b4`, `DCP=2` TP2), `C=32`, adaptive MTP-7, balanced scheduling, `--kv-cache-limit memory --kv-cache-extend off` (`18,961,664` pure-VRAM KV tokens / `15.9 GiB`), `64 GiB` disk Engram row cache (`4` workers, resident scales), `64 GiB` host prefix cache (`56.0 GiB` usable), `1,048,576` context, `144 GiB` zero-swap cgroup cap (`24 GiB` host reserve). Weights verified once during staging (`--verify-weights` omitted on routine restarts for `23.5s` boot). See the [configuration](../../findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710-evidence/configuration.json).
+
+**QAD on patched Flare `v0.7.7`, December 20 (rollback)** · Patched Flare `v0.7.7` (`7af4768127` + `ff8441ea`), non-DCP TP2, `C=16`, adaptive MTP-7, balanced scheduling, `10,252,672` KV tokens (`17.1 GiB`), `64 GiB` disk Engram + `64 GiB` host prefix cache. See the [configuration](../../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077-evidence/configuration.json).
+
 **QAD, December 17** · Flare 0.7.5-lil-dcp `8fee68f4`, non-DCP TP2, adaptive MTP-7, alpha 1.0, verification budget 64, balanced scheduling, C16. Context stays 1,048,576. Disk Engram row cache and host prefix budget remain 64 GiB each. See the [configuration](../../findings/2026-12-17-deepseek-v41-flash-1214-qad-evidence/configuration.json).
 
 **Pre-QAD Flash 1214, December 15** · Flare 0.7.4 build `1204b6d1`, TrellisMX 2.35 bpw, adaptive MTP-7, 1,048,576 tokens per request, 16 slots and memory-limited FP8 KV. Disk Engram used four workers, resident scales and a 64 GiB row cache. The host prefix budget was another 64 GiB.
@@ -74,6 +83,10 @@ Flash 1214 used two 96 GB Max-Q GPUs in TP2 with 256 GB of host RAM. See the [RT
 - Stage 3/4 configured EXL3 2.7 bpw, TP2, C1, 64K context, text-only, 512 MiB KV, `FULL_DECODE_ONLY`. Full-role `r2/r3/r4` configured 327680/C4, 8 images, 2 GiB/1.5 GiB KV override, and 2048 batch tokens; see [2026-10-15 configuration reconstruction](../../findings/2026-10-15-replacement-evaluation/configuration-reconstruction.json).
 
 ## Evidence by measurement class
+
+### 2026-12-23 BVT v3.1 (`2.42 bpw`) & patched Flare `v0.7.10`
+
+Bounded `functional`, `capacity`, and `quality` evidence is retained in the [finding](../../findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710.md) and [artifact index](../../findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710-evidence/README.md): matched three-arm LIL `standard/1` (`11/11` per arm, `0` errors), `eidonix` `C=32` decode probe (`1,525.3 / 1,502.0 / 1,500.2 tok/s`), `9/9` `32K` quality per arm, native vision/OCR, and promoted `cache_salt` + `cache_gpu_n`/`cache_host_n` timing smoke (`6,046/6,046/0` warm hit). See [coverage and gaps](../../findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710-evidence/coverage-and-gaps.md).
 
 ### 2026-12-17 QAD upgrade and tuning
 
@@ -119,9 +132,9 @@ Bounded `functional` and `capacity` evidence is retained in the [finding](../../
 
     Benchmark reports, dossier entries, and artifacts never authorize live promotion or routing changes on their own.
 
-The owner selected QAD on December 17 and the original QAD recipe was restored after tuning. No scheduler change was promoted.
+The owner approved promoting `eidonix` BVT3 (`0964e5b4`, `DCP=2`, `C=32`) on patched Flare `v0.7.10` (`22ca7b2d8b`) on December 23, retaining the December 20 `v0.7.7` `2.35 bpw` QAD recipe for rollback; `WARMIND` BVT3.1 DUO v3.5 remains a qualified `C=16` challenger (`no-promotion`).
 
-Earlier, the owner approved 1214 on December 14. The final disk profile passed seven direct and eight routed checks. We retained 1017 as the rollback configuration.
+Earlier, the owner approved the patched Flare `v0.7.7` runtime upgrade on December 20, selected QAD on December 17 (with no scheduler change promoted), and approved 1214 on December 14 (with 1017 retained as rollback).
 
 ## Failures and gotchas
 
@@ -135,6 +148,10 @@ Two Flare 0.7.4 images behaved differently on 1214. Pin the digest and verify En
 - **Historical EXL3 caveats (`2026-10-15`):** Dummy text has no quality meaning, and engine-reported KV token counts do not substitute for measured long-context or concurrency tests.
 
 ## Dated run history
+
+- **2026-12-23** · [BVT v3.1 (`2.42 bpw`) Eidonix vs WARMIND comparison and patched Flare `v0.7.10` promotion](../../findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710.md).
+
+- **2026-12-20** · [Flash 1214 QAD runtime upgrade to patched Flare `v0.7.7`](../../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077.md).
 
 - **2026-12-17** · [QAD vs pre-QAD, RAM accounting and scheduler experiments](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md).
 

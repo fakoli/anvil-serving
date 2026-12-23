@@ -1,0 +1,35 @@
+{
+  "scope": "Back-to-back evaluation of Eidonix BVT v3.1 (0964e5b4) and WARMIND BVT3.1 DUO v3.5 (23445530) on Flare v0.7.10, plus promotion acceptance of Eidonix BVT3 on patched Flare v0.7.10 (22ca7b2d8b)",
+  "standard": {
+    "native_schema": "lil-bench-result/1",
+    "plan": "standard/1",
+    "runs_per_arm": 1,
+    "decode_contexts": [0, 65536, 131072],
+    "decode_concurrencies": [1, 8, 16],
+    "seconds_per_decode_cell": 30,
+    "max_tokens": 2048,
+    "ignore_eos": true,
+    "cache": "warmed nonempty decode; separate cold prefill"
+  },
+  "c32_probe": {
+    "arm": "eidonix_bvt3_v0710",
+    "decode_contexts": [0, 65536, 131072],
+    "concurrency": 32,
+    "seconds_per_cell": 30,
+    "max_tokens": 2048,
+    "exact_loop_guard": true
+  },
+  "cache_patch_smoke": {
+    "requests": 3,
+    "prompt_tokens": 6048,
+    "checks": ["cold_zero", "warm_hit", "salt_isolated", "cache_gpu_n", "cache_host_n"]
+  },
+  "quality": {
+    "suites": ["intelligence", "tool"],
+    "repetitions": 3,
+    "max_tokens": 32768,
+    "attempted_per_arm": 9,
+    "passed_per_arm": 9,
+    "truncated_per_arm": 0
+  }
+}

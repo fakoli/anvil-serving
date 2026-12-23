@@ -1,5 +1,9 @@
 # Benchmark results
 
+## 2026-12-23 — Flash 1214 BVT v3.1 (2.42 bpw) on patched Flare v0.7.10
+
+The [three-arm comparison](findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710.md) evaluated `eidonix` BVT3 (`0964e5b4`, `DCP=2`, `C=32`) and `WARMIND` BVT3.1 DUO v3.5 (`23445530`, `DCP=1`, `C=16`) on HyperFlare `v0.7.10` (`94820e10a3`) against the December 20 `2.35 bpw` QAD incumbent on `v0.7.7` (`Primary Node`, `2× RTX PRO 6000 Blackwell Max-Q`, 300 W each, 256 GB host RAM). Against `v0.7.7`, `eidonix` lifted `C=1` decode `+9.0%` to `+12.3%`, lifted `C=8`/`C=16` decode `+34.7%` to `+40.1%`, sustained `C=32` at `1,525.3 / 1,502.0 / 1,500.2 tok/s` (`0K/64K/128K`), and expanded pure-VRAM KV `+84.9%` (`18,961,664` tokens, `--kv-cache-extend off`), passing vision/OCR, `9/9` `32K` quality, and `cache_salt` + `cache_gpu_n`/`cache_host_n` smoke on patched `v0.7.10` (`22ca7b2d8b`). Owner-approved promotion switched `primary-local` to `eidonix` BVT3 with Dec 20 `v0.7.7` QAD retained for rollback; `WARMIND` led `C=16` (`1,113–1,142 tok/s`) with live DUO steering and remains a qualified `challenger`, `no-promotion`. See [DeepSeek V4.1 Flash dossier](benchmarks/models/deepseek-v41-flash.md) and [evidence index](findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710-evidence/README.md).
+
 ## 2026-12-17 — Flash 1214 QAD upgrade and tuning
 
 The [paired comparison](findings/2026-12-17-deepseek-v41-flash-1214-qad.md) records the owner-selected QAD checkpoint and larger allocated KV pool. Speed changes varied by workload. RAM attribution explains the apparent container-memory reduction. A separate scheduler and adaptive-alpha screen retained the original balanced profile. Broad quality and controlled tuning finalists remain open.

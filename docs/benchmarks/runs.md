@@ -1,5 +1,12 @@
 # Benchmark run catalog
 
+## 2026-12-23 DeepSeek V4.1 Flash BVT v3.1 (2.42 bpw) — Patched Flare v0.7.10
+
+| Capability | Measured configuration | Evidence | Decision | Reports |
+| --- | --- | --- | --- | --- |
+| Text, tools, vision, cache-salt | Flash 1214 `eidonix` BVT3 (`0964e5b4`) · Flare `v0.7.10` (`94820e10a3` + `22ca7b2d8b`) · `DCP=2` TP2 · `C=32` · 2× RTX PRO 6000 Max-Q · 256 GB host | `functional`, `capacity`, `quality` · LIL `standard/1` (`11/11`), `C=32` probe (`1,500–1,525 tok/s`), `3×` `32K` quality (`9/9`), vision/OCR, `cache_salt` smoke | `current`, `promoted` · Dec 20 `v0.7.7` QAD `rollback` | [Dossier](models/deepseek-v41-flash.md) · [Finding](../findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710.md) |
+| Text, tools, vision, DUO steering | Flash 1214 `WARMIND` BVT3.1 DUO v3.5 (`23445530`) · stock Flare `v0.7.10` (`94820e10a3`) · `DCP=1` TP2 · `C=16` · 2× RTX PRO 6000 Max-Q · 256 GB host | `functional`, `capacity`, `quality` · LIL `standard/1` (`11/11`, `C=16` `1,113–1,142 tok/s`), `3×` `32K` quality (`9/9`), vision/OCR, live DUO smoke | `challenger`, `no-promotion` | [Dossier](models/deepseek-v41-flash.md) · [Finding](../findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710.md) |
+
 ## 2026-12-20 DeepSeek V4.1 Flash QAD — Patched Flare v0.7.7
 
 | Capability | Measured configuration | Evidence | Decision | Reports |
