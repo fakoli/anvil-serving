@@ -1,0 +1,75 @@
+{
+  "served_name": "DeepSeek-V4.1-Flash",
+  "hardware": "2x RTX PRO 6000 Blackwell Max-Q, 97,887 MiB each, PCIe Gen5 x16, 300 W enforced each, 256 GB host RAM",
+  "profiles": {
+    "rollback_v077_qad": {
+      "model": "local-inference-lab/DeepSeek-V4.1-Flash-1214-TrellisMX-2.35bpw-FLARE",
+      "revision": "41a528b85c6770efbc7ac4ad46d53ba7a280fc6c",
+      "quantization": "TrellisMX 2.35 bpw QAD · FP8 KV",
+      "image_digest": "sha256:23a76db867cb6a626d58ee79f611bd77929adacb233b1c28a37527f90a944c63",
+      "runtime_label": "flare v0.7.7 + cache_gpu_n/cache_host_n timing patch",
+      "runtime_revision": "7af4768127",
+      "patch_revision": "ff8441ea",
+      "dcp": 1,
+      "max_concurrency": 16,
+      "kv_tokens": 10252672
+    },
+    "eval_arm1_eidonix_bvt3_stock_v0710": {
+      "model": "eidonix/DeepSeek-V4.1-Flash-1214-BVT3-2.42bpw-TP2-FLARE",
+      "revision": "0964e5b4d8fcbe3d648a5b34a80aaf27cc3e2fdb",
+      "quantization": "BVT v3.1 2.4200 bpw zero-QAD (Blackwell PDL barrier fix) · FP8 KV",
+      "image_digest": "sha256:e5072b3e81b8f068475045ea73ca7a4eab9cfe00c775d7468f153a05c1a1293e",
+      "runtime_label": "stock flare v0.7.10",
+      "runtime_revision": "94820e10a3",
+      "dcp": 2,
+      "max_concurrency": 32,
+      "kv_tokens": 18961664
+    },
+    "eval_arm2_warmind_bvt31_duo_stock_v0710": {
+      "model": "jcartu/WARMIND-1214-BVT31-DUO-v3.5-TP2-FLARE-gb202",
+      "revision": "23445530c70f099f7ae282d38038705da029e17c",
+      "quantization": "BVT v3.1 2.42 bpw + WARMIND v3.5 DUO (steering_scale=0.0 default) · FP8 KV",
+      "image_digest": "sha256:e5072b3e81b8f068475045ea73ca7a4eab9cfe00c775d7468f153a05c1a1293e",
+      "runtime_label": "stock flare v0.7.10",
+      "runtime_revision": "94820e10a3",
+      "dcp": 1,
+      "max_concurrency": 16,
+      "kv_tokens": 8696960
+    },
+    "promoted_eidonix_bvt3_patched_v0710": {
+      "model": "eidonix/DeepSeek-V4.1-Flash-1214-BVT3-2.42bpw-TP2-FLARE",
+      "revision": "0964e5b4d8fcbe3d648a5b34a80aaf27cc3e2fdb",
+      "quantization": "BVT v3.1 2.4200 bpw zero-QAD (Blackwell PDL barrier fix) · FP8 KV",
+      "image_digest": "sha256:449388c69037f4673e18af0ba6d7b8fed07d02aa9fe35acc01c221cd88d579e1",
+      "runtime_label": "flare v0.7.10 + cache_gpu_n/cache_host_n timing patch",
+      "runtime_revision": "94820e10a3",
+      "patch_revision": "22ca7b2d8b",
+      "dcp": 2,
+      "max_concurrency": 32,
+      "kv_tokens": 18961664
+    }
+  },
+  "promoted_options": {
+    "deployment": "gb202-tp2",
+    "gpus": "0,1",
+    "max_concurrency": 32,
+    "mtp_draft_tokens": 7,
+    "mtp_adaptive_verification": true,
+    "scheduler_policy": "balanced",
+    "embedding_table_storage": "disk",
+    "embedding_table_cache_size": "64G",
+    "embedding_table_resident_scales": true,
+    "embedding_table_workers": 4,
+    "prefix_cache_memory": "64G",
+    "kv_cache_limit": "memory",
+    "kv_cache_extend": "off",
+    "verify_weights_on_staging": "Verified all 363.3 GiB once via --verify-weights during evaluation (60.6s); omitted on routine restarts for 23.5s boot and 77.82 GiB steady cgroup RAM."
+  },
+  "context_tokens": 1048576,
+  "kv_format": "FP8, configured (pure VRAM)",
+  "memory_policy": {
+    "container_limit_mib": 147456,
+    "swap_limit_mib": 0,
+    "host_reserve_mib": 24576
+  }
+}

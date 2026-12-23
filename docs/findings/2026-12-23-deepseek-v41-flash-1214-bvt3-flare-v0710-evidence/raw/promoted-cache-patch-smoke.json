@@ -1,0 +1,110 @@
+{
+  "schema": "anvil-serving.cache-patch-smoke/v1",
+  "passed": true,
+  "checks": {
+    "cold_has_keys": true,
+    "warm_has_keys": true,
+    "isolated_has_keys": true,
+    "cold_zero": true,
+    "warm_hit": true,
+    "salt_isolated": true
+  },
+  "requests": [
+    {
+      "label": "cold_salt_a",
+      "cache_salt": "v0710-eidonix-salt-a-20261223",
+      "elapsed_s": 0.468,
+      "usage": {
+        "prompt_tokens": 6048,
+        "completion_tokens": 12,
+        "total_tokens": 6060,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 9
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "cache_gpu_n": 0,
+        "cache_host_n": 0,
+        "prompt_n": 6048,
+        "prompt_ms": 404.968531,
+        "prompt_per_token_ms": 0.06695908250661375,
+        "prompt_per_second": 14934.493761936283,
+        "predicted_n": 12,
+        "predicted_ms": 42.010743,
+        "predicted_per_token_ms": 3.8191584545454544,
+        "predicted_per_second": 261.8377875392492,
+        "draft_n": 21,
+        "draft_n_accepted": 8
+      },
+      "finish_reason": "stop"
+    },
+    {
+      "label": "warm_salt_a",
+      "cache_salt": "v0710-eidonix-salt-a-20261223",
+      "elapsed_s": 0.07,
+      "usage": {
+        "prompt_tokens": 6048,
+        "completion_tokens": 12,
+        "total_tokens": 6060,
+        "prompt_tokens_details": {
+          "cached_tokens": 6046
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 9
+        }
+      },
+      "timings": {
+        "cache_n": 6046,
+        "cache_gpu_n": 6046,
+        "cache_host_n": 0,
+        "prompt_n": 2,
+        "prompt_ms": 21.070159,
+        "prompt_per_token_ms": 10.5350795,
+        "prompt_per_second": 94.92097330637135,
+        "predicted_n": 12,
+        "predicted_ms": 41.816394,
+        "predicted_per_token_ms": 3.801490363636364,
+        "predicted_per_second": 263.05472442219667,
+        "draft_n": 21,
+        "draft_n_accepted": 9
+      },
+      "finish_reason": "stop"
+    },
+    {
+      "label": "isolated_salt_b",
+      "cache_salt": "v0710-eidonix-salt-b-20261223",
+      "elapsed_s": 0.389,
+      "usage": {
+        "prompt_tokens": 6048,
+        "completion_tokens": 12,
+        "total_tokens": 6060,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 9
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "cache_gpu_n": 0,
+        "cache_host_n": 0,
+        "prompt_n": 6048,
+        "prompt_ms": 323.828001,
+        "prompt_per_token_ms": 0.053542989583333325,
+        "prompt_per_second": 18676.58133738719,
+        "predicted_n": 12,
+        "predicted_ms": 48.363813,
+        "predicted_per_token_ms": 4.396710272727272,
+        "predicted_per_second": 227.4427783433866,
+        "draft_n": 17,
+        "draft_n_accepted": 8
+      },
+      "finish_reason": "stop"
+    }
+  ]
+}

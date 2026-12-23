@@ -1,0 +1,87 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set-source/v1",
+  "output": "artifact-manifest.json",
+  "closed_inventory": true,
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 1 MiB",
+  "campaign": {
+    "id": "2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710",
+    "date": "2026-12-23",
+    "evidence_labels": ["functional", "capacity", "quality"],
+    "decision_labels": ["current", "promoted"],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "lil-bench-result/1",
+    "anvil-serving.c32-decode-probe/v1",
+    "anvil-serving.cache-patch-smoke/v1",
+    "anvil-serving.benchmark-decision-summary/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": ["README.md"],
+      "reason": "Human index for the sanitized BVT3 + Flare v0.7.10 evidence bundle."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": ["source-registry.json"],
+      "reason": "Pinned model cards, Flare v0.7.10 release, Dec 20 baseline, and local evidence references."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": ["workloads.json"],
+      "reason": "Declares LIL standard/1, C=32 decode probe, cache-salt timing smoke, vision/OCR, and 3x 32K quality workloads."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": ["run-plan.json", "coverage-and-gaps.md"],
+      "reason": "Back-to-back evaluation and promotion gates, coverage inventory, and recorded gaps."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": ["configuration.json"],
+      "reason": "Exact checkpoint revisions, image digests, flags, memory containment, and v0.7.10 changes."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        "raw/eidonix-bvt3-standard.json",
+        "raw/eidonix-c32-probe.json",
+        "raw/warmind-bvt31-duo-standard.json",
+        "raw/promoted-cache-patch-smoke.json"
+      ],
+      "reason": "Sanitized LIL standard/1 extracts for both BVT3.1 arms, Eidonix C=32 probe, and promoted cache-salt timing-key smoke."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": ["friction-log.md"],
+      "reason": "Weight verification page-cache peak, unload teardown timing, build protoc path, and sanitization notes."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": ["restoration.json"],
+      "reason": "Promoted primary state, Dec 20 v0.7.7 rollback preservation, and routed acceptance."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": ["summary.json", "measurements.json"],
+      "reason": "Structured decision summary and three-arm matched comparison table."
+    },
+    {
+      "role": "publication-summary",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No separate social or compact publication copy was requested; the dated finding is the public report."
+    }
+  ]
+}

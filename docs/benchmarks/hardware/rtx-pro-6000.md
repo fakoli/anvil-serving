@@ -9,6 +9,23 @@ GPUs are unchanged. Every entry below dated before 2026-12-13 was measured with
 margins, including the 2026-12-05 `keep 128 GB` result, describe that earlier
 configuration and are not current limits. The following campaign used the larger memory.
 
+## 2026-12-23 — Flash 1214 BVT v3.1 (2.42 bpw) on patched Flare v0.7.10
+
+Measured on the same two 96 GB Max-Q GPUs at 300 W each with 256 GB host RAM.
+The [Flare v0.7.10 BVT v3.1 finding](../../findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710.md)
+compared `eidonix` BVT3 (`0964e5b4`, `DCP=2`, `C=32`) and `WARMIND` BVT3.1 DUO v3.5
+(`23445530`, `DCP=1`, `C=16`) back-to-back on Flare `v0.7.10` against the Dec 20
+`2.35 bpw` QAD incumbent on `v0.7.7`: `eidonix` lifted `C=1` decode `+9.0%` to
+`+12.3%`, lifted `C=8`/`C=16` decode `+34.7%` to `+40.1%`, sustained `C=32` at
+`1,500–1,525 tok/s` flat through `128K`, and expanded pure-VRAM KV `+84.9%`
+(`18,961,664` tokens, `15.9 GiB`), while passing native vision/OCR, `9/9` `32K`
+quality, and `cache_salt` isolation on patched `v0.7.10` (`22ca7b2d8b`).
+`WARMIND` led `C=16` (`1,113–1,142 tok/s`) with `8,696,960` KV tokens and live
+DUO steering (`challenger`, `no-promotion`).
+[Model dossier](../models/deepseek-v41-flash.md).
+
+<!-- benchmark-records:metrics:2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710 -->
+
 ## 2026-12-20 — Flash 1214 QAD on patched Flare v0.7.7
 
 Measured on the same two 96 GB Max-Q GPUs at 300 W each with 256 GB host RAM.

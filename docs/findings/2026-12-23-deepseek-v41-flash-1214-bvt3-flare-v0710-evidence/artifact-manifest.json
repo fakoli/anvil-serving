@@ -1,0 +1,167 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set/v1",
+  "campaign": {
+    "id": "2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710",
+    "date": "2026-12-23",
+    "evidence_labels": [
+      "functional",
+      "capacity",
+      "quality"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "lil-bench-result/1",
+    "anvil-serving.c32-decode-probe/v1",
+    "anvil-serving.cache-patch-smoke/v1",
+    "anvil-serving.benchmark-decision-summary/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "1bae049529bb05bf1091ec920659c7b4ef9685b93e24d238afc96b4094fa5fbe",
+          "bytes": 1948
+        }
+      ],
+      "reason": "Human index for the sanitized BVT3 + Flare v0.7.10 evidence bundle."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        {
+          "path": "source-registry.json",
+          "sha256": "aa14c811aaf3542978011cf81a4ae52a2b93f2752b541c0919d9a690c39c6dc3",
+          "bytes": 3167
+        }
+      ],
+      "reason": "Pinned model cards, Flare v0.7.10 release, Dec 20 baseline, and local evidence references."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        {
+          "path": "workloads.json",
+          "sha256": "9ebe5912e38ca81adab45d4a8ebe3f0076d832848af50faf958813bba51569e0",
+          "bytes": 1102
+        }
+      ],
+      "reason": "Declares LIL standard/1, C=32 decode probe, cache-salt timing smoke, vision/OCR, and 3x 32K quality workloads."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        {
+          "path": "run-plan.json",
+          "sha256": "b3968260f7d3914ce7f062c7d9d3ff415293a44cc353fb834398b8fc89b7bde8",
+          "bytes": 756
+        },
+        {
+          "path": "coverage-and-gaps.md",
+          "sha256": "717f3a7e34a6c9134715ffa642a84850617fa0681286946e011c416d0225c415",
+          "bytes": 2480
+        }
+      ],
+      "reason": "Back-to-back evaluation and promotion gates, coverage inventory, and recorded gaps."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        {
+          "path": "configuration.json",
+          "sha256": "5667e1888482c2273f3fbeb3c52d45bed13c310f9fa0c73dfa48c24d99abe5b8",
+          "bytes": 3275
+        }
+      ],
+      "reason": "Exact checkpoint revisions, image digests, flags, memory containment, and v0.7.10 changes."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        {
+          "path": "raw/eidonix-bvt3-standard.json",
+          "sha256": "788d2222f76983bad40a39399463e99730c5dd7ec513a55379263b1b97168113",
+          "bytes": 164745
+        },
+        {
+          "path": "raw/eidonix-c32-probe.json",
+          "sha256": "62b08df06328ba6914ee948387fbaaea992b289515e0315eb58d0114ae179237",
+          "bytes": 755
+        },
+        {
+          "path": "raw/warmind-bvt31-duo-standard.json",
+          "sha256": "a8ac514b980a7e51899a1c60a04acf953adc00978b971bbb87ef79c1f12e764f",
+          "bytes": 164763
+        },
+        {
+          "path": "raw/promoted-cache-patch-smoke.json",
+          "sha256": "1d9335d81b825d6f735106c3670bd856166ae341dc25818d8f8e60f73d959674",
+          "bytes": 2996
+        }
+      ],
+      "reason": "Sanitized LIL standard/1 extracts for both BVT3.1 arms, Eidonix C=32 probe, and promoted cache-salt timing-key smoke."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        {
+          "path": "friction-log.md",
+          "sha256": "be18ee625e75d3324441e54606dfc9d813a59c5dbc66c66adea71773a89380f6",
+          "bytes": 1710
+        }
+      ],
+      "reason": "Weight verification page-cache peak, unload teardown timing, build protoc path, and sanitization notes."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        {
+          "path": "restoration.json",
+          "sha256": "71981909722d6e229e6cab2481a8ca171cf9dc7590847cc336ea13c2d378f575",
+          "bytes": 918
+        }
+      ],
+      "reason": "Promoted primary state, Dec 20 v0.7.7 rollback preservation, and routed acceptance."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        {
+          "path": "summary.json",
+          "sha256": "2a30a931871dc540e03380e73daa3426d5878d56bb8ce576472282bd34114dd9",
+          "bytes": 4759
+        },
+        {
+          "path": "measurements.json",
+          "sha256": "8e6c7720664ff08df0a72e5eb67b11dc75cdff71771b820cc1cb6a00e2f49ea1",
+          "bytes": 4097
+        }
+      ],
+      "reason": "Structured decision summary and three-arm matched comparison table."
+    },
+    {
+      "role": "publication-summary",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No separate social or compact publication copy was requested; the dated finding is the public report."
+    }
+  ],
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 1 MiB",
+  "generated_from": "artifact-manifest-source.json"
+}
