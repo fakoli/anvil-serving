@@ -37,7 +37,7 @@ This dossier is distinct from the historical [DeepSeek V4 Flash 0731](deepseek-v
 
 ## Immutable identity
 
-**2026-12-23** · `eidonix/DeepSeek-V4.1-Flash-1214-BVT3-2.42bpw-TP2-FLARE` (`@gb202`, revision `0964e5b49b6c762cf8d812095f97e19be924b4be`), patched Flare `v0.7.10` (`94820e10a3` + `22ca7b2d8b`, `sha256:449388c69037f4673e18af0ba6d7b8fed07d02aa9fe35acc01c221cd88d579e1`); challenger `jcartu/WARMIND-1214-BVT31-DUO-v3.5-TP2-FLARE-gb202` (`23445530`, stock `v0.7.10` `sha256:e5072b3e81b8f068475045ea73ca7a4eab9cfe00c775d7468f153a05c1a1293e`). [Full digests and flag deltas](../../findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710-evidence/configuration.json).
+**2026-12-23** · `eidonix/DeepSeek-V4.1-Flash-1214-BVT3-2.42bpw-TP2-FLARE` (`@gb202`, revision `0964e5b4d8fcbe3d648a5b34a80aaf27cc3e2fdb`), patched Flare `v0.7.10` (`94820e10a3` + `22ca7b2d8b`, `sha256:449388c69037f4673e18af0ba6d7b8fed07d02aa9fe35acc01c221cd88d579e1`); challenger `jcartu/WARMIND-1214-BVT31-DUO-v3.5-TP2-FLARE-gb202` (`23445530`, stock `v0.7.10` `sha256:e5072b3e81b8f068475045ea73ca7a4eab9cfe00c775d7468f153a05c1a1293e`). [Full digests and flag deltas](../../findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710-evidence/configuration.json).
 
 **2026-12-20** · Flash 1214 QAD revision `41a528b85c6770efbc7ac4ad46d53ba7a280fc6c`, patched Flare `v0.7.7` (`7af4768127` + `ff8441ea`, `sha256:23a76db867cb6a626d58ee79f611bd77929adacb233b1c28a37527f90a944c63`). [Full digests and flag deltas](../../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077-evidence/configuration.json).
 

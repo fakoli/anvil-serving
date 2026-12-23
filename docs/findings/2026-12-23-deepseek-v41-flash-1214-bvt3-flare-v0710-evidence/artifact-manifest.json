@@ -68,8 +68,8 @@
         },
         {
           "path": "coverage-and-gaps.md",
-          "sha256": "717f3a7e34a6c9134715ffa642a84850617fa0681286946e011c416d0225c415",
-          "bytes": 2480
+          "sha256": "412f4119b6fe135c034a81fdd8628e1c7151ec2140333aa59fac479f92bb8756",
+          "bytes": 3254
         }
       ],
       "reason": "Back-to-back evaluation and promotion gates, coverage inventory, and recorded gaps."
@@ -80,8 +80,8 @@
       "files": [
         {
           "path": "configuration.json",
-          "sha256": "5667e1888482c2273f3fbeb3c52d45bed13c310f9fa0c73dfa48c24d99abe5b8",
-          "bytes": 3275
+          "sha256": "1962798b59669e6b857936a3137d1bb40c0229352da8e302cba1393dd3651808",
+          "bytes": 4311
         }
       ],
       "reason": "Exact checkpoint revisions, image digests, flags, memory containment, and v0.7.10 changes."
@@ -92,18 +92,18 @@
       "files": [
         {
           "path": "raw/eidonix-bvt3-standard.json",
-          "sha256": "788d2222f76983bad40a39399463e99730c5dd7ec513a55379263b1b97168113",
-          "bytes": 164745
+          "sha256": "d5df471bbd795a229a2c8c9e8a6d64f5cb96644d103472179eadc1e4500f7c36",
+          "bytes": 164607
         },
         {
           "path": "raw/eidonix-c32-probe.json",
-          "sha256": "62b08df06328ba6914ee948387fbaaea992b289515e0315eb58d0114ae179237",
-          "bytes": 755
+          "sha256": "0e1cc3e50119846fa1960603d8bf71653659a2981d63422d7e56dc4b7d532a37",
+          "bytes": 627
         },
         {
           "path": "raw/warmind-bvt31-duo-standard.json",
-          "sha256": "a8ac514b980a7e51899a1c60a04acf953adc00978b971bbb87ef79c1f12e764f",
-          "bytes": 164763
+          "sha256": "10c193dfb465aa788ce0a7c345eb9dbcc5a6ec962f07e06984ca56d68a769c56",
+          "bytes": 164625
         },
         {
           "path": "raw/promoted-cache-patch-smoke.json",
@@ -119,8 +119,8 @@
       "files": [
         {
           "path": "friction-log.md",
-          "sha256": "be18ee625e75d3324441e54606dfc9d813a59c5dbc66c66adea71773a89380f6",
-          "bytes": 1710
+          "sha256": "f74851b353a48b520af91a9fa8eee4e37c3f528db8311f92bac80c69ac04696d",
+          "bytes": 2874
         }
       ],
       "reason": "Weight verification page-cache peak, unload teardown timing, build protoc path, and sanitization notes."

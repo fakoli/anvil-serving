@@ -20,16 +20,5 @@
     "samples": 64
   },
   "errors": 0,
-  "exact_loops": 0,
-  "cells": [
-    {
-      "concurrency": 32
-    },
-    {
-      "concurrency": 32
-    },
-    {
-      "concurrency": 32
-    }
-  ]
+  "exact_loops": 0
 }
