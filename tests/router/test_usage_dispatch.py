@@ -259,7 +259,7 @@ def test_device_admission_preserves_actual_grant_and_required_webui_before_bucke
     [terminal]=wait_details(usage)
     from anvil_serving.router.usage_store import RequestStart
     [saved]=rows(usage,"usage_starts")
-    caller=RequestStart.from_json(saved["start_payload"]).caller
+    caller=usage.decode_start(saved["start_payload"]).caller
     assert caller.actor.id=="service:fixture" and caller.end_user.subject=="user:fixture"
     assert caller.grant==keys.authenticate(secret,snapshot=True).caller_snapshot.grant
     assert len(calls)==1
@@ -372,7 +372,7 @@ def test_keepalive_webui_two_users_then_direct_key_and_configured_scope(store,mo
         wait_details(usage,3)
         assert post(conn,headers={"Authorization":"Bearer synthetic-scope-token"})[0]==200
     wait_details(usage,4)
-    callers=[RequestStart.from_json(row["start_payload"]).caller for row in rows(usage,"usage_starts")]
+    callers=[usage.decode_start(row["start_payload"]).caller for row in rows(usage,"usage_starts")]
     assert [c.end_user.subject if c.end_user else None for c in callers]==["user:first","user:second",None,None]
     assert callers[0].grant==callers[1].grant and callers[2].actor.id=="human:fixture"
     assert callers[3].grant.kind=="configured_scope" and callers[3].actor.id=="scope_fixture"

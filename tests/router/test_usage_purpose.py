@@ -55,5 +55,5 @@ def test_actual_declared_child_fixture_preserves_caller_grant_and_counts_consump
         assert all(r["actor_id"] == "purpose_fixture" and r["binding_revision"] == 1 and
                    r["end_user_subject"] == "subject_fixture" and r["grant_reference"] == metadata["key_id"] and
                    r["grant_policy_digest"] == caller.grant.policy_digest for r in groups)
-    saved = [RequestStart.from_json(r["start_payload"]) for r in rows(usage, "usage_starts")]
+    saved = [usage.decode_start(r["start_payload"]) for r in rows(usage, "usage_starts")]
     assert all(v.caller == caller for v in saved)

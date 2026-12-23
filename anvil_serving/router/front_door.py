@@ -147,6 +147,7 @@ class _RouterHTTPServer(ThreadingHTTPServer):
     allow_reuse_port = False
 
     _serve_ingress = None
+    _cleanup_hooks = ()
 
     def enable_tailscale(self, policy):
         from .tailscale import bind_ingress
@@ -171,6 +172,11 @@ class _RouterHTTPServer(ThreadingHTTPServer):
 
     def server_close(self):
         try:
+            for hook in getattr(self, "_cleanup_hooks", ()):
+                try:
+                    hook()
+                except Exception:
+                    pass
             if self._serve_ingress is not None:
                 self._close_ingress()
         finally:
@@ -405,6 +411,8 @@ MAX_BODY_BYTES: int = int(os.environ.get("ANVIL_MAX_BODY_BYTES", str(32 * 1024 *
 #: occupied, the next incoming request receives an immediate 503.
 #: Default: 64.  Override via the ``ANVIL_MAX_CONCURRENCY`` env var.
 MAX_CONCURRENCY: int = int(os.environ.get("ANVIL_MAX_CONCURRENCY", "64"))
+_KEY_STORE_SLOT_BUDGET: int = max(32, MAX_CONCURRENCY)
+_KEY_STORE_ACQUIRE_TIMEOUT_S: float = 2.0
 
 #: Shared bounded semaphore across all handler instances/threads.
 _CONCURRENCY_LIMIT: threading.BoundedSemaphore = threading.BoundedSemaphore(
@@ -612,9 +620,11 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 raise ValueError("credential store ownership differs")
             store._router_admission = router_admission
     client_admission = ClientAdmission(server_config.client_limits if server_config else {})
-    key_store_slots = threading.BoundedSemaphore(4)
+    # Scale key-store and owner-check concurrency with the router's request
+    # ceiling so bursts up to MAX_CONCURRENCY do not fail at a 4-thread wall.
+    key_store_slots = threading.BoundedSemaphore(_KEY_STORE_SLOT_BUDGET)
     connect_slots = threading.BoundedSemaphore(2)
-    owner_check_slots = threading.BoundedSemaphore(4)
+    owner_check_slots = threading.BoundedSemaphore(_KEY_STORE_SLOT_BUDGET)
     operator_route_map = {
         (route.method, route.path): route
         for route in _validated_operator_routes(operator_routes)
@@ -811,7 +821,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 return True
             if not self._admit_key_store():
                 return False
-            if not key_store_slots.acquire(blocking=False):
+            if not key_store_slots.acquire(timeout=_KEY_STORE_ACQUIRE_TIMEOUT_S):
                 self._device_error(503, "key_store_unavailable", "API key policy unavailable")
                 return False
             try:
@@ -1038,7 +1048,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                     forwarded_caller(caller, end_user)  # Validate bounded projection before buckets.
                 if principal is not None:
                     slots = owner_check_slots if principal.owner is not None else key_store_slots
-                    if not slots.acquire(blocking=False):
+                    if not slots.acquire(timeout=_KEY_STORE_ACQUIRE_TIMEOUT_S):
                         raise KeyStoreError("admission is busy")
                     try:
                         def local_check(admitted, now):
@@ -3204,7 +3214,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                         try:
                             if invocation is not None:
                                 if invocation.generation is None:
-                                    invocation.capture(None, "success" if status is not None and status < 400 else "rejected" if invocation.dispatched is False else "error")
+                                    invocation.capture(None, "success" if status is not None and status < 400 else "rejected" if invocation.dispatched is False else "error", skip_observation=True)
                                 invocation.finish(delivery.value if delivery is not None else "success" if status is not None and status < 400 else "error")
                             if stream is not None:
                                 stream.finish_delivery(delivery)
@@ -3975,6 +3985,42 @@ def make_server(host: str, port: int,
     httpd.anvil_router_admission = router_admission
     httpd.anvil_memory_keys = api_keys
     httpd.daemon_threads = True  # don't let connection threads block shutdown
+
+    cleanup_hooks = []
+    for store in (api_keys, getattr(usage_store, "key_store", None)):
+        if store is not None and hasattr(store, "close_pool"):
+            cleanup_hooks.append(store.close_pool)
+
+    # Periodic bounded usage retention sweep: keeps raw per-request blobs
+    # bounded while preserving exact cumulative/daily rollups indefinitely.
+    prune_interval = int(os.environ.get("ANVIL_USAGE_PRUNE_INTERVAL_SECONDS", "3600") or "0")
+    retention_days = int(os.environ.get("ANVIL_USAGE_RETENTION_DAYS", "30") or "30")
+    if usage_store is not None and usage_domain_id is not None and prune_interval > 0 and 1 <= retention_days <= 3660:
+        prune_stop = threading.Event()
+
+        def _prune_loop() -> None:
+            while not prune_stop.wait(timeout=prune_interval):
+                try:
+                    now_utc = (workload_clock or (lambda: datetime.now(timezone.utc)))().isoformat(
+                        timespec="microseconds"
+                    ).replace("+00:00", "Z")
+                    # Drain up to 10 bounded 200-row batches per sweep without starving requests.
+                    for _ in range(10):
+                        if prune_stop.is_set():
+                            return
+                        res = usage_store.prune(now_utc, domain_id=usage_domain_id, detail_days=retention_days)
+                        if not res.get("more"):
+                            break
+                        if prune_stop.wait(timeout=0.5):
+                            return
+                except Exception:
+                    pass
+
+        prune_thread = threading.Thread(target=_prune_loop, name="anvil-usage-prune", daemon=True)
+        prune_thread.start()
+        cleanup_hooks.append(prune_stop.set)
+
+    httpd._cleanup_hooks = tuple(cleanup_hooks)
     return httpd
 
 

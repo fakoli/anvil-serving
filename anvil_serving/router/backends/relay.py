@@ -10,12 +10,15 @@ from __future__ import annotations
 
 from ..admission import owned_dispatch
 
+from collections import deque
 import json
 import http.client
 import os
+import select
 import socket
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -151,6 +154,10 @@ def _interrupt_response(response: Any) -> None:
     A disconnect monitor may call this from another thread, so it only shuts
     down the socket and never calls generator ``close`` concurrently.
     """
+    try:
+        response._anvil_interrupted = True
+    except (AttributeError, TypeError):
+        pass
     sock = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
     _interrupt_socket(sock)
 
@@ -185,6 +192,17 @@ def _control_timeout(timeout: float, control: Optional[RequestControl]) -> float
     return min(timeout, control.upstream_wait_seconds())
 
 
+_POOL_MAX_IDLE_PER_ORIGIN = 64
+_POOL_MAX_TOTAL_IDLE = 256
+_POOL_IDLE_TTL_SECONDS = 60.0
+_STALE_POOL_ERRORS = (
+    http.client.RemoteDisconnected,
+    BrokenPipeError,
+    ConnectionResetError,
+    ConnectionAbortedError,
+)
+
+
 def _interrupt_connection(connection: http.client.HTTPConnection) -> None:
     sock = getattr(connection, "sock", None)
     _interrupt_socket(sock)
@@ -193,13 +211,267 @@ def _interrupt_connection(connection: http.client.HTTPConnection) -> None:
         closer()
 
 
+def _close_connection_quietly(connection: http.client.HTTPConnection) -> None:
+    closer = getattr(connection, "close", None)
+    if callable(closer):
+        try:
+            closer()
+        except OSError:
+            pass
+
+
+def _mark_response_discard(response: Any) -> None:
+    try:
+        response._anvil_discard = True
+    except (AttributeError, TypeError):
+        pass
+
+
+def _connection_is_idle(connection: http.client.HTTPConnection) -> bool:
+    if getattr(connection, "sock", None) is None:
+        return False
+    state = getattr(connection, "_HTTPConnection__state", None)
+    if state is not None and state != http.client._CS_IDLE:
+        return False
+    prev_resp = getattr(connection, "_HTTPConnection__response", None)
+    if prev_resp is not None and not prev_resp.isclosed():
+        return False
+    return True
+
+
+def _socket_is_idle_healthy(sock: Any) -> bool:
+    """Return False when an idle socket is closed, errored, or has unread bytes."""
+    if sock is None:
+        return False
+    pending = getattr(sock, "pending", None)
+    if callable(pending):
+        try:
+            if pending() > 0:
+                return False
+        except OSError:
+            return False
+    fileno_fn = getattr(sock, "fileno", None)
+    if not callable(fileno_fn):
+        return True
+    try:
+        fd = fileno_fn()
+    except OSError:
+        return False
+    if not isinstance(fd, int) or fd < 0:
+        return False
+    poll_ctor = getattr(select, "poll", None)
+    if callable(poll_ctor):
+        try:
+            poller = poll_ctor()
+            poller.register(
+                fd,
+                select.POLLIN | select.POLLHUP | select.POLLERR | select.POLLNVAL,
+            )
+            return not poller.poll(0)
+        except (OSError, ValueError):
+            return False
+    try:
+        readable, _, errored = select.select([fd], [], [fd], 0)
+        return not readable and not errored
+    except (OSError, ValueError):
+        return False
+
+
+def _request_wants_close(headers: Mapping[str, str]) -> bool:
+    for key, value in headers.items():
+        if str(key).lower() == "connection":
+            tokens = {part.strip().lower() for part in str(value).split(",")}
+            if "close" in tokens:
+                return True
+    return False
+
+
+class _UpstreamConnectionPool:
+    """Thread-safe bounded HTTP/1.1 keep-alive pool keyed by (scheme, host, port)."""
+
+    def __init__(
+        self,
+        *,
+        max_idle_per_origin: int = _POOL_MAX_IDLE_PER_ORIGIN,
+        max_total_idle: int = _POOL_MAX_TOTAL_IDLE,
+        idle_ttl_seconds: float = _POOL_IDLE_TTL_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._max_idle_per_origin = max(1, int(max_idle_per_origin))
+        self._max_total_idle = max(self._max_idle_per_origin, int(max_total_idle))
+        self._idle_ttl_seconds = float(idle_ttl_seconds)
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._idle: Dict[
+            tuple[str, str, int],
+            deque[tuple[float, http.client.HTTPConnection]],
+        ] = {}
+        self._total_idle = 0
+
+    def _new_connection(
+        self, scheme: str, host: str, port: int, timeout: float
+    ) -> http.client.HTTPConnection:
+        connection_type = (
+            http.client.HTTPSConnection if scheme == "https"
+            else http.client.HTTPConnection
+        )
+        return connection_type(host, port, timeout=timeout)
+
+    def acquire(
+        self, scheme: str, host: str, port: int, timeout: float
+    ) -> tuple[http.client.HTTPConnection, bool]:
+        key = (scheme, host, port)
+        now = self._clock()
+        stale: List[http.client.HTTPConnection] = []
+        chosen: Optional[http.client.HTTPConnection] = None
+
+        with self._lock:
+            bucket = self._idle.get(key)
+            while bucket:
+                idle_since, conn = bucket.pop()
+                self._total_idle -= 1
+                if (
+                    now - idle_since >= self._idle_ttl_seconds
+                    or not _connection_is_idle(conn)
+                    or not _socket_is_idle_healthy(conn.sock)
+                ):
+                    stale.append(conn)
+                    continue
+                chosen = conn
+                break
+            if bucket is not None and not bucket:
+                del self._idle[key]
+
+        for conn in stale:
+            _close_connection_quietly(conn)
+
+        if chosen is not None:
+            try:
+                chosen.timeout = timeout
+                if chosen.sock is not None:
+                    chosen.sock.settimeout(timeout)
+                return chosen, True
+            except OSError:
+                _close_connection_quietly(chosen)
+
+        return self._new_connection(scheme, host, port, timeout), False
+
+    def release(
+        self, key: tuple[str, str, int], connection: http.client.HTTPConnection
+    ) -> None:
+        if not _connection_is_idle(connection) or not _socket_is_idle_healthy(connection.sock):
+            _interrupt_connection(connection)
+            return
+        now = self._clock()
+        evicted: List[http.client.HTTPConnection] = []
+
+        with self._lock:
+            bucket = self._idle.get(key)
+            if bucket is None:
+                bucket = deque()
+                self._idle[key] = bucket
+            while bucket and (now - bucket[0][0] >= self._idle_ttl_seconds):
+                _, old_conn = bucket.popleft()
+                self._total_idle -= 1
+                evicted.append(old_conn)
+            while len(bucket) >= self._max_idle_per_origin:
+                _, old_conn = bucket.popleft()
+                self._total_idle -= 1
+                evicted.append(old_conn)
+            bucket.append((now, connection))
+            self._total_idle += 1
+            while self._total_idle > self._max_total_idle:
+                oldest_key = None
+                oldest_ts = None
+                for candidate_key, candidate_bucket in self._idle.items():
+                    if candidate_bucket and (
+                        oldest_ts is None or candidate_bucket[0][0] < oldest_ts
+                    ):
+                        oldest_ts = candidate_bucket[0][0]
+                        oldest_key = candidate_key
+                if oldest_key is None:
+                    break
+                oldest_bucket = self._idle[oldest_key]
+                _, old_conn = oldest_bucket.popleft()
+                self._total_idle -= 1
+                if not oldest_bucket:
+                    del self._idle[oldest_key]
+                evicted.append(old_conn)
+
+        for conn in evicted:
+            _close_connection_quietly(conn)
+
+    def idle_count(self, key: Optional[tuple[str, str, int]] = None) -> int:
+        with self._lock:
+            if key is None:
+                return self._total_idle
+            bucket = self._idle.get(key)
+            return len(bucket) if bucket is not None else 0
+
+    def clear(self) -> None:
+        to_close: List[http.client.HTTPConnection] = []
+        with self._lock:
+            for bucket in self._idle.values():
+                for _, conn in bucket:
+                    to_close.append(conn)
+            self._idle.clear()
+            self._total_idle = 0
+        for conn in to_close:
+            _close_connection_quietly(conn)
+
+
+_UPSTREAM_POOL = _UpstreamConnectionPool()
+
+
+def _response_can_reuse_connection(
+    response: Any, connection: http.client.HTTPConnection
+) -> bool:
+    if getattr(response, "_anvil_interrupted", False):
+        return False
+    if getattr(response, "_anvil_discard", False):
+        return False
+    if getattr(response, "_anvil_pool", None) is None:
+        return False
+    if getattr(response, "_anvil_pool_key", None) is None:
+        return False
+    control = getattr(response, "_anvil_control", None)
+    if control is not None:
+        if control.cancelled() or control.remaining_seconds() <= 0:
+            return False
+    isclosed = getattr(response, "isclosed", None)
+    if not callable(isclosed) or not isclosed():
+        return False
+    if getattr(response, "will_close", True):
+        return False
+    return _connection_is_idle(connection)
+
+
 def _close_controlled_response(response: Any) -> None:
+    connection = getattr(response, "_anvil_connection", None)
+    pool = getattr(response, "_anvil_pool", None)
+    pool_key = getattr(response, "_anvil_pool_key", None)
+    can_reuse = (
+        isinstance(connection, http.client.HTTPConnection)
+        and _response_can_reuse_connection(response, connection)
+    )
+    if connection is not None:
+        try:
+            response._anvil_connection = None
+        except (AttributeError, TypeError):
+            pass
     try:
         response.close()
     finally:
-        connection = getattr(response, "_anvil_connection", None)
         if isinstance(connection, http.client.HTTPConnection):
-            _interrupt_connection(connection)
+            if (
+                can_reuse
+                and pool is not None
+                and pool_key is not None
+                and _connection_is_idle(connection)
+            ):
+                pool.release(pool_key, connection)
+            else:
+                _interrupt_connection(connection)
 
 
 def _controlled_stream_open(
@@ -218,72 +490,112 @@ def _controlled_stream_open(
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         raise RelayBackendError("model upstream request failed")
     target = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
-    connection_type = (
-        http.client.HTTPSConnection if parsed.scheme == "https"
-        else http.client.HTTPConnection
+    port = (
+        parsed.port
+        if parsed.port is not None
+        else (443 if parsed.scheme == "https" else 80)
     )
-    connection = connection_type(
-        parsed.hostname, parsed.port, timeout=max(0.001, _control_timeout(timeout, control))
-    )
-    interrupted = threading.Event()
-    deadline_interrupted = threading.Event()
-    handoff_lock = threading.Lock()
-    response_handed_off = False
+    pool_key = (parsed.scheme, parsed.hostname, port)
+    headers_dict = dict(headers)
+    allow_pool_reuse = not _request_wants_close(headers_dict)
 
-    def close() -> None:
-        interrupted.set()
-        _interrupt_connection(connection)
-    control.set_upstream_close(close)
-    deadline_seconds, deadline_kind = control.upstream_deadline()
+    allow_pooled_checkout = True
+    while True:
+        deadline_seconds, deadline_kind = control.upstream_deadline()
+        effective_timeout = max(0.001, min(timeout, deadline_seconds))
+        if allow_pooled_checkout:
+            connection, from_pool = _UPSTREAM_POOL.acquire(
+                parsed.scheme, parsed.hostname, port, effective_timeout
+            )
+        else:
+            connection = _UPSTREAM_POOL._new_connection(
+                parsed.scheme, parsed.hostname, port, effective_timeout
+            )
+            from_pool = False
 
-    def expire() -> None:
-        # Timer.cancel() cannot stop a callback that already started.  Once
-        # getresponse() succeeds, the caller owns the response and installs a
-        # response-specific cancellation hook, so a late watchdog must not
-        # tear down that handed-off socket.
-        with handoff_lock:
-            if response_handed_off:
-                return
-            deadline_interrupted.set()
-        close()
+        interrupted = threading.Event()
+        deadline_interrupted = threading.Event()
+        handoff_lock = threading.Lock()
+        response_handed_off = False
 
-    timer = threading.Timer(deadline_seconds, expire)
-    timer.daemon = True
-    timer.start()
-    response = None
-    try:
-        control.check_upstream()
-        connection.request(method, target, body=data, headers=dict(headers))
-        if interrupted.is_set():
-            control.check_upstream()
-            if deadline_interrupted.is_set():
-                raise RequestDeadlineExceeded(deadline_kind)
-        response = connection.getresponse()
-        with handoff_lock:
-            if deadline_interrupted.is_set():
-                control.check_upstream()
-                raise RequestDeadlineExceeded(deadline_kind)
-            response_handed_off = True
-    except (OSError, TimeoutError, http.client.HTTPException) as exc:
-        _interrupt_connection(connection)
+        def close(conn: http.client.HTTPConnection = connection) -> None:
+            interrupted.set()
+            _interrupt_connection(conn)
+
+        control.set_upstream_close(close)
+
+        def expire() -> None:
+            # Timer.cancel() cannot stop a callback that already started.  Once
+            # getresponse() succeeds, the caller owns the response and installs a
+            # response-specific cancellation hook, so a late watchdog must not
+            # tear down that handed-off socket.
+            with handoff_lock:
+                if response_handed_off:
+                    return
+                deadline_interrupted.set()
+            close()
+
+        timer = threading.Timer(deadline_seconds, expire)
+        timer.daemon = True
+        timer.start()
+        response = None
+        retry_fresh = False
         try:
             control.check_upstream()
-        except Exception:
+            connection.request(method, target, body=data, headers=headers_dict)
+            if interrupted.is_set():
+                control.check_upstream()
+                if deadline_interrupted.is_set():
+                    raise RequestDeadlineExceeded(deadline_kind)
+            response = connection.getresponse()
+            with handoff_lock:
+                if deadline_interrupted.is_set():
+                    control.check_upstream()
+                    raise RequestDeadlineExceeded(deadline_kind)
+                response_handed_off = True
+        except (OSError, TimeoutError, http.client.HTTPException) as exc:
+            if response is not None:
+                try:
+                    response.close()
+                except Exception:  # noqa: BLE001 - best-effort close
+                    pass
+            _interrupt_connection(connection)
+            try:
+                control.check_upstream()
+            except Exception:
+                raise
+            if deadline_interrupted.is_set():
+                # Timer resolution can beat the monotonic clock by a few
+                # milliseconds on Windows.  This socket interruption still came
+                # from the selected control deadline, never from the upstream.
+                raise RequestDeadlineExceeded(deadline_kind) from None
+            if (
+                from_pool
+                and not interrupted.is_set()
+                and isinstance(exc, _STALE_POOL_ERRORS)
+            ):
+                retry_fresh = True
+            else:
+                if is_relay_timeout(exc):
+                    raise RelayTimeoutError("model upstream request timed out") from None
+                raise RelayBackendError("model upstream request failed") from None
+        except BaseException:
+            if response is not None:
+                try:
+                    response.close()
+                except Exception:  # noqa: BLE001 - best-effort close
+                    pass
+            _interrupt_connection(connection)
             raise
-        if deadline_interrupted.is_set():
-            # Timer resolution can beat the monotonic clock by a few
-            # milliseconds on Windows.  This socket interruption still came
-            # from the selected control deadline, never from the upstream.
-            raise RequestDeadlineExceeded(deadline_kind) from None
-        if is_relay_timeout(exc):
-            raise RelayTimeoutError("model upstream request timed out") from None
-        raise RelayBackendError("model upstream request failed") from None
-    except BaseException:
-        _interrupt_connection(connection)
-        raise
-    finally:
-        timer.cancel()
-        control.clear_upstream_close(close)
+        finally:
+            timer.cancel()
+            control.clear_upstream_close(close)
+
+        if retry_fresh:
+            allow_pooled_checkout = False
+            continue
+        break
+
     if not 200 <= response.status < 300:
         status = response.status
         _close_controlled_response(response)
@@ -292,6 +604,10 @@ def _controlled_stream_open(
             raise _client_rejection_error(status)
         raise RelayBackendError(f"model upstream returned HTTP {status}")
     response._anvil_connection = connection
+    response._anvil_control = control
+    if allow_pool_reuse:
+        response._anvil_pool = _UPSTREAM_POOL
+        response._anvil_pool_key = pool_key
     return response
 
 
@@ -627,6 +943,7 @@ def _controlled_prefill_request(
             deadline_interrupted.set()
         close_response()
 
+    completed_cleanly = False
     try:
         control.set_upstream_close(close_response)
         deadline_seconds, deadline_kind = control.upstream_deadline()
@@ -642,6 +959,7 @@ def _controlled_prefill_request(
                 control.check_upstream()
                 raise RequestDeadlineExceeded(deadline_kind)
             read_done = True
+            completed_cleanly = True
         resp_headers = _extract_response_headers(getattr(response, "headers", None))
         status = int(getattr(response, "status", 200))
         return status, resp_headers, body
@@ -654,6 +972,10 @@ def _controlled_prefill_request(
             raise RelayTimeoutError("model upstream request timed out") from None
         raise RelayBackendError("model upstream request failed") from None
     finally:
+        with read_lock:
+            read_done = True
+            if not completed_cleanly or deadline_interrupted.is_set():
+                _mark_response_discard(response)
         if timer is not None:
             timer.cancel()
         control.clear_upstream_close(close_response)
@@ -1020,6 +1342,7 @@ class RelayBackend:
         if invocation is not None:
             invocation.dispatch()
         response = None
+        response_completed_cleanly = False
         try:
             # Pass max_bytes to the default _urlopen_transport (keyword-only).
             # Custom transports that do not accept max_bytes are called without it
@@ -1040,6 +1363,8 @@ class RelayBackend:
                     if self._max_response_bytes is not None
                     else response.read()
                 )
+                if self._max_response_bytes is None or len(raw) <= self._max_response_bytes:
+                    response_completed_cleanly = True
             elif self._transport is _urlopen_transport and self._max_response_bytes is not None:
                 raw = self._transport(
                     url, data=data, headers=headers, timeout=timeout,
@@ -1057,6 +1382,8 @@ class RelayBackend:
             raise _transport_failure(exc) from None
         finally:
             if response is not None:
+                if not response_completed_cleanly:
+                    _mark_response_discard(response)
                 if control is not None:
                     control.clear_upstream_close()
                 _close_controlled_response(response)
@@ -1148,74 +1475,81 @@ class RelayBackend:
             control.set_upstream_close(lambda: _interrupt_response(resp))
 
         def relay_response() -> Iterator[BackendDelta]:
-            resp_headers = getattr(resp, "headers", None)
-            ctype = ""
-            if resp_headers is not None:
-                ctype = str(resp_headers.get("Content-Type") or "").lower()
-            if "text/event-stream" not in ctype:
-                # Upstream ignored stream:true — parse the plain JSON body
-                # with the buffered extractors (same result, no streaming).
-                if control is not None:
-                    control.check_upstream()
-                    _set_response_timeout(resp, _control_timeout(self._timeout, control))
-                raw = (
-                    resp.read(self._max_response_bytes + 1)
-                    if self._max_response_bytes is not None
-                    else resp.read()
-                )
-                if (
-                    self._max_response_bytes is not None
-                    and len(raw) > self._max_response_bytes
-                ):
-                    raise RelayBackendError(
-                        f"cloud response body exceeded max_response_bytes="
-                        f"{self._max_response_bytes} (tier={self._tier.id!r})"
-                    )
-                if control is not None:
-                    control.note_activity("streaming")
-                structured = self._extract_structured(raw)
-                self._thread_local.last_result = structured
-                self._thread_local.last_normalized_usage = structured.normalized_usage
-                _note_usage(control, structured)
-                if structured.reasoning:
-                    yield ModelDelta(reasoning=structured.reasoning)
-                text = self._extract_text(raw)
-                yield from split_into_deltas(text)
-                return
-
-            assembler = (
-                AnthropicStreamAssembler()
-                if self._tier.dialect == DIALECT_ANTHROPIC
-                else OpenAIStreamAssembler()
-            )
-            raw_stream = (
-                _BoundedLineReader(
-                    resp, self._max_response_bytes, self._tier.id, control, self._timeout
-                )
-                if self._max_response_bytes is not None
-                else (_ControlledLineReader(resp, control, self._timeout) if control is not None else resp)
-            )
+            completed_cleanly = False
             try:
-                for event, payload in iter_sse_events(raw_stream):
-                    try:
-                        delta = assembler.feed(event, payload)
-                    except UpstreamStreamError:
-                        raise RelayBackendError(
-                            "model upstream stream reported an error"
-                        ) from None
-                    self._thread_local.last_normalized_usage = assembler.get_normalized_usage()
-                    if delta:
-                        yield delta
-                if not assembler.done:
-                    raise RelayBackendError(
-                        "model upstream stream ended before completion"
+                resp_headers = getattr(resp, "headers", None)
+                ctype = ""
+                if resp_headers is not None:
+                    ctype = str(resp_headers.get("Content-Type") or "").lower()
+                if "text/event-stream" not in ctype:
+                    # Upstream ignored stream:true — parse the plain JSON body
+                    # with the buffered extractors (same result, no streaming).
+                    if control is not None:
+                        control.check_upstream()
+                        _set_response_timeout(resp, _control_timeout(self._timeout, control))
+                    raw = (
+                        resp.read(self._max_response_bytes + 1)
+                        if self._max_response_bytes is not None
+                        else resp.read()
                     )
-                self._thread_local.last_result = assembler.result()
-                _note_usage(control, self._thread_local.last_result)
+                    if (
+                        self._max_response_bytes is not None
+                        and len(raw) > self._max_response_bytes
+                    ):
+                        raise RelayBackendError(
+                            f"cloud response body exceeded max_response_bytes="
+                            f"{self._max_response_bytes} (tier={self._tier.id!r})"
+                        )
+                    if control is not None:
+                        control.note_activity("streaming")
+                    structured = self._extract_structured(raw)
+                    self._thread_local.last_result = structured
+                    self._thread_local.last_normalized_usage = structured.normalized_usage
+                    _note_usage(control, structured)
+                    if structured.reasoning:
+                        yield ModelDelta(reasoning=structured.reasoning)
+                    text = self._extract_text(raw)
+                    yield from split_into_deltas(text)
+                    completed_cleanly = True
+                    return
+
+                assembler = (
+                    AnthropicStreamAssembler()
+                    if self._tier.dialect == DIALECT_ANTHROPIC
+                    else OpenAIStreamAssembler()
+                )
+                raw_stream = (
+                    _BoundedLineReader(
+                        resp, self._max_response_bytes, self._tier.id, control, self._timeout
+                    )
+                    if self._max_response_bytes is not None
+                    else (_ControlledLineReader(resp, control, self._timeout) if control is not None else resp)
+                )
+                try:
+                    for event, payload in iter_sse_events(raw_stream):
+                        try:
+                            delta = assembler.feed(event, payload)
+                        except UpstreamStreamError:
+                            raise RelayBackendError(
+                                "model upstream stream reported an error"
+                            ) from None
+                        self._thread_local.last_normalized_usage = assembler.get_normalized_usage()
+                        if delta:
+                            yield delta
+                    if not assembler.done:
+                        raise RelayBackendError(
+                            "model upstream stream ended before completion"
+                        )
+                    self._thread_local.last_result = assembler.result()
+                    _note_usage(control, self._thread_local.last_result)
+                    completed_cleanly = True
+                finally:
+                    # Generator close/error preserves already observed counts without
+                    # publishing incomplete tool/reasoning data as a wire result.
+                    self._thread_local.last_normalized_usage = assembler.get_normalized_usage()
             finally:
-                # Generator close/error preserves already observed counts without
-                # publishing incomplete tool/reasoning data as a wire result.
-                self._thread_local.last_normalized_usage = assembler.get_normalized_usage()
+                if not completed_cleanly:
+                    _mark_response_discard(resp)
 
         def close_response() -> None:
             if control is not None:
@@ -1434,10 +1768,18 @@ class RelayBackend:
             if preserve_media or (
                 preserve_tools and request.dialect == DIALECT_ANTHROPIC
             ):
-                msgs: List[Dict[str, Any]] = [
-                    dict(m) for m in raw.get("messages") or ()
-                    if isinstance(m, Mapping) and m.get("role") != "system"
-                ]
+                raw_msgs = raw.get("messages")
+                if isinstance(raw_msgs, list) and all(
+                    isinstance(m, dict) and m.get("role") != "system"
+                    for m in raw_msgs
+                ):
+                    msgs: List[Dict[str, Any]] = raw_msgs
+                else:
+                    msgs = [
+                        m if isinstance(m, dict) else dict(m)
+                        for m in raw_msgs or ()
+                        if isinstance(m, Mapping) and m.get("role") != "system"
+                    ]
             elif preserve_tools:
                 msgs = openai_messages_to_anthropic(raw.get("messages"))
             else:
@@ -1494,10 +1836,15 @@ class RelayBackend:
         if preserve_media or preserve_reasoning or (
             preserve_tools and request.dialect == DIALECT_OPENAI
         ):
-            msgs = [
-                dict(m) for m in raw.get("messages") or ()
-                if isinstance(m, Mapping)
-            ]
+            raw_msgs = raw.get("messages")
+            if isinstance(raw_msgs, list) and all(isinstance(m, dict) for m in raw_msgs):
+                msgs = raw_msgs
+            else:
+                msgs = [
+                    m if isinstance(m, dict) else dict(m)
+                    for m in raw_msgs or ()
+                    if isinstance(m, Mapping)
+                ]
         elif preserve_tools:
             msgs = anthropic_messages_to_openai(raw.get("messages"))
         else:
@@ -1511,7 +1858,7 @@ class RelayBackend:
             (m.get("role") if isinstance(m, Mapping) else None) == "system"
             for m in msgs
         ):
-            msgs.insert(0, {"role": "system", "content": request.system})
+            msgs = [{"role": "system", "content": request.system}, *msgs]
         body = {
             "model": upstream_model,
             "messages": msgs,
@@ -1582,17 +1929,28 @@ class RelayBackend:
             _validate_relay_thinking_budget(body, body.get("max_tokens"))
         if self._tier.strip_reasoning_history and isinstance(body.get("messages"), list):
             messages = []
+            changed = False
             for message in body["messages"]:
                 if isinstance(message, Mapping) and message.get("role") == "assistant":
                     had_reasoning = any(key in message for key in REASONING_TEXT_FIELDS)
-                    message = {key: value for key, value in message.items()
-                               if key not in REASONING_TEXT_FIELDS}
-                    if (had_reasoning and not message.get("content")
-                            and not message.get("tool_calls") and not message.get("function_call")
-                            and not message.get("reasoning_details")):
+                    if had_reasoning:
+                        changed = True
+                        stripped = {
+                            key: value for key, value in message.items()
+                            if key not in REASONING_TEXT_FIELDS
+                        }
+                        if (
+                            not stripped.get("content")
+                            and not stripped.get("tool_calls")
+                            and not stripped.get("function_call")
+                            and not stripped.get("reasoning_details")
+                        ):
+                            continue
+                        messages.append(stripped)
                         continue
                 messages.append(message)
-            body["messages"] = messages
+            if changed:
+                body["messages"] = messages
         return body
 
     def _validate_request(self, request: InternalRequest) -> None:

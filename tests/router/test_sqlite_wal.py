@@ -207,17 +207,17 @@ def test_v3_offline_wal_upgrade_keeps_backup_and_is_idempotent(tmp_path):
         db.execute('PRAGMA user_version=3')
     backup = tmp_path / 'before.sqlite3'
     result = keys._migrate_offline(str(config), str(backup), journal_mode='WAL')
-    assert result == {'schema_version': 4, 'migrated': True, 'backup_schema_version': 3,
+    assert result == {'schema_version': 5, 'migrated': True, 'backup_schema_version': 3,
                       'offline': True, 'journal_mode': 'wal', 'checkpoint_frames': 0}
     with keys.KeyStore(backup)._connect() as db:
         assert db.execute('PRAGMA user_version').fetchone() == (3,)
     current = keys.KeyStore(store.path)
-    assert current.version == 4
+    assert current.version == 5
     assert Path(str(store.path) + '.sqlite-policy').exists()
     repeat_backup = tmp_path / 'after.sqlite3'
     repeat = keys._migrate_offline(str(config), str(repeat_backup), journal_mode='WAL')
-    assert repeat['schema_version'] == 4 and repeat['migrated'] is False
-    assert repeat['backup_schema_version'] == 4 and repeat['journal_mode'] == 'wal'
+    assert repeat['schema_version'] == 5 and repeat['migrated'] is False
+    assert repeat['backup_schema_version'] == 5 and repeat['journal_mode'] == 'wal'
 
 
 @pytest.mark.skipif(os.name != 'posix', reason='actual thread-local POSIX gate lifetime')

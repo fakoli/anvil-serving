@@ -569,6 +569,8 @@ Use the supported operator commands:
 anvil-serving router usage active
 anvil-serving router usage recent
 anvil-serving router usage query --granularity cumulative
+anvil-serving router usage prune --config router.toml --detail-days 30 --confirm
+anvil-serving router usage compact --config router.toml --confirm
 anvil-serving router keys bind --key-id key_fixture --kind human --owner-id human_fixture --expected-revision 0 --dry-run
 anvil-serving router keys backup --out /protected/snapshots/router.sqlite3
 anvil-serving router keys restore --snapshot /protected/snapshots/router.sqlite3 --out /protected/restore/router.sqlite3

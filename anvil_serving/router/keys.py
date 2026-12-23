@@ -36,11 +36,13 @@ from .. import operator_config
 
 _KEY_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 _WRITER_WAIT_SECONDS = 1.0  # how long one writer queues behind others before refusing
+_ROUTER_WRITER_WAIT_SECONDS = 5.0  # owned-router group-commit writer wait budget
+_ROUTER_BATCH_MAX = 64
 _MAX_KEYS = 1024
 _MAX_AUDIT = 10_000
 _MAX_WAL_BYTES = 64 * 1024**2
 _WAL_CHECKPOINT_BYTES = 4 * 1024**2
-_SUPPORTED_VERSIONS = (1, 2, 3, 4)
+_SUPPORTED_VERSIONS = (1, 2, 3, 4, 5)
 _POST_PATHS = frozenset({
     "/v1/chat/completions", "/v1/messages", "/v1/responses",
     "/v1/embeddings", "/v1/rerank",
@@ -823,6 +825,16 @@ class KeyStore:
         self._writer_condition = threading.Condition()
         self._writer_queue = deque()
         self._writer_context = threading.local()
+        self._batch_lock = threading.Lock()
+        self._batch_queue = deque()
+        self._batch_leader_active = False
+        self._pooled_writer = None
+        self._pooled_writer_meta = None
+        self._reader_lock = threading.Lock()
+        self._pooled_reader = None
+        self._pooled_reader_meta = None
+        self._checkpoint_lock = threading.Lock()
+        self._checkpoint_running = False
         self.path = Path(path).expanduser().absolute()
         _secure_database(self.path, exists=True)
         self.version = None
@@ -968,12 +980,13 @@ class KeyStore:
                     raise KeyStoreError('retained router ownership is unavailable')
             elif gate_bound or os.path.lexists(state) or os.path.lexists(marker):
                 raise KeyStoreError('retained router ownership requires transfer')
+            self.close_pool()
             self._writer_context.offline_custody = True
             self._writer_context.wal_conversion = _wal_conversion
             try:
                 with self._connect() as db:
                     self.version = db.execute('PRAGMA user_version').fetchone()[0]
-                    if not allow_retained and self.version in (3, 4) and db.execute('SELECT 1 FROM usage_runs LIMIT 1').fetchone():
+                    if not allow_retained and self.version in (3, 4, 5) and db.execute('SELECT 1 FROM usage_runs LIMIT 1').fetchone():
                         raise KeyStoreError('retained router runs require owner reconciliation')
                 yield
             finally:
@@ -1040,6 +1053,344 @@ class KeyStore:
                     self._writer_context.external_reader_custody = previous
         finally:
             os.close(descriptor)
+
+    def close_pool(self) -> None:
+        """Close any persistent owned-router pooled writer/reader connections."""
+        with self._writer_condition:
+            writer_conn = self._pooled_writer
+            self._pooled_writer = None
+            self._pooled_writer_meta = None
+        if writer_conn is not None:
+            try:
+                writer_conn.close()
+            except Exception:
+                pass
+        with self._reader_lock:
+            reader_conn = self._pooled_reader
+            self._pooled_reader = None
+            self._pooled_reader_meta = None
+        if reader_conn is not None:
+            try:
+                reader_conn.close()
+            except Exception:
+                pass
+
+    def _acquire_pooled_reader(self):
+        """Return a custody-checked persistent query-only connection for owned-router reads."""
+        conn = self._pooled_reader
+        meta = self._pooled_reader_meta
+        if conn is not None and meta is not None:
+            store_identity = meta
+            try:
+                current = os.lstat(self.path)
+                if (
+                    current.st_dev != store_identity.st_dev
+                    or current.st_ino != store_identity.st_ino
+                    or current.st_mode != store_identity.st_mode
+                    or current.st_nlink != 1
+                ):
+                    raise KeyStoreError("credential store custody changed")
+                return conn
+            except Exception:
+                self._pooled_reader = None
+                self._pooled_reader_meta = None
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                raise
+
+        header = _secure_database(self.path, exists=True, header=True)
+        _secure_sidecars(self.path)
+        policy = _storage_policy(self.path)
+        wal = _database_wal(header)
+        if wal != (policy is not None):
+            raise KeyStoreError("credential storage requires offline conversion")
+        flag = _wal_runtime() if policy is not None else None
+        store_identity = os.lstat(self.path)
+        conn = sqlite3.connect(
+            self.path,
+            timeout=1.0,
+            isolation_level=None,
+            check_same_thread=False,
+        )
+        try:
+            if flag is not None:
+                conn.setconfig(flag, True)
+                if conn.getconfig(flag) is not True:
+                    raise KeyStoreError("credential native checkpoint policy differs")
+            conn.execute("PRAGMA busy_timeout=1000")
+            conn.execute("PRAGMA query_only=ON")
+            if conn.execute("PRAGMA user_version").fetchone()[0] not in _SUPPORTED_VERSIONS:
+                raise KeyStoreError("credential store format is unsupported")
+            _secure_database(self.path, exists=True, identity=store_identity)
+            _secure_sidecars(self.path)
+            if _storage_policy(self.path) != policy:
+                raise KeyStoreError("credential storage policy changed")
+        except BaseException:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            raise
+        self._pooled_reader = conn
+        self._pooled_reader_meta = store_identity
+        return conn
+
+    def _can_use_router_pool(self) -> bool:
+        return (
+            getattr(self, "_router_admission", None) is not None
+            and not getattr(self._writer_context, "offline_custody", False)
+            and getattr(self._writer_context, "external_reader_custody", None) is None
+            and getattr(self._writer_context, "native_reader_custody", None) is None
+            and type(self)._connect is KeyStore._connect
+            and "_connect" not in self.__dict__
+        )
+
+    def _schedule_background_checkpoint(self) -> None:
+        with self._checkpoint_lock:
+            if self._checkpoint_running:
+                return
+            self._checkpoint_running = True
+
+        def _worker():
+            try:
+                if getattr(self, "_router_admission", None) is None:
+                    return
+                with self._ownership():
+                    with self._connect() as conn:
+                        conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+            except Exception:
+                pass
+            finally:
+                with self._checkpoint_lock:
+                    self._checkpoint_running = False
+
+        threading.Thread(target=_worker, name="anvil-wal-checkpoint", daemon=True).start()
+
+    def _acquire_pooled_writer(self, deadline: float):
+        """Return a custody-checked persistent WAL writer connection, or None if not WAL."""
+        conn = self._pooled_writer
+        meta = self._pooled_writer_meta
+        if conn is not None and meta is not None:
+            store_identity, policy = meta
+            try:
+                current = os.lstat(self.path)
+                if (
+                    current.st_dev != store_identity.st_dev
+                    or current.st_ino != store_identity.st_ino
+                    or current.st_mode != store_identity.st_mode
+                    or current.st_nlink != 1
+                ):
+                    raise KeyStoreError("credential store custody changed")
+                wal_path = Path(str(self.path) + "-wal")
+                wal_bytes = os.lstat(wal_path).st_size if os.path.lexists(wal_path) else 0
+                if wal_bytes > _MAX_WAL_BYTES:
+                    raise KeyStoreError("credential WAL capacity requires offline maintenance")
+                conn.writer_deadline = deadline
+                return conn, wal_bytes
+            except Exception:
+                self._pooled_writer = None
+                self._pooled_writer_meta = None
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                raise
+
+        header = _secure_database(self.path, exists=True, header=True)
+        wal_bytes = _secure_sidecars(self.path)
+        policy = _storage_policy(self.path)
+        if policy is None or not _database_wal(header):
+            return None, wal_bytes
+        if wal_bytes > _MAX_WAL_BYTES:
+            raise KeyStoreError("credential WAL capacity requires offline maintenance")
+        flag = _wal_runtime()
+        remaining = max(0.05, deadline - time.monotonic())
+        store_identity = os.lstat(self.path)
+        conn = sqlite3.connect(
+            self.path,
+            timeout=remaining,
+            isolation_level=None,
+            factory=_WriterConnection,
+            check_same_thread=False,
+        )
+        conn.writer_deadline = deadline
+        try:
+            conn.setconfig(flag, True)
+            if conn.getconfig(flag) is not True:
+                raise KeyStoreError("credential native checkpoint policy differs")
+            conn.execute("PRAGMA busy_timeout=" + str(max(1, int(remaining * 1000))))
+            conn.execute("PRAGMA synchronous=FULL")
+            if (conn.execute("PRAGMA synchronous").fetchone() != (2,)
+                    or conn.execute("PRAGMA wal_autocheckpoint").fetchone() != (1000,)):
+                raise KeyStoreError("credential durability policy differs")
+            if conn.execute("PRAGMA user_version").fetchone()[0] not in _SUPPORTED_VERSIONS:
+                raise KeyStoreError("credential store format is unsupported")
+            if conn.execute("PRAGMA journal_size_limit=0").fetchone() != (0,):
+                raise KeyStoreError("credential WAL retention policy differs")
+            _secure_database(self.path, exists=True, identity=store_identity)
+            _secure_sidecars(self.path)
+            if _storage_policy(self.path) != policy:
+                raise KeyStoreError("credential storage policy changed")
+        except BaseException:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            raise
+        self._pooled_writer = conn
+        self._pooled_writer_meta = (store_identity, policy)
+        return conn, wal_bytes
+
+    def run_write_tx(self, fn):
+        """Execute ``fn(db)`` inside a write transaction, using group commit in owned WAL mode."""
+        if not self._can_use_router_pool():
+            with self._write() as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                try:
+                    result = fn(connection)
+                    if connection.in_transaction:
+                        connection.execute("COMMIT")
+                    return result
+                except BaseException:
+                    if connection.in_transaction:
+                        try:
+                            connection.execute("ROLLBACK")
+                        except Exception:
+                            pass
+                    raise
+
+        done = threading.Event()
+        box: list[Any] = []
+        item = (fn, done, box)
+        is_leader = False
+        with self._batch_lock:
+            self._batch_queue.append(item)
+            if not self._batch_leader_active:
+                self._batch_leader_active = True
+                is_leader = True
+
+        if not is_leader:
+            if not done.wait(timeout=_ROUTER_WRITER_WAIT_SECONDS):
+                with self._batch_lock:
+                    try:
+                        self._batch_queue.remove(item)
+                    except ValueError:
+                        pass
+                    else:
+                        raise KeyStoreError("credential writer wait expired")
+                done.wait(timeout=_ROUTER_WRITER_WAIT_SECONDS)
+            if not box:
+                raise KeyStoreError("credential writer wait expired")
+            status, payload = box[0]
+            if status == "err":
+                raise payload
+            return payload
+
+        try:
+            while True:
+                batch = []
+                with self._batch_lock:
+                    while self._batch_queue and len(batch) < _ROUTER_BATCH_MAX:
+                        batch.append(self._batch_queue.popleft())
+                    if not batch:
+                        self._batch_leader_active = False
+                        break
+                self._execute_group_batch(batch)
+        finally:
+            remaining = []
+            with self._batch_lock:
+                if self._batch_queue:
+                    while self._batch_queue:
+                        remaining.append(self._batch_queue.popleft())
+                self._batch_leader_active = False
+            for _fn, item_done, item_box in remaining:
+                if not item_box:
+                    item_box.append(("err", KeyStoreError("credential writer interrupted")))
+                    item_done.set()
+
+        status, payload = box[0]
+        if status == "err":
+            raise payload
+        return payload
+
+    def _execute_group_batch(self, batch: list[tuple[Any, threading.Event, list[Any]]]) -> None:
+        wal_bytes = 0
+        try:
+            with self._ownership():
+                deadline = time.monotonic() + _ROUTER_WRITER_WAIT_SECONDS
+                with self._writer_condition:
+                    conn, wal_bytes = self._acquire_pooled_writer(deadline)
+                    if conn is None:
+                        # Non-WAL store: execute each callback on the standard unpooled path.
+                        for fn, done, box in batch:
+                            try:
+                                with self._write() as db:
+                                    db.execute("BEGIN IMMEDIATE")
+                                    try:
+                                        res = fn(db)
+                                        if db.in_transaction:
+                                            db.execute("COMMIT")
+                                    except BaseException:
+                                        if db.in_transaction:
+                                            try:
+                                                db.execute("ROLLBACK")
+                                            except Exception:
+                                                pass
+                                        raise
+                                box.append(("ok", res))
+                            except BaseException as exc:
+                                box.append(("err", exc))
+                            finally:
+                                done.set()
+                        return
+
+                    outcomes: list[tuple[str, Any]] = []
+                    conn.execute("BEGIN IMMEDIATE")
+                    try:
+                        for idx, (fn, _done, _box) in enumerate(batch):
+                            sp = f"anvil_gc_{idx}"
+                            conn.execute(f"SAVEPOINT {sp}")
+                            prev_factory = conn.row_factory
+                            try:
+                                res = fn(conn)
+                                conn.execute(f"RELEASE SAVEPOINT {sp}")
+                                outcomes.append(("ok", res))
+                            except BaseException as exc:
+                                try:
+                                    conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                                    conn.execute(f"RELEASE SAVEPOINT {sp}")
+                                except Exception:
+                                    raise exc
+                                outcomes.append(("err", exc))
+                            finally:
+                                conn.row_factory = prev_factory
+                        conn.execute("COMMIT")
+                    except BaseException:
+                        if conn.in_transaction:
+                            try:
+                                conn.execute("ROLLBACK")
+                            except Exception:
+                                pass
+                        self._pooled_writer = None
+                        self._pooled_writer_meta = None
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+                        raise
+                    for (_fn, done, box), outcome in zip(batch, outcomes):
+                        box.append(outcome)
+                        done.set()
+        except BaseException as exc:
+            for _fn, done, box in batch:
+                if not box:
+                    box.append(("err", exc))
+                    done.set()
+        else:
+            if wal_bytes >= _WAL_CHECKPOINT_BYTES:
+                self._schedule_background_checkpoint()
 
     @contextmanager
     def _write(self):
@@ -1363,7 +1714,7 @@ class KeyStore:
                   for name in ("models", "paths", "rpm", "created_at", "expires_at")}
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         owner = None
-        if version in (2, 3, 4):
+        if version in (2, 3, 4, 5):
             from .connect_keys import owned_account
             binding, account = owned_account(connection, key_id)
             if binding is not None:
@@ -1380,7 +1731,7 @@ class KeyStore:
                 account_rpm=account["rpm"], account_expires_days=account["expires_days"], **policy)
             return Principal(key_id, policy["models"], policy["paths"], owner,
                              CallerSnapshot(key_id, actor, grant, "owned_human"))
-        actor = self._bound_actor(connection, key_id) if version in (3, 4) else Actor("unattributed")
+        actor = self._bound_actor(connection, key_id) if version in (3, 4, 5) else Actor("unattributed")
         grant = EffectiveGrant("key_policy", reference=key_id, policy_digest=_digest(policy), **policy)
         caller = CallerSnapshot(key_id, actor, grant, "unbound" if actor.kind == "unattributed" else "owned_" + actor.kind)
         return Principal(key_id, policy["models"], policy["paths"], owner, caller, is_bot=is_bot)
@@ -1478,7 +1829,7 @@ class KeyStore:
         try:
             with self._write() as connection:
                 connection.execute("BEGIN IMMEDIATE")
-                if connection.execute("PRAGMA user_version").fetchone()[0] != 4:
+                if connection.execute("PRAGMA user_version").fetchone()[0] not in (4, 5):
                     raise KeyStoreError("owner binding requires accounting migration")
                 principal = self._caller_candidate(connection, key_id, time.time())
                 if principal is None or principal.owner is not None or key_id.startswith("key_ts_"):
@@ -1573,11 +1924,31 @@ class KeyStore:
         if not isinstance(token, str) or not 40 <= len(token) <= 128:
             return None
         try:
-            with self._connect() as connection:
-                connection.execute("BEGIN")
-                principal = self._authenticate_in_transaction(
-                    connection, token, snapshot=snapshot, include_tailscale=include_tailscale)
-                connection.execute("COMMIT")
+            if self._can_use_router_pool():
+                with self._reader_lock:
+                    connection = self._acquire_pooled_reader()
+                    try:
+                        connection.execute("BEGIN")
+                        try:
+                            principal = self._authenticate_in_transaction(
+                                connection, token, snapshot=snapshot, include_tailscale=include_tailscale)
+                        finally:
+                            if connection.in_transaction:
+                                connection.execute("COMMIT")
+                    except sqlite3.Error:
+                        self._pooled_reader = None
+                        self._pooled_reader_meta = None
+                        try:
+                            connection.close()
+                        except Exception:
+                            pass
+                        raise
+            else:
+                with self._connect() as connection:
+                    connection.execute("BEGIN")
+                    principal = self._authenticate_in_transaction(
+                        connection, token, snapshot=snapshot, include_tailscale=include_tailscale)
+                    connection.execute("COMMIT")
         except KeyStoreError:
             raise
         except sqlite3.Error as exc:
@@ -1610,72 +1981,70 @@ class KeyStore:
             raise KeyStoreError("tracked admission requires a principal")
         if not isinstance(key_id, str) or _KEY_ID_RE.fullmatch(key_id) is None:
             raise KeyStoreError("invalid credential key")
+
+        def _do_admit(connection):
+            # Lock contention may outlive the credential. Check authority
+            # and refill rate buckets using the time we acquire the lock.
+            now = time.time()
+            admitted = None
+            if candidate is not None:
+                from .connect_keys import Denied
+                try:
+                    admitted = self._caller_candidate(connection, key_id, now, snapshot=True)
+                except Denied:
+                    raise KeyStoreError("admission_policy_changed") from None
+                if admitted != candidate:
+                    raise KeyStoreError("admission_policy_changed")
+                method = "GET" if requested_path == _MODELS_PATH else "POST"
+                if not admitted.allows_path(method, requested_path) or (
+                        requested_model is not None and not admitted.allows_model(requested_model, normalize=normalize)):
+                    raise KeyStoreError("credential access denied")
+                if local_check is not None:
+                    local_check(admitted.caller_snapshot, now)
+            row = connection.execute(
+                "SELECT rpm, revoked_at, expires_at FROM keys WHERE key_id = ?", (key_id,)
+            ).fetchone()
+            if row is None or row[1] is not None or (row[2] is not None and row[2] <= int(now)):
+                raise KeyStoreError("credential key is unavailable")
+            if connection.execute("PRAGMA user_version").fetchone()[0] in (2, 3, 4, 5):
+                from .connect_keys import admit_owner
+                retry = admit_owner(connection, key_id, now)
+                if retry:
+                    return AdmissionDecision(retry, None) if candidate is not None else retry
+            rpm = row[0]
+            if (type(rpm) is not int or isinstance(rpm, bool) or not 1 <= rpm <= 100_000
+                    or (row[1] is not None and (type(row[1]) is not int or isinstance(row[1], bool)))
+                    or (row[2] is not None and (type(row[2]) is not int or isinstance(row[2], bool)))):
+                raise KeyStoreError("credential store contains invalid key metadata")
+            bucket = connection.execute(
+                "SELECT tokens, updated_at FROM buckets WHERE key_id = ?", (key_id,)
+            ).fetchone()
+            tokens, updated = (float(rpm), now) if bucket is None else bucket
+            if (type(tokens) not in (int, float) or isinstance(tokens, bool)
+                    or type(updated) not in (int, float) or isinstance(updated, bool)
+                    or not math.isfinite(tokens) or not math.isfinite(updated)
+                    or not 0 <= tokens <= rpm):
+                raise KeyStoreError("credential store contains invalid rate state")
+            observed_at = max(now, float(updated))
+            tokens = min(float(rpm), float(tokens) + (observed_at - float(updated)) * rpm / 60.0)
+            if tokens >= 1.0:
+                tokens -= 1.0
+                retry_after = 0
+            else:
+                retry_after = max(0, math.ceil(
+                    observed_at - now + (1.0 - tokens) * 60.0 / rpm
+                ))
+            connection.execute(
+                "INSERT INTO buckets(key_id, tokens, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(key_id) DO UPDATE SET tokens=excluded.tokens, updated_at=excluded.updated_at",
+                (key_id, tokens, observed_at),
+            )
+            if candidate is not None:
+                return AdmissionDecision(retry_after, None if retry_after else admitted.caller_snapshot)
+            return retry_after
+
         try:
-            with self._write() as connection:
-                connection.execute("BEGIN IMMEDIATE")
-                # Lock contention may outlive the credential. Check authority
-                # and refill rate buckets using the time we acquire the lock.
-                now = time.time()
-                if candidate is not None:
-                    from .connect_keys import Denied
-                    try:
-                        admitted = self._caller_candidate(connection, key_id, now, snapshot=True)
-                    except Denied:
-                        raise KeyStoreError("admission_policy_changed") from None
-                    if admitted != candidate:
-                        raise KeyStoreError("admission_policy_changed")
-                    method = "GET" if requested_path == _MODELS_PATH else "POST"
-                    if not admitted.allows_path(method, requested_path) or (
-                            requested_model is not None and not admitted.allows_model(requested_model, normalize=normalize)):
-                        raise KeyStoreError("credential access denied")
-                    if local_check is not None:
-                        local_check(admitted.caller_snapshot, now)
-                row = connection.execute(
-                    "SELECT rpm, revoked_at, expires_at FROM keys WHERE key_id = ?", (key_id,)
-                ).fetchone()
-                if row is None or row[1] is not None or (row[2] is not None and row[2] <= int(now)):
-                    connection.execute("ROLLBACK")
-                    raise KeyStoreError("credential key is unavailable")
-                if connection.execute("PRAGMA user_version").fetchone()[0] in (2, 3, 4):
-                    from .connect_keys import admit_owner
-                    retry = admit_owner(connection, key_id, now)
-                    if retry:
-                        connection.execute("COMMIT")
-                        return AdmissionDecision(retry, None) if candidate is not None else retry
-                rpm = row[0]
-                if (type(rpm) is not int or isinstance(rpm, bool) or not 1 <= rpm <= 100_000
-                        or (row[1] is not None and (type(row[1]) is not int or isinstance(row[1], bool)))
-                        or (row[2] is not None and (type(row[2]) is not int or isinstance(row[2], bool)))):
-                    connection.execute("ROLLBACK")
-                    raise KeyStoreError("credential store contains invalid key metadata")
-                bucket = connection.execute(
-                    "SELECT tokens, updated_at FROM buckets WHERE key_id = ?", (key_id,)
-                ).fetchone()
-                tokens, updated = (float(rpm), now) if bucket is None else bucket
-                if (type(tokens) not in (int, float) or isinstance(tokens, bool)
-                        or type(updated) not in (int, float) or isinstance(updated, bool)
-                        or not math.isfinite(tokens) or not math.isfinite(updated)
-                        or not 0 <= tokens <= rpm):
-                    connection.execute("ROLLBACK")
-                    raise KeyStoreError("credential store contains invalid rate state")
-                observed_at = max(now, float(updated))
-                tokens = min(float(rpm), float(tokens) + (observed_at - float(updated)) * rpm / 60.0)
-                if tokens >= 1.0:
-                    tokens -= 1.0
-                    retry_after = 0
-                else:
-                    retry_after = max(0, math.ceil(
-                        observed_at - now + (1.0 - tokens) * 60.0 / rpm
-                    ))
-                connection.execute(
-                    "INSERT INTO buckets(key_id, tokens, updated_at) VALUES (?, ?, ?) "
-                    "ON CONFLICT(key_id) DO UPDATE SET tokens=excluded.tokens, updated_at=excluded.updated_at",
-                    (key_id, tokens, observed_at),
-                )
-                connection.execute("COMMIT")
-                if candidate is not None:
-                    return AdmissionDecision(retry_after, None if retry_after else admitted.caller_snapshot)
-                return retry_after
+            return self.run_write_tx(_do_admit)
         except KeyStoreError:
             raise
         except sqlite3.Error as exc:
@@ -1690,7 +2059,8 @@ class KeyStore:
                     "UPDATE keys SET revoked_at = COALESCE(revoked_at, ?) WHERE key_id = ?",
                     (int(time.time()), key_id),
                 )
-                return cursor.rowcount == 1
+                revoked = cursor.rowcount == 1
+            return revoked
         except sqlite3.Error as exc:
             raise KeyStoreError("credential store is unavailable") from exc
 
@@ -1713,18 +2083,18 @@ class KeyStore:
                 or type(status) is not int or not 100 <= status <= 599
                 or type(elapsed_ms) is not int or not 0 <= elapsed_ms <= 86_400_000):
             raise KeyStoreError("invalid credential audit record")
+        def _do_record(connection):
+            connection.execute(
+                "INSERT INTO audit(recorded_at, key_id, request_id, method, path, status, elapsed_ms) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (int(time.time()), key_id, request_id or "[none]", _audit_method(method), _audit_path(path), status, elapsed_ms),
+            )
+            connection.execute(
+                "DELETE FROM audit WHERE id <= COALESCE((SELECT id FROM audit ORDER BY id DESC LIMIT 1 OFFSET ?), -1)",
+                (_MAX_AUDIT,),
+            )
+
         try:
-            with self._write() as connection:
-                connection.execute("BEGIN IMMEDIATE")
-                connection.execute(
-                    "INSERT INTO audit(recorded_at, key_id, request_id, method, path, status, elapsed_ms) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (int(time.time()), key_id, request_id or "[none]", _audit_method(method), _audit_path(path), status, elapsed_ms),
-                )
-                connection.execute(
-                    "DELETE FROM audit WHERE id <= COALESCE((SELECT id FROM audit ORDER BY id DESC LIMIT 1 OFFSET ?), -1)",
-                    (_MAX_AUDIT,),
-                )
-                connection.execute("COMMIT")
+            self.run_write_tx(_do_record)
         except sqlite3.Error as exc:
             raise KeyStoreError("credential audit is unavailable") from exc
 
@@ -1961,7 +2331,7 @@ def _migrate_offline(config_path, backup_out, *, journal_mode=None, _legacy_rece
     with role, store._offline_custody(server, allow_retained=journal_mode == 'WAL',
                                                             _wal_conversion=journal_mode == 'WAL'):
         usage = UsageStore(store)
-        if store.version in (3, 4):
+        if store.version in (3, 4, 5):
             with store._connect() as connection:
                 retained = connection.execute('SELECT 1 FROM usage_runs LIMIT 1').fetchone()
             if retained:
@@ -2034,7 +2404,7 @@ def _create_offline(request):
     if not target.is_absolute() or os.path.lexists(target):
         raise KeyStoreError('credential output file already exists')
     with store._offline_custody(server, allow_retained=True):
-        if store.version != 4:
+        if store.version != 5:
             raise KeyStoreError('offline issuance requires accounting migration')
         usage = UsageStore(store)
         usage.owner_config = server

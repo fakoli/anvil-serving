@@ -218,6 +218,218 @@ vllm:num_requests_running{model_name="qwen35-122b-a10b-nvfp4"} 100
     })
 
 
+def _metrics_opener(payload: bytes, seen: dict | None = None):
+    class _Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self, _amount):
+            return payload
+
+    def opener(request, timeout):
+        if seen is not None:
+            seen["url"] = request.full_url
+        return _Response()
+
+    return opener
+
+
+@pytest.mark.parametrize(
+    "engine",
+    ["flare", "flare-1p1d", "flare-1p1d-phase2", "hyperflare", "HyperFlare-v0.7.10"],
+)
+def test_engine_metrics_flare_full_scrape_and_capacity_projection(engine):
+    payload = b"""\
+# HELP flare_http_inflight_requests Reserved HTTP admission slots.
+# TYPE flare_http_inflight_requests gauge
+flare_http_inflight_requests 3
+# HELP flare_kv_cache_usage_ratio Active/reserved KV ratio.
+# TYPE flare_kv_cache_usage_ratio gauge
+flare_kv_cache_usage_ratio 0.25
+flare_preemptions_total 2
+flare_generated_tokens_total 19953
+flare_generated_tokens_last_minute 7259
+flare_cache_lookups_total 200
+flare_cache_hits_total 150
+flare_total_kv_tokens 571950
+flare_request_kv_tokens 142988
+flare_free_kv_tokens 428962
+vllm:num_requests_running 99
+"""
+    seen = {}
+    tier = replace(_tier(), engine=engine)
+    result = fetch_engine_metrics(tier, env={}, opener=_metrics_opener(payload, seen))
+    assert seen["url"] == "http://127.0.0.1:30002/metrics"
+    assert result == MetricsSnapshot("available", {
+        "requests_running": 3.0,
+        "kv_cache_usage_fraction": 0.25,
+        "preemptions_total": 2.0,
+        "generation_tokens_total": 19953.0,
+        "generation_throughput_tokens_per_second": 7259.0 / 60.0,
+        "prefix_cache_queries_total": 200.0,
+        "prefix_cache_hits_total": 150.0,
+        "prefix_cache_hit_rate": 0.75,
+    })
+    assert "requests_waiting" not in result.values
+
+    config = replace(_config(), tiers=(tier,))
+    (row,) = build_model_capacity(
+        config,
+        AlwaysAvailable(),
+        lambda t: fetch_engine_metrics(t, env={}, opener=_metrics_opener(payload)),
+        {},
+    )["data"]
+    assert row["live"] == {
+        "status": "available",
+        "reason": None,
+        "requests_running": 3.0,
+        "requests_waiting": None,
+        "kv_cache_usage_fraction": 0.25,
+        "kv_cache_used_tokens_estimate": 142_988,
+        "kv_cache_remaining_tokens_estimate": 428_962,
+        "preemptions_total": 2.0,
+        "multimodal_cache_queries_total": None,
+        "multimodal_cache_hits_total": None,
+        "generation_tokens_total": 19953.0,
+        "generation_throughput_tokens_per_second": 7259.0 / 60.0,
+        "prefix_cache_queries_total": 200.0,
+        "prefix_cache_hits_total": 150.0,
+        "prefix_cache_hit_rate": 0.75,
+    }
+
+
+def test_engine_metrics_flare_partial_invalid_and_unsupported_fail_closed():
+    tier = replace(_tier(), engine="flare")
+
+    # Partial metrics with invalid/NaN/Inf/out-of-range fields keep only valid values.
+    partial_payload = b"""\
+flare_http_inflight_requests 2
+flare_kv_cache_usage_ratio NaN
+flare_preemptions_total -1
+flare_generated_tokens_total 120
+flare_generated_tokens_last_minute -60
+flare_cache_lookups_total 0
+flare_cache_hits_total 0
+"""
+    partial = fetch_engine_metrics(tier, env={}, opener=_metrics_opener(partial_payload))
+    assert partial == MetricsSnapshot("available", {
+        "requests_running": 2.0,
+        "generation_tokens_total": 120.0,
+        "prefix_cache_queries_total": 0.0,
+        "prefix_cache_hits_total": 0.0,
+    })
+    assert "kv_cache_usage_fraction" not in partial.values
+    assert "preemptions_total" not in partial.values
+    assert "generation_throughput_tokens_per_second" not in partial.values
+    assert "prefix_cache_hit_rate" not in partial.values
+
+    # Hits exceeding lookups or out-of-range KV ratio fail closed without emitting bad ratios.
+    skewed_payload = b"""\
+flare_http_inflight_requests 1
+flare_kv_cache_usage_ratio 1.25
+flare_generated_tokens_last_minute +Inf
+flare_cache_lookups_total 10
+flare_cache_hits_total 12
+"""
+    skewed = fetch_engine_metrics(tier, env={}, opener=_metrics_opener(skewed_payload))
+    assert skewed == MetricsSnapshot("available", {
+        "requests_running": 1.0,
+        "prefix_cache_queries_total": 10.0,
+        "prefix_cache_hits_total": 12.0,
+    })
+    assert "kv_cache_usage_fraction" not in skewed.values
+    assert "generation_throughput_tokens_per_second" not in skewed.values
+    assert "prefix_cache_hit_rate" not in skewed.values
+
+    config = replace(_config(), tiers=(tier,))
+    (row,) = build_model_capacity(
+        config,
+        AlwaysAvailable(),
+        lambda t: fetch_engine_metrics(t, env={}, opener=_metrics_opener(skewed_payload)),
+        {},
+    )["data"]
+    assert row["live"]["kv_cache_usage_fraction"] is None
+    assert row["live"]["kv_cache_used_tokens_estimate"] is None
+    assert row["live"]["kv_cache_remaining_tokens_estimate"] is None
+    assert row["live"]["generation_throughput_tokens_per_second"] is None
+    assert row["live"]["prefix_cache_hit_rate"] is None
+
+    # All-invalid/NaN scrape degrades cleanly to unavailable/metrics_missing.
+    all_invalid = b"""\
+flare_http_inflight_requests NaN
+flare_kv_cache_usage_ratio -0.1
+flare_generated_tokens_last_minute +Inf
+flare_preemptions_total not_a_number
+"""
+    assert fetch_engine_metrics(
+        tier, env={}, opener=_metrics_opener(all_invalid)
+    ) == MetricsSnapshot("unavailable", {}, "metrics_missing")
+
+    # Non-matching engine prefix remains unsupported.
+    assert fetch_engine_metrics(
+        replace(_tier(), engine="flaregun"), env={}
+    ) == MetricsSnapshot("unavailable", {}, "metrics_unsupported_engine")
+
+
+def test_replica_pressure_cache_handles_flare_without_requests_waiting():
+    capacity_tier = replace(
+        _capacity_replica_config().tiers[0],
+        engine="flare-1p1d-phase2",
+    )
+    member_urls = {member.base_url: member.id for member in capacity_tier.replicas}
+    payloads = {
+        "member-a": b"""\
+flare_http_inflight_requests 2
+flare_kv_cache_usage_ratio 0.25
+""",
+        "member-b": b"""\
+flare_http_inflight_requests 1
+flare_kv_cache_usage_ratio NaN
+""",
+    }
+
+    def provider(member_tier: Tier) -> MetricsSnapshot:
+        member_id = member_urls[member_tier.base_url]
+        return fetch_engine_metrics(
+            member_tier, env={}, opener=_metrics_opener(payloads[member_id])
+        )
+
+    cache = ReplicaPressureCache((capacity_tier,), metrics_provider=provider)
+    try:
+        cache.snapshot(capacity_tier.id)
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            pressure = cache.peek(capacity_tier.id)
+            with cache._condition:
+                done = all(
+                    entry.completed_at is not None
+                    for entry in cache._entries.values()
+                )
+            if done:
+                break
+            time.sleep(0.01)
+        pressure = cache.peek(capacity_tier.id)
+        assert pressure["member-a"] == ReplicaPressure(
+            PressureFreshness.FRESH,
+            250_000,
+            PressureSignalState.MISSING,
+            PressureSignalState.VALID,
+        )
+        assert pressure["member-b"] == ReplicaPressure(
+            PressureFreshness.UNKNOWN,
+            None,
+            PressureSignalState.MISSING,
+            PressureSignalState.MISSING,
+        )
+    finally:
+        cache.close()
+
+
 def test_default_metrics_transport_interrupts_slow_headers_and_releases_cache_workers():
     class _SlowHeaders(BaseHTTPRequestHandler):
         def do_GET(self):
