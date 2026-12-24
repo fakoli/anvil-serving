@@ -1229,6 +1229,55 @@ class KeyStore:
         self._pool_finalizer_state[3] = lease
         return conn
 
+    def run_read_tx(self, fn):
+        """Execute ``fn(db)`` inside a read transaction, using the pooled WAL reader when active."""
+        if self._can_use_router_pool():
+            with self._reader_lock, _verifier_epoch():
+                proof = {'objects': {}, 'ancestors': {}}
+                try:
+                    with self._reader_custody(_proof=proof):
+                        connection = self._acquire_pooled_reader(proof)
+                        if connection is not None:
+                            prev_factory = connection.row_factory
+                            try:
+                                connection.execute("BEGIN")
+                                try:
+                                    return fn(connection)
+                                finally:
+                                    if connection.in_transaction:
+                                        try:
+                                            connection.execute("ROLLBACK")
+                                        except Exception:
+                                            self._drop_pooled_reader_locked()
+                            except sqlite3.Error:
+                                self._drop_pooled_reader_locked()
+                                raise
+                            finally:
+                                if self._pooled_reader is connection:
+                                    connection.row_factory = prev_factory
+                finally:
+                    primary_error = sys.exc_info()[0] is not None
+                    close_error = None
+                    for descriptor in proof['objects'].values():
+                        try:
+                            _close_verifier(descriptor)
+                        except OSError as exc:
+                            close_error = exc
+                            global _verifier_unavailable
+                            _verifier_unavailable = True
+                    if close_error is not None and not primary_error:
+                        raise KeyStoreError('credential verifier cleanup failed') from close_error
+        with self._connect() as connection:
+            connection.execute("BEGIN")
+            try:
+                return fn(connection)
+            finally:
+                if connection.in_transaction:
+                    try:
+                        connection.execute("ROLLBACK")
+                    except Exception:
+                        pass
+
     def _can_use_router_pool(self) -> bool:
         return (
             getattr(self, "_pool_enabled", False)

@@ -457,6 +457,24 @@ def observe_run(owner, *, managed=False):
         return "unknown"
 
 
+_DEFAULT_OBSERVE_RUN = observe_run
+_DEFAULT_LINUX_OWNER = _linux_owner
+_DEFAULT_LINUX_MANAGED_OWNER = _linux_managed_owner
+_RUN_OWNER_SCOPE_FIELDS = tuple(
+    f.name for f in fields(RunOwner) if f.name not in {"pid", "start_ticks"}
+)
+_DEAD_RUN_CACHE_MAX = 2048
+
+
+def _stat_identity(path: Path) -> tuple[int, int, int, int, int, int, int] | None:
+    """Return a tamper-evident lstat tuple for ``path``, or ``None`` if unreadable."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_mode, st.st_uid)
+
+
 @dataclass(frozen=True, slots=True)
 class AuthorityScope:
     """Trusted managed-owner input, never parsed from a query/client request.
@@ -798,6 +816,11 @@ class UsageStore:
         self.owner_config = None
         self._caller_cache_lock = threading.Lock()
         self._caller_cache: dict[str, CallerSnapshot] = {}
+        self._dead_run_cache_lock = threading.Lock()
+        self._dead_run_cache: dict[str, tuple[tuple[object, ...], str]] = {}
+        self._scope_cond = threading.Condition()
+        self._scope_inflight: set[tuple[object, ...]] = set()
+        self._scope_next: dict[tuple[object, ...], list[object]] = {}
 
     def _intern_caller(self, db: sqlite3.Connection, caller: CallerSnapshot) -> str:
         caller_json = caller.to_json()
@@ -896,7 +919,22 @@ class UsageStore:
             return observe_run(owner, managed=True)
         return observe_run(owner)
 
-    def _owner_state(self, row, *, db, current=False):
+    def _uses_default_observer(self) -> bool:
+        return (
+            observe_run is _DEFAULT_OBSERVE_RUN
+            and _linux_owner is _DEFAULT_LINUX_OWNER
+            and _linux_managed_owner is _DEFAULT_LINUX_MANAGED_OWNER
+            and type(self)._physical_owner is UsageStore._physical_owner
+            and type(self)._observed_owner is UsageStore._observed_owner
+        )
+
+    def _physical_owner_with_self(self, owner, observed_self):
+        if observed_self is not None:
+            if any(getattr(observed_self, n) != getattr(owner, n) for n in _RUN_OWNER_SCOPE_FIELDS):
+                return "unknown"
+        return self._physical_owner(owner)
+
+    def _owner_state(self, row, *, db, current=False, _revisions=None, _observed_self=None, _shared_stats=None):
         """One classifier for probe, registration, recovery and owner scope.
 
         Only configured native custody can select the protected Docker adjunct.
@@ -904,17 +942,45 @@ class UsageStore:
         always vetoes retained death evidence.
         """
         owner = self._run_owner(row)
-        physical = self._physical_owner(owner)
+        physical = self._physical_owner_with_self(owner, _observed_self)
         from .container_owner import location, read
         managed = self.owner_config is not None and self.owner_config.router_owner_backend == 'managed-container'
         if not managed:
             return 'unknown' if os.path.lexists(location(self.key_store, row['run_id'])) else physical
         try:
-            revision = db.execute('SELECT configuration_revision FROM usage_coverage_segments WHERE run_id=? '
-                                  'ORDER BY started_at,segment_id LIMIT 1', (row['run_id'],)).fetchone()
-            if revision is None:
-                return 'unknown'
-            record = read(self.key_store, row, revision[0])
+            run_id = row['run_id']
+            if _revisions is not None:
+                rev = _revisions.get(run_id)
+                if rev is None:
+                    return 'unknown'
+            else:
+                revision = db.execute('SELECT configuration_revision FROM usage_coverage_segments WHERE run_id=? '
+                                      'ORDER BY started_at,segment_id LIMIT 1', (run_id,)).fetchone()
+                if revision is None:
+                    return 'unknown'
+                rev = revision[0]
+            if not current and physical != 'live' and _shared_stats is not None:
+                store_stat, owner_stat, gate_stat = _shared_stats
+                inc_stat = _stat_identity(location(self.key_store, run_id))
+                if (store_stat is not None and owner_stat is not None
+                        and gate_stat is not None and inc_stat is not None):
+                    cache_key = (
+                        tuple(row), rev, self.owner_config.router_owner_id,
+                        store_stat, owner_stat, gate_stat, inc_stat,
+                    )
+                    with self._dead_run_cache_lock:
+                        cached = self._dead_run_cache.get(run_id)
+                        if cached is not None and cached[0] == cache_key:
+                            return cached[1]
+                    record = read(self.key_store, row, rev)
+                    verdict = 'dead' if record['phase'] in {'ready', 'transferred', 'aborted'} else 'unknown'
+                    if verdict == 'dead':
+                        with self._dead_run_cache_lock:
+                            if len(self._dead_run_cache) >= _DEAD_RUN_CACHE_MAX:
+                                self._dead_run_cache.clear()
+                            self._dead_run_cache[run_id] = (cache_key, 'dead')
+                    return verdict
+            record = read(self.key_store, row, rev)
             aborted = record.get('schema') == 'router-managed-startup-abort/v1'
             if current:
                 return 'live' if (not aborted and physical == 'live' and record['phase'] == 'live'
@@ -984,33 +1050,56 @@ class UsageStore:
             self._revision(db, domain_id)
         return run_id
 
-    def managed_owner_scope(self, run_id, owner, *, domain_id, configuration_revision):
-        """Read the native single owner's retained roster, with physical ownership.
-
-        Called only by the exclusive managed admission producer. The query API
-        cannot supply this authority. Unsettled earlier owners remain HOLD.
-        """
+    def _compute_managed_owner_scope(self, run_id, owner, *, domain_id, configuration_revision):
         _uuid(run_id); _id(domain_id); _id(configuration_revision)
-        _require(type(owner) is RunOwner and self._observed_owner(owner.host_domain_id) == owner)
+        _require(type(owner) is RunOwner)
+        observed_self = self._observed_owner(owner.host_domain_id)
+        _require(observed_self == owner)
+        fast_observer = self._uses_default_observer()
+        managed = self.owner_config is not None and self.owner_config.router_owner_backend == 'managed-container'
+        shared_stats = None
+        if managed:
+            base = str(self.key_store.path)
+            shared_stats = (
+                _stat_identity(self.key_store.path),
+                _stat_identity(Path(base + '.router-owner')),
+                _stat_identity(Path(base + '.router-writers.lock')),
+            )
         try:
-            with self.key_store._connect() as db:
+            def _read_scope(db):
                 db.row_factory = sqlite3.Row
-                db.execute("BEGIN")
                 domain = db.execute("SELECT configuration_revision FROM usage_domains WHERE domain_id=?", (domain_id,)).fetchone()
                 rows = db.execute("SELECT * FROM usage_runs WHERE domain_id=? ORDER BY started_at,run_id LIMIT 1025", (domain_id,)).fetchall()
                 _require(domain is not None and domain[0] == configuration_revision and 0 < len(rows) <= 1024)
                 current = [r for r in rows if r["run_id"] == run_id]
                 _require(len(current) == 1 and self._run_owner(current[0]) == owner and current[0]["state"] == "live")
-                if self.owner_config is not None and self.owner_config.router_owner_backend == 'managed-container':
-                    _require(self._owner_state(current[0], db=db, current=True) == 'live')
+                revisions = None
+                if managed:
+                    revisions = {}
+                    for seg_run_id, seg_rev in db.execute(
+                        "SELECT run_id, configuration_revision FROM usage_coverage_segments "
+                        "WHERE domain_id=? ORDER BY started_at, segment_id",
+                        (domain_id,),
+                    ).fetchall():
+                        if seg_run_id not in revisions:
+                            revisions[seg_run_id] = seg_rev
+                    _require(self._owner_state(
+                        current[0], db=db, current=True, _revisions=revisions,
+                        _observed_self=observed_self if fast_observer else None,
+                    ) == 'live')
                 for row in rows:
                     if row["run_id"] == run_id:
                         continue
                     _require(row["state"] == "dead" and row["ended_at"] is not None
-                             and self._owner_state(row, db=db) == "dead")
-                # Bounded native authority lease spans the existing one-second
-                # writer wait; query collection still clamps to its actual time.
-                at = (datetime.fromisoformat(_now().replace("Z", "+00:00")) + timedelta(seconds=2)).isoformat(timespec="microseconds").replace("+00:00", "Z")
+                             and self._owner_state(
+                                 row, db=db, _revisions=revisions,
+                                 _observed_self=observed_self if fast_observer else None,
+                                 _shared_stats=shared_stats,
+                             ) == "dead")
+                # Bounded native authority lease spans the owned-router group-commit
+                # writer wait (_ROUTER_WRITER_WAIT_SECONDS = 5s); query collection
+                # still clamps to its actual time.
+                at = (datetime.fromisoformat(_now().replace("Z", "+00:00")) + timedelta(seconds=7)).isoformat(timespec="microseconds").replace("+00:00", "Z")
                 # Retained predecessors are verified above, but their earlier
                 # configuration/uncertain segments cannot confer current write
                 # authority. Historical queries retain their measured rows and
@@ -1018,8 +1107,73 @@ class UsageStore:
                 scope = AuthorityScope(domain_id, configuration_revision, (run_id,), current[0]['started_at'], at)
                 _require(self._observed_owner(owner.host_domain_id) == owner)
                 return scope
+
+            return self.key_store.run_read_tx(_read_scope)
         except (sqlite3.Error, KeyStoreError, OSError):
             raise UsageError("accounting_unavailable") from None
+
+    def managed_owner_scope(self, run_id, owner, *, domain_id, configuration_revision):
+        """Read the native single owner's retained roster, with physical ownership.
+
+        Called only by the exclusive managed admission producer. The query API
+        cannot supply this authority. Unsettled earlier owners remain HOLD.
+
+        Uses two-phase strictly linearizable single-flight coalescing: a caller
+        never receives a result from a check that began before it entered this
+        method, while concurrent arrivals coalesce into one fresh check.
+        """
+        _uuid(run_id); _id(domain_id); _id(configuration_revision)
+        _require(type(owner) is RunOwner)
+        flight_key = (run_id, owner, domain_id, configuration_revision)
+        cohort = None
+        is_leader = False
+        with self._scope_cond:
+            if flight_key not in self._scope_inflight:
+                # If a waiting cohort already queued right as the prior flight
+                # exited, promote and serve it together with this fresh call.
+                cohort = self._scope_next.pop(flight_key, None)
+                self._scope_inflight.add(flight_key)
+                is_leader = True
+            else:
+                # Join the next cohort that will execute strictly AFTER the
+                # currently active flight finishes, guaranteeing every caller
+                # sees a check that started after it entered managed_owner_scope.
+                cohort = self._scope_next.get(flight_key)
+                if cohort is None:
+                    # [done: bool, result, error]
+                    cohort = [False, None, None]
+                    self._scope_next[flight_key] = cohort
+                while not cohort[0]:
+                    if (flight_key not in self._scope_inflight
+                            and self._scope_next.get(flight_key) is cohort):
+                        del self._scope_next[flight_key]
+                        self._scope_inflight.add(flight_key)
+                        is_leader = True
+                        break
+                    self._scope_cond.wait()
+                if not is_leader:
+                    if cohort[2] is not None:
+                        raise cohort[2]
+                    return cohort[1]
+        if is_leader:
+            result = None
+            err = None
+            try:
+                result = self._compute_managed_owner_scope(
+                    run_id, owner, domain_id=domain_id, configuration_revision=configuration_revision,
+                )
+            except BaseException as exc:
+                err = exc
+            with self._scope_cond:
+                self._scope_inflight.discard(flight_key)
+                if cohort is not None:
+                    cohort[1] = result
+                    cohort[2] = err
+                    cohort[0] = True
+                self._scope_cond.notify_all()
+            if err is not None:
+                raise err
+            return result
 
     def _coverage_state(self, db, authority_scope=None, *, domain_id=None):
         """T007 consumes this in its counter read snapshot; no owner RPC here."""
