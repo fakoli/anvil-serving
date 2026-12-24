@@ -1256,17 +1256,7 @@ class KeyStore:
                                 if self._pooled_reader is connection:
                                     connection.row_factory = prev_factory
                 finally:
-                    primary_error = sys.exc_info()[0] is not None
-                    close_error = None
-                    for descriptor in proof['objects'].values():
-                        try:
-                            _close_verifier(descriptor)
-                        except OSError as exc:
-                            close_error = exc
-                            global _verifier_unavailable
-                            _verifier_unavailable = True
-                    if close_error is not None and not primary_error:
-                        raise KeyStoreError('credential verifier cleanup failed') from close_error
+                    _release_proof(proof)
         with self._connect() as connection:
             connection.execute("BEGIN")
             try:

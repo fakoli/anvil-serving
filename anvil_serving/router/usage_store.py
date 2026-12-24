@@ -1055,8 +1055,6 @@ class UsageStore:
         return run_id
 
     def _compute_managed_owner_scope(self, run_id, owner, *, domain_id, configuration_revision):
-        _uuid(run_id); _id(domain_id); _id(configuration_revision)
-        _require(type(owner) is RunOwner)
         observed_self = self._observed_owner(owner.host_domain_id)
         _require(observed_self == owner)
         fast_observer = self._uses_default_observer()
@@ -1087,14 +1085,14 @@ class UsageStore:
                 _require(len(current) == 1 and self._run_owner(current[0]) == owner and current[0]["state"] == "live")
                 revisions = None
                 if managed:
-                    revisions = {}
-                    for seg_run_id, seg_rev in db.execute(
-                        "SELECT run_id, configuration_revision FROM usage_coverage_segments "
-                        "WHERE domain_id=? ORDER BY started_at, segment_id",
+                    revisions = dict(db.execute(
+                        "SELECT run_id, configuration_revision FROM ("
+                        "SELECT run_id, configuration_revision, "
+                        "ROW_NUMBER() OVER (PARTITION BY run_id ORDER BY started_at, segment_id) AS rn "
+                        "FROM usage_coverage_segments WHERE domain_id=?"
+                        ") WHERE rn = 1",
                         (domain_id,),
-                    ).fetchall():
-                        if seg_run_id not in revisions:
-                            revisions[seg_run_id] = seg_rev
+                    ).fetchall())
                     _require(self._owner_state(
                         current[0], db=db, current=True, _revisions=revisions,
                         _observed_self=observed_self if fast_observer else None,

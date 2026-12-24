@@ -318,9 +318,20 @@ def test_managed_owner_scope_sequential_foreign_run_fails_closed_immediately(tmp
         )
 
 
+_native_wal = pytest.mark.skipif(
+    os.name != "posix"
+    or not hasattr(sqlite3.Connection, "setconfig")
+    or not hasattr(sqlite3, "SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE")
+    or (
+        sqlite3.sqlite_version_info < (3, 51, 3)
+        and sqlite3.sqlite_version_info not in {(3, 44, 6), (3, 50, 7)}
+    ),
+    reason="native offline WAL requires POSIX custody, fixed SQLite and setconfig",
+)
+
+
+@_native_wal
 def test_run_read_tx_reuses_pooled_wal_reader_and_cleans_up_on_error(tmp_path):
-    if os.name != "posix" or not hasattr(sqlite3.Connection, "setconfig"):
-        pytest.skip("POSIX WAL runtime required for pooled reader")
     store_dir = tmp_path / "keys"
     store_dir.mkdir(mode=0o700)
     ks_path = store_dir / "keys.sqlite3"
