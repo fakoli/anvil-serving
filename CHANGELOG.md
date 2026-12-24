@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.8.1] - 2026-12-23
+
+### Fixed
+
+- Eliminated the `O(R)` per-request filesystem and SQLite scan in
+  `UsageStore.managed_owner_scope()` that caused `10–12s` pre-dispatch stalls
+  and `503 accounting_unavailable` errors under `C=24..32` concurrency bursts on
+  routers with accumulated historical `usage_runs` (#974):
+  - Added `KeyStore.run_read_tx()` reusing the custody-verified persistent
+    query-only WAL reader when the router pool is active.
+  - Observed `self_owner` once at entry/exit, replaced per-run coverage queries
+    with a single bounded `ROW_NUMBER()` domain query, added a bounded
+    tamper-evident `lstat()`-validated dead-predecessor cache (`_dead_run_cache`),
+    added two-phase strictly linearizable single-flight coalescing, and aligned
+    the `AuthorityScope` lease window with `_ROUTER_WRITER_WAIT_SECONDS` (`7s`).
+
 ## [3.8.0] - 2026-12-23
 
 ### Added
