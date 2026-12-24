@@ -352,11 +352,11 @@ def _static_document(document):
 
 
 def _read_state(path):
-    _secure_database(path, exists=True)
+    _secure_database(path, exists=True, _ephemeral=True)
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         _private_created_descriptor(descriptor)
-        _secure_database(path, exists=True, identity=os.fstat(descriptor))
+        _secure_database(path, exists=True, identity=os.fstat(descriptor), _ephemeral=True)
         with os.fdopen(descriptor, "rb", closefd=False) as source:
             raw = source.read(MAX_STATE_BYTES + 1)
         _require(len(raw) <= MAX_STATE_BYTES, "route_state_too_large")
@@ -379,7 +379,7 @@ def _sync_state(path, expected):
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         _private_created_descriptor(descriptor)
-        _secure_database(path, exists=True, identity=os.fstat(descriptor))
+        _secure_database(path, exists=True, identity=os.fstat(descriptor), _ephemeral=True)
         os.fsync(descriptor)
     finally:
         os.close(descriptor)

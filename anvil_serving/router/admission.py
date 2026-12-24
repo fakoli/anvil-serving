@@ -1010,7 +1010,7 @@ def managed_router_admission(server_config, revision):
         actual_owner = RunOwner.observe(owner_id, managed=True) if managed else RunOwner.observe(owner_id)
         restored = None
         if os.path.lexists(path):
-            _secure_database(path, exists=True)
+            _secure_database(path, exists=True, _ephemeral=True)
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
             try:
                 _private_created_descriptor(fd)
@@ -1039,7 +1039,7 @@ def managed_router_admission(server_config, revision):
             import tempfile
             _secure_directory(path.parent, create=False)
             if os.path.lexists(path):
-                _secure_database(path, exists=True)
+                _secure_database(path, exists=True, _ephemeral=True)
             fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".router-admission-")
             try:
                 _private_created_descriptor(fd)

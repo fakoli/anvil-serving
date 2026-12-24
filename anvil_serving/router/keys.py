@@ -422,7 +422,7 @@ def _windows_private_path(path: Path, *, directory: bool, header=False, _sidecar
 
 
 def _posix_private_path(path: Path, *, directory: bool, header=False, _proof=None,
-                        _parent_fd=None, _size=False):
+                        _parent_fd=None, _size=False, _ephemeral=False):
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     if directory:
         flags |= getattr(os, "O_DIRECTORY", 0)
@@ -431,15 +431,7 @@ def _posix_private_path(path: Path, *, directory: bool, header=False, _proof=Non
         try:
             listed = path.lstat() if _parent_fd is None else os.stat(path.name, dir_fd=_parent_fd, follow_symlinks=False)
             retained = None if _proof is None else _proof['objects'].get(path)
-            # Only retain FDs that protect SQLite/lock inodes; non-SQLite files
-            # atomically replaced across router operations (e.g. state JSON) must
-            # not accumulate in _verifier_fds across long-lived pool lifetimes.
-            lock_sensitive = (
-                _proof is not None
-                or (listed.st_dev, listed.st_ino) in _verifier_inodes
-                or path.name.endswith((".sqlite3", ".db", "-wal", "-shm", "-journal", ".lock"))
-            )
-            shared = bool(_verifier_connections and not directory and lock_sensitive)
+            shared = bool(_verifier_connections and not directory and not _ephemeral)
             descriptor = retained
             if descriptor is None and shared:
                 descriptor = _verifier_inodes.get((listed.st_dev, listed.st_ino))
@@ -475,14 +467,14 @@ def _posix_private_path(path: Path, *, directory: bool, header=False, _proof=Non
             raise KeyStoreError("credential store path is unavailable") from exc
 
 def _private_path(path: Path, *, directory: bool, header=False, _proof=None,
-                  _parent_fd=None, _size=False, _sidecar=False):
+                  _parent_fd=None, _size=False, _sidecar=False, _ephemeral=False):
     if _parent_fd is None:
         _safe_ancestors(path, _proof=_proof)
     if _is_windows():
         return _windows_private_path(path, directory=directory, header=header, _sidecar=_sidecar,
                                      _proof=_proof, _size=_size)
     return _posix_private_path(path, directory=directory, header=header, _proof=_proof,
-                               _parent_fd=_parent_fd, _size=_size)
+                               _parent_fd=_parent_fd, _size=_size, _ephemeral=_ephemeral)
 
 
 def _private_created_descriptor(descriptor: int) -> None:
@@ -518,7 +510,8 @@ def _secure_directory(path: Path, *, create: bool, _proof=None) -> None:
 
 
 def _secure_database(path: Path, *, exists: bool, identity: os.stat_result | None = None, header=False,
-                     _proof=None, _retain=True, _parent_checked=False, _size=False, _sidecar=False):
+                     _proof=None, _retain=True, _parent_checked=False, _size=False, _sidecar=False,
+                     _ephemeral=False):
     if not _parent_checked:
         _secure_directory(path.parent, create=False, _proof=_proof)
     parent_fd = None if _proof is None or _is_windows() else _proof['objects'][path.parent]
@@ -538,7 +531,7 @@ def _secure_database(path: Path, *, exists: bool, identity: os.stat_result | Non
         if identity is not None and not os.path.samestat(info, identity):
             raise KeyStoreError("credential store file changed during creation")
         return _private_path(path, directory=False, header=header, _proof=_proof if _retain else None,
-                             _parent_fd=parent_fd, _size=_size, _sidecar=_sidecar)
+                             _parent_fd=parent_fd, _size=_size, _sidecar=_sidecar, _ephemeral=_ephemeral)
     finally:
         if _proof is not None and not _parent_checked and not _is_windows():
             _secure_directory(path.parent, create=False, _proof=_proof)
