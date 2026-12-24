@@ -64,8 +64,9 @@ from .audio import (
     TRANSCRIPTIONS_PATH,
     VOICES_PATH,
     audio_purpose_for_path,
+    parse_stt_multipart,
 )
-from .config import AUDIO_TTS, PURPOSE_EMBEDDING, PURPOSE_RERANK
+from .config import AUDIO_STT, AUDIO_TTS, PURPOSE_EMBEDDING, PURPOSE_RERANK
 from .front_door_runtime import ClientAdmission, DeliveryWorker
 from .model_metadata import device_model_capabilities, device_router_status
 from .request_control import RequestControl, RequestControlError, RequestDeadlineExceeded
@@ -2226,6 +2227,39 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                     self._anvil_usage.capture(purpose, "success" if "payload" in locals() else "rejected" if self._anvil_usage.dispatched is False else "error")
             self._json(200, payload)
 
+        def _handle_audio_multipart(self, audio_bytes: bytes, fields: dict) -> None:
+            """Handle an authenticated OpenAI ``multipart/form-data`` STT upload."""
+            correlation = dict(getattr(self, "_anvil_correlation", None) or {})
+            try:
+                payload, response_format = audio.dispatch_transcription_multipart(
+                    audio_bytes,
+                    fields,
+                    correlation=correlation,
+                    **({"invocation": self._anvil_usage} if self._anvil_usage is not None else {}),
+                )
+            except AudioGatewayError as e:
+                self._error(e.status, e.etype, e.message, dialect=_OPENAI_DIALECT)
+                return
+            except Exception as e:  # noqa: BLE001 - never expose content/upstream details
+                print(
+                    f"[anvil] 500 audio gateway stt multipart error: "
+                    f"{type(e).__name__} gateway_request_id="
+                    f"{correlation.get('gateway_request_id', '-')}",
+                    file=sys.stderr, flush=True,
+                )
+                self._error(500, "internal_error", "internal audio gateway error",
+                            dialect=_OPENAI_DIALECT)
+                return
+            if response_format == "text":
+                body_bytes = str(payload.get("text", "")).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(body_bytes)))
+                self.end_headers()
+                self.wfile.write(body_bytes)
+                return
+            self._json(200, payload)
+
         # --- realtime WebSocket relay (ADR-0050) ---------------------------
         def _handle_realtime(self) -> None:
             """Authenticate, resolve one route, then relay the upgraded socket.
@@ -2335,6 +2369,39 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 )
                 self._error(500, "internal_error", "internal audio gateway error",
                             dialect=_OPENAI_DIALECT)
+                return
+            self._json(200, payload)
+
+        def _handle_audio_multipart(self, audio_bytes: bytes, fields: dict) -> None:
+            """Handle an authenticated OpenAI ``multipart/form-data`` STT upload."""
+            correlation = dict(getattr(self, "_anvil_correlation", None) or {})
+            try:
+                payload, response_format = audio.dispatch_transcription_multipart(
+                    audio_bytes,
+                    fields,
+                    correlation=correlation,
+                    **({"invocation": self._anvil_usage} if self._anvil_usage is not None else {}),
+                )
+            except AudioGatewayError as e:
+                self._error(e.status, e.etype, e.message, dialect=_OPENAI_DIALECT)
+                return
+            except Exception as e:  # noqa: BLE001 - never expose content/upstream details
+                print(
+                    f"[anvil] 500 audio gateway stt multipart error: "
+                    f"{type(e).__name__} gateway_request_id="
+                    f"{correlation.get('gateway_request_id', '-')}",
+                    file=sys.stderr, flush=True,
+                )
+                self._error(500, "internal_error", "internal audio gateway error",
+                            dialect=_OPENAI_DIALECT)
+                return
+            if response_format == "text":
+                body_bytes = str(payload.get("text", "")).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(body_bytes)))
+                self.end_headers()
+                self.wfile.write(body_bytes)
                 return
             self._json(200, payload)
 
@@ -3397,6 +3464,35 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                 if len(raw) != n:
                     self.close_connection = True
                     self._error(400, "invalid_request", "incomplete request body", dialect=dialect)
+                    return
+                raw_content_type = self.headers.get("Content-Type") or ""
+                media_type = raw_content_type.split(";", 1)[0].strip().lower()
+                if audio_kind == AUDIO_STT and media_type == "multipart/form-data":
+                    try:
+                        audio_bytes, fields = parse_stt_multipart(
+                            raw, raw_content_type, audio.max_input_bytes
+                        )
+                    except AudioGatewayError as e:
+                        self._error(e.status, e.etype, e.message, dialect=dialect)
+                        return
+                    selector = (
+                        {"route": fields["route"]}
+                        if fields.get("route")
+                        else {"purpose": AUDIO_STT}
+                    )
+                    route_id = audio.route_id(audio_kind, selector)
+                    if not self._device_model_allowed(route_id, normalize=False):
+                        return
+                    if not audio.acquire():
+                        self._error(503, "server_busy", "audio gateway busy; try again later",
+                                    dialect=dialect)
+                        return
+                    try:
+                        if not self._admit_usage(audio_kind, route_id, normalize=False):
+                            return
+                        self._handle_audio_multipart(audio_bytes, fields)
+                    finally:
+                        audio.release()
                     return
                 try:
                     body = json.loads(raw or b"{}")

@@ -21,12 +21,15 @@ from __future__ import annotations
 from .admission import owned_dispatch
 
 import base64
+import email.parser
+import email.policy
 import http.client
 import io
 import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -335,6 +338,201 @@ def _duration_ms(audio: bytes, audio_format: str, sample_rate: Optional[int]) ->
         return None
 
 
+_STT_MAX_DURATION_SECONDS = 300
+_STT_CANONICAL_SAMPLE_RATE = 16_000
+_STT_MAX_PCM_BYTES = _STT_MAX_DURATION_SECONDS * _STT_CANONICAL_SAMPLE_RATE * 2
+_STT_MAX_WAV_BYTES = _STT_MAX_PCM_BYTES + 4096
+_STT_MULTIPART_ALLOWED_FIELDS = frozenset({"route", "purpose", "model", "language", "prompt", "response_format"})
+_STT_RESPONSE_FORMATS = frozenset({"json", "text", "verbose_json"})
+
+
+def _is_canonical_pcm16_wav(raw: bytes) -> bool:
+    """Return True only for a bounded, canonical mono 16 kHz 16-bit PCM WAV."""
+    if not 44 <= len(raw) <= _STT_MAX_WAV_BYTES:
+        return False
+    if raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
+        return False
+    if int.from_bytes(raw[4:8], "little") + 8 != len(raw):
+        return False
+    offset, chunks, data_size, valid_format = 12, 0, None, False
+    while offset + 8 <= len(raw):
+        chunks += 1
+        size = int.from_bytes(raw[offset + 4 : offset + 8], "little")
+        start = offset + 8
+        if chunks > 32 or size > len(raw) - start:
+            return False
+        tag = raw[offset : offset + 4]
+        if tag == b"fmt ":
+            if valid_format or size < 16:
+                return False
+            fmt = (
+                int.from_bytes(raw[start : start + 2], "little"),
+                int.from_bytes(raw[start + 2 : start + 4], "little"),
+                int.from_bytes(raw[start + 4 : start + 8], "little"),
+                int.from_bytes(raw[start + 8 : start + 12], "little"),
+                int.from_bytes(raw[start + 12 : start + 14], "little"),
+                int.from_bytes(raw[start + 14 : start + 16], "little"),
+            )
+            if fmt != (1, 1, _STT_CANONICAL_SAMPLE_RATE, _STT_CANONICAL_SAMPLE_RATE * 2, 2, 16):
+                return False
+            valid_format = True
+        elif tag == b"data":
+            if not valid_format or data_size is not None or not 0 < size <= _STT_MAX_PCM_BYTES or size % 2:
+                return False
+            data_size = size
+        offset = start + size + (size % 2)
+    return (
+        offset == len(raw)
+        and valid_format
+        and data_size is not None
+        and len(raw) - data_size <= 4096
+    )
+
+
+def _normalize_stt_wav(
+    audio: bytes,
+    *,
+    ffmpeg_bin: str = "ffmpeg",
+    max_duration_seconds: int = _STT_MAX_DURATION_SECONDS,
+) -> bytes:
+    """Normalize arbitrary browser/OpenAI audio to canonical mono 16 kHz PCM16 WAV.
+
+    Already-canonical WAV input passes through with zero subprocess overhead.
+    Other formats decode from stdin pipe only (no network or secondary file
+    access) and fail closed on invalid, empty, or >5-minute recordings.
+    """
+    if not audio:
+        raise AudioGatewayError(400, "invalid_request_error", "audio file must be non-empty")
+    if _is_canonical_pcm16_wav(audio):
+        return audio
+    max_pcm_bytes = max_duration_seconds * _STT_CANONICAL_SAMPLE_RATE * 2
+    try:
+        result = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-threads",
+                "1",
+                "-filter_threads",
+                "1",
+                "-filter_complex_threads",
+                "1",
+                "-protocol_whitelist",
+                "pipe",
+                "-format_whitelist",
+                "wav,matroska,webm,ogg,mov,mp3,flac,aac",
+                "-i",
+                "pipe:0",
+                "-map",
+                "0:a:0",
+                "-vn",
+                "-sn",
+                "-dn",
+                "-map_metadata",
+                "-1",
+                "-ac",
+                "1",
+                "-ar",
+                str(_STT_CANONICAL_SAMPLE_RATE),
+                "-c:a",
+                "pcm_s16le",
+                "-threads",
+                "1",
+                "-t",
+                str(max_duration_seconds + 1),
+                "-f",
+                "s16le",
+                "pipe:1",
+            ],
+            input=audio,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+            check=False,
+            env={"PATH": "/usr/bin:/bin", "LANG": "C"},
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise AudioGatewayError(
+            400, "invalid_request_error", "audio transcoding timed out"
+        ) from exc
+    except OSError as exc:
+        raise AudioGatewayError(
+            502, "upstream_error", "audio transcoding is unavailable on this gateway"
+        ) from exc
+    pcm = result.stdout
+    if result.returncode != 0 or not 0 < len(pcm) <= max_pcm_bytes or len(pcm) % 2:
+        raise AudioGatewayError(
+            400, "invalid_request_error", "recording is invalid or exceeds five minutes"
+        )
+    normalized = _pcm16_to_wav(pcm, _STT_CANONICAL_SAMPLE_RATE)
+    if not _is_canonical_pcm16_wav(normalized):
+        raise AudioGatewayError(
+            502, "upstream_error", "normalized audio failed validation"
+        )
+    return normalized
+
+
+def parse_stt_multipart(
+    raw_body: bytes,
+    content_type: str,
+    max_input_bytes: int,
+) -> Tuple[bytes, Dict[str, str]]:
+    """Parse an OpenAI-compatible ``multipart/form-data`` STT upload using stdlib."""
+    if not content_type or "\r" in content_type or "\n" in content_type:
+        raise AudioGatewayError(
+            400, "invalid_request_error", "invalid multipart Content-Type header"
+        )
+    header_block = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1", "replace")
+    msg = email.parser.BytesParser(policy=email.policy.default).parsebytes(header_block + raw_body)
+    if msg.get_content_type() != "multipart/form-data" or not msg.is_multipart():
+        raise AudioGatewayError(
+            400, "invalid_request_error", "expected multipart/form-data body"
+        )
+    parts = msg.get_payload()
+    if not isinstance(parts, list) or len(parts) > 32:
+        raise AudioGatewayError(
+            400, "invalid_request_error", "invalid multipart form payload"
+        )
+    audio: Optional[bytes] = None
+    fields: Dict[str, str] = {}
+    for part in parts:
+        name = part.get_param("name", header="content-disposition")
+        if not isinstance(name, str) or not name:
+            continue
+        payload = part.get_payload(decode=True)
+        if payload is None:
+            payload = b""
+        if name == "file":
+            if audio is not None:
+                raise AudioGatewayError(
+                    400, "invalid_request_error", "multipart upload must contain a single file part"
+                )
+            if len(payload) > max_input_bytes:
+                raise AudioGatewayError(
+                    413, "payload_too_large", "uploaded audio exceeds the configured size limit"
+                )
+            audio = payload
+        elif name in _STT_MULTIPART_ALLOWED_FIELDS:
+            if len(payload) > 4096:
+                raise AudioGatewayError(
+                    400, "invalid_request_error", f"form field {name!r} is too large"
+                )
+            try:
+                fields[name] = payload.decode("utf-8").strip()
+            except UnicodeDecodeError as exc:
+                raise AudioGatewayError(
+                    400, "invalid_request_error", f"form field {name!r} must be UTF-8"
+                ) from exc
+    if not audio:
+        raise AudioGatewayError(
+            400, "invalid_request_error", "multipart upload must include a non-empty file part"
+        )
+    return audio, fields
+
+
 def _pcm16_to_wav(pcm: bytes, sample_rate: int) -> bytes:
     """Wrap mono PCM16 in WAV so Parakeet receives its required rate metadata."""
     if len(pcm) % 2:
@@ -366,8 +564,10 @@ class AudioGateway:
         transport: Optional[Transport] = None,
         decision_log: Optional[DecisionLog] = None,
         monotonic: Callable[[], float] = time.monotonic,
+        transcoder: Optional[Callable[[bytes], bytes]] = None,
     ) -> None:
         self._transport: Transport = transport or _deadline_transport
+        self._transcoder: Callable[[bytes], bytes] = transcoder or _normalize_stt_wav
         self._max_input_bytes = max_input_bytes
         self._max_output_bytes = max_output_bytes
         self._max_text_chars = max_text_chars
@@ -417,6 +617,10 @@ class AudioGateway:
         return tuple(
             path for path, purpose in _AUDIO_PATHS.items() if self.has_purpose(purpose)
         )
+
+    @property
+    def max_input_bytes(self) -> int:
+        return self._max_input_bytes
 
     @property
     def max_request_body_bytes(self) -> int:
@@ -492,6 +696,11 @@ class AudioGateway:
             # it infers a rate from a generic content type.
             upstream_audio = _pcm16_to_wav(audio, sample_rate)
             content_type, filename = _STT_FORMATS["wav"]
+        elif audio_format == "webm_opus":
+            # Normalize browser WebM/Opus to canonical 16 kHz mono PCM16 WAV
+            # so WAV-only STT backends like Parakeet accept it directly.
+            upstream_audio = self._transcoder(audio)
+            content_type, filename = _STT_FORMATS["wav"]
         data, boundary = _multipart_encode(
             {"model": route.model}, filename=filename, content_type=content_type, audio=upstream_audio
         )
@@ -542,6 +751,104 @@ class AudioGateway:
             "request_id": request_id,
             "latency_ms": elapsed,
         }
+
+    @owned_dispatch("audio")
+    def dispatch_transcription_multipart(
+        self,
+        audio: bytes,
+        fields: Mapping[str, str],
+        *,
+        correlation: Optional[Mapping[str, str]] = None,
+        invocation=None,
+    ) -> Tuple[Dict[str, Any], str]:
+        """Accept OpenAI-compatible ``multipart/form-data`` STT uploads and normalize to WAV."""
+        selector: Dict[str, Any] = {"route": fields["route"]} if fields.get("route") else {"purpose": AUDIO_STT}
+        route = self._resolve(AUDIO_STT, selector)
+        response_format = fields.get("response_format") or "json"
+        if response_format not in _STT_RESPONSE_FORMATS:
+            raise AudioGatewayError(
+                400,
+                "invalid_request_error",
+                "response_format must be json, text, or verbose_json",
+            )
+        if not audio:
+            raise AudioGatewayError(
+                400, "invalid_request_error", "audio file must be non-empty"
+            )
+        if len(audio) > self._max_input_bytes:
+            raise AudioGatewayError(
+                413, "payload_too_large", "uploaded audio exceeds the configured size limit"
+            )
+        upstream_audio = self._transcoder(audio)
+        content_type, filename = _STT_FORMATS["wav"]
+        upstream_fields: Dict[str, str] = {"model": route.model}
+        if fields.get("language"):
+            upstream_fields["language"] = fields["language"]
+        if fields.get("prompt"):
+            upstream_fields["prompt"] = fields["prompt"]
+        data, boundary = _multipart_encode(
+            upstream_fields, filename=filename, content_type=content_type, audio=upstream_audio
+        )
+        started = self._monotonic()
+        request_id = self._request_id(correlation)
+        audit_correlation = dict(correlation or {})
+        audit_correlation["request_id"] = request_id
+        raw = b""
+        try:
+            raw = self._request(
+                route,
+                "/audio/transcriptions",
+                data,
+                {"Content-Type": "multipart/form-data; boundary=%s" % boundary},
+                started,
+                correlation=audit_correlation,
+                invocation=invocation,
+                expected_content_types=("application/json",),
+            )
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+                raise AudioGatewayError(
+                    502, "upstream_error", "configured STT serve returned malformed JSON"
+                ) from exc
+            if not isinstance(payload, Mapping) or not isinstance(payload.get("text"), str):
+                raise AudioGatewayError(
+                    502, "upstream_error", "configured STT serve returned an invalid transcript"
+                )
+        except AudioGatewayError as exc:
+            self._record(
+                AUDIO_STT,
+                route,
+                outcome="error",
+                request_bytes=len(audio),
+                response_bytes=max(len(raw), exc.response_bytes),
+                started=started,
+                correlation=audit_correlation,
+            )
+            self._stderr_error(AUDIO_STT, route, exc)
+            raise
+
+        elapsed = self._elapsed_ms(started)
+        self._record(
+            AUDIO_STT,
+            route,
+            outcome="served",
+            request_bytes=len(audio),
+            response_bytes=len(raw),
+            started=started,
+            correlation=audit_correlation,
+        )
+        return (
+            {
+                "text": payload["text"],
+                "is_final": True,
+                "duration_ms": _duration_ms(upstream_audio, "wav", _STT_CANONICAL_SAMPLE_RATE),
+                "model": route.model,
+                "request_id": request_id,
+                "latency_ms": elapsed,
+            },
+            response_format,
+        )
 
     @owned_dispatch("audio")
     def dispatch_speech(
