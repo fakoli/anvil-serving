@@ -28,6 +28,7 @@ import io
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -343,7 +344,7 @@ _STT_CANONICAL_SAMPLE_RATE = 16_000
 _STT_MAX_PCM_BYTES = _STT_MAX_DURATION_SECONDS * _STT_CANONICAL_SAMPLE_RATE * 2
 _STT_MAX_WAV_BYTES = _STT_MAX_PCM_BYTES + 4096
 _STT_MULTIPART_ALLOWED_FIELDS = frozenset({"route", "purpose", "model", "language", "prompt", "response_format"})
-_STT_RESPONSE_FORMATS = frozenset({"json", "text", "verbose_json"})
+_STT_RESPONSE_FORMATS = frozenset({"json", "text"})
 
 
 def _is_canonical_pcm16_wav(raw: bytes) -> bool:
@@ -406,10 +407,11 @@ def _normalize_stt_wav(
     if _is_canonical_pcm16_wav(audio):
         return audio
     max_pcm_bytes = max_duration_seconds * _STT_CANONICAL_SAMPLE_RATE * 2
+    resolved_ffmpeg = shutil.which(ffmpeg_bin) or ffmpeg_bin
     try:
         result = subprocess.run(
             [
-                ffmpeg_bin,
+                resolved_ffmpeg,
                 "-nostdin",
                 "-hide_banner",
                 "-loglevel",
@@ -505,6 +507,10 @@ def parse_stt_multipart(
         payload = part.get_payload(decode=True)
         if payload is None:
             payload = b""
+        if not isinstance(payload, bytes):
+            raise AudioGatewayError(
+                400, "invalid_request_error", "nested multipart parts are not supported"
+            )
         if name == "file":
             if audio is not None:
                 raise AudioGatewayError(
@@ -689,27 +695,27 @@ class AudioGateway:
             )
 
         content_type, filename = _STT_FORMATS[audio_format]
-        upstream_audio = audio
-        if audio_format == "pcm16":
-            # Parakeet's probed multipart contract consumes a file and has no
-            # separate sample-rate field. Wrap PCM16 in WAV rather than hoping
-            # it infers a rate from a generic content type.
-            upstream_audio = _pcm16_to_wav(audio, sample_rate)
-            content_type, filename = _STT_FORMATS["wav"]
-        elif audio_format == "webm_opus":
-            # Normalize browser WebM/Opus to canonical 16 kHz mono PCM16 WAV
-            # so WAV-only STT backends like Parakeet accept it directly.
-            upstream_audio = self._transcoder(audio)
-            content_type, filename = _STT_FORMATS["wav"]
-        data, boundary = _multipart_encode(
-            {"model": route.model}, filename=filename, content_type=content_type, audio=upstream_audio
-        )
         started = self._monotonic()
         request_id = self._request_id(correlation)
         audit_correlation = dict(correlation or {})
         audit_correlation["request_id"] = request_id
         raw = b""
         try:
+            upstream_audio = audio
+            if audio_format == "pcm16":
+                # Parakeet's probed multipart contract consumes a file and has no
+                # separate sample-rate field. Wrap PCM16 in WAV rather than hoping
+                # it infers a rate from a generic content type.
+                upstream_audio = _pcm16_to_wav(audio, sample_rate)
+                content_type, filename = _STT_FORMATS["wav"]
+            elif audio_format == "webm_opus":
+                # Normalize browser WebM/Opus to canonical 16 kHz mono PCM16 WAV
+                # so WAV-only STT backends like Parakeet accept it directly.
+                upstream_audio = self._transcoder(audio)
+                content_type, filename = _STT_FORMATS["wav"]
+            data, boundary = _multipart_encode(
+                {"model": route.model}, filename=filename, content_type=content_type, audio=upstream_audio
+            )
             raw = self._request(
                 route,
                 "/audio/transcriptions",
@@ -762,6 +768,10 @@ class AudioGateway:
         invocation=None,
     ) -> Tuple[Dict[str, Any], str]:
         """Accept OpenAI-compatible ``multipart/form-data`` STT uploads and normalize to WAV."""
+        if fields.get("purpose") and fields["purpose"] != AUDIO_STT:
+            raise AudioGatewayError(
+                400, "invalid_request_error", f"purpose must be {AUDIO_STT!r}"
+            )
         selector: Dict[str, Any] = {"route": fields["route"]} if fields.get("route") else {"purpose": AUDIO_STT}
         route = self._resolve(AUDIO_STT, selector)
         response_format = fields.get("response_format") or "json"
@@ -769,7 +779,7 @@ class AudioGateway:
             raise AudioGatewayError(
                 400,
                 "invalid_request_error",
-                "response_format must be json, text, or verbose_json",
+                "response_format must be json or text",
             )
         if not audio:
             raise AudioGatewayError(
@@ -779,22 +789,22 @@ class AudioGateway:
             raise AudioGatewayError(
                 413, "payload_too_large", "uploaded audio exceeds the configured size limit"
             )
-        upstream_audio = self._transcoder(audio)
         content_type, filename = _STT_FORMATS["wav"]
         upstream_fields: Dict[str, str] = {"model": route.model}
         if fields.get("language"):
             upstream_fields["language"] = fields["language"]
         if fields.get("prompt"):
             upstream_fields["prompt"] = fields["prompt"]
-        data, boundary = _multipart_encode(
-            upstream_fields, filename=filename, content_type=content_type, audio=upstream_audio
-        )
         started = self._monotonic()
         request_id = self._request_id(correlation)
         audit_correlation = dict(correlation or {})
         audit_correlation["request_id"] = request_id
         raw = b""
         try:
+            upstream_audio = self._transcoder(audio)
+            data, boundary = _multipart_encode(
+                upstream_fields, filename=filename, content_type=content_type, audio=upstream_audio
+            )
             raw = self._request(
                 route,
                 "/audio/transcriptions",

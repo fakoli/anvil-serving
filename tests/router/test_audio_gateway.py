@@ -707,3 +707,46 @@ def test_json_webm_opus_transcription_normalizes_to_wav_for_parakeet():
     assert out["text"] == "sensitive transcript must not be logged"
     assert b"audio/wav" in transport.calls[0]["data"]
     assert canonical in transport.calls[0]["data"]
+
+
+def test_multipart_rejects_nested_parts_bad_purpose_and_records_transcoder_errors():
+    from anvil_serving.router.audio import parse_stt_multipart
+
+    nested = (
+        b"--outer\r\n"
+        b'Content-Disposition: form-data; name="file"\r\n'
+        b"Content-Type: multipart/mixed; boundary=inner\r\n\r\n"
+        b"--inner\r\nContent-Type: text/plain\r\n\r\nhi\r\n--inner--\r\n"
+        b"--outer--\r\n"
+    )
+    with pytest.raises(AudioGatewayError) as nested_err:
+        parse_stt_multipart(nested, "multipart/form-data; boundary=outer", 4096)
+    assert nested_err.value.status == 400
+
+    log = DecisionLog()
+
+    def failing_transcoder(_raw: bytes) -> bytes:
+        raise AudioGatewayError(502, "upstream_error", "transcode unavailable")
+
+    gw = AudioGateway(
+        (STT, TTS),
+        max_input_bytes=4096,
+        max_output_bytes=4096,
+        max_text_chars=256,
+        max_concurrency=2,
+        transport=FakeAudioTransport(),
+        decision_log=log,
+        transcoder=failing_transcoder,
+    )
+    with pytest.raises(AudioGatewayError) as bad_purpose:
+        gw.dispatch_transcription_multipart(b"abc", {"purpose": "tts"})
+    assert bad_purpose.value.status == 400
+
+    with pytest.raises(AudioGatewayError) as bad_fmt:
+        gw.dispatch_transcription_multipart(b"abc", {"response_format": "verbose_json"})
+    assert bad_fmt.value.status == 400
+
+    with pytest.raises(AudioGatewayError) as trans_err:
+        gw.dispatch_transcription_multipart(b"abc", {})
+    assert trans_err.value.status == 502
+    assert log.summary()["count"] == 1
