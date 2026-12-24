@@ -49,7 +49,7 @@
   ],
   "components": {
     "authelia": "/opt/anvil-connect/components/authelia/4.39.28/authelia",
-    "caddy": "/opt/anvil-connect/components/caddy/2.11.3/caddy"
+    "caddy": "/opt/anvil-connect/components/caddy/2.11.9/caddy"
   },
   "config_root": "/etc/anvil-connect/rendered",
   "connectors": [

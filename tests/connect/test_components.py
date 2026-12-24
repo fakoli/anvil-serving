@@ -21,4 +21,4 @@ def test_pinned_upstream_validators_accept_render_and_reject_negative_controls()
     result = subprocess.run(
         [str(harness)], cwd=ROOT, check=True, capture_output=True, text=True, timeout=420,
     )
-    assert "validated Caddy 2.11.3 and Authelia 4.39.28" in result.stdout
+    assert "validated Caddy 2.11.9 and Authelia 4.39.28" in result.stdout
