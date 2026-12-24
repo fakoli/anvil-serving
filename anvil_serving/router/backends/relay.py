@@ -425,7 +425,7 @@ _UPSTREAM_POOL = _UpstreamConnectionPool()
 
 def close_upstream_pool() -> None:
     """Close all idle upstream keep-alive connections (e.g. on router shutdown)."""
-    _UPSTREAM_POOL.close_all()
+    _UPSTREAM_POOL.clear()
 
 
 def _response_can_reuse_connection(

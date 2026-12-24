@@ -31,8 +31,6 @@ _VERSION = 5
 _MAX_INT = 2**63 - 1
 _CALLER_HASH_PREFIX = "sha256:"
 _CALLER_CACHE_MAX = 1024
-_LIVE_RUN_CACHE_TTL_SECONDS = 1.0
-_LIVE_RUN_CACHE_MAX = 64
 
 
 class UsageError(KeyStoreError):
@@ -800,12 +798,6 @@ class UsageStore:
         self.owner_config = None
         self._caller_cache_lock = threading.Lock()
         self._caller_cache: dict[str, CallerSnapshot] = {}
-        self._live_run_cache_lock = threading.Lock()
-        self._live_run_cache: dict[tuple, tuple[str, str, str | None, str, float]] = {}
-
-    def _invalidate_live_run_cache(self) -> None:
-        with self._live_run_cache_lock:
-            self._live_run_cache.clear()
 
     def _intern_caller(self, db: sqlite3.Connection, caller: CallerSnapshot) -> str:
         caller_json = caller.to_json()
@@ -990,7 +982,6 @@ class UsageStore:
             db.execute("INSERT INTO usage_coverage_segments VALUES(?,?,?,?,?,?,?,?,?)",
                        (segment_id, domain_id, run_id, configuration_revision, int(enabled), at, None, None, 0))
             self._revision(db, domain_id)
-        self._invalidate_live_run_cache()
         return run_id
 
     def managed_owner_scope(self, run_id, owner, *, domain_id, configuration_revision):
@@ -1141,14 +1132,12 @@ class UsageStore:
             db.execute("INSERT INTO usage_coverage_segments VALUES(?,?,?,?,?,?,?,?,?)",
                        (segment_id, run["domain_id"], run_id, configuration_revision, int(enabled), at, None, None, 0))
             self._revision(db, run["domain_id"])
-        self._invalidate_live_run_cache()
         return segment_id
 
     def start(self, start, *, authority_scope=None, route_association=None):
         _require(type(start) is RequestStart)
         _require(route_association is None or type(route_association) is RouteAssociation)
         route_payload = route_association.to_json() if route_association is not None else None
-        use_live_cache = self.key_store._can_use_router_pool()
 
         def _do_start(db):
             now = _now()  # sample after writer wait, not before acquiring it
@@ -1163,61 +1152,26 @@ class UsageStore:
                     raise UsageError("accounting_conflict")
                 return "same"
 
-            cached_entry = None
-            cache_key = None
-            if use_live_cache and authority_scope is not None:
-                cache_key = (
-                    start.run_id,
-                    authority_scope.domain_id,
-                    authority_scope.configuration_revision,
-                    authority_scope.run_ids,
-                )
-                now_mono = time.monotonic()
-                with self._live_run_cache_lock:
-                    cand = self._live_run_cache.get(cache_key)
-                    if cand is not None and now_mono < cand[4]:
-                        cached_entry = cand
-
-            if cached_entry is not None:
-                domain_id, config_rev, detail_floor, seg_id, seg_started = (
-                    cached_entry[0], cached_entry[1], cached_entry[2], cached_entry[3], cached_entry[5]
-                )
-                if detail_floor is not None and start.accepted_at < detail_floor:
-                    raise UsageError("accounting_conflict")
-                if (start.run_id in authority_scope.quiesced_run_ids
-                        or not authority_scope.from_utc <= start.accepted_at <= now < authority_scope.to_utc
-                        or seg_started > start.accepted_at):
-                    cached_entry = None
-
-            if cached_entry is None:
-                run = db.execute("SELECT * FROM usage_runs WHERE run_id=?", (start.run_id,)).fetchone()
-                if (run is None or run["state"] != "live" or self._run_owner(run) != self._observed_owner(run["host_domain_id"])
-                        or (self.owner_config is not None and self.owner_config.router_owner_backend == "managed-container"
-                            and self._owner_state(run, db=db, current=True) != "live")):
-                    raise UsageError("accounting_configuration_unsupported")
-                domain = db.execute("SELECT * FROM usage_domains WHERE domain_id=?", (run["domain_id"],)).fetchone()
-                if domain["detail_floor_utc"] is not None and start.accepted_at < domain["detail_floor_utc"]:
-                    raise UsageError("accounting_conflict")
-                if (authority_scope is None or authority_scope.domain_id != run["domain_id"]
-                        or start.run_id in authority_scope.quiesced_run_ids
-                        or not authority_scope.from_utc <= start.accepted_at <= now < authority_scope.to_utc
-                        or not self._coverage_state(db, authority_scope).roster_complete):
-                    raise UsageError("accounting_configuration_unsupported")
-                segment = db.execute("SELECT * FROM usage_coverage_segments WHERE run_id=? AND ended_at IS NULL", (start.run_id,)).fetchall()
-                if (len(segment) != 1 or not segment[0]["enabled"] or segment[0]["started_at"] > start.accepted_at
-                        or segment[0]["configuration_revision"] != domain["configuration_revision"]):
-                    raise UsageError("accounting_configuration_unsupported")
-                domain_id = run["domain_id"]
-                config_rev = domain["configuration_revision"]
-                seg_id = segment[0]["segment_id"]
-                if use_live_cache and cache_key is not None:
-                    with self._live_run_cache_lock:
-                        if len(self._live_run_cache) >= _LIVE_RUN_CACHE_MAX:
-                            self._live_run_cache.clear()
-                        self._live_run_cache[cache_key] = (
-                            domain_id, config_rev, domain["detail_floor_utc"], seg_id,
-                            time.monotonic() + _LIVE_RUN_CACHE_TTL_SECONDS, segment[0]["started_at"],
-                        )
+            run = db.execute("SELECT * FROM usage_runs WHERE run_id=?", (start.run_id,)).fetchone()
+            if (run is None or run["state"] != "live" or self._run_owner(run) != self._observed_owner(run["host_domain_id"])
+                    or (self.owner_config is not None and self.owner_config.router_owner_backend == "managed-container"
+                        and self._owner_state(run, db=db, current=True) != "live")):
+                raise UsageError("accounting_configuration_unsupported")
+            domain = db.execute("SELECT * FROM usage_domains WHERE domain_id=?", (run["domain_id"],)).fetchone()
+            if domain["detail_floor_utc"] is not None and start.accepted_at < domain["detail_floor_utc"]:
+                raise UsageError("accounting_conflict")
+            if (authority_scope is None or authority_scope.domain_id != run["domain_id"]
+                    or start.run_id in authority_scope.quiesced_run_ids
+                    or not authority_scope.from_utc <= start.accepted_at <= now < authority_scope.to_utc
+                    or not self._coverage_state(db, authority_scope).roster_complete):
+                raise UsageError("accounting_configuration_unsupported")
+            segment = db.execute("SELECT * FROM usage_coverage_segments WHERE run_id=? AND ended_at IS NULL", (start.run_id,)).fetchall()
+            if (len(segment) != 1 or not segment[0]["enabled"] or segment[0]["started_at"] > start.accepted_at
+                    or segment[0]["configuration_revision"] != domain["configuration_revision"]):
+                raise UsageError("accounting_configuration_unsupported")
+            domain_id = run["domain_id"]
+            config_rev = domain["configuration_revision"]
+            seg_id = segment[0]["segment_id"]
 
             if start.parent_request_id is not None:
                 parent = db.execute("SELECT * FROM usage_starts WHERE request_id=?", (start.parent_request_id,)).fetchone()
@@ -1516,7 +1470,6 @@ class UsageStore:
                 elif run["state"] != state and run["state"] != "dead":
                     db.execute("UPDATE usage_runs SET state=? WHERE run_id=?", (state, rid))
                     self._revision(db, run["domain_id"])
-        self._invalidate_live_run_cache()
         return result
 
     def record_failure(self, domain_id):
@@ -1840,7 +1793,6 @@ class UsageStore:
                     self._revision(db, domain_id)
                 if time.monotonic() >= deadline:
                     raise UsageError("accounting_unavailable")
-                self._invalidate_live_run_cache()
                 return {"detail_deleted": min(len(ids), _PRUNE_LIMIT), "daily_deleted": min(len(days), _PRUNE_LIMIT),
                         "detail_floor_utc": detail, "daily_floor_utc": daily,
                         "more": len(ids) > _PRUNE_LIMIT or len(days) > _PRUNE_LIMIT}
@@ -1913,7 +1865,6 @@ class UsageStore:
                 _validate_schema(db, require_callers=True)
                 db.execute("COMMIT")
             self.key_store.version = _VERSION
-            self._invalidate_live_run_cache()
             return {"schema_version": _VERSION, "migrated": version != _VERSION or epoch_metadata is None or callers_table is None}
         except sqlite3.Error:
             raise KeyStoreError("accounting migration is unavailable") from None

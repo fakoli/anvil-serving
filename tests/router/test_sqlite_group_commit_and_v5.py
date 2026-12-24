@@ -66,6 +66,7 @@ def _setup_wal_owned_store(tmp_path: Path, monkeypatch):
 
     store = KeyStore(store.path)
     store._router_admission = RouterAdmission()
+    store._pool_enabled = True
     usage = UsageStore(store)
     owner = RunOwner("host_fixture", str(uuid.uuid4()), 1, 2, 1, 2, 1000, 1, 3, 123, 456)
     clock = [ORIGIN]

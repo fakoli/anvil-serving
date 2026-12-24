@@ -728,6 +728,11 @@ def test_keepalive_pool_reuses_single_tcp_connection_across_sequential_requests(
         assert len(upstream.request_peers) == 2
         assert upstream.request_peers[0] == upstream.request_peers[1]
 
+        # close_upstream_pool() must drain and close idle sockets cleanly.
+        from anvil_serving.router.backends.relay import close_upstream_pool
+        close_upstream_pool()
+        assert _UPSTREAM_POOL.idle_count(upstream.pool_key) == 0
+
 
 def test_keepalive_pool_reconnects_when_peer_closes_idle_connection():
     with _LoopbackKeepAliveUpstream(mode="buffered") as upstream:
