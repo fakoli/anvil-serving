@@ -53,7 +53,7 @@ _MAX_METRICS_BYTES = 1024 * 1024
 _METRIC_RE = re.compile(
     r"^(?P<name>[A-Za-z_:][A-Za-z0-9_:]*)"
     r"(?:\{(?P<labels>[^}]*)\})?\s+"
-    r"(?P<value>[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?)"
+    r"(?P<value>[-+]?(?:(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?|[Ii][Nn][Ff])|[Nn][Aa][Nn])"
     r"(?:\s+[-+]?[0-9]+)?$"
 )
 _LABEL_RE = re.compile(
@@ -105,6 +105,15 @@ _LLAMACPP_METRICS = {
     "llamacpp:requests_deferred": "requests_waiting",
     "llamacpp:tokens_predicted_total": "generation_tokens_total",
     "llamacpp:predicted_tokens_seconds": "generation_throughput_tokens_per_second",
+}
+_FLARE_METRICS = {
+    "flare_http_inflight_requests": "requests_running",
+    "flare_kv_cache_usage_ratio": "kv_cache_usage_fraction",
+    "flare_preemptions_total": "preemptions_total",
+    "flare_generated_tokens_total": "generation_tokens_total",
+    "flare_generated_tokens_last_minute": "generation_throughput_tokens_per_second",
+    "flare_cache_lookups_total": "prefix_cache_queries_total",
+    "flare_cache_hits_total": "prefix_cache_hits_total",
 }
 _SUMMED_SCHEDULER_METRICS = frozenset({
     "requests_running",
@@ -456,8 +465,33 @@ def _default_metrics_read(
         _interrupt_metrics_connection(connection, owned_socket[0])
 
 
+def _flare_sample_valid(metric: str, value: float) -> bool:
+    if metric == "kv_cache_usage_fraction":
+        return 0.0 <= value <= 1.0
+    return value >= 0.0
+
+
+def _postprocess_flare_metrics(selected: dict[str, float]) -> None:
+    tokens_last_minute = selected.pop("generation_throughput_tokens_per_second", None)
+    if tokens_last_minute is not None:
+        throughput = tokens_last_minute / 60.0
+        if math.isfinite(throughput):
+            selected["generation_throughput_tokens_per_second"] = throughput
+    queries = selected.get("prefix_cache_queries_total")
+    hits = selected.get("prefix_cache_hits_total")
+    if queries is not None and hits is not None and queries > 0.0 and hits <= queries:
+        hit_rate = hits / queries
+        if math.isfinite(hit_rate):
+            selected["prefix_cache_hit_rate"] = hit_rate
+
+
 def _parse_metrics(
-    payload: bytes, model: Optional[str], metrics: Mapping[str, str]
+    payload: bytes,
+    model: Optional[str],
+    metrics: Mapping[str, str],
+    *,
+    sample_valid: Optional[Callable[[str, float], bool]] = None,
+    postprocess: Optional[Callable[[dict[str, float]], None]] = None,
 ) -> Mapping[str, float]:
     text = payload.decode("utf-8")
     samples: dict[str, dict[tuple[Optional[str], Optional[str], Optional[str]], float]] = {}
@@ -471,19 +505,23 @@ def _parse_metrics(
         labels = match.group("labels") or ""
         if not _metric_matches_tier(labels, model):
             continue
+        metric = metrics[match.group("name")]
         value = float(match.group("value"))
-        if math.isfinite(value):
-            metric = metrics[match.group("name")]
-            scheduler = _scheduler_key(labels)
-            current = samples.setdefault(metric, {})
-            prior = current.get(scheduler)
-            if prior is None:
-                current[scheduler] = value
-            elif prior != value:
-                # A single logical scheduler must not produce two divergent
-                # values for one signal.  Leave it unknown rather than choose
-                # one arbitrary sample or double-count it.
-                conflicted.add(metric)
+        if not math.isfinite(value) or (
+            sample_valid is not None and not sample_valid(metric, value)
+        ):
+            conflicted.add(metric)
+            continue
+        scheduler = _scheduler_key(labels)
+        current = samples.setdefault(metric, {})
+        prior = current.get(scheduler)
+        if prior is None:
+            current[scheduler] = value
+        elif prior != value:
+            # A single logical scheduler must not produce two divergent
+            # values for one signal.  Leave it unknown rather than choose
+            # one arbitrary sample or double-count it.
+            conflicted.add(metric)
 
     selected: dict[str, float] = {}
     for metric, by_scheduler in samples.items():
@@ -491,9 +529,15 @@ def _parse_metrics(
             continue
         values = tuple(by_scheduler.values())
         if metric in _SUMMED_SCHEDULER_METRICS:
-            selected[metric] = sum(values)
+            aggregated = sum(values)
         elif metric in _AVERAGED_SCHEDULER_METRICS:
-            selected[metric] = sum(values) / len(values)
+            aggregated = sum(values) / len(values)
+        else:
+            continue
+        if math.isfinite(aggregated):
+            selected[metric] = aggregated
+    if postprocess is not None:
+        postprocess(selected)
     return selected
 
 
@@ -502,6 +546,8 @@ def _fetch_metrics(
     *,
     metrics: Mapping[str, str],
     llama_router: bool = False,
+    sample_valid: Optional[Callable[[str, float], bool]] = None,
+    postprocess: Optional[Callable[[dict[str, float]], None]] = None,
     env: Optional[Mapping[str, str]] = None,
     opener: Optional[Callable[..., object]] = None,
     timeout: float = 1.0,
@@ -535,7 +581,13 @@ def _fetch_metrics(
     if len(payload) > max_bytes:
         return MetricsSnapshot("unavailable", {}, "metrics_oversized")
     try:
-        values = _parse_metrics(payload, tier.model, metrics)
+        values = _parse_metrics(
+            payload,
+            tier.model,
+            metrics,
+            sample_valid=sample_valid,
+            postprocess=postprocess,
+        )
     except (UnicodeDecodeError, ValueError):
         return MetricsSnapshot("unavailable", {}, "metrics_malformed")
     if not values:
@@ -569,19 +621,29 @@ def fetch_engine_metrics(
     """Read documented metrics for the tier's declared engine, bounded once."""
     engine = tier.engine.casefold() if isinstance(tier.engine, str) else ""
     # Build/version suffixes are descriptive metadata, not a different adapter.
-    family = re.match(r"^(vllm|sglang|llamacpp|llama\.cpp|llama-cpp)(?:$|[-+@:/])", engine)
+    family = re.match(
+        r"^(vllm|sglang|llamacpp|llama\.cpp|llama-cpp|flare|hyperflare)(?:$|[-+@:/_])",
+        engine,
+    )
     engine = family.group(1) if family is not None else ""
+    sample_valid = None
+    postprocess = None
     if engine == "vllm":
         metrics, llama_router = _VLLM_METRICS, False
     elif engine == "sglang":
         metrics, llama_router = _SGLANG_METRICS, False
     elif engine in {"llamacpp", "llama.cpp", "llama-cpp"}:
         metrics, llama_router = _LLAMACPP_METRICS, True
+    elif engine in {"flare", "hyperflare"}:
+        metrics, llama_router = _FLARE_METRICS, False
+        sample_valid = _flare_sample_valid
+        postprocess = _postprocess_flare_metrics
     else:
         return MetricsSnapshot("unavailable", {}, "metrics_unsupported_engine")
     return _fetch_metrics(
-        tier, metrics=metrics, llama_router=llama_router, env=env,
-        opener=opener, timeout=timeout, max_bytes=max_bytes,
+        tier, metrics=metrics, llama_router=llama_router,
+        sample_valid=sample_valid, postprocess=postprocess,
+        env=env, opener=opener, timeout=timeout, max_bytes=max_bytes,
     )
 
 

@@ -237,7 +237,10 @@ def test_retired_device_namespace_cannot_fall_through_to_scoped_policy(store, tm
 
 def test_authentication_storage_work_is_bounded_and_master_remains_available(store, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
+    from anvil_serving.router import front_door
 
+    monkeypatch.setattr(front_door, "_KEY_STORE_SLOT_BUDGET", 4)
+    monkeypatch.setattr(front_door, "_KEY_STORE_ACQUIRE_TIMEOUT_S", 0.05)
     _, token = issue(store)
     entered = threading.Barrier(5)
     release = threading.Event()

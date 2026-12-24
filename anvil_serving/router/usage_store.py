@@ -12,6 +12,7 @@ import json
 import re
 import sqlite3
 import sys
+import threading
 import time
 import uuid
 import unicodedata
@@ -26,8 +27,10 @@ from ..observability.dashboard.contracts import strict_json
 from .keys import (KeyStore, KeyStoreError, _publish_database, _secure_database,
                    _staged_database, _unlink_created)
 
-_VERSION = 4
+_VERSION = 5
 _MAX_INT = 2**63 - 1
+_CALLER_HASH_PREFIX = "sha256:"
+_CALLER_CACHE_MAX = 1024
 
 
 class UsageError(KeyStoreError):
@@ -160,11 +163,37 @@ class RequestStart(_Payload):
         return {f.name: self.caller.to_dict() if f.name == "caller" else getattr(self, f.name)
                 for f in fields(self)}
 
+    def to_compact_json(self, caller_hash: str) -> str:
+        """Compact v5 storage payload referencing a deduplicated ``usage_callers`` hash."""
+        data = {f.name: getattr(self, f.name) for f in fields(self) if f.name != "caller"}
+        data["caller_hash"] = caller_hash
+        return _json(data, 32768)
+
     @classmethod
     def from_dict(cls, value):
         data = _closed(cls, value)
         data["caller"] = CallerSnapshot.from_dict(data["caller"])
         return cls(**data)
+
+    @classmethod
+    def from_storage(cls, payload: str, resolve_caller):
+        """Decode either a v5 compact ``caller_hash`` payload or a legacy inline v4 payload."""
+        _require(type(payload) is str)
+        try:
+            _require(len(payload.encode("utf-8")) <= 32768)
+            value = strict_json(payload.encode("utf-8"))
+        except (ValueError, TypeError, UnicodeError, RecursionError):
+            raise UsageError() from None
+        _require(type(value) is dict)
+        if "caller_hash" in value and "caller" not in value:
+            ch = value["caller_hash"]
+            _require(type(ch) is str and ch.startswith(_CALLER_HASH_PREFIX) and len(ch) == len(_CALLER_HASH_PREFIX) + 64)
+            rebuilt = dict(value)
+            rebuilt.pop("caller_hash")
+            rebuilt["caller"] = resolve_caller(ch)
+            data = _closed(cls, rebuilt)
+            return cls(**data)
+        return cls.from_dict(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -735,8 +764,13 @@ _EPOCH_DDL = """CREATE TABLE usage_epoch_metadata (
     domain_id TEXT NOT NULL PRIMARY KEY, coverage_epoch TEXT NOT NULL,
     created_at TEXT CHECK(created_at IS NULL OR (typeof(created_at)='text' AND length(CAST(created_at AS BLOB))<=32)))"""
 
+# Schema v5 caller-snapshot deduplication: stores each distinct CallerSnapshot JSON once.
+_CALLERS_DDL = """CREATE TABLE usage_callers (
+    caller_hash TEXT NOT NULL PRIMARY KEY,
+    caller_json TEXT NOT NULL CHECK(length(CAST(caller_json AS BLOB))<=16384))"""
 
-def _validate_schema(db: sqlite3.Connection) -> None:
+
+def _validate_schema(db: sqlite3.Connection, *, require_callers: bool = True) -> None:
     """A version marker alone cannot turn an incomplete migration into success."""
     for name, expected in _DDL:
         row = db.execute("SELECT sql FROM sqlite_master WHERE name=?", (name,)).fetchone()
@@ -744,6 +778,12 @@ def _validate_schema(db: sqlite3.Connection) -> None:
             raise KeyStoreError("accounting store format is unsupported")
     epoch = db.execute("SELECT sql FROM sqlite_master WHERE name='usage_epoch_metadata'").fetchone()
     if epoch is not None and " ".join(epoch[0].split()) != " ".join(_EPOCH_DDL.split()):
+        raise KeyStoreError("accounting store format is unsupported")
+    callers = db.execute("SELECT sql FROM sqlite_master WHERE name='usage_callers'").fetchone()
+    if callers is None:
+        if require_callers:
+            raise KeyStoreError("accounting store format is unsupported")
+    elif " ".join(callers[0].split()) != " ".join(_CALLERS_DDL.split()):
         raise KeyStoreError("accounting store format is unsupported")
 
 
@@ -756,6 +796,61 @@ class UsageStore:
         self.key_store = key_store
         self._pending_failure = False
         self.owner_config = None
+        self._caller_cache_lock = threading.Lock()
+        self._caller_cache: dict[str, CallerSnapshot] = {}
+
+    def _intern_caller(self, db: sqlite3.Connection, caller: CallerSnapshot) -> str:
+        caller_json = caller.to_json()
+        caller_hash = _CALLER_HASH_PREFIX + hashlib.sha256(caller_json.encode("utf-8")).hexdigest()
+        db.execute(
+            "INSERT OR IGNORE INTO usage_callers(caller_hash, caller_json) VALUES(?, ?)",
+            (caller_hash, caller_json),
+        )
+        with self._caller_cache_lock:
+            if len(self._caller_cache) >= _CALLER_CACHE_MAX:
+                self._caller_cache.clear()
+            self._caller_cache[caller_hash] = caller
+        return caller_hash
+
+    def _resolve_caller(self, db: sqlite3.Connection, caller_hash: str) -> CallerSnapshot:
+        with self._caller_cache_lock:
+            cached = self._caller_cache.get(caller_hash)
+            if cached is not None:
+                return cached
+        row = db.execute("SELECT caller_json FROM usage_callers WHERE caller_hash=?", (caller_hash,)).fetchone()
+        if row is None:
+            raise UsageError("accounting_unavailable")
+        caller = CallerSnapshot.from_json(row[0])
+        with self._caller_cache_lock:
+            if len(self._caller_cache) >= _CALLER_CACHE_MAX:
+                self._caller_cache.clear()
+            self._caller_cache[caller_hash] = caller
+        return caller
+
+    def _decode_start(self, db: sqlite3.Connection, payload: str) -> RequestStart:
+        return RequestStart.from_storage(payload, lambda ch: self._resolve_caller(db, ch))
+
+    def decode_start(self, payload: str) -> RequestStart:
+        """Decode a stored ``usage_starts.start_payload`` (v5 caller_hash or legacy v4 inline)."""
+        with self.key_store._connect() as db:
+            return self._decode_start(db, payload)
+
+    def _run_write(self, fn):
+        """Run ``fn(db)`` inside a write transaction (grouped when owned router WAL pool is active)."""
+        def _wrapped(db):
+            db.row_factory = sqlite3.Row
+            if db.execute("PRAGMA user_version").fetchone()[0] != _VERSION:
+                raise UsageError("accounting_unavailable")
+            return fn(db)
+        try:
+            return self.key_store.run_write_tx(_wrapped)
+        except UsageError as exc:
+            if exc.code == "accounting_unavailable":
+                self._pending_failure = True
+            raise
+        except (sqlite3.Error, KeyStoreError, OSError):
+            self._pending_failure = True
+            raise UsageError("accounting_unavailable") from None
 
     @contextmanager
     def _write(self):
@@ -1042,9 +1137,9 @@ class UsageStore:
     def start(self, start, *, authority_scope=None, route_association=None):
         _require(type(start) is RequestStart)
         _require(route_association is None or type(route_association) is RouteAssociation)
-        payload = start.to_json()
         route_payload = route_association.to_json() if route_association is not None else None
-        with self._write() as db:
+
+        def _do_start(db):
             now = _now()  # sample after writer wait, not before acquiring it
             cutoff = (datetime.fromisoformat(now[:-1] + "+00:00") - timedelta(days=30)).isoformat(
                 timespec="microseconds").replace("+00:00", "Z")
@@ -1053,9 +1148,10 @@ class UsageStore:
             prior = db.execute("SELECT start_payload,route_association FROM usage_starts WHERE request_id=?", (start.request_id,)).fetchone()
             if prior:
                 saved_route = RouteAssociation.from_json(prior[1]) if prior[1] is not None else None
-                if prior[0] != payload or saved_route != route_association:
+                if self._decode_start(db, prior[0]) != start or saved_route != route_association:
                     raise UsageError("accounting_conflict")
                 return "same"
+
             run = db.execute("SELECT * FROM usage_runs WHERE run_id=?", (start.run_id,)).fetchone()
             if (run is None or run["state"] != "live" or self._run_owner(run) != self._observed_owner(run["host_domain_id"])
                     or (self.owner_config is not None and self.owner_config.router_owner_backend == "managed-container"
@@ -1073,23 +1169,31 @@ class UsageStore:
             if (len(segment) != 1 or not segment[0]["enabled"] or segment[0]["started_at"] > start.accepted_at
                     or segment[0]["configuration_revision"] != domain["configuration_revision"]):
                 raise UsageError("accounting_configuration_unsupported")
+            domain_id = run["domain_id"]
+            config_rev = domain["configuration_revision"]
+            seg_id = segment[0]["segment_id"]
+
             if start.parent_request_id is not None:
                 parent = db.execute("SELECT * FROM usage_starts WHERE request_id=?", (start.parent_request_id,)).fetchone()
                 if parent is None:
                     raise UsageError("accounting_start_missing")
-                saved = RequestStart.from_json(parent["start_payload"])
+                saved = self._decode_start(db, parent["start_payload"])
                 if (saved.caller != start.caller or saved.run_id != start.run_id
                         or saved.accepted_at > start.accepted_at
                         or saved.usage_relation == "inclusive_parent" and start.usage_relation == "exclusive"):
                     raise UsageError("accounting_conflict")
+            caller_hash = self._intern_caller(db, start.caller)
+            compact_payload = start.to_compact_json(caller_hash)
             names = ("request_id", "run_id", "domain_id", "segment_id", "configuration_revision", "accepted_at",
                      "caller", "kind", "model", "parent_request_id", "attempt_id", "usage_relation", "start_payload", "route_association")
-            values = (start.request_id, start.run_id, run["domain_id"], segment[0]["segment_id"], domain["configuration_revision"],
-                      start.accepted_at, start.caller.to_json(), start.kind, start.model, start.parent_request_id,
-                      start.attempt_id, start.usage_relation, payload, route_payload)
+            values = (start.request_id, start.run_id, domain_id, seg_id, config_rev,
+                      start.accepted_at, caller_hash, start.kind, start.model, start.parent_request_id,
+                      start.attempt_id, start.usage_relation, compact_payload, route_payload)
             db.execute(f"INSERT INTO usage_starts({','.join(names)}) VALUES({','.join('?' for _ in names)})", values)
-            self._revision(db, run["domain_id"])
-        return "started"
+            self._revision(db, domain_id)
+            return "started"
+
+        return self._run_write(_do_start)
 
     def unresolved_route_starts(self, tier_ids, *, authority_scope):
         """Count unresolved chat starts that can block a scoped tier drain.
@@ -1157,7 +1261,8 @@ class UsageStore:
 
     def note_dispatch(self, request_id, attempt_route):
         _uuid(request_id); _require(type(attempt_route) is RouteAssociation)
-        with self._write() as db:
+
+        def _do_dispatch(db):
             row = self._unresolved(db, request_id)
             saved_route = RouteAssociation.from_json(row["route_association"]) if row["route_association"] is not None else None
             route = attempt_route if saved_route is None else saved_route.with_dispatch_member(attempt_route)
@@ -1168,13 +1273,16 @@ class UsageStore:
                 return "same"
             db.execute("UPDATE usage_starts SET dispatched=1,route_association=? WHERE request_id=?", (payload, request_id))
             self._revision(db, row["domain_id"])
-        return "recorded"
+            return "recorded"
+
+        return self._run_write(_do_dispatch)
 
     def note_observation(self, request_id, checkpoint):
         _uuid(request_id); _require(type(checkpoint) is Observation)
-        with self._write() as db:
+
+        def _do_observation(db):
             row = self._unresolved(db, request_id)
-            start = RequestStart.from_json(row["start_payload"])
+            start = self._decode_start(db, row["start_payload"])
             if row["dispatched"] != 1:
                 raise UsageError("accounting_conflict")
             self._applicability(start, checkpoint.tokens)
@@ -1187,7 +1295,9 @@ class UsageStore:
                     raise UsageError("accounting_conflict")
             db.execute("UPDATE usage_starts SET observation_payload=? WHERE request_id=?", (checkpoint.to_json(), request_id))
             self._revision(db, row["domain_id"])
-        return "recorded"
+            return "recorded"
+
+        return self._run_write(_do_observation)
 
     @staticmethod
     def _applicability(start, tokens):
@@ -1199,8 +1309,7 @@ class UsageStore:
 
     def finalize(self, terminal):
         _require(type(terminal) is Terminal)
-        with self._write() as db:
-            return self._finalize(db, terminal)
+        return self._run_write(lambda db: self._finalize(db, terminal))
 
     def _finalize(self, db, terminal):
         row = db.execute("SELECT * FROM usage_starts WHERE request_id=?", (terminal.request_id,)).fetchone()
@@ -1211,7 +1320,7 @@ class UsageStore:
             if Terminal.from_json(prior[0]) != terminal:
                 raise UsageError("accounting_conflict")
             return "same"
-        start = RequestStart.from_json(row["start_payload"])
+        start = self._decode_start(db, row["start_payload"])
         self._applicability(start, terminal.tokens)
         _require(terminal.ended_at >= start.accepted_at)
         _require(start.usage_relation != "unobserved" or "usage_relation_unknown" in terminal.coverage)
@@ -1335,7 +1444,7 @@ class UsageStore:
                 if state == "dead":
                     for row in db.execute("SELECT s.* FROM usage_starts s LEFT JOIN usage_details d USING(request_id) "
                                           "WHERE s.run_id=? AND d.request_id IS NULL", (rid,)).fetchall():
-                        start = RequestStart.from_json(row["start_payload"])
+                        start = self._decode_start(db, row["start_payload"])
                         usage = Observation.from_json(row["observation_payload"]).tokens if row["observation_payload"] else TokenUsage(
                             input=TokenDirection(applicability=start.input_applicability),
                             output=TokenDirection(applicability=start.output_applicability))
@@ -1442,9 +1551,8 @@ class UsageStore:
                 "accounting_failures": domain["accounting_failures"],
                 "truncation": {"returned": 0, "omitted": None, "next_cursor": None}, "limitations": []}
 
-    @staticmethod
-    def _detail_query_row(row):
-        start = RequestStart.from_json(row["start_payload"])
+    def _detail_query_row(self, db, row):
+        start = self._decode_start(db, row["start_payload"])
         final = Terminal.from_json(row["terminal_payload"]) if row["terminal_payload"] is not None else None
         if final:
             dimensions, counts = UsageStore._contribution(start, final, row["domain_id"])
@@ -1521,7 +1629,7 @@ class UsageStore:
                         if seen > _QUERY_SCAN_LIMIT or time.monotonic() >= deadline:
                             raise UsageError("usage_query_limited", result)
                         if query.granularity == "detail":
-                            dimensions, counts, record = self._detail_query_row(row)
+                            dimensions, counts, record = self._detail_query_row(db, row)
                             if any(dimensions[n] != value for n, value in query.filters):
                                 continue
                         else:
@@ -1722,10 +1830,10 @@ class UsageStore:
                 if version > _VERSION:
                     raise KeyStoreError("accounting store format is unsupported")
                 if version == _VERSION:
-                    _validate_schema(db)
+                    _validate_schema(db, require_callers=True)
                 else:
                     if version == 3:
-                        _validate_schema(db)
+                        _validate_schema(db, require_callers=False)
                         unresolved = db.execute(
                             "SELECT route_association FROM usage_starts s "
                             "LEFT JOIN usage_details d USING(request_id) "
@@ -1736,24 +1844,106 @@ class UsageStore:
                         for row in unresolved:
                             if row[0] is None or RouteAssociation.from_json(row[0]).route_revision is None:
                                 raise KeyStoreError("accounting migration requires resolved legacy requests")
+                    elif version == 4:
+                        _validate_schema(db, require_callers=False)
                     else:
                         if version == 1:
                             from .connect_keys import _create_schema
                             _create_schema(db)
                         for _name, statement in _DDL:
                             db.execute(statement)
-                    _validate_schema(db)
-                    db.execute(f"PRAGMA user_version={_VERSION}")
+                    _validate_schema(db, require_callers=False)
                 epoch_metadata = db.execute("SELECT 1 FROM sqlite_master WHERE name='usage_epoch_metadata'").fetchone()
                 if epoch_metadata is None:
                     db.execute(_EPOCH_DDL)
                     db.execute("INSERT INTO usage_epoch_metadata SELECT domain_id,coverage_epoch,NULL FROM usage_domains")
-                _validate_schema(db)
+                callers_table = db.execute("SELECT 1 FROM sqlite_master WHERE name='usage_callers'").fetchone()
+                if callers_table is None:
+                    db.execute(_CALLERS_DDL)
+                if version != _VERSION:
+                    db.execute(f"PRAGMA user_version={_VERSION}")
+                _validate_schema(db, require_callers=True)
                 db.execute("COMMIT")
             self.key_store.version = _VERSION
-            return {"schema_version": _VERSION, "migrated": version != _VERSION or epoch_metadata is None}
+            return {"schema_version": _VERSION, "migrated": version != _VERSION or epoch_metadata is None or callers_table is None}
         except sqlite3.Error:
             raise KeyStoreError("accounting migration is unavailable") from None
+
+    def compact(self, *, deduplicate: bool = True, vacuum: bool = True, batch_size: int = 2000) -> dict:
+        """Deduplicate legacy inline caller blobs, remove orphan callers, and optionally VACUUM."""
+        _require(type(deduplicate) is bool and type(vacuum) is bool and type(batch_size) is int and 1 <= batch_size <= 50_000)
+        bytes_before = self.key_store.path.stat().st_size
+        deduplicated = 0
+        orphans_deleted = 0
+        if deduplicate:
+            last_rowid = 0
+            while True:
+                def _dedup_chunk(db):
+                    rows = db.execute(
+                        "SELECT rowid, request_id, start_payload FROM usage_starts "
+                        "WHERE rowid > ? AND substr(caller, 1, 7) != ? "
+                        "ORDER BY rowid LIMIT ?",
+                        (last_rowid, _CALLER_HASH_PREFIX, batch_size),
+                    ).fetchall()
+                    if not rows:
+                        return 0, last_rowid
+                    updated = 0
+                    for row in rows:
+                        start = self._decode_start(db, row["start_payload"])
+                        ch = self._intern_caller(db, start.caller)
+                        db.execute(
+                            "UPDATE usage_starts SET caller=?, start_payload=? WHERE request_id=?",
+                            (ch, start.to_compact_json(ch), row["request_id"]),
+                        )
+                        updated += 1
+                    return updated, rows[-1]["rowid"]
+                n, last_rowid = self._run_write(_dedup_chunk)
+                deduplicated += n
+                if n < batch_size:
+                    break
+
+        def _prune_orphans(db):
+            cur = db.execute(
+                "DELETE FROM usage_callers WHERE caller_hash NOT IN "
+                "(SELECT DISTINCT caller FROM usage_starts WHERE substr(caller, 1, 7) = ?)",
+                (_CALLER_HASH_PREFIX,),
+            )
+            return cur.rowcount
+
+        orphans_deleted = self._run_write(_prune_orphans)
+        if vacuum:
+            if (
+                os.name == "posix"
+                and any(os.path.lexists(str(self.key_store.path) + s) for s in (".router-owner", ".sqlite-policy"))
+                and not getattr(self.key_store._writer_context, "offline_custody", False)
+            ):
+                raise UsageError("accounting_unavailable")
+            self.key_store.close_pool()
+            try:
+                with self.key_store._write() as db:
+                    is_wal = db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+                    if is_wal:
+                        # Refuse VACUUM if another live connection blocks WAL truncation,
+                        # avoiding WAL growth past _MAX_WAL_BYTES on an active router.
+                        ckpt = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                        if ckpt is None or ckpt[0] != 0:
+                            raise UsageError("accounting_unavailable")
+                    db.execute("VACUUM")
+                    if is_wal:
+                        ckpt = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                        if ckpt is None or ckpt[0] != 0:
+                            raise UsageError("accounting_unavailable")
+            except sqlite3.Error:
+                raise UsageError("accounting_unavailable") from None
+        bytes_after = self.key_store.path.stat().st_size
+        return {
+            "deduplicated_rows": deduplicated,
+            "orphans_deleted": orphans_deleted,
+            "vacuumed": vacuum,
+            "bytes_before": bytes_before,
+            "bytes_after": bytes_after,
+            "bytes_reclaimed": max(0, bytes_before - bytes_after),
+        }
 
     def backup(self, target: str | os.PathLike[str]) -> dict:
         """Copy a committed snapshot to an exclusive protected absent target.
@@ -1768,7 +1958,9 @@ class UsageStore:
                 try:
                     version = source.execute("PRAGMA user_version").fetchone()[0]
                     if version == _VERSION:
-                        _validate_schema(source)
+                        _validate_schema(source, require_callers=True)
+                    elif version == 4:
+                        _validate_schema(source, require_callers=False)
                     destination = KeyStore.initialize(staged)
                     created = destination._created_identity
                     busy_deadline = time.monotonic() + 1.0
@@ -1789,10 +1981,12 @@ class UsageStore:
                         if copied.execute('PRAGMA journal_mode=DELETE').fetchone() != ('delete',):
                             raise KeyStoreError('accounting snapshot is not standalone')
                         copied_version = copied.execute("PRAGMA user_version").fetchone()[0]
-                        if copied_version not in (1, 2, 3, _VERSION):
+                        if copied_version not in (1, 2, 3, 4, _VERSION):
                             raise KeyStoreError("accounting snapshot format is unsupported")
                         if copied_version == _VERSION:
-                            _validate_schema(copied)
+                            _validate_schema(copied, require_callers=True)
+                        elif copied_version == 4:
+                            _validate_schema(copied, require_callers=False)
                         if copied.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                             raise KeyStoreError("accounting snapshot is invalid")
                     _publish_database(destination.path, target, created)

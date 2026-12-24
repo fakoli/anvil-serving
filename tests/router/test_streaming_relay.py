@@ -22,10 +22,13 @@ from functools import partial
 import pytest
 
 from anvil_serving.router.backends.relay import (
+    _UPSTREAM_POOL,
+    _UpstreamConnectionPool,
     RelayBackend,
     RelayBackendError,
     RelayTimeoutError,
 )
+from anvil_serving.router.dialects.openai import OpenAIDialect
 from anvil_serving.router.availability import AvailabilityResult
 from anvil_serving.router.config import ReplicaIdentity, ReplicaMember, RouterConfig, Tier
 from anvil_serving.router.front_door import make_server
@@ -497,3 +500,440 @@ def test_replica_front_door_disconnect_closes_selected_stream_once(
     assert routing._admission.snapshot(tier.id).active_requests == 0
     assert releases == ["member-a"]
     _assert_replica_idle(routing, tier)
+
+
+# --------------------------------------------------------------------------- #
+# Upstream HTTP/1.1 keep-alive connection pool & large-message pass-through
+# --------------------------------------------------------------------------- #
+
+
+class _LoopbackKeepAliveUpstream:
+    """Deterministic HTTP/1.1 loopback server for keep-alive pool tests."""
+
+    def __init__(
+        self,
+        *,
+        mode: str = "sse",
+        drop_second_on_same_conn: bool = False,
+        drop_all: bool = False,
+        hold_after_first_chunk: bool = False,
+    ) -> None:
+        self.mode = mode
+        self.drop_second_on_same_conn = drop_second_on_same_conn
+        self.drop_all = drop_all
+        self.hold_after_first_chunk = hold_after_first_chunk
+        self.accepted_peers: list[tuple[str, int]] = []
+        self.request_peers: list[tuple[str, int]] = []
+        self.received_bodies: list[bytes] = []
+        self.release_hold = threading.Event()
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._active_sockets: list[socket.socket] = []
+        self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._listener.bind(("127.0.0.1", 0))
+        self._listener.listen(16)
+        self._listener.settimeout(0.05)
+        self.host, self.port = self._listener.getsockname()
+        self._threads: list[threading.Thread] = []
+        self._accept_thread = threading.Thread(target=self._accept_loop, daemon=True)
+
+    @property
+    def base_url(self) -> str:
+        return f"http://{self.host}:{self.port}/v1"
+
+    @property
+    def pool_key(self) -> tuple[str, str, int]:
+        return ("http", self.host, self.port)
+
+    def __enter__(self) -> "_LoopbackKeepAliveUpstream":
+        _UPSTREAM_POOL.clear()
+        self._accept_thread.start()
+        return self
+
+    def __exit__(self, *_args) -> None:
+        self._stop.set()
+        self.release_hold.set()
+        _UPSTREAM_POOL.clear()
+        self.close_active_peers()
+        try:
+            self._listener.close()
+        except OSError:
+            pass
+        self._accept_thread.join(timeout=3)
+        for thread in self._threads:
+            thread.join(timeout=3)
+
+    def close_active_peers(self) -> None:
+        with self._lock:
+            sockets = list(self._active_sockets)
+        for conn in sockets:
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def _accept_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, peer = self._listener.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            with self._lock:
+                self.accepted_peers.append(peer)
+                self._active_sockets.append(conn)
+            worker = threading.Thread(
+                target=self._serve_connection, args=(conn, peer), daemon=True,
+            )
+            self._threads.append(worker)
+            worker.start()
+
+    @staticmethod
+    def _read_http_request(conn: socket.socket) -> bytes | None:
+        buf = bytearray()
+        conn.settimeout(0.5)
+        while b"\r\n\r\n" not in buf:
+            try:
+                chunk = conn.recv(65536)
+            except TimeoutError:
+                if not buf:
+                    continue
+                return None
+            except OSError:
+                return None
+            if not chunk:
+                return None
+            buf.extend(chunk)
+        header_end = buf.index(b"\r\n\r\n")
+        header_text = buf[:header_end].decode("iso-8859-1")
+        content_length = 0
+        for line in header_text.split("\r\n")[1:]:
+            if ":" in line:
+                name, value = line.split(":", 1)
+                if name.strip().lower() == "content-length":
+                    content_length = int(value.strip())
+        body_start = header_end + 4
+        while len(buf) - body_start < content_length:
+            try:
+                chunk = conn.recv(65536)
+            except OSError:
+                return None
+            if not chunk:
+                return None
+            buf.extend(chunk)
+        return bytes(buf[body_start:body_start + content_length])
+
+    @staticmethod
+    def _encode_chunk(payload: bytes) -> bytes:
+        return f"{len(payload):x}\r\n".encode("ascii") + payload + b"\r\n"
+
+    def _serve_connection(self, conn: socket.socket, peer: tuple[str, int]) -> None:
+        requests_on_conn = 0
+        try:
+            while not self._stop.is_set():
+                body = self._read_http_request(conn)
+                if body is None:
+                    break
+                requests_on_conn += 1
+                with self._lock:
+                    self.request_peers.append(peer)
+                    self.received_bodies.append(body)
+                if self.drop_all or (
+                    self.drop_second_on_same_conn and requests_on_conn == 2
+                ):
+                    break
+                if self.mode == "buffered":
+                    payload = json.dumps({
+                        "choices": [{
+                            "message": {"content": f"reply-{len(self.request_peers)}"},
+                            "finish_reason": "stop",
+                        }],
+                        "usage": {"prompt_tokens": 4, "completion_tokens": 1},
+                    }).encode("utf-8")
+                    conn.sendall(
+                        b"HTTP/1.1 200 OK\r\n"
+                        b"Content-Type: application/json\r\n"
+                        b"Connection: keep-alive\r\n"
+                        + f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii")
+                        + payload
+                    )
+                else:
+                    first_chunk = _openai_sse(
+                        {"choices": [{"index": 0, "delta": {"content": "hello"}}]},
+                        done=False,
+                    )
+                    tail_chunk = _openai_sse(
+                        {"choices": [{"index": 0, "delta": {"content": " world"}}]},
+                        {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+                        {"choices": [], "usage": {"prompt_tokens": 4, "completion_tokens": 2}},
+                        done=True,
+                    )
+                    conn.sendall(
+                        b"HTTP/1.1 200 OK\r\n"
+                        b"Content-Type: text/event-stream\r\n"
+                        b"Transfer-Encoding: chunked\r\n"
+                        b"Connection: keep-alive\r\n\r\n"
+                        + self._encode_chunk(first_chunk)
+                    )
+                    if self.hold_after_first_chunk:
+                        if not self.release_hold.wait(timeout=2.0):
+                            break
+                        if self._stop.is_set():
+                            break
+                    conn.sendall(self._encode_chunk(tail_chunk) + b"0\r\n\r\n")
+        except OSError:
+            pass
+        finally:
+            with self._lock:
+                if conn in self._active_sockets:
+                    self._active_sockets.remove(conn)
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+
+def _controlled_request(*, stream: bool) -> InternalRequest:
+    req = _request(stream=stream)
+    req.raw["_anvil_control"] = RequestControl()
+    return req
+
+
+@pytest.mark.parametrize("mode", ["buffered", "sse"])
+def test_keepalive_pool_reuses_single_tcp_connection_across_sequential_requests(mode):
+    stream = mode == "sse"
+    with _LoopbackKeepAliveUpstream(mode=mode) as upstream:
+        tier = replace(_tier("openai"), base_url=upstream.base_url)
+        backend = RelayBackend(tier, env={"EXAMPLE_KEY": "k"})
+
+        first = "".join(backend.generate(_controlled_request(stream=stream)))
+        assert _UPSTREAM_POOL.idle_count(upstream.pool_key) == 1
+        second = "".join(backend.generate(_controlled_request(stream=stream)))
+        assert _UPSTREAM_POOL.idle_count(upstream.pool_key) == 1
+
+        if stream:
+            assert first == "hello world"
+            assert second == "hello world"
+        else:
+            assert first == "reply-1"
+            assert second == "reply-2"
+
+        assert len(upstream.accepted_peers) == 1
+        assert len(upstream.request_peers) == 2
+        assert upstream.request_peers[0] == upstream.request_peers[1]
+
+        # close_upstream_pool() must drain and close idle sockets cleanly.
+        from anvil_serving.router.backends.relay import close_upstream_pool
+        close_upstream_pool()
+        assert _UPSTREAM_POOL.idle_count(upstream.pool_key) == 0
+
+
+def test_keepalive_pool_reconnects_when_peer_closes_idle_connection():
+    with _LoopbackKeepAliveUpstream(mode="buffered") as upstream:
+        tier = replace(_tier("openai"), base_url=upstream.base_url)
+        backend = RelayBackend(tier, env={"EXAMPLE_KEY": "k"})
+
+        assert "".join(backend.generate(_controlled_request(stream=False))) == "reply-1"
+        assert _UPSTREAM_POOL.idle_count(upstream.pool_key) == 1
+
+        # Peer closes the idle keep-alive socket before the next request.
+        upstream.close_active_peers()
+        assert "".join(backend.generate(_controlled_request(stream=False))) == "reply-2"
+        assert len(upstream.accepted_peers) == 2
+        assert upstream.request_peers[0] != upstream.request_peers[1]
+
+
+def test_keepalive_pool_never_replays_post_on_midflight_remote_disconnect():
+    with _LoopbackKeepAliveUpstream(
+        mode="buffered", drop_second_on_same_conn=True,
+    ) as upstream:
+        tier = replace(_tier("openai"), base_url=upstream.base_url)
+        backend = RelayBackend(tier, env={"EXAMPLE_KEY": "k"})
+
+        # First request establishes and pools a healthy keep-alive connection.
+        assert "".join(backend.generate(_controlled_request(stream=False))) == "reply-1"
+        assert _UPSTREAM_POOL.idle_count(upstream.pool_key) == 1
+
+        # Second POST checks out the pooled socket; server drops it after receiving
+        # the request. Because POST is non-idempotent, _controlled_stream_open must
+        # fail closed rather than replaying the POST body, and discard the socket.
+        with pytest.raises(RelayBackendError, match="model upstream request failed"):
+            list(backend.generate(_controlled_request(stream=False)))
+        assert _UPSTREAM_POOL.idle_count(upstream.pool_key) == 0
+        assert len(upstream.accepted_peers) == 1
+        assert len(upstream.request_peers) == 2
+        assert upstream.request_peers[0] == upstream.request_peers[1]
+
+        # Next request opens a fresh TCP connection and succeeds cleanly.
+        assert "".join(backend.generate(_controlled_request(stream=False))) == "reply-3"
+        assert len(upstream.accepted_peers) == 2
+        assert upstream.request_peers[2] != upstream.request_peers[0]
+
+    # A fresh connection that drops before headers must NOT be retried.
+    with _LoopbackKeepAliveUpstream(mode="buffered", drop_all=True) as failing:
+        tier = replace(_tier("openai"), base_url=failing.base_url)
+        backend = RelayBackend(tier, env={"EXAMPLE_KEY": "k"})
+        with pytest.raises(RelayBackendError, match="model upstream request failed"):
+            list(backend.generate(_controlled_request(stream=False)))
+        assert len(failing.accepted_peers) == 1
+        assert len(failing.request_peers) == 1
+
+
+@pytest.mark.parametrize("cancel_before_close", [False, True])
+def test_unconsumed_or_cancelled_stream_discards_socket_instead_of_pooling(
+    cancel_before_close,
+):
+    with _LoopbackKeepAliveUpstream(
+        mode="sse", hold_after_first_chunk=True,
+    ) as upstream:
+        tier = replace(_tier("openai"), base_url=upstream.base_url)
+        backend = RelayBackend(tier, env={"EXAMPLE_KEY": "k"})
+
+        req = _controlled_request(stream=True)
+        control = req.raw["_anvil_control"]
+        stream = backend.generate(req)
+        assert next(stream) == "hello"
+        if cancel_before_close:
+            control.cancel()
+        stream.close()
+
+        assert _UPSTREAM_POOL.idle_count(upstream.pool_key) == 0
+
+        # Next request must open a fresh TCP connection rather than reusing the aborted one.
+        upstream.hold_after_first_chunk = False
+        upstream.release_hold.set()
+        assert "".join(backend.generate(_controlled_request(stream=True))) == "hello world"
+        assert len(upstream.accepted_peers) == 2
+        assert upstream.request_peers[0] != upstream.request_peers[1]
+
+
+def test_upstream_connection_pool_enforces_ttl_and_per_origin_bound():
+    now = [100.0]
+    pool = _UpstreamConnectionPool(
+        max_idle_per_origin=2, max_total_idle=4, idle_ttl_seconds=10.0,
+        clock=lambda: now[0],
+    )
+
+    class _FakeConn:
+        def __init__(self, name: str) -> None:
+            self.name = name
+            self.sock = object()
+            self._HTTPConnection__state = "Idle"
+            self._HTTPConnection__response = None
+            self.timeout = 5.0
+            self.closed = False
+
+        def close(self) -> None:
+            self.closed = True
+            self.sock = None
+
+    c1, c2, c3 = _FakeConn("c1"), _FakeConn("c2"), _FakeConn("c3")
+    key = ("http", "127.0.0.1", 39999)
+    pool.release(key, c1)
+    pool.release(key, c2)
+    pool.release(key, c3)
+    # c1 evicted (oldest) when cap=2 exceeded.
+    assert c1.closed
+    assert not c2.closed and not c3.closed
+    assert pool.idle_count(key) == 2
+
+    # Advance past TTL: both remaining idle connections must be evicted on acquire.
+    now[0] += 11.0
+    fresh, from_pool = pool.acquire("http", "127.0.0.1", 39999, 5.0)
+    assert not from_pool
+    assert c2.closed and c3.closed
+    assert pool.idle_count(key) == 0
+    fresh.close()
+
+
+def test_large_openai_passthrough_avoids_copying_and_uses_compact_json():
+    large_chunk = "A" * 200_000
+    raw_messages = [
+        {"role": "system", "content": "You are a large-context assistant."},
+        *[
+            {"role": "user", "content": f"segment-{idx}:{large_chunk}"}
+            for idx in range(8)
+        ],
+        {
+            "role": "assistant",
+            "content": "Checking tool output.",
+            "reasoning_content": "step-by-step analysis",
+            "tool_calls": [{
+                "id": "call_large_1",
+                "type": "function",
+                "function": {"name": "read_file", "arguments": '{"path":"a.py"}'},
+            }],
+        },
+        {"role": "tool", "tool_call_id": "call_large_1", "content": "ok"},
+    ]
+    raw_payload = {
+        "model": "chat",
+        "messages": raw_messages,
+        "tools": [{
+            "type": "function",
+            "function": {"name": "read_file", "parameters": {"type": "object"}},
+        }],
+        "stream": False,
+    }
+    request = OpenAIDialect().parse_request(raw_payload)
+    tier = _tier("openai")
+    captured: list[bytes] = []
+
+    def capture_transport(url, *, data, headers, timeout):
+        captured.append(data)
+        return json.dumps({
+            "choices": [{"message": {"content": "done"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 400_000, "completion_tokens": 1},
+        }).encode("utf-8")
+
+    backend = RelayBackend(tier, env={"EXAMPLE_KEY": "k"}, transport=capture_transport)
+    built = backend._build_body(request)
+
+    # Zero-copy pass-through for OpenAI-to-OpenAI when strip_reasoning_history is False.
+    assert built["messages"] is raw_messages
+    for idx, msg in enumerate(raw_messages):
+        assert built["messages"][idx] is msg
+
+    assert "".join(backend.generate(request)) == "done"
+    assert len(captured) == 1
+    assert len(captured[0]) > 1_600_000
+    assert captured[0] == json.dumps(built).encode("utf-8")
+
+    # When strip_reasoning_history=True, only mutated assistant messages are copied;
+    # raw_messages and its dicts remain untouched.
+    stripping_backend = RelayBackend(
+        replace(tier, strip_reasoning_history=True),
+        env={"EXAMPLE_KEY": "k"},
+        transport=capture_transport,
+    )
+    stripped_body = stripping_backend._build_body(request)
+    assert stripped_body["messages"] is not raw_messages
+    assert stripped_body["messages"][0] is raw_messages[0]
+    assert stripped_body["messages"][1] is raw_messages[1]
+    assert "reasoning_content" not in stripped_body["messages"][9]
+    assert "reasoning_content" in raw_messages[9]
+
+    # Prepending request.system when no system message exists must not mutate raw_messages.
+    no_sys_messages = raw_messages[1:]
+    req_no_sys = InternalRequest(
+        model="chat",
+        messages=[Message("user", "hi")],
+        system="Injected system prompt",
+        dialect="openai",
+        raw={
+            "model": "chat",
+            "messages": no_sys_messages,
+            "tools": raw_payload["tools"],
+        },
+    )
+    with_sys = backend._build_body(req_no_sys)
+    assert with_sys["messages"] is not no_sys_messages
+    assert with_sys["messages"][0] == {"role": "system", "content": "Injected system prompt"}
+    assert with_sys["messages"][1] is no_sys_messages[0]
+    assert len(no_sys_messages) == len(raw_messages) - 1

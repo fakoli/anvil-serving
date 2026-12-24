@@ -338,7 +338,23 @@ class UsageInvocation:
             self.timings = {"admission_wait_ms": admission_wait_ms, "upstream_duration_ms": upstream_duration_ms,
                             "time_to_first_content_ms": time_to_first_content_ms}
 
-    def capture(self, backend, outcome, error_code=None):
+    @staticmethod
+    def _has_observed_tokens(tokens) -> bool:
+        """True only when ``tokens`` carries measured counts beyond default applicability."""
+        return (
+            tokens.input.source != "unknown"
+            or tokens.output.source != "unknown"
+            or tokens.input.count is not None
+            or tokens.output.count is not None
+            or tokens.input.partial
+            or tokens.output.partial
+            or tokens.uncached_input_tokens is not None
+            or tokens.cache_read_input_tokens is not None
+            or tokens.cache_creation_input_tokens is not None
+            or tokens.reasoning_output_tokens is not None
+        )
+
+    def capture(self, backend, outcome, error_code=None, *, skip_observation: bool = False):
         """Called on the generating thread after closing its upstream iterator."""
         from .decision_log import TokenUsage
         from .usage_store import Observation
@@ -350,7 +366,7 @@ class UsageInvocation:
                     if (observed.input.applicability, observed.output.applicability) != (self.start.input_applicability, self.start.output_applicability):
                         raise ValueError("usage applicability mismatch")
                     self.tokens = observed
-                if self.dispatched is True:
+                if self.dispatched is True and not skip_observation and self._has_observed_tokens(self.tokens):
                     at = self.clock().isoformat(timespec="microseconds").replace("+00:00", "Z")
                     self.store.note_observation(self.start.request_id, Observation(1, at, self.tokens))
             except Exception:

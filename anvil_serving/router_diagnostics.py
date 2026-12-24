@@ -630,3 +630,134 @@ def dispatch_usage(argv=None) -> CommandResult:
         error = TransportError("Router usage error was invalid.", code="router_response_invalid")
         rendered = canonical({"error": {"type": error.code, "message": error.message}}).decode("utf-8")
     return CommandResult(error=error, human_stderr=rendered + "\n")
+
+
+def dispatch_usage_maintenance(argv=None) -> CommandResult:
+    """Local protected usage retention pruning and v5 caller compaction."""
+    from contextlib import nullcontext
+    from datetime import datetime, timezone
+    import os
+    from pathlib import Path
+    from .router.config import ConfigError, load_server_config
+    from .router.keys import KeyStore, KeyStoreError
+    from .router.usage_store import UsageError as StoreUsageError, UsageStore
+
+    parser = argparse.ArgumentParser(prog="anvil-serving router usage", allow_abbrev=False)
+    parser.add_argument("action", choices=("prune", "compact"))
+    parser.add_argument("--store")
+    parser.add_argument("--config")
+    parser.add_argument("--domain-id")
+    parser.add_argument("--detail-days", type=int, default=30)
+    parser.add_argument("--daily-days", type=int, default=365)
+    parser.add_argument("--max-batches", type=int, default=100)
+    parser.add_argument("--batch-size", type=int, default=2000)
+    parser.add_argument("--no-vacuum", action="store_true")
+    parser.add_argument("--confirm", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        store_path = args.store
+        domain_id = args.domain_id
+        cfg = None
+        if args.config is not None:
+            cfg = load_server_config(args.config)
+            if store_path is None:
+                store_path = str(cfg.api_keys_path) if cfg.api_keys_path else None
+            if domain_id is None:
+                domain_id = cfg.usage_domain_id
+        if not store_path:
+            raise UsageError("Provide --store PATH or --config PATH with api_keys_path.", code="invalid_usage_maintenance")
+
+        def _custody(store: KeyStore):
+            if (
+                cfg is not None
+                and os.name == "posix"
+                and cfg.router_owner_id
+                and cfg.router_owner_roster == (cfg.router_owner_id,)
+                and cfg.admission_state_path
+                and cfg.api_keys_path
+                and Path(cfg.api_keys_path).expanduser().absolute() == store.path
+            ):
+                return store._offline_custody(cfg, allow_retained=True)
+            if os.name == "posix" and any(
+                os.path.lexists(str(store.path) + suffix) for suffix in (".router-owner", ".sqlite-policy")
+            ):
+                raise UsageError(
+                    "Router-owned store requires --config PATH matching the bound router owner.",
+                    code="invalid_usage_maintenance",
+                )
+            return nullcontext()
+
+        if args.action == "prune":
+            if not domain_id:
+                raise UsageError("Provide --domain-id ID or --config PATH with usage_domain_id.", code="invalid_usage_maintenance")
+            if not 1 <= args.detail_days <= 3660:
+                raise UsageError("--detail-days must be between 1 and 3660.", code="invalid_usage_maintenance")
+            if not args.detail_days <= args.daily_days <= 3660:
+                raise UsageError("--daily-days must be between --detail-days and 3660.", code="invalid_usage_maintenance")
+            if not 1 <= args.max_batches <= 10_000:
+                raise UsageError("--max-batches must be between 1 and 10000.", code="invalid_usage_maintenance")
+            if not args.confirm:
+                preview = {
+                    "action": "prune",
+                    "dry_run": True,
+                    "store": store_path,
+                    "domain_id": domain_id,
+                    "detail_days": args.detail_days,
+                    "daily_days": args.daily_days,
+                    "max_batches": args.max_batches,
+                }
+                return CommandResult(data=preview, human_stdout=json.dumps(preview, indent=2) + "\n")
+            store = KeyStore(store_path)
+            usage = UsageStore(store)
+            now_utc = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+            total_detail = 0
+            total_daily = 0
+            batches = 0
+            last = {}
+            with _custody(store):
+                for _ in range(args.max_batches):
+                    last = usage.prune(now_utc, domain_id=domain_id, detail_days=args.detail_days, daily_days=args.daily_days)
+                    batches += 1
+                    total_detail += last["detail_deleted"]
+                    total_daily += last["daily_deleted"]
+                    if not last.get("more"):
+                        break
+            data = {
+                "action": "prune",
+                "dry_run": False,
+                "domain_id": domain_id,
+                "batches": batches,
+                "detail_deleted": total_detail,
+                "daily_deleted": total_daily,
+                "detail_floor_utc": last.get("detail_floor_utc"),
+                "daily_floor_utc": last.get("daily_floor_utc"),
+                "more": bool(last.get("more")),
+            }
+            return CommandResult(data=data, human_stdout=json.dumps(data, indent=2) + "\n")
+
+        # compact
+        if not 1 <= args.batch_size <= 50_000:
+            raise UsageError("--batch-size must be between 1 and 50000.", code="invalid_usage_maintenance")
+        if not args.confirm:
+            preview = {
+                "action": "compact",
+                "dry_run": True,
+                "store": store_path,
+                "vacuum": not args.no_vacuum,
+                "batch_size": args.batch_size,
+            }
+            return CommandResult(data=preview, human_stdout=json.dumps(preview, indent=2) + "\n")
+        store = KeyStore(store_path)
+        usage = UsageStore(store)
+        with _custody(store):
+            result = usage.compact(deduplicate=True, vacuum=not args.no_vacuum, batch_size=args.batch_size)
+        data = {"action": "compact", "dry_run": False, **result}
+        return CommandResult(data=data, human_stdout=json.dumps(data, indent=2) + "\n")
+    except (StoreUsageError, KeyStoreError, ConfigError) as exc:
+        err = UsageError(str(exc), code=getattr(exc, "code", "accounting_unavailable"))
+    except OperatorError as exc:
+        err = exc
+    except (ValueError, TypeError, OSError) as exc:
+        err = UsageError(str(exc) or "Invalid usage maintenance arguments.", code="invalid_usage_maintenance")
+    body = {"error": {"type": err.code, "message": err.message}}
+    return CommandResult(error=err, human_stderr=json.dumps(body) + "\n")
