@@ -806,6 +806,26 @@ def _validate_endpoint(
         for key in ("voice_id", "language"):
             if key in table:
                 _string(table, key)
+        voice_pool = None
+        if "voice_pool" in table:
+            raw_pool = table["voice_pool"]
+            if not isinstance(raw_pool, list) or not raw_pool or any(
+                not isinstance(item, str) or not item.strip() for item in raw_pool
+            ):
+                raise ConfigError("voice.tts.voice_pool must be a non-empty list of non-empty strings")
+            voice_pool = [item.strip() for item in raw_pool]
+            reserved = [v for v in voice_pool if v.lower() in {"cycle", "random", "default"}]
+            if reserved:
+                raise ConfigError(
+                    "voice.tts.voice_pool entries must be concrete voice ids, not selection modes: %s"
+                    % ", ".join(reserved)
+                )
+        if "voice_selection" in table:
+            mode = _string(table, "voice_selection")
+            if mode not in {"fixed", "cycle", "random"}:
+                raise ConfigError("voice.tts.voice_selection must be one of fixed, cycle, random")
+            if mode in {"cycle", "random"} and not voice_pool:
+                raise ConfigError("voice.tts.voice_selection = %r requires a non-empty voice.tts.voice_pool" % mode)
 
 
 def _validate_native_lifecycle(table: dict, name: str, lifecycle: str, parsed_base_url: urllib.parse.ParseResult) -> None:

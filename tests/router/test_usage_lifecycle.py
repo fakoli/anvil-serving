@@ -173,10 +173,10 @@ def test_v3_upgrade_preserves_resolved_route_association(store):
     assert usage.start(start, authority_scope=scope, route_association=BOUND_ROUTE) == "started"
     with usage.key_store._connect() as db:
         db.execute("PRAGMA user_version=3")
-    assert usage.migrate() == {"schema_version": 4, "migrated": True}
-    assert usage.migrate() == {"schema_version": 4, "migrated": False}
+    assert usage.migrate() == {"schema_version": 5, "migrated": True}
+    assert usage.migrate() == {"schema_version": 5, "migrated": False}
     with usage.key_store._connect() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
         assert db.execute("SELECT route_association FROM usage_starts").fetchone()[0] == BOUND_ROUTE.to_json()
 
 

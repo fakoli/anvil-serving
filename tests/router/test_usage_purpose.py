@@ -6,7 +6,7 @@ import pytest
 
 from anvil_serving.router.identity import EndUser, forwarded_caller
 from anvil_serving.router.purpose import PurposeRouter, child_request_start
-from anvil_serving.router.usage_store import Observation, RequestStart, RouteAssociation, Terminal
+from anvil_serving.router.usage_store import Observation, RouteAssociation, Terminal
 from tests.router.test_embeddings import EMBED_PM, RERANK_PM
 from tests.router.test_usage_lifecycle import AT, END, rows, start_at, store as store
 from tests.router.key_fixtures import tmp_path as tmp_path
@@ -55,5 +55,5 @@ def test_actual_declared_child_fixture_preserves_caller_grant_and_counts_consump
         assert all(r["actor_id"] == "purpose_fixture" and r["binding_revision"] == 1 and
                    r["end_user_subject"] == "subject_fixture" and r["grant_reference"] == metadata["key_id"] and
                    r["grant_policy_digest"] == caller.grant.policy_digest for r in groups)
-    saved = [RequestStart.from_json(r["start_payload"]) for r in rows(usage, "usage_starts")]
+    saved = [usage.decode_start(r["start_payload"]) for r in rows(usage, "usage_starts")]
     assert all(v.caller == caller for v in saved)

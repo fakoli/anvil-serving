@@ -170,7 +170,7 @@ api_keys_path = "/var/lib/anvil-serving/router-keys/keys.sqlite3"
 For the standard Compose deployment, use the dedicated durable
 `anvil-router-keys:/var/lib/anvil-serving/router-keys` mount from the updated
 Compose template. The image seeds it with the router user and private permissions.
-For an existing installation, update only the router image to `anvil-serving:3.7.0`
+For an existing installation, update only the router image to `anvil-serving:3.8.1`
 and add the following entries to the existing operator-home `docker-compose.yml`
 once, retaining its other services, ports, and settings. Do not rerun `init` over
 customized configuration to acquire this mount.
@@ -186,7 +186,7 @@ volumes:
 
 This is a partial configuration delta; merge these entries into the existing
 `services.router.volumes` list and top-level `volumes` mapping. After building or
-installing the 3.7.0 image, preview and recreate the router while retaining its
+installing the 3.8.1 image, preview and recreate the router while retaining its
 current installed router configuration:
 
 ```bash
@@ -569,10 +569,14 @@ Use the supported operator commands:
 anvil-serving router usage active
 anvil-serving router usage recent
 anvil-serving router usage query --granularity cumulative
+anvil-serving router usage prune --config router.toml --detail-days 30 --confirm
+anvil-serving router usage compact --config router.toml --confirm
 anvil-serving router keys bind --key-id key_fixture --kind human --owner-id human_fixture --expected-revision 0 --dry-run
 anvil-serving router keys backup --out /protected/snapshots/router.sqlite3
 anvil-serving router keys restore --snapshot /protected/snapshots/router.sqlite3 --out /protected/restore/router.sqlite3
 ```
+
+`router usage prune` deletes resolved per-request detail rows older than `--detail-days` (default `30`, valid `1..3660`) and daily rollup rows older than `--daily-days` (default `365`, valid `--detail-days..3660`) in bounded 200-row batches (`--max-batches`, default `100`) while preserving exact `usage_cumulative` rollups. `router usage compact` deduplicates legacy inline v4 caller snapshots into the v5 `usage_callers` table (`--batch-size`, default `2000`), removes orphaned caller entries, and runs `VACUUM` unless `--no-vacuum` is set. Both commands preview by default and require `--confirm` to mutate a migrated v5 store.
 
 `router-diagnostics.toml` loads automatically from the operator configuration home.
 Save the non-secret router origin, timeout and a protected raw-token file reference:

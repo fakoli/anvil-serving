@@ -2114,7 +2114,7 @@ def _offline_router_start(*, _legacy_incarnation=None):
     settings = load_server_config(DEFAULT_INSTALLED_CONFIG)
     store = KeyStore(settings.api_keys_path)
     with store._offline_custody(settings, allow_retained=True), store._connect() as db:
-        if store.version != 4:
+        if store.version != 5:
             raise ValueError('router_accounting_migration_required')
         _validate_schema(db)
         from .router.usage_store import UsageStore
@@ -2129,7 +2129,7 @@ def _offline_router_start(*, _legacy_incarnation=None):
             legacy = legacy_frontier(store)
             require(legacy is not None and db.execute('SELECT count(*) FROM usage_runs').fetchone()==(0,)
                 and _private_json(Path(str(store.path)+'.maintenance-legacy.json'))['receipt']['stopped']==_legacy_incarnation)
-    result = {'schema': 'router-offline-start/v1', 'offline': True, 'schema_version': 4}
+    result = {'schema': 'router-offline-start/v1', 'offline': True, 'schema_version': 5}
     if _legacy_incarnation is not None: result['legacy_receipt_sha256']=legacy
     return result
 
@@ -2353,11 +2353,22 @@ def _offline_compose_roster(compose, service, container, *, _run, env_file=None,
             _verify_compose_target(compose, service, custody, _run=_run, env_file=env_file, execution_env=execution_env,
                                    exclude_oneoff=helper_id)
     else:
-        selected_ids = read([*_compose_argv(compose, env_file=env_file), 'ps', '--all', '--quiet', service]).split()
-        if helper_id is not None:
-            if selected_ids.count(helper_id) != 1:
-                raise ValueError('router_offline_helper_unknown')
-            selected_ids.remove(helper_id)
+        if _metadata_only:
+            selected_ids = read([
+                'docker', 'ps', '--all', '--quiet', '--no-trunc',
+                '--filter', 'label=com.docker.compose.project=' + DEFAULT_COMPOSE_PROJECT,
+                '--filter', 'label=com.docker.compose.service=' + service,
+            ]).split()
+            if helper_id is not None and _reboot_helper is None:
+                if selected_ids.count(helper_id) != 1:
+                    raise ValueError('router_offline_helper_unknown')
+                selected_ids.remove(helper_id)
+        else:
+            selected_ids = read([*_compose_argv(compose, env_file=env_file), 'ps', '--all', '--quiet', service]).split()
+            if helper_id is not None:
+                if selected_ids.count(helper_id) != 1:
+                    raise ValueError('router_offline_helper_unknown')
+                selected_ids.remove(helper_id)
         if selected_ids:
             raise ValueError('router_offline_target_mismatch')
     result = {'rendered': rendered, 'roster': rows, 'target': custody}
@@ -2748,7 +2759,7 @@ def require_router_offline(compose, service, *, container=DEFAULT_CONTAINER, _ru
                 f'print(json.dumps(_offline_router_start(_legacy_incarnation={_legacy_incarnation!r}),sort_keys=True))')
         receipt = _offline_compose_run(compose, service, container, code, _run=_run,
                                       env_file=env_file, execution_env=execution_env, _owner_state_only=True)
-        expected = {'schema': 'router-offline-start/v1', 'offline': True, 'schema_version': 4}
+        expected = {'schema': 'router-offline-start/v1', 'offline': True, 'schema_version': 5}
         if _legacy_incarnation is not None:
             legacy = receipt.get('legacy_receipt_sha256') if type(receipt) is dict else None
             if type(legacy) is not str or not re.fullmatch('[0-9a-f]{64}',legacy):
@@ -2786,8 +2797,8 @@ def migrate_router_offline(compose, backup_out, *, env_file=None, _run=subproces
     if maintenance_receipt is not None and _container_incarnation(DEFAULT_CONTAINER,_run=_run,stopped=True) != legacy['stopped']:
         raise ValueError('router_legacy_incarnation_changed')
     if (type(result) is not dict or set(result) != {'schema_version', 'migrated', 'backup_schema_version', 'offline'} | ({'journal_mode', 'checkpoint_frames'} if journal_mode else set()) | ({'legacy_receipt_sha256'} if legacy else set())
-            or result['schema_version'] != 4 or type(result['migrated']) is not bool
-            or result['backup_schema_version'] not in {1, 2, 3, 4} or result['offline'] is not True
+            or result['schema_version'] != 5 or type(result['migrated']) is not bool
+            or result['backup_schema_version'] not in {1, 2, 3, 4, 5} or result['offline'] is not True
             or journal_mode and (result['journal_mode'] != 'wal' or type(result['checkpoint_frames']) is not int
                                 or not 0 <= result['checkpoint_frames'] < 2**53)):
         raise ValueError('router_offline_migration_refused')

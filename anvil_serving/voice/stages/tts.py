@@ -51,14 +51,16 @@ import base64
 import http.client
 import json
 import re
+import secrets
 import socket
 import ssl
+import threading
 import uuid
 import urllib.parse
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterator, Mapping, Optional
+from dataclasses import dataclass, replace
+from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Sequence, Tuple
 
 from ..cancel_scope import CancelScope
 from ..messages import (
@@ -79,8 +81,41 @@ GEPARD_TTS_PROTOCOL = "gepard"
 MAX_TTS_GENERATION_TOKENS = 8192
 MAX_TTS_STREAMING_INTERVAL_SECONDS = 60.0
 _TTS_PROTOCOLS = {OPENAI_TTS_PROTOCOL, CARTESIA_TTS_PROTOCOL, GEPARD_TTS_PROTOCOL}
+_TTS_VOICE_SELECTIONS = frozenset({"fixed", "cycle", "random"})
 _PRE_AUDIO_STREAM_RETRY_ATTEMPTS = 1
 _TTS_FALLBACK_SEPARATOR_RE = re.compile(r"[-/\\]+")
+
+
+class VoicePoolSelector:
+    """Thread-safe voice selector supporting fixed, round-robin cycle, and random modes."""
+
+    def __init__(
+        self,
+        voices: Sequence[str],
+        *,
+        mode: str = "cycle",
+        chooser: Optional[Callable[[Sequence[str]], str]] = None,
+    ) -> None:
+        cleaned = tuple(v.strip() for v in voices if isinstance(v, str) and v.strip())
+        if not cleaned:
+            raise ValueError("voice pool must contain at least one non-empty voice id")
+        if mode not in _TTS_VOICE_SELECTIONS:
+            raise ValueError("voice_selection must be one of fixed, cycle, random")
+        self.voices: Tuple[str, ...] = cleaned
+        self.mode = mode
+        self._chooser = chooser or secrets.choice
+        self._lock = threading.Lock()
+        self._cursor = 0
+
+    def next_voice(self) -> str:
+        if self.mode == "fixed":
+            return self.voices[0]
+        if self.mode == "random":
+            return self._chooser(self.voices)
+        with self._lock:
+            selected = self.voices[self._cursor % len(self.voices)]
+            self._cursor += 1
+        return selected
 
 
 @dataclass
@@ -97,12 +132,25 @@ class TTSStageConfig:
     target_sample_rate: int = 16000    # normalized rate emitted on AudioOut
     chunk_bytes: int = 4096            # incremental read granularity
     voice_id: Optional[str] = None      # declared OpenAI voice or Cartesia/Gepard voice uuid
+    voice_pool: Tuple[str, ...] = ()    # optional pool of voice ids for cycle/random per-turn selection
+    voice_selection: str = "fixed"      # "fixed" | "cycle" | "random"
     language: Optional[str] = None      # declared optional language conditioning
     stream: bool = True                # explicit OpenAI request mode; False permits buffered adapters
     max_tokens: Optional[int] = None    # optional explicit OpenAI generation cap; omit for server default
     streaming_interval: Optional[float] = None  # optional seconds of audio per streamed chunk; omit for server default
 
     def __post_init__(self) -> None:
+        if isinstance(self.voice_pool, list):
+            self.voice_pool = tuple(self.voice_pool)
+        if not isinstance(self.voice_pool, tuple) or any(
+            not isinstance(v, str) or not v.strip() for v in self.voice_pool
+        ):
+            raise ValueError("TTS voice_pool must be a sequence of non-empty strings")
+        self.voice_pool = tuple(v.strip() for v in self.voice_pool)
+        if self.voice_selection not in _TTS_VOICE_SELECTIONS:
+            raise ValueError("TTS voice_selection must be one of fixed, cycle, random")
+        if self.voice_selection in ("cycle", "random") and not self.voice_pool:
+            raise ValueError("TTS voice_selection=%r requires a non-empty voice_pool" % self.voice_selection)
         if self.max_tokens is not None and (
             isinstance(self.max_tokens, bool)
             or not isinstance(self.max_tokens, int)
@@ -431,12 +479,35 @@ class TTSStage(BaseStage):
         cancel_scope: Optional[CancelScope] = None,
         config: Optional[TTSStageConfig] = None,
         stream_fn: Optional[StreamFn] = None,
+        voice_selector: Optional[VoicePoolSelector] = None,
     ) -> None:
         super().__init__(in_queue, out_queues)
         self.cancel_scope = cancel_scope or CancelScope()
         self.config = config or TTSStageConfig()
         self._stream_fn: StreamFn = stream_fn or stream_speech
         self._pre_audio_stream_retry_attempts = _PRE_AUDIO_STREAM_RETRY_ATTEMPTS
+        if voice_selector is not None:
+            self._voice_selector: Optional[VoicePoolSelector] = voice_selector
+        elif self.config.voice_pool and (
+            self.config.voice_selection in ("cycle", "random")
+            or self.config.voice_id is None
+        ):
+            self._voice_selector = VoicePoolSelector(
+                self.config.voice_pool, mode=self.config.voice_selection
+            )
+        else:
+            self._voice_selector = None
+        self._active_turn_id: Optional[Any] = None
+        self._active_turn_voice: Optional[str] = None
+
+    def _config_for_turn(self, turn_id: Any) -> TTSStageConfig:
+        """Keep one consistent voice across every sentence chunk in the same turn."""
+        if self._voice_selector is None:
+            return self.config
+        if turn_id is None or turn_id != self._active_turn_id or self._active_turn_voice is None:
+            self._active_turn_id = turn_id
+            self._active_turn_voice = self._voice_selector.next_voice()
+        return replace(self.config, voice_id=self._active_turn_voice)
 
     def process(self, item: Any):
         if isinstance(item, (EndOfResponse, LLMToolCall)):
@@ -447,6 +518,7 @@ class TTSStage(BaseStage):
         if self.cancel_scope.is_stale(item.generation):
             return  # superseded by a barge-in before synthesis even started
 
+        turn_config = self._config_for_turn(item.turn_id)
         candidate_texts = [item.text]
         fallback = _fallback_tts_text(item.text)
         if fallback is not None:
@@ -459,7 +531,7 @@ class TTSStage(BaseStage):
                 emitted_audio = False
                 leftover = b""
                 try:
-                    for chunk in self._stream_fn(text, self.config):
+                    for chunk in self._stream_fn(text, turn_config):
                         if self.cancel_scope.is_stale(item.generation):
                             return  # barge-in mid-synthesis: abort, drop further audio
                         data = leftover + chunk

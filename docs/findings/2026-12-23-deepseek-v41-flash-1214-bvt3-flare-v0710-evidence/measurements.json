@@ -1,0 +1,67 @@
+{
+  "schema": "anvil-serving.benchmark-measurements/v1",
+  "comparison": "Eidonix BVT v3.1 (2.42 bpw, DCP=2, C=32) and WARMIND BVT3.1 DUO v3.5 (2.42 bpw, DCP=1, C=16) on Flare v0.7.10 vs Dec 20 TrellisMX 2.35 bpw QAD on patched Flare v0.7.7",
+  "sources": {
+    "v077_qad": "../2026-12-20-deepseek-v41-flash-1214-qad-flare-v077-evidence/raw/v077-standard.json",
+    "eidonix_bvt3_v0710": "raw/eidonix-bvt3-standard.json",
+    "eidonix_c32_probe": "raw/eidonix-c32-probe.json",
+    "warmind_bvt31_duo_v0710": "raw/warmind-bvt31-duo-standard.json",
+    "promoted_cache_patch_smoke": "raw/promoted-cache-patch-smoke.json"
+  },
+  "capacity": {
+    "startup_seconds_v077_qad": 23.1,
+    "startup_seconds_eidonix_promoted": 23.5,
+    "startup_seconds_eidonix_with_verify_weights": 90.7,
+    "startup_seconds_warmind_with_verify_weights": 100.0,
+    "kv_cache_tokens_v077_qad": 10252672,
+    "kv_cache_tokens_eidonix_bvt3": 18961664,
+    "kv_cache_tokens_warmind_bvt31_duo": 8696960,
+    "kv_cache_eidonix_vs_v077_pct": 84.94,
+    "kv_cache_warmind_vs_v077_pct": -15.17,
+    "cgroup_steady_gib_promoted": 77.82,
+    "cgroup_peak_gib_promoted": 77.82,
+    "oom_events": 0
+  },
+  "prefill": [
+    {
+      "context": 32768,
+      "v077_qad_tok_s": 22488.0,
+      "eidonix_bvt3_tok_s": 22040.0,
+      "eidonix_delta_pct": -1.99,
+      "warmind_bvt31_tok_s": 22024.0,
+      "warmind_delta_pct": -2.06
+    },
+    {
+      "context": 131072,
+      "v077_qad_tok_s": 22605.0,
+      "eidonix_bvt3_tok_s": 22828.0,
+      "eidonix_delta_pct": 0.99,
+      "warmind_bvt31_tok_s": 22947.0,
+      "warmind_delta_pct": 1.51
+    }
+  ],
+  "decode": [
+    {"concurrency": 1, "context": 0, "v077_qad_tok_s": 197.74, "eidonix_bvt3_tok_s": 215.49, "eidonix_delta_pct": 8.98, "warmind_bvt31_tok_s": 214.25, "warmind_delta_pct": 8.35, "capacity_limited": false},
+    {"concurrency": 1, "context": 65536, "v077_qad_tok_s": 196.17, "eidonix_bvt3_tok_s": 220.28, "eidonix_delta_pct": 12.29, "warmind_bvt31_tok_s": 214.40, "warmind_delta_pct": 9.30, "capacity_limited": false},
+    {"concurrency": 1, "context": 131072, "v077_qad_tok_s": 193.70, "eidonix_bvt3_tok_s": 213.89, "eidonix_delta_pct": 10.42, "warmind_bvt31_tok_s": 203.23, "warmind_delta_pct": 4.92, "capacity_limited": false},
+    {"concurrency": 8, "context": 0, "v077_qad_tok_s": 563.11, "eidonix_bvt3_tok_s": 768.04, "eidonix_delta_pct": 36.39, "warmind_bvt31_tok_s": 764.53, "warmind_delta_pct": 35.77, "capacity_limited": false},
+    {"concurrency": 8, "context": 65536, "v077_qad_tok_s": 553.70, "eidonix_bvt3_tok_s": 764.11, "eidonix_delta_pct": 38.00, "warmind_bvt31_tok_s": 761.95, "warmind_delta_pct": 37.61, "capacity_limited": false},
+    {"concurrency": 8, "context": 131072, "v077_qad_tok_s": 547.52, "eidonix_bvt3_tok_s": 767.21, "eidonix_delta_pct": 40.12, "warmind_bvt31_tok_s": 760.97, "warmind_delta_pct": 38.99, "capacity_limited": false},
+    {"concurrency": 16, "context": 0, "v077_qad_tok_s": 800.84, "eidonix_bvt3_tok_s": 1078.71, "eidonix_delta_pct": 34.70, "warmind_bvt31_tok_s": 1141.58, "warmind_delta_pct": 42.55, "capacity_limited": false},
+    {"concurrency": 16, "context": 65536, "v077_qad_tok_s": 786.74, "eidonix_bvt3_tok_s": 1072.79, "eidonix_delta_pct": 36.36, "warmind_bvt31_tok_s": 1112.71, "warmind_delta_pct": 41.43, "capacity_limited": false},
+    {"concurrency": 16, "context": 131072, "v077_qad_tok_s": 779.46, "eidonix_bvt3_tok_s": 1090.05, "eidonix_delta_pct": 39.85, "warmind_bvt31_tok_s": 1112.52, "warmind_delta_pct": 42.73, "capacity_limited": false}
+  ],
+  "eidonix_c32_probe": [
+    {"concurrency": 32, "context": 0, "aggregate_tok_s": 1525.3, "errors": 0, "exact_loops": 0},
+    {"concurrency": 32, "context": 65536, "aggregate_tok_s": 1502.0, "errors": 0, "exact_loops": 0},
+    {"concurrency": 32, "context": 131072, "aggregate_tok_s": 1500.2, "errors": 0, "exact_loops": 0}
+  ],
+  "promoted_cache_patch_smoke": {
+    "prompt_tokens": 6048,
+    "cold_salt_a_cache_n": 0,
+    "warm_salt_a_cache_n": 6046,
+    "warm_salt_a_cache_gpu_n": 6046,
+    "warm_salt_a_cache_host_n": 0,
+    "isolated_salt_b_cache_n": 0
+  }
+}

@@ -546,10 +546,10 @@ def test_managed_offline_migration_limits_roster_to_owner_state(monkeypatch):
     captured = {}
     monkeypatch.setattr(router_manage, "_compose_execution_env", lambda *args, **kwargs: None)
     monkeypatch.setattr(router_manage, "_offline_compose_run", lambda *args, **kwargs: captured.update(kwargs) or {
-        "schema_version": 4, "migrated": True, "backup_schema_version": 1, "offline": True,
+        "schema_version": 5, "migrated": True, "backup_schema_version": 1, "offline": True,
     })
     assert router_manage.migrate_router_offline("synthetic.yml", "/var/lib/anvil-serving/router-keys/before.sqlite3") == {
-        "schema_version": 4, "migrated": True, "backup_schema_version": 1, "offline": True,
+        "schema_version": 5, "migrated": True, "backup_schema_version": 1, "offline": True,
     }
     assert captured["_owner_state_only"] is True
 

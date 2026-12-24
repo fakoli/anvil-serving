@@ -950,8 +950,9 @@ before creating the listener. `managed_owner_scope` produces bounded authority
 from that exclusive native producer, verifies the actual physical owner and every
 retained run, and refuses foreign/live/unknown predecessors. Query parameters and
 fixtures cannot produce this authority. No database/schema is initialized or
-migrated during startup. A two-second bounded authority lease covers the existing
-one-second writer wait; collected queries still clamp to actual collection time.
+migrated during startup. A bounded authority lease (`max(2, int(_ROUTER_WRITER_WAIT_SECONDS) + 2)`
+seconds, 7 seconds with the 5-second router writer wait) covers the group-commit
+writer wait; collected queries still clamp to actual collection time.
 
 All exposed chat dialect/mode paths retain a handler permit through final flush;
 managed chat retains it until the real worker finishes and drain additionally

@@ -1,0 +1,16 @@
+{
+  "schema": "anvil-serving.run-plan/v1",
+  "campaign_id": "2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710",
+  "goal": "Evaluate Eidonix BVT v3.1 (2.42 bpw, DCP=2, C=32) and WARMIND BVT3.1 DUO v3.5 (2.42 bpw, DCP=1, C=16) back-to-back on Flare v0.7.10 against the Dec 20 TrellisMX 2.35 bpw QAD baseline, then promote the owner-selected winner on patched Flare v0.7.10.",
+  "gates": [
+    "core_preflight_128k_needle_20_tools",
+    "vision_and_ocr",
+    "quality_3x_32768",
+    "lil_standard_1_no_upload",
+    "eidonix_c32_sustained_decode_probe",
+    "warmind_live_duo_core_parameters_smoke",
+    "promoted_cache_salt_and_cache_gpu_host_timing_smoke",
+    "routed_llm_primary_vision_general_and_unknown_alias_404"
+  ],
+  "rollback_preserved": true
+}

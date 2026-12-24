@@ -9,7 +9,7 @@ We upgraded `Primary Node` (`2× RTX PRO 6000 Blackwell Max-Q`, 300 W each, 256 
 · [Exact configuration](2026-12-20-deepseek-v41-flash-1214-qad-flare-v077-evidence/configuration.json)
 · [Derived measurements](2026-12-20-deepseek-v41-flash-1214-qad-flare-v077-evidence/measurements.json)
 
-This December 20, 2026 finding follows the [December 17 QAD comparison](2026-12-17-deepseek-v41-flash-1214-qad.md). Tests addressed the direct online endpoint (`127.0.0.1`), followed by routed `llm.primary` acceptance and an unknown-alias HTTP `404` check. The `0.7.5-lil-dcp` recipe remains retained for rollback.
+This December 20, 2026 finding follows the [December 17 QAD comparison](2026-12-17-deepseek-v41-flash-1214-qad.md) and was subsequently superseded as primary by the [December 23 BVT v3.1 and patched Flare `v0.7.10` evaluation](2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710.md), which retains this `v0.7.7` QAD recipe for rollback. Tests addressed the direct online endpoint (`127.0.0.1`), followed by routed `llm.primary` acceptance and an unknown-alias HTTP `404` check. The `0.7.5-lil-dcp` recipe remains retained for rollback.
 
 ## What changed
 

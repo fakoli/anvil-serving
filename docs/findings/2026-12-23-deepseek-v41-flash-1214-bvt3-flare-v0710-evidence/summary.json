@@ -1,0 +1,93 @@
+{
+  "schema": "anvil-serving.benchmark-decision-summary/v1",
+  "campaign_id": "2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710",
+  "complete": true,
+  "identity": {
+    "model": "DeepSeek V4.1 Flash 1214 (Eidonix BVT v3.1 2.42 bpw)",
+    "engine": "Flare v0.7.10 (94820e10a3 + 22ca7b2d8b) · DCP=2 TP2",
+    "quantization": "BVT v3.1 2.42 bpw · FP8 KV",
+    "hardware": "2x RTX PRO 6000 Blackwell Max-Q"
+  },
+  "workload": {
+    "scope": "Back-to-back LIL standard/1 timed-stream comparison (no upload) of Eidonix BVT3 (DCP=2, C=32) and WARMIND BVT3.1 DUO v3.5 (DCP=1, C=16) on Flare v0.7.10 vs Dec 20 TrellisMX 2.35 bpw QAD on Flare v0.7.7, plus Eidonix C=32 decode probe, 3x 32K quality, vision/OCR, and promoted cache-salt timing smoke.",
+    "context_tokens": [0, 65536, 131072],
+    "concurrency": [1, 8, 16, 32]
+  },
+  "measurement": {
+    "path": "Direct online endpoint for both evaluation arms, then direct and routed acceptance on promoted primary",
+    "warm_cold_state": "Cold standard prefill; warmed nonempty standard decode and C=32 probe; cold/warm/isolated cache-salt smoke",
+    "sample_count": 25,
+    "statistics": [
+      "11/11 LIL standard/1 cells complete per BVT3.1 arm (0 errors, 0 preemptions, 0 PCIe replays)",
+      "3/3 Eidonix C=32 sustained decode cells (0K/64K/128K, 0 errors, 0 exact loops)",
+      "9/9 repeated 32K quality attempts per arm (intelligence, tool x3, 0 truncations)",
+      "3 promoted cache-salt + cache_gpu_n/cache_host_n timing smoke requests"
+    ]
+  },
+  "headline_results": [
+    {
+      "metric": "C16 decode",
+      "value": 1090.1,
+      "unit": "tok/s",
+      "condition": "Eidonix BVT3 · 128K · +39.8% vs 2.35 bpw QAD"
+    },
+    {
+      "metric": "C32 decode",
+      "value": 1525.3,
+      "unit": "tok/s",
+      "condition": "Eidonix BVT3 · empty ctx · 1,500.2 at 128K"
+    },
+    {
+      "metric": "KV cache",
+      "value": 18961664,
+      "unit": "tokens",
+      "condition": "Pure VRAM (DCP=2) · +84.9% vs 2.35 bpw QAD"
+    },
+    {
+      "metric": "Single stream",
+      "value": 220.3,
+      "unit": "tok/s",
+      "condition": "Eidonix BVT3 · 64K · +12.3% vs 2.35 bpw QAD"
+    }
+  ],
+  "gates": [
+    "Core preflight (smoke, JSON, 128K needle, 20-tool batch) passed on both arms and promoted primary",
+    "Native vision and OCR (image, ocr) passed on both arms and promoted primary",
+    "Repeated quality (intelligence, tool x3 at 32,768 cap) passed 9/9 with 0 truncations on both arms",
+    "LIL standard/1 completed 11/11 cells with 0 errors, 0 preemptions, and 0 PCIe replays on both arms",
+    "Eidonix C=32 sustained decode completed 3/3 cells (1,525.3 / 1,502.0 / 1,500.2 tok/s at 0K/64K/128K)",
+    "Promoted patched v0.7.10 cache_salt + cache_gpu_n/cache_host_n smoke passed (cold 0/0/0, warm 6046/6046/0, isolated 0/0/0)",
+    "Routed llm.primary, routed vision.general, and unknown-alias HTTP 404 passed"
+  ],
+  "failures": [],
+  "limitations": [
+    "Single LIL standard/1 run per arm; small deltas (such as -2.0% at 32K prefill) may reflect run-to-run variation.",
+    "LIL standard/1 and 3x 32K quality ran on stock Flare v0.7.10 immediately prior to promotion; the promoted image adds the audited 14-line cache_gpu_n/cache_host_n timing patch (22ca7b2d8b) verified by Helios unit tests and live cache_salt smoke.",
+    "Eidonix BVT v3.1 is zero-QAD PTQ; broad coding/SWE benchmarks were not re-run in this window (external publisher llm-tasks-v1 scores remain external priors).",
+    "Router aliases, context, output, reasoning, and vision limits did not change; automated fleet capture convergence remains harness_convergence_pending."
+  ],
+  "decision": {
+    "evidence_labels": ["functional", "capacity", "quality"],
+    "decision_labels": ["current", "promoted"],
+    "promotion_authorized": true,
+    "next_gate": "Keep Dec 20 2.35 bpw QAD on patched Flare v0.7.7 intact as rollback; WARMIND BVT3.1 DUO v3.5 remains a qualified C=16 challenger with live DUO steering."
+  },
+  "evidence": [
+    "configuration.json",
+    "measurements.json",
+    "raw/eidonix-bvt3-standard.json",
+    "raw/eidonix-c32-probe.json",
+    "raw/warmind-bvt31-duo-standard.json",
+    "raw/promoted-cache-patch-smoke.json",
+    "restoration.json",
+    "coverage-and-gaps.md"
+  ],
+  "timed_stream_workload": {
+    "protocol": "LIL standard/1 + C=32 decode probe",
+    "decode_context_tokens": [0, 65536, 131072],
+    "prefill_context_tokens": [32768, 131072],
+    "concurrency": [1, 8, 16, 32],
+    "generated_record_scope": "Not indexed by the Anvil native-artifact capacity scanner; full three-arm table and sanitized native results are retained."
+  },
+  "capacity_plot_exclusion_reason": "Single timed-stream run per arm; see three-arm matched comparison table in the finding."
+}

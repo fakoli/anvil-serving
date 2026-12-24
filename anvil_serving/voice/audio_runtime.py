@@ -20,6 +20,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import secrets
 import stat
 import sys
 import threading
@@ -35,6 +36,7 @@ MLX_MEMORY_VERSION = "0.32.3"
 REVIEWED_PINS = {
     (MLX_AUDIO_VERSION, MLX_AUDIO_COMMIT): MLX_MEMORY_VERSION,
     ("0.6.10", "602f00a469c025b8f48d6d95565f593aa49e12b6"): "0.32.5",
+    ("0.6.13", "5dbdf617b5d130fc4187f0267d46ad18fd6096b7"): "0.33.0",
 }
 _MAX_CACHE_LIMIT_MIB = 1024 * 1024
 _SOURCE_URL = "https://github.com/Blaizzy/mlx-audio"
@@ -42,11 +44,296 @@ _REVISION = re.compile(r"[0-9a-f]{40}\Z")
 _BLOB = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 _MAX_ENTRIES = 20_000
 _MAX_CONFIG_BYTES = 8 * 1024**2
+_MAX_VOICE_ENTRIES = 256
+_MAX_SPEECH_REQUEST_BYTES = 2 * 1024**2
+_VOICE_CATALOG_SCHEMA = "voice-catalog/v1"
+_VOICE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}\Z")
+_VOICE_ALIAS_RE = re.compile(r"^(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9._-]{0,63}\Z")
+_RESERVED_VOICE_MODES = frozenset({"default", "cycle", "random"})
+_SUPPORTED_VOICE_MODES = ("fixed", "cycle", "random")
+_ALLOWED_VOICE_FILE_SUFFIXES = (".safetensors", ".wav")
 _LOGGER = logging.getLogger("anvil-serving.mlx-audio")
 
 
 class AudioRuntimeError(ValueError):
     """The declared native audio runtime or immutable model cannot be accepted."""
+
+
+class UnknownVoiceError(ValueError):
+    """The caller requested a voice identifier outside the configured catalog."""
+
+    def __init__(self, message: str, *, available_voices: tuple[str, ...] = ()):
+        super().__init__(message)
+        self.available_voices = available_voices
+
+
+class VoiceEntry:
+    """One validated, operator-approved voice in a local voice catalog."""
+
+    __slots__ = ("id", "backend_value", "name", "locale", "gender", "source_id", "aliases")
+
+    def __init__(
+        self,
+        *,
+        id: str,
+        backend_value: str,
+        name: str,
+        locale: str | None = None,
+        gender: str | None = None,
+        source_id: str | None = None,
+        aliases: tuple[str, ...] = (),
+    ):
+        self.id = id
+        self.backend_value = backend_value
+        self.name = name
+        self.locale = locale
+        self.gender = gender
+        self.source_id = source_id
+        self.aliases = aliases
+
+    def public_dict(self) -> dict[str, object]:
+        payload: dict[str, object] = {"id": self.id, "name": self.name}
+        if self.locale:
+            payload["locale"] = self.locale
+        if self.gender:
+            payload["gender"] = self.gender
+        if self.source_id:
+            payload["source_id"] = self.source_id
+        return payload
+
+
+class VoiceCatalog:
+    """Thread-safe catalog of approved local voices with fixed/cycle/random selection."""
+
+    def __init__(
+        self,
+        voices: tuple[VoiceEntry, ...],
+        *,
+        default_voice: str,
+        chooser=None,
+    ):
+        if not voices:
+            raise AudioRuntimeError("voice catalog requires at least one declared voice")
+        self.voices = voices
+        self._chooser = chooser or secrets.choice
+        self._lock = threading.Lock()
+        self._cursor = 0
+        self._lookup: dict[str, VoiceEntry] = {}
+        self._backend_values: dict[str, VoiceEntry] = {}
+        for entry in voices:
+            keys = [entry.id.lower()]
+            if entry.source_id:
+                keys.append(entry.source_id.lower())
+            keys.extend(alias.lower() for alias in entry.aliases)
+            for key in keys:
+                if key in _RESERVED_VOICE_MODES:
+                    raise AudioRuntimeError(f"voice catalog identifier {key!r} conflicts with a reserved selection mode")
+                existing = self._lookup.get(key)
+                if existing is not None and existing is not entry:
+                    raise AudioRuntimeError(f"voice catalog contains duplicate voice identifier or alias {key!r}")
+                self._lookup[key] = entry
+            existing_backend = self._backend_values.get(entry.backend_value)
+            if existing_backend is not None and existing_backend is not entry:
+                raise AudioRuntimeError(
+                    f"voice catalog contains duplicate voice target for {entry.id!r}"
+                )
+            self._backend_values[entry.backend_value] = entry
+        default_key = default_voice.strip().lower()
+        if default_key not in {"cycle", "random"} and default_key not in self._lookup:
+            raise AudioRuntimeError(
+                f"voice catalog default_voice {default_voice!r} must be a declared voice id, 'cycle', or 'random'"
+            )
+        self.default_voice = (
+            default_key if default_key in {"cycle", "random"} else self._lookup[default_key].id
+        )
+
+    @property
+    def voice_ids(self) -> tuple[str, ...]:
+        return tuple(entry.id for entry in self.voices)
+
+    def resolve(self, requested: str | None) -> VoiceEntry:
+        """Resolve an explicit voice id/alias, 'cycle', 'random', or catalog default."""
+        if requested is None:
+            key = self.default_voice
+        elif not isinstance(requested, str):
+            raise UnknownVoiceError("voice must be a string", available_voices=self.voice_ids)
+        else:
+            cleaned = requested.strip()
+            if not cleaned or cleaned.lower() == "default":
+                key = self.default_voice
+            else:
+                key = cleaned.lower()
+        if key == "cycle":
+            with self._lock:
+                entry = self.voices[self._cursor % len(self.voices)]
+                self._cursor += 1
+            return entry
+        if key == "random":
+            return self._chooser(self.voices)
+        entry = self._lookup.get(key)
+        if entry is None:
+            raise UnknownVoiceError(
+                "unknown voice id; call GET /v1/audio/voices to list available voices, "
+                "or pass 'cycle' or 'random'",
+                available_voices=self.voice_ids,
+            )
+        return entry
+
+    def resolve_for_generate(self, requested: str | None) -> VoiceEntry:
+        """Resolve a voice for ``model.generate`` without double-cycling pre-resolved paths."""
+        if isinstance(requested, str) and requested in self._backend_values:
+            return self._backend_values[requested]
+        return self.resolve(requested)
+
+    def public_payload(self, model: str) -> dict[str, object]:
+        return {
+            "object": "list",
+            "model": _public_model_label(model),
+            "default_voice": self.default_voice,
+            "modes": list(_SUPPORTED_VOICE_MODES),
+            "data": [entry.public_dict() for entry in self.voices],
+        }
+
+
+def _public_model_label(model: str) -> str:
+    """Return a caller-safe model identifier without exposing absolute local paths."""
+    from pathlib import PurePosixPath, PureWindowsPath
+
+    cleaned = str(model or "").strip()
+    if not cleaned:
+        return ""
+    is_win = "\\" in cleaned or (len(cleaned) >= 2 and cleaned[1] == ":" and cleaned[0].isalpha())
+    pure = PureWindowsPath(cleaned) if is_win else PurePosixPath(cleaned)
+    for part in pure.parts:
+        if part.startswith("models--"):
+            segments = part.removeprefix("models--").split("--")
+            if len(segments) >= 2:
+                return "/".join(segments)
+    if is_win or os.path.isabs(cleaned) or cleaned.startswith("/"):
+        return pure.name or "local-model"
+    return cleaned
+
+
+def _regular_file(path: Path, *, label: str):
+    _directories(path.parent)
+    try:
+        info = path.lstat()
+    except OSError:
+        raise AudioRuntimeError(f"{label} does not exist or is unreadable") from None
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise AudioRuntimeError(f"{label} must be a regular local file without symlinks")
+    return path, info
+
+
+def load_voice_catalog(catalog_path: str, *, chooser=None) -> VoiceCatalog:
+    """Validate and load a local ``voice-catalog/v1`` JSON file."""
+    if not isinstance(catalog_path, str) or not os.path.isabs(catalog_path) or any(
+        character in catalog_path for character in "\x00\r\n"
+    ):
+        raise AudioRuntimeError("--voice-catalog must be an absolute path to a JSON file")
+    path, info = _regular_file(Path(os.path.abspath(catalog_path)), label="voice catalog")
+    if info.st_size > _MAX_CONFIG_BYTES:
+        raise AudioRuntimeError("voice catalog exceeds the runtime metadata limit")
+    descriptor: int | None = None
+    try:
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        handle = os.fdopen(descriptor, "rb")
+        descriptor = None
+        with handle:
+            opened = os.fstat(handle.fileno())
+            if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+                raise AudioRuntimeError("voice catalog changed during validation")
+            payload = json.loads(handle.read(_MAX_CONFIG_BYTES + 1))
+    except AudioRuntimeError:
+        raise
+    except (ValueError, OSError, RecursionError):
+        raise AudioRuntimeError("voice catalog is not readable JSON") from None
+    finally:
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+    if not isinstance(payload, dict):
+        raise AudioRuntimeError("voice catalog must be a JSON object")
+    if payload.get("schema_version") != _VOICE_CATALOG_SCHEMA:
+        raise AudioRuntimeError(f"voice catalog schema_version must be {_VOICE_CATALOG_SCHEMA!r}")
+    raw_voices = payload.get("voices")
+    if not isinstance(raw_voices, list) or not raw_voices or len(raw_voices) > _MAX_VOICE_ENTRIES:
+        raise AudioRuntimeError("voice catalog requires 1 through %d voices" % _MAX_VOICE_ENTRIES)
+
+    entries: list[VoiceEntry] = []
+    for item in raw_voices:
+        if not isinstance(item, dict):
+            raise AudioRuntimeError("each voice catalog entry must be a JSON object")
+        vid = item.get("id")
+        if not isinstance(vid, str) or not _VOICE_ID_RE.fullmatch(vid) or vid in _RESERVED_VOICE_MODES:
+            raise AudioRuntimeError(f"invalid voice id {vid!r} in voice catalog")
+        raw_file = item.get("file")
+        raw_backend = item.get("backend_voice")
+        if (raw_file is None) == (raw_backend is None):
+            raise AudioRuntimeError(f"voice {vid!r} must declare exactly one of 'file' or 'backend_voice'")
+        if raw_file is not None:
+            if not isinstance(raw_file, str) or not os.path.isabs(raw_file) or any(
+                character in raw_file for character in "\x00\r\n"
+            ):
+                raise AudioRuntimeError(f"voice {vid!r} file must be an absolute path")
+            voice_file = Path(os.path.abspath(raw_file))
+            if voice_file.suffix.lower() not in _ALLOWED_VOICE_FILE_SUFFIXES:
+                raise AudioRuntimeError(f"voice {vid!r} file must end with .safetensors or .wav")
+            _, vinfo = _regular_file(voice_file, label=f"voice {vid!r} file")
+            if vinfo.st_size <= 0:
+                raise AudioRuntimeError(f"voice {vid!r} file must be nonempty")
+            backend_value = str(voice_file)
+        else:
+            if not isinstance(raw_backend, str) or not raw_backend.strip() or any(
+                character in raw_backend for character in "\x00\r\n"
+            ):
+                raise AudioRuntimeError(f"voice {vid!r} backend_voice must be a non-empty string")
+            backend_value = raw_backend.strip()
+
+        name = item.get("name")
+        if name is None:
+            name = vid
+        elif not isinstance(name, str) or not name.strip() or len(name) > 128:
+            raise AudioRuntimeError(f"voice {vid!r} name must be a non-empty string")
+        else:
+            name = name.strip()
+
+        def _optional_meta(field_name: str) -> str | None:
+            val = item.get(field_name)
+            if val is None:
+                return None
+            if not isinstance(val, str) or not val.strip() or len(val) > 64:
+                raise AudioRuntimeError(f"voice {vid!r} {field_name} must be a bounded string")
+            return val.strip()
+
+        source_id = _optional_meta("source_id")
+        if source_id is not None and not _VOICE_ALIAS_RE.fullmatch(source_id):
+            raise AudioRuntimeError(f"voice {vid!r} source_id contains invalid characters")
+        raw_aliases = item.get("aliases", [])
+        if not isinstance(raw_aliases, list) or len(raw_aliases) > 16:
+            raise AudioRuntimeError(f"voice {vid!r} aliases must be a list of at most 16 strings")
+        aliases: list[str] = []
+        for alias in raw_aliases:
+            if not isinstance(alias, str) or not _VOICE_ALIAS_RE.fullmatch(alias):
+                raise AudioRuntimeError(f"voice {vid!r} alias {alias!r} is invalid")
+            aliases.append(alias)
+
+        entries.append(VoiceEntry(
+            id=vid,
+            backend_value=backend_value,
+            name=name,
+            locale=_optional_meta("locale"),
+            gender=_optional_meta("gender"),
+            source_id=source_id,
+            aliases=tuple(aliases),
+        ))
+
+    default_voice = payload.get("default_voice", entries[0].id)
+    if not isinstance(default_voice, str) or not default_voice.strip():
+        raise AudioRuntimeError("voice catalog default_voice must be a non-empty string")
+    return VoiceCatalog(tuple(entries), default_voice=default_voice, chooser=chooser)
 
 
 def verify_runtime_pin(version=MLX_AUDIO_VERSION, commit=MLX_AUDIO_COMMIT,
@@ -321,11 +608,210 @@ def _traced_generate(generate, memory_api, *, worker_thread=None):
     return traced
 
 
+def _voice_routed_generate(generate, catalog: VoiceCatalog):
+    """Resolve voice ids/cycle/random on direct or broker-dispatched generate calls."""
+    import inspect
+
+    try:
+        sig = inspect.signature(generate)
+        params = list(sig.parameters.values())
+        accepts_voice_kw = any(
+            p.kind == inspect.Parameter.VAR_KEYWORD or p.name == "voice"
+            for p in params
+        )
+        positional_names = [
+            p.name
+            for p in params
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        ]
+        voice_pos_idx = positional_names.index("voice") if "voice" in positional_names else None
+    except (TypeError, ValueError):
+        accepts_voice_kw = True
+        voice_pos_idx = None
+
+    @wraps(generate)
+    def routed(*args, **kwargs):
+        if "voice" in kwargs:
+            entry = catalog.resolve_for_generate(kwargs.get("voice"))
+            updated = dict(kwargs)
+            updated["voice"] = entry.backend_value
+            return generate(*args, **updated)
+        if voice_pos_idx is not None and len(args) > voice_pos_idx:
+            entry = catalog.resolve_for_generate(args[voice_pos_idx])
+            updated_args = list(args)
+            updated_args[voice_pos_idx] = entry.backend_value
+            return generate(*updated_args, **kwargs)
+        if accepts_voice_kw:
+            entry = catalog.resolve_for_generate(None)
+            updated = dict(kwargs)
+            updated["voice"] = entry.backend_value
+            return generate(*args, **updated)
+        return generate(*args, **kwargs)
+    return routed
+
+
+class _VoiceCatalogASGI:
+    """Pure-stdlib ASGI wrapper for ``GET /health``, public model aliasing, and optional voice catalogs."""
+
+    def __init__(self, app, catalog: VoiceCatalog | None, model: str, *, is_ready=None):
+        self._app = app
+        self._catalog = catalog
+        self._model = model
+        self._public_model = _public_model_label(model)
+        self._is_ready = is_ready
+
+    def __getattr__(self, name):
+        return getattr(self._app, name)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            return await self._app(scope, receive, send)
+        path = (scope.get("path") or "").rstrip("/")
+        method = (scope.get("method") or "").upper()
+        if method == "GET" and path == "/health":
+            ready = True if self._is_ready is None else bool(self._is_ready())
+            status = 200 if ready else 503
+            body = json.dumps({
+                "status": "healthy" if ready else "starting",
+                "model": self._public_model,
+            }).encode("utf-8")
+            await send({
+                "type": "http.response.start",
+                "status": status,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"cache-control", b"no-store"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                ],
+            })
+            await send({"type": "http.response.body", "body": body, "more_body": False})
+            return
+        if method == "GET" and path == "/v1/audio/voices" and self._catalog is not None:
+            body = json.dumps(self._catalog.public_payload(self._model)).encode("utf-8")
+            await send({
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"cache-control", b"no-store"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                ],
+            })
+            await send({"type": "http.response.body", "body": body, "more_body": False})
+            return
+        if method == "POST" and path == "/v1/audio/speech":
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                message = await receive()
+                if message.get("type") == "http.disconnect":
+                    return
+                part = message.get("body", b"")
+                if part:
+                    total += len(part)
+                    if total > _MAX_SPEECH_REQUEST_BYTES:
+                        err = json.dumps({
+                            "error": {
+                                "type": "payload_too_large",
+                                "message": "speech request body exceeds runtime limit",
+                            }
+                        }).encode("utf-8")
+                        await send({
+                            "type": "http.response.start",
+                            "status": 413,
+                            "headers": [
+                                (b"content-type", b"application/json"),
+                                (b"content-length", str(len(err)).encode("ascii")),
+                            ],
+                        })
+                        await send({"type": "http.response.body", "body": err, "more_body": False})
+                        return
+                    chunks.append(part)
+                if not message.get("more_body", False):
+                    break
+            raw_body = b"".join(chunks)
+            resolved_entry: VoiceEntry | None = None
+            forward_body = raw_body
+            try:
+                parsed = json.loads(raw_body.decode("utf-8")) if raw_body else None
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                parsed = None
+            if isinstance(parsed, dict) and parsed.get("model") in (self._model, self._public_model):
+                rewritten: dict[str, object] | None = None
+                if parsed.get("model") == self._public_model and self._public_model != self._model:
+                    rewritten = dict(parsed)
+                    rewritten["model"] = self._model
+                if self._catalog is not None:
+                    try:
+                        resolved_entry = self._catalog.resolve(parsed.get("voice"))
+                    except UnknownVoiceError as exc:
+                        err = json.dumps({
+                            "error": {
+                                "type": "invalid_request_error",
+                                "message": str(exc),
+                                "available_voices": list(exc.available_voices),
+                            }
+                        }).encode("utf-8")
+                        await send({
+                            "type": "http.response.start",
+                            "status": 400,
+                            "headers": [
+                                (b"content-type", b"application/json"),
+                                (b"cache-control", b"no-store"),
+                                (b"content-length", str(len(err)).encode("ascii")),
+                            ],
+                        })
+                        await send({"type": "http.response.body", "body": err, "more_body": False})
+                        return
+                    if rewritten is None:
+                        rewritten = dict(parsed)
+                    rewritten["voice"] = resolved_entry.backend_value
+                if rewritten is not None:
+                    forward_body = json.dumps(rewritten).encode("utf-8")
+                    updated_headers = [
+                        (k, v) for k, v in scope.get("headers", ())
+                        if k.lower() not in (b"content-length", b"transfer-encoding")
+                    ]
+                    updated_headers.append((b"content-length", str(len(forward_body)).encode("ascii")))
+                    scope = dict(scope, headers=updated_headers)
+
+            body_sent = False
+
+            async def replay_receive():
+                nonlocal body_sent
+                if not body_sent:
+                    body_sent = True
+                    return {"type": "http.request", "body": forward_body, "more_body": False}
+                return await receive()
+
+            async def wrapped_send(message):
+                if (
+                    resolved_entry is not None
+                    and message.get("type") == "http.response.start"
+                    and 200 <= int(message.get("status", 0)) < 300
+                ):
+                    headers = [
+                        (k, v) for k, v in message.get("headers", ())
+                        if k.lower() != b"x-anvil-voice-id"
+                    ]
+                    headers.append((b"x-anvil-voice-id", resolved_entry.id.encode("ascii")))
+                    message = dict(message, headers=headers)
+                await send(message)
+
+            return await self._app(scope, replay_receive, wrapped_send)
+        return await self._app(scope, receive, send)
+
+
 def prepare_app(upstream, model, *, startup_timeout=600, stop_requested=lambda: False,
                 mlx_cache_limit_mib=None, mlx_memory_trace=False,
-                mlx_version=MLX_MEMORY_VERSION):
+                mlx_version=MLX_MEMORY_VERSION, voice_catalog=None):
     """Configure one provider dependency and compose the upstream ASGI lifespan."""
     model = validate_snapshot(model)
+    catalog = (
+        voice_catalog if isinstance(voice_catalog, VoiceCatalog)
+        else load_voice_catalog(voice_catalog) if voice_catalog is not None
+        else None
+    )
     _validate_cache_limit(mlx_cache_limit_mib)
     if type(mlx_memory_trace) is not bool:
         raise AudioRuntimeError("MLX memory trace must be a boolean")
@@ -337,6 +823,7 @@ def prepare_app(upstream, model, *, startup_timeout=600, stop_requested=lambda: 
     class PinnedModelProvider(upstream.ModelProvider):
         policy_applied = False
         traced_models = None
+        routed_models = None
         inference_worker = None
 
         def load_model(self, model_name):
@@ -354,7 +841,13 @@ def prepare_app(upstream, model, *, startup_timeout=600, stop_requested=lambda: 
                                applied_on="inference-worker", memory_limit="upstream-default-guideline")
                 self.policy_applied = True
                 self.traced_models = []
+                self.routed_models = []
             loaded = super().load_model(model_name)
+            if catalog is not None and not any(item is loaded for item in self.routed_models):
+                generate = getattr(loaded, "generate", None)
+                if callable(generate):
+                    loaded.generate = _voice_routed_generate(generate, catalog)
+                self.routed_models.append(loaded)
             if mlx_memory_trace and not any(item is loaded for item in self.traced_models):
                 generate = getattr(loaded, "generate", None)
                 if callable(generate):
@@ -374,7 +867,12 @@ def prepare_app(upstream, model, *, startup_timeout=600, stop_requested=lambda: 
             _LOGGER.info("real cached model is ready: %s", model)
             yield
     upstream.app.router.lifespan_context = managed_lifespan
-    return upstream.app
+    return _VoiceCatalogASGI(
+        upstream.app,
+        catalog,
+        model,
+        is_ready=lambda: model in getattr(upstream.model_provider, "models", ()),
+    )
 
 
 def _logging_config(log_dir):
@@ -405,7 +903,8 @@ def _load_optional_runtime():
 
 def run(model, *, host="127.0.0.1", port=8000, log_dir=None, startup_timeout=600,
         mlx_audio_version=MLX_AUDIO_VERSION, mlx_audio_commit=MLX_AUDIO_COMMIT,
-        mlx_cache_limit_mib=None, mlx_memory_trace=False, _load_upstream=None):
+        mlx_cache_limit_mib=None, mlx_memory_trace=False, voice_catalog=None,
+        _load_upstream=None):
     """Runtime process entrypoint; uvicorn owns signals and upstream broker cleanup."""
     if host != "127.0.0.1":
         raise AudioRuntimeError("native audio runtime host must be exactly 127.0.0.1")
@@ -415,6 +914,7 @@ def run(model, *, host="127.0.0.1", port=8000, log_dir=None, startup_timeout=600
     if type(mlx_memory_trace) is not bool:
         raise AudioRuntimeError("MLX memory trace must be a boolean")
     model = validate_snapshot(model)
+    catalog = load_voice_catalog(voice_catalog) if voice_catalog is not None else None
     verify_runtime_pin(mlx_audio_version, mlx_audio_commit)
     mlx_version = REVIEWED_PINS[(mlx_audio_version, mlx_audio_commit)]
     if mlx_cache_limit_mib is not None or mlx_memory_trace:
@@ -432,7 +932,7 @@ def run(model, *, host="127.0.0.1", port=8000, log_dir=None, startup_timeout=600
     app = prepare_app(upstream, model, startup_timeout=startup_timeout,
                       stop_requested=lambda: server is not None and server.should_exit,
                       mlx_cache_limit_mib=mlx_cache_limit_mib, mlx_memory_trace=mlx_memory_trace,
-                      mlx_version=mlx_version)
+                      mlx_version=mlx_version, voice_catalog=catalog)
     configuration = uvicorn.Config(app, host=host, port=port, workers=1, reload=False,
                                    loop="asyncio", lifespan="on", log_config=log_config,
                                    timeout_graceful_shutdown=30)
@@ -458,12 +958,15 @@ def main(argv=None):
                         help="optional free-buffer cache limit on the pin's reviewed MLX, 0..1048576 MiB; 0 disables cache")
     parser.add_argument("--mlx-memory-trace", action="store_true",
                         help="record serial generation active/cache/peak bytes on the inference worker")
+    parser.add_argument("--voice-catalog",
+                        help="optional absolute path to a voice-catalog/v1 JSON declaring approved voices and default/cycle/random mode")
     args = parser.parse_args(argv)
     try:
         return run(args.model, host=args.host, port=args.port, log_dir=args.log_dir,
                    startup_timeout=args.startup_timeout, mlx_audio_version=args.mlx_audio_version,
                    mlx_audio_commit=args.mlx_audio_commit,
-                   mlx_cache_limit_mib=args.mlx_cache_limit_mib, mlx_memory_trace=args.mlx_memory_trace)
+                   mlx_cache_limit_mib=args.mlx_cache_limit_mib, mlx_memory_trace=args.mlx_memory_trace,
+                   voice_catalog=args.voice_catalog)
     except (AudioRuntimeError, ImportError, OSError) as exc:
         print("native MLX Audio runtime refused: %s" % exc, file=sys.stderr)
         return 1

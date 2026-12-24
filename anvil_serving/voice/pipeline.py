@@ -64,7 +64,7 @@ from .stages.llm import LLMStage, LLMStageConfig
 from .stages.llm import StreamFn as LLMStreamFn
 from .stages.stt import STTStage, STTStageConfig
 from .stages.stt import StreamFn as STTStreamFn
-from .stages.tts import TTSStage, TTSStageConfig
+from .stages.tts import TTSStage, TTSStageConfig, VoicePoolSelector
 from .stages.tts import StreamFn as TTSStreamFn
 from .stages.vad import VADConfig, VADStage
 
@@ -229,6 +229,7 @@ class VoicePipeline:
         tts_config: Optional[TTSStageConfig] = None,
         tts_stream_fn: Optional[TTSStreamFn] = None,
         tts_stage_factory: Optional[StageFactory] = None,
+        tts_voice_selector: Optional[VoicePoolSelector] = None,
     ) -> None:
         self.cancel_scope = cancel_scope or CancelScope()
 
@@ -260,7 +261,10 @@ class VoicePipeline:
         def _default_tts_factory(in_q, out_qs):
             if tts_config is None:
                 return EchoTTSStage(in_q, out_qs)
-            return TTSStage(in_q, out_qs, cancel_scope=self.cancel_scope, config=tts_config, stream_fn=tts_stream_fn)
+            return TTSStage(
+                in_q, out_qs, cancel_scope=self.cancel_scope, config=tts_config,
+                stream_fn=tts_stream_fn, voice_selector=tts_voice_selector,
+            )
 
         self.vad = (vad_stage_factory or _default_vad_factory)(self.audio_in, [vad_to_stt, self.vad_events])
         self.stt = (stt_stage_factory or _default_stt_factory)(vad_to_stt, [stt_to_bridge, self.transcript_events])
@@ -394,6 +398,11 @@ def real_pipeline_factory_from_manifest(
     wants for its own ``pipeline_factory=``.
     """
     kwargs = real_pipeline_kwargs_from_manifest(data, vad_config=vad_config, vad_model=vad_model)
+    tts_cfg = kwargs.get("tts_config")
+    if tts_cfg is not None and tts_cfg.voice_pool and (
+        tts_cfg.voice_selection in ("cycle", "random") or tts_cfg.voice_id is None
+    ):
+        kwargs["tts_voice_selector"] = VoicePoolSelector(tts_cfg.voice_pool, mode=tts_cfg.voice_selection)
 
     def factory() -> VoicePipeline:
         return VoicePipeline(**kwargs)
