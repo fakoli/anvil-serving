@@ -149,7 +149,8 @@ def test_group_commit_32_concurrent_lifecycle_and_savepoint_isolation(tmp_path, 
 
 
 def test_v5_reads_legacy_v4_inline_rows_and_compact_deduplicates(tmp_path, monkeypatch):
-    store, usage, run, scope, _config, _clock, _wal = _setup_wal_owned_store(tmp_path, monkeypatch)
+    from anvil_serving.router.config import load_server_config
+    store, usage, run, scope, config, _clock, wal_enabled = _setup_wal_owned_store(tmp_path, monkeypatch)
     try:
         caller = legacy_caller()
         rid = str(uuid.uuid4())
@@ -184,8 +185,15 @@ def test_v5_reads_legacy_v4_inline_rows_and_compact_deduplicates(tmp_path, monke
         assert len(detail["records"]) == 1
         assert detail["records"][0]["caller"]["credential_id"] == caller.credential_id
 
-        # Compact deduplicates legacy inline row into usage_callers and vacuums cleanly.
-        report = usage.compact(deduplicate=True, vacuum=True)
+        # On router-owned POSIX stores, VACUUM requires offline custody.
+        if wal_enabled and os.name == "posix":
+            with pytest.raises(UsageError, match="accounting_unavailable"):
+                usage.compact(deduplicate=False, vacuum=True)
+            store.close_pool()
+            with store._offline_custody(load_server_config(str(config)), allow_retained=True):
+                report = usage.compact(deduplicate=True, vacuum=True)
+        else:
+            report = usage.compact(deduplicate=True, vacuum=True)
         assert report["deduplicated_rows"] == 1
         assert report["vacuumed"] is True
         with store._connect() as db:
@@ -228,6 +236,13 @@ def test_usage_maintenance_cli_prune_and_compact(tmp_path, monkeypatch, capsys):
     assert cli_main(["router", "usage", "prune", "--config", str(config), "--detail-days", "30", "--confirm"]) == 0
     pruned = json.loads(capsys.readouterr().out)
     assert pruned["dry_run"] is False and pruned["detail_deleted"] == 1
+
+    # Router-owned/WAL store without --config must refuse maintenance on POSIX.
+    if os.name == "posix" and any(
+        os.path.lexists(str(store.path) + s) for s in (".router-owner", ".sqlite-policy")
+    ):
+        assert cli_main(["router", "usage", "compact", "--store", str(store.path), "--confirm"]) != 0
+        capsys.readouterr()
 
     assert cli_main(["router", "usage", "compact", "--config", str(config), "--confirm"]) == 0
     compacted = json.loads(capsys.readouterr().out)

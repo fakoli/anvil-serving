@@ -678,6 +678,13 @@ def dispatch_usage_maintenance(argv=None) -> CommandResult:
                 and Path(cfg.api_keys_path).expanduser().absolute() == store.path
             ):
                 return store._offline_custody(cfg, allow_retained=True)
+            if os.name == "posix" and any(
+                os.path.lexists(str(store.path) + suffix) for suffix in (".router-owner", ".sqlite-policy")
+            ):
+                raise UsageError(
+                    "Router-owned store requires --config PATH matching the bound router owner.",
+                    code="invalid_usage_maintenance",
+                )
             return nullcontext()
 
         if args.action == "prune":

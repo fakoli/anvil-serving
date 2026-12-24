@@ -1912,6 +1912,12 @@ class UsageStore:
 
         orphans_deleted = self._run_write(_prune_orphans)
         if vacuum:
+            if (
+                os.name == "posix"
+                and any(os.path.lexists(str(self.key_store.path) + s) for s in (".router-owner", ".sqlite-policy"))
+                and not getattr(self.key_store._writer_context, "offline_custody", False)
+            ):
+                raise UsageError("accounting_unavailable")
             self.key_store.close_pool()
             try:
                 with self.key_store._write() as db:
