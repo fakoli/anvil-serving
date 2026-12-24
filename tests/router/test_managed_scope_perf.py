@@ -4,16 +4,17 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import os
+import sqlite3
 import threading
-import time
 import uuid
-from dataclasses import asdict, fields
+from dataclasses import fields
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from anvil_serving.router import container_owner, usage_store as ledger
+from anvil_serving.router.admission import RouterAdmission
 from anvil_serving.router.keys import KeyStore
 from anvil_serving.router.usage_store import RunOwner, UsageError, UsageStore
 
@@ -99,6 +100,20 @@ def test_managed_owner_scope_single_flight_coalesces_concurrent_burst(tmp_path, 
     release = threading.Event()
     orig_compute = usage._compute_managed_owner_scope
 
+    # Track waiters deterministically via Condition.wait wrapper instead of sleep.
+    waiters_ready = threading.Event()
+    waiter_count = 0
+    orig_wait = usage._scope_cond.wait
+
+    def counting_wait(*args, **kwargs):
+        nonlocal waiter_count
+        waiter_count += 1
+        if waiter_count >= 15:
+            waiters_ready.set()
+        return orig_wait(*args, **kwargs)
+
+    monkeypatch.setattr(usage._scope_cond, "wait", counting_wait)
+
     def slow_compute(*args, **kwargs):
         nonlocal calls
         with call_lock:
@@ -106,7 +121,7 @@ def test_managed_owner_scope_single_flight_coalesces_concurrent_burst(tmp_path, 
             n = calls
         if n == 1:
             entered.set()
-            release.wait(timeout=2.0)
+            release.wait(timeout=5.0)
         return orig_compute(*args, **kwargs)
 
     monkeypatch.setattr(usage, "_compute_managed_owner_scope", slow_compute)
@@ -118,25 +133,77 @@ def test_managed_owner_scope_single_flight_coalesces_concurrent_burst(tmp_path, 
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
         first = pool.submit(invoke, 0)
-        assert entered.wait(timeout=2.0)
+        assert entered.wait(timeout=5.0)
         rest = [pool.submit(invoke, i) for i in range(1, 16)]
-        time.sleep(0.05)
+        assert waiters_ready.wait(timeout=5.0)
         release.set()
         scopes = [first.result(timeout=5.0)] + [f.result(timeout=5.0) for f in rest]
 
     assert len(scopes) == 16
     assert all(s.run_ids == (current_run,) for s in scopes)
-    # Flight 1 serves the first caller; Flight 2 coalesces the 15 concurrent waiters.
+    # Flight 1 serves the first caller; Flight 2 coalesces all 15 waiting callers.
     assert calls == 2
 
 
-def test_managed_owner_scope_dead_run_cache_detects_sidecar_tamper_immediately(tmp_path, monkeypatch):
+def test_managed_owner_scope_single_flight_raises_distinct_errors_per_waiter(tmp_path, monkeypatch):
+    _ks, usage, current_owner, current_run, _dead_ids = _init_store_with_dead_runs(tmp_path, monkeypatch, num_dead=2)
+    entered = threading.Event()
+    release = threading.Event()
+    waiters_ready = threading.Event()
+    waiter_count = 0
+    orig_wait = usage._scope_cond.wait
+    calls = 0
+
+    def counting_wait(*args, **kwargs):
+        nonlocal waiter_count
+        waiter_count += 1
+        if waiter_count >= 4:
+            waiters_ready.set()
+        return orig_wait(*args, **kwargs)
+
+    monkeypatch.setattr(usage._scope_cond, "wait", counting_wait)
+
+    orig_compute = usage._compute_managed_owner_scope
+
+    def controlled_compute(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            entered.set()
+            release.wait(timeout=5.0)
+            return orig_compute(*args, **kwargs)
+        raise UsageError("accounting_unavailable")
+
+    monkeypatch.setattr(usage, "_compute_managed_owner_scope", controlled_compute)
+
+    def invoke(_):
+        try:
+            return ("ok", usage.managed_owner_scope(
+                current_run, current_owner, domain_id="domain_fixture", configuration_revision="config_fixture",
+            ))
+        except UsageError as exc:
+            return ("err", exc)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+        first = pool.submit(invoke, 0)
+        assert entered.wait(timeout=5.0)
+        rest = [pool.submit(invoke, i) for i in range(1, 5)]
+        assert waiters_ready.wait(timeout=5.0)
+        release.set()
+        assert first.result(timeout=5.0)[0] == "ok"
+        outcomes = [f.result(timeout=5.0) for f in rest]
+
+    assert all(kind == "err" and exc.code == "accounting_unavailable" for kind, exc in outcomes)
+    # Waiters must not share the exact same exception object across threads.
+    assert len({id(exc) for _, exc in outcomes}) == len(outcomes)
+
+
+def test_managed_owner_scope_dead_run_cache_detects_sidecar_and_dir_tamper_immediately(tmp_path, monkeypatch):
     if os.name != "posix":
         pytest.skip("POSIX managed-container custody test")
     ks, usage, current_owner, current_run, dead_ids = _init_store_with_dead_runs(tmp_path, monkeypatch, num_dead=5)
     usage.owner_config = SimpleNamespace(router_owner_backend="managed-container", router_owner_id="owner_fixture")
 
-    # Create protected gate, router-owner, and incarnation sidecars matching container_owner.read()
     gate = Path(str(ks.path) + ".router-writers.lock")
     gate.write_bytes(b"router-managed-store/v1\n")
     os.chmod(gate, 0o600)
@@ -161,12 +228,10 @@ def test_managed_owner_scope_dead_run_cache_detects_sidecar_tamper_immediately(t
         nonlocal read_calls
         read_calls += 1
         p = container_owner.location(store, row["run_id"])
-        data = json.loads(p.read_text())
-        return data
+        return json.loads(p.read_text())
 
     monkeypatch.setattr(container_owner, "read", fake_read)
 
-    # Write incarnation files: current is live, dead predecessors are ready
     (inc_dir / f"{current_run}.json").write_text(
         json.dumps({"phase": "live", "anchor": {"owner_id": "owner_fixture"}})
     )
@@ -189,6 +254,16 @@ def test_managed_owner_scope_dead_run_cache_detects_sidecar_tamper_immediately(t
     )
     assert scope2.run_ids == (current_run,)
     assert read_calls == 7
+
+    # Tamper with .router-incarnations directory permissions -> must fail closed IMMEDIATELY!
+    os.chmod(inc_dir, 0o777)
+    try:
+        with pytest.raises(UsageError):
+            usage.managed_owner_scope(
+                current_run, current_owner, domain_id="domain_fixture", configuration_revision="config_fixture",
+            )
+    finally:
+        os.chmod(inc_dir, 0o700)
 
     # Tamper with one dead incarnation sidecar (change phase -> pending): must fail closed IMMEDIATELY!
     tampered = inc_dir / f"{dead_ids[2]}.json"
@@ -213,12 +288,21 @@ def test_managed_owner_scope_dead_run_cache_detects_sidecar_tamper_immediately(t
         )
 
 
+def test_managed_owner_scope_respects_instance_level_observer_override(tmp_path, monkeypatch):
+    _ks, usage, current_owner, current_run, _dead_ids = _init_store_with_dead_runs(tmp_path, monkeypatch, num_dead=2)
+    monkeypatch.setattr(usage, "_physical_owner", lambda o: "live" if o == current_owner else "unknown")
+    assert usage._uses_default_observer() is False
+    with pytest.raises(UsageError):
+        usage.managed_owner_scope(
+            current_run, current_owner, domain_id="domain_fixture", configuration_revision="config_fixture",
+        )
+
+
 def test_managed_owner_scope_sequential_foreign_run_fails_closed_immediately(tmp_path, monkeypatch):
     ks, usage, current_owner, current_run, _dead_ids = _init_store_with_dead_runs(tmp_path, monkeypatch, num_dead=4)
     assert usage.managed_owner_scope(
         current_run, current_owner, domain_id="domain_fixture", configuration_revision="config_fixture",
     )
-    # Insert a brand-new live foreign run and verify the very next call fails closed immediately
     foreign_owner = _make_owner("owner_fixture", pid=9999, ns_inode=900002)
     with ks._write() as db:
         db.execute(
@@ -234,9 +318,51 @@ def test_managed_owner_scope_sequential_foreign_run_fails_closed_immediately(tmp
         )
 
 
-def test_run_read_tx_reuses_pooled_reader_and_cleans_up_transaction(tmp_path):
+def test_run_read_tx_reuses_pooled_wal_reader_and_cleans_up_on_error(tmp_path):
+    if os.name != "posix" or not hasattr(sqlite3.Connection, "setconfig"):
+        pytest.skip("POSIX WAL runtime required for pooled reader")
     store_dir = tmp_path / "keys"
     store_dir.mkdir(mode=0o700)
-    ks = KeyStore.initialize(str(store_dir / "keys.sqlite3"))
-    val = ks.run_read_tx(lambda db: db.execute("SELECT 42").fetchone()[0])
-    assert val == 42
+    ks_path = store_dir / "keys.sqlite3"
+    ks = KeyStore.initialize(str(ks_path))
+    with sqlite3.connect(str(ks_path)) as raw:
+        raw.execute("PRAGMA journal_mode=WAL")
+    st = os.lstat(ks_path)
+    policy_path = Path(str(ks_path) + ".sqlite-policy")
+    policy_path.write_text(json.dumps({
+        "schema": "router-sqlite-policy/v1",
+        "store_identity": [st.st_dev, st.st_ino],
+        "journal_mode": "wal",
+    }, sort_keys=True, separators=(",", ":")))
+    os.chmod(policy_path, 0o600)
+    gate_path = Path(str(ks_path) + ".router-writers.lock")
+    gate_path.write_bytes(b"")
+    os.chmod(gate_path, 0o600)
+
+    owner = RouterAdmission("rev_fixture")
+    ks._router_admission = owner
+    ks._pool_enabled = True
+    try:
+        seen_ids = []
+
+        def read_once(db):
+            db.row_factory = sqlite3.Row
+            seen_ids.append(id(db))
+            return db.execute("SELECT 42 AS v").fetchone()["v"]
+
+        assert ks.run_read_tx(read_once) == 42
+        assert ks._pooled_reader is not None
+        assert ks._pooled_reader.row_factory is None
+        assert not ks._pooled_reader.in_transaction
+
+        assert ks.run_read_tx(read_once) == 42
+        assert seen_ids[0] == seen_ids[1]
+
+        def failing_read(db):
+            db.execute("SELECT * FROM nonexistent_table_xyz")
+
+        with pytest.raises(sqlite3.OperationalError):
+            ks.run_read_tx(failing_read)
+        assert ks._pooled_reader is None
+    finally:
+        ks.close_pool()

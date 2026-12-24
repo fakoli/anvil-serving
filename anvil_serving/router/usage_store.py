@@ -24,7 +24,8 @@ from pathlib import Path
 from .decision_log import TokenDirection, TokenUsage
 from .identity import CallerSnapshot, opaque_id
 from ..observability.dashboard.contracts import strict_json
-from .keys import (KeyStore, KeyStoreError, _publish_database, _secure_database,
+from .keys import (KeyStore, KeyStoreError, _ROUTER_WRITER_WAIT_SECONDS,
+                   _publish_database, _secure_database, _secure_directory,
                    _staged_database, _unlink_created)
 
 _VERSION = 5
@@ -926,6 +927,8 @@ class UsageStore:
             and _linux_managed_owner is _DEFAULT_LINUX_MANAGED_OWNER
             and type(self)._physical_owner is UsageStore._physical_owner
             and type(self)._observed_owner is UsageStore._observed_owner
+            and "_physical_owner" not in self.__dict__
+            and "_observed_owner" not in self.__dict__
         )
 
     def _physical_owner_with_self(self, owner, observed_self):
@@ -960,13 +963,14 @@ class UsageStore:
                     return 'unknown'
                 rev = revision[0]
             if not current and physical != 'live' and _shared_stats is not None:
-                store_stat, owner_stat, gate_stat = _shared_stats
+                store_stat, owner_stat, gate_stat, inc_dir_stat, parent_stat = _shared_stats
                 inc_stat = _stat_identity(location(self.key_store, run_id))
                 if (store_stat is not None and owner_stat is not None
-                        and gate_stat is not None and inc_stat is not None):
+                        and gate_stat is not None and inc_dir_stat is not None
+                        and parent_stat is not None and inc_stat is not None):
                     cache_key = (
                         tuple(row), rev, self.owner_config.router_owner_id,
-                        store_stat, owner_stat, gate_stat, inc_stat,
+                        store_stat, owner_stat, gate_stat, inc_dir_stat, parent_stat, inc_stat,
                     )
                     with self._dead_run_cache_lock:
                         cached = self._dead_run_cache.get(run_id)
@@ -1060,10 +1064,18 @@ class UsageStore:
         shared_stats = None
         if managed:
             base = str(self.key_store.path)
+            inc_dir = Path(base + '.router-incarnations')
+            try:
+                _secure_directory(inc_dir, create=False)
+                _secure_directory(self.key_store.path.parent, create=False)
+            except (KeyStoreError, OSError):
+                raise UsageError("accounting_unavailable") from None
             shared_stats = (
                 _stat_identity(self.key_store.path),
                 _stat_identity(Path(base + '.router-owner')),
                 _stat_identity(Path(base + '.router-writers.lock')),
+                _stat_identity(inc_dir),
+                _stat_identity(self.key_store.path.parent),
             )
         try:
             def _read_scope(db):
@@ -1097,9 +1109,9 @@ class UsageStore:
                                  _shared_stats=shared_stats,
                              ) == "dead")
                 # Bounded native authority lease spans the owned-router group-commit
-                # writer wait (_ROUTER_WRITER_WAIT_SECONDS = 5s); query collection
-                # still clamps to its actual time.
-                at = (datetime.fromisoformat(_now().replace("Z", "+00:00")) + timedelta(seconds=7)).isoformat(timespec="microseconds").replace("+00:00", "Z")
+                # writer wait; query collection still clamps to its actual time.
+                lease_seconds = max(2, int(_ROUTER_WRITER_WAIT_SECONDS) + 2)
+                at = (datetime.fromisoformat(_now().replace("Z", "+00:00")) + timedelta(seconds=lease_seconds)).isoformat(timespec="microseconds").replace("+00:00", "Z")
                 # Retained predecessors are verified above, but their earlier
                 # configuration/uncertain segments cannot confer current write
                 # authority. Historical queries retain their measured rows and
@@ -1153,22 +1165,25 @@ class UsageStore:
                     self._scope_cond.wait()
                 if not is_leader:
                     if cohort[2] is not None:
-                        raise cohort[2]
+                        exc_type, exc_args = cohort[2]
+                        raise exc_type(*exc_args)
                     return cohort[1]
         if is_leader:
             result = None
             err = None
+            err_spec = None
             try:
                 result = self._compute_managed_owner_scope(
                     run_id, owner, domain_id=domain_id, configuration_revision=configuration_revision,
                 )
             except BaseException as exc:
                 err = exc
+                err_spec = (type(exc), exc.args)
             with self._scope_cond:
                 self._scope_inflight.discard(flight_key)
                 if cohort is not None:
                     cohort[1] = result
-                    cohort[2] = err
+                    cohort[2] = err_spec
                     cohort[0] = True
                 self._scope_cond.notify_all()
             if err is not None:
