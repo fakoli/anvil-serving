@@ -1077,6 +1077,7 @@ class KeyStore:
 
     def _acquire_pooled_reader(self):
         """Return a custody-checked persistent query-only connection for owned-router reads."""
+        self._check_process()
         conn = self._pooled_reader
         meta = self._pooled_reader_meta
         if conn is not None and meta is not None:
@@ -1091,7 +1092,7 @@ class KeyStore:
                 ):
                     raise KeyStoreError("credential store custody changed")
                 return conn
-            except Exception:
+            except KeyStoreError:
                 self._pooled_reader = None
                 self._pooled_reader_meta = None
                 try:
@@ -1099,15 +1100,26 @@ class KeyStore:
                 except Exception:
                     pass
                 raise
+            except OSError as exc:
+                self._pooled_reader = None
+                self._pooled_reader_meta = None
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                raise KeyStoreError("credential store is unavailable") from exc
 
-        header = _secure_database(self.path, exists=True, header=True)
-        _secure_sidecars(self.path)
-        policy = _storage_policy(self.path)
-        wal = _database_wal(header)
-        if wal != (policy is not None):
-            raise KeyStoreError("credential storage requires offline conversion")
-        flag = _wal_runtime() if policy is not None else None
-        store_identity = os.lstat(self.path)
+        try:
+            header = _secure_database(self.path, exists=True, header=True)
+            _secure_sidecars(self.path)
+            policy = _storage_policy(self.path)
+            wal = _database_wal(header)
+            if wal != (policy is not None):
+                raise KeyStoreError("credential storage requires offline conversion")
+            flag = _wal_runtime() if policy is not None else None
+            store_identity = os.lstat(self.path)
+        except OSError as exc:
+            raise KeyStoreError("credential store is unavailable") from exc
         conn = sqlite3.connect(
             self.path,
             timeout=1.0,
@@ -1127,6 +1139,12 @@ class KeyStore:
             _secure_sidecars(self.path)
             if _storage_policy(self.path) != policy:
                 raise KeyStoreError("credential storage policy changed")
+        except OSError as exc:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            raise KeyStoreError("credential store is unavailable") from exc
         except BaseException:
             try:
                 conn.close()
@@ -1170,6 +1188,7 @@ class KeyStore:
 
     def _acquire_pooled_writer(self, deadline: float):
         """Return a custody-checked persistent WAL writer connection, or None if not WAL."""
+        self._check_process()
         conn = self._pooled_writer
         meta = self._pooled_writer_meta
         if conn is not None and meta is not None:
@@ -1189,7 +1208,7 @@ class KeyStore:
                     raise KeyStoreError("credential WAL capacity requires offline maintenance")
                 conn.writer_deadline = deadline
                 return conn, wal_bytes
-            except Exception:
+            except KeyStoreError:
                 self._pooled_writer = None
                 self._pooled_writer_meta = None
                 try:
@@ -1197,17 +1216,28 @@ class KeyStore:
                 except Exception:
                     pass
                 raise
+            except OSError as exc:
+                self._pooled_writer = None
+                self._pooled_writer_meta = None
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                raise KeyStoreError("credential store is unavailable") from exc
 
-        header = _secure_database(self.path, exists=True, header=True)
-        wal_bytes = _secure_sidecars(self.path)
-        policy = _storage_policy(self.path)
-        if policy is None or not _database_wal(header):
-            return None, wal_bytes
-        if wal_bytes > _MAX_WAL_BYTES:
-            raise KeyStoreError("credential WAL capacity requires offline maintenance")
-        flag = _wal_runtime()
-        remaining = max(0.05, deadline - time.monotonic())
-        store_identity = os.lstat(self.path)
+        try:
+            header = _secure_database(self.path, exists=True, header=True)
+            wal_bytes = _secure_sidecars(self.path)
+            policy = _storage_policy(self.path)
+            if policy is None or not _database_wal(header):
+                return None, wal_bytes
+            if wal_bytes > _MAX_WAL_BYTES:
+                raise KeyStoreError("credential WAL capacity requires offline maintenance")
+            flag = _wal_runtime()
+            remaining = max(0.05, deadline - time.monotonic())
+            store_identity = os.lstat(self.path)
+        except OSError as exc:
+            raise KeyStoreError("credential store is unavailable") from exc
         conn = sqlite3.connect(
             self.path,
             timeout=remaining,
@@ -1233,6 +1263,12 @@ class KeyStore:
             _secure_sidecars(self.path)
             if _storage_policy(self.path) != policy:
                 raise KeyStoreError("credential storage policy changed")
+        except OSError as exc:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            raise KeyStoreError("credential store is unavailable") from exc
         except BaseException:
             try:
                 conn.close()
@@ -1263,7 +1299,8 @@ class KeyStore:
 
         done = threading.Event()
         box: list[Any] = []
-        item = (fn, done, box)
+        state = [0]  # 0=pending, 1=dispatched, 2=cancelled
+        item = (fn, done, box, state)
         is_leader = False
         with self._batch_lock:
             self._batch_queue.append(item)
@@ -1273,58 +1310,69 @@ class KeyStore:
 
         if not is_leader:
             if not done.wait(timeout=_ROUTER_WRITER_WAIT_SECONDS):
+                cancelled = False
                 with self._batch_lock:
-                    try:
-                        self._batch_queue.remove(item)
-                    except ValueError:
-                        pass
-                    else:
-                        raise KeyStoreError("credential writer wait expired")
-                done.wait(timeout=_ROUTER_WRITER_WAIT_SECONDS)
-            if not box:
-                raise KeyStoreError("credential writer wait expired")
+                    if state[0] == 0:
+                        state[0] = 2
+                        try:
+                            self._batch_queue.remove(item)
+                        except ValueError:
+                            pass
+                        cancelled = True
+                if cancelled:
+                    raise KeyStoreError("credential writer wait expired")
+                # Item was already dispatched to SQLite by the leader; wait for
+                # its bounded execution to finish so a committed write never
+                # reports a false failure.
+                done.wait()
             status, payload = box[0]
             if status == "err":
                 raise payload
             return payload
 
+        released = False
         try:
             while True:
                 batch = []
                 with self._batch_lock:
                     while self._batch_queue and len(batch) < _ROUTER_BATCH_MAX:
-                        batch.append(self._batch_queue.popleft())
+                        queued = self._batch_queue.popleft()
+                        if queued[3][0] == 2:
+                            continue
+                        queued[3][0] = 1
+                        batch.append(queued)
                     if not batch:
                         self._batch_leader_active = False
+                        released = True
                         break
                 self._execute_group_batch(batch)
         finally:
-            remaining = []
-            with self._batch_lock:
-                if self._batch_queue:
+            if not released:
+                remaining = []
+                with self._batch_lock:
                     while self._batch_queue:
                         remaining.append(self._batch_queue.popleft())
-                self._batch_leader_active = False
-            for _fn, item_done, item_box in remaining:
-                if not item_box:
-                    item_box.append(("err", KeyStoreError("credential writer interrupted")))
-                    item_done.set()
+                    self._batch_leader_active = False
+                for _fn, item_done, item_box, _state in remaining:
+                    if not item_box:
+                        item_box.append(("err", KeyStoreError("credential writer interrupted")))
+                        item_done.set()
 
         status, payload = box[0]
         if status == "err":
             raise payload
         return payload
 
-    def _execute_group_batch(self, batch: list[tuple[Any, threading.Event, list[Any]]]) -> None:
+    def _execute_group_batch(self, batch: list[tuple[Any, threading.Event, list[Any], list[int]]]) -> None:
         wal_bytes = 0
         try:
-            with self._ownership():
+            with self._ownership(), self._reader_custody():
                 deadline = time.monotonic() + _ROUTER_WRITER_WAIT_SECONDS
                 with self._writer_condition:
                     conn, wal_bytes = self._acquire_pooled_writer(deadline)
                     if conn is None:
                         # Non-WAL store: execute each callback on the standard unpooled path.
-                        for fn, done, box in batch:
+                        for fn, done, box, _state in batch:
                             try:
                                 with self._write() as db:
                                     db.execute("BEGIN IMMEDIATE")
@@ -1349,7 +1397,7 @@ class KeyStore:
                     outcomes: list[tuple[str, Any]] = []
                     conn.execute("BEGIN IMMEDIATE")
                     try:
-                        for idx, (fn, _done, _box) in enumerate(batch):
+                        for idx, (fn, _done, _box, _state) in enumerate(batch):
                             sp = f"anvil_gc_{idx}"
                             conn.execute(f"SAVEPOINT {sp}")
                             prev_factory = conn.row_factory
@@ -1380,11 +1428,11 @@ class KeyStore:
                         except Exception:
                             pass
                         raise
-                    for (_fn, done, box), outcome in zip(batch, outcomes):
+                    for (_fn, done, box, _state), outcome in zip(batch, outcomes):
                         box.append(outcome)
                         done.set()
         except BaseException as exc:
-            for _fn, done, box in batch:
+            for _fn, done, box, _state in batch:
                 if not box:
                     box.append(("err", exc))
                     done.set()
@@ -1925,7 +1973,7 @@ class KeyStore:
             return None
         try:
             if self._can_use_router_pool():
-                with self._reader_lock:
+                with self._reader_custody(), self._reader_lock:
                     connection = self._acquire_pooled_reader()
                     try:
                         connection.execute("BEGIN")

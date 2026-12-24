@@ -666,6 +666,10 @@ def dispatch_usage_maintenance(argv=None) -> CommandResult:
         if args.action == "prune":
             if not domain_id:
                 raise UsageError("Provide --domain-id ID or --config PATH with usage_domain_id.", code="invalid_usage_maintenance")
+            if not 1 <= args.detail_days <= 3660:
+                raise UsageError("--detail-days must be between 1 and 3660.", code="invalid_usage_maintenance")
+            if not args.detail_days <= args.daily_days <= 36_600:
+                raise UsageError("--daily-days must be between --detail-days and 36600.", code="invalid_usage_maintenance")
             if not 1 <= args.max_batches <= 10_000:
                 raise UsageError("--max-batches must be between 1 and 10000.", code="invalid_usage_maintenance")
             if not args.confirm:
@@ -706,6 +710,8 @@ def dispatch_usage_maintenance(argv=None) -> CommandResult:
             return CommandResult(data=data, human_stdout=json.dumps(data, indent=2) + "\n")
 
         # compact
+        if not 1 <= args.batch_size <= 50_000:
+            raise UsageError("--batch-size must be between 1 and 50000.", code="invalid_usage_maintenance")
         if not args.confirm:
             preview = {
                 "action": "compact",

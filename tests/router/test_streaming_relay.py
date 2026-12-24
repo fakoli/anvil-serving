@@ -744,7 +744,7 @@ def test_keepalive_pool_reconnects_when_peer_closes_idle_connection():
         assert upstream.request_peers[0] != upstream.request_peers[1]
 
 
-def test_keepalive_pool_retries_once_on_midflight_remote_disconnect_only_for_pooled_conn():
+def test_keepalive_pool_never_replays_post_on_midflight_remote_disconnect():
     with _LoopbackKeepAliveUpstream(
         mode="buffered", drop_second_on_same_conn=True,
     ) as upstream:
@@ -755,12 +755,19 @@ def test_keepalive_pool_retries_once_on_midflight_remote_disconnect_only_for_poo
         assert "".join(backend.generate(_controlled_request(stream=False))) == "reply-1"
         assert _UPSTREAM_POOL.idle_count(upstream.pool_key) == 1
 
-        # Second request checks out the pooled socket; server drops it before headers.
-        # _controlled_stream_open must retry ONCE on a fresh TCP connection and succeed.
+        # Second POST checks out the pooled socket; server drops it after receiving
+        # the request. Because POST is non-idempotent, _controlled_stream_open must
+        # fail closed rather than replaying the POST body, and discard the socket.
+        with pytest.raises(RelayBackendError, match="model upstream request failed"):
+            list(backend.generate(_controlled_request(stream=False)))
+        assert _UPSTREAM_POOL.idle_count(upstream.pool_key) == 0
+        assert len(upstream.accepted_peers) == 1
+        assert len(upstream.request_peers) == 2
+        assert upstream.request_peers[0] == upstream.request_peers[1]
+
+        # Next request opens a fresh TCP connection and succeeds cleanly.
         assert "".join(backend.generate(_controlled_request(stream=False))) == "reply-3"
         assert len(upstream.accepted_peers) == 2
-        assert len(upstream.request_peers) == 3
-        assert upstream.request_peers[0] == upstream.request_peers[1]
         assert upstream.request_peers[2] != upstream.request_peers[0]
 
     # A fresh connection that drops before headers must NOT be retried.

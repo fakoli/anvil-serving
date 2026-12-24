@@ -473,22 +473,13 @@ def _flare_sample_valid(metric: str, value: float) -> bool:
 
 def _postprocess_flare_metrics(selected: dict[str, float]) -> None:
     tokens_last_minute = selected.pop("generation_throughput_tokens_per_second", None)
-    if (
-        tokens_last_minute is not None
-        and math.isfinite(tokens_last_minute)
-        and tokens_last_minute >= 0.0
-    ):
+    if tokens_last_minute is not None:
         throughput = tokens_last_minute / 60.0
         if math.isfinite(throughput):
             selected["generation_throughput_tokens_per_second"] = throughput
     queries = selected.get("prefix_cache_queries_total")
     hits = selected.get("prefix_cache_hits_total")
-    if (
-        queries is not None
-        and hits is not None
-        and queries > 0.0
-        and 0.0 <= hits <= queries
-    ):
+    if queries is not None and hits is not None and queries > 0.0 and hits <= queries:
         hit_rate = hits / queries
         if math.isfinite(hit_rate):
             selected["prefix_cache_hit_rate"] = hit_rate

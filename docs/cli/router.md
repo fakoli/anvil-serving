@@ -576,6 +576,8 @@ anvil-serving router keys backup --out /protected/snapshots/router.sqlite3
 anvil-serving router keys restore --snapshot /protected/snapshots/router.sqlite3 --out /protected/restore/router.sqlite3
 ```
 
+`router usage prune` deletes resolved per-request detail rows older than `--detail-days` (default `30`, valid `1..3660`) and daily rollup rows older than `--daily-days` (default `365`, at least `--detail-days`) in bounded 200-row batches (`--max-batches`, default `100`) while preserving exact `usage_cumulative` rollups. `router usage compact` deduplicates legacy inline v4 caller snapshots into the v5 `usage_callers` table (`--batch-size`, default `2000`), removes orphaned caller entries, and runs `VACUUM` unless `--no-vacuum` is set. Both commands preview by default and require `--confirm` to mutate a migrated v5 store. For automatic background pruning inside the router process, opt in explicitly by setting `ANVIL_USAGE_RETENTION_DAYS` (`1..3660`) and optionally `ANVIL_USAGE_PRUNE_INTERVAL_SECONDS` (default `3600`).
+
 `router-diagnostics.toml` loads automatically from the operator configuration home.
 Save the non-secret router origin, timeout and a protected raw-token file reference:
 

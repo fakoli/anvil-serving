@@ -423,6 +423,11 @@ class _UpstreamConnectionPool:
 _UPSTREAM_POOL = _UpstreamConnectionPool()
 
 
+def close_upstream_pool() -> None:
+    """Close all idle upstream keep-alive connections (e.g. on router shutdown)."""
+    _UPSTREAM_POOL.close_all()
+
+
 def _response_can_reuse_connection(
     response: Any, connection: http.client.HTTPConnection
 ) -> bool:
@@ -571,6 +576,7 @@ def _controlled_stream_open(
                 raise RequestDeadlineExceeded(deadline_kind) from None
             if (
                 from_pool
+                and method in {"GET", "HEAD"}
                 and not interrupted.is_set()
                 and isinstance(exc, _STALE_POOL_ERRORS)
             ):

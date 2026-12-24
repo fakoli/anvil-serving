@@ -32,6 +32,7 @@ _MAX_INT = 2**63 - 1
 _CALLER_HASH_PREFIX = "sha256:"
 _CALLER_CACHE_MAX = 1024
 _LIVE_RUN_CACHE_TTL_SECONDS = 1.0
+_LIVE_RUN_CACHE_MAX = 64
 
 
 class UsageError(KeyStoreError):
@@ -771,7 +772,7 @@ _CALLERS_DDL = """CREATE TABLE usage_callers (
     caller_json TEXT NOT NULL CHECK(length(CAST(caller_json AS BLOB))<=16384))"""
 
 
-def _validate_schema(db: sqlite3.Connection, *, require_callers: bool = False) -> None:
+def _validate_schema(db: sqlite3.Connection, *, require_callers: bool = True) -> None:
     """A version marker alone cannot turn an incomplete migration into success."""
     for name, expected in _DDL:
         row = db.execute("SELECT sql FROM sqlite_master WHERE name=?", (name,)).fetchone()
@@ -1165,7 +1166,12 @@ class UsageStore:
             cached_entry = None
             cache_key = None
             if use_live_cache and authority_scope is not None:
-                cache_key = (start.run_id, authority_scope)
+                cache_key = (
+                    start.run_id,
+                    authority_scope.domain_id,
+                    authority_scope.configuration_revision,
+                    authority_scope.run_ids,
+                )
                 now_mono = time.monotonic()
                 with self._live_run_cache_lock:
                     cand = self._live_run_cache.get(cache_key)
@@ -1206,6 +1212,8 @@ class UsageStore:
                 seg_id = segment[0]["segment_id"]
                 if use_live_cache and cache_key is not None:
                     with self._live_run_cache_lock:
+                        if len(self._live_run_cache) >= _LIVE_RUN_CACHE_MAX:
+                            self._live_run_cache.clear()
                         self._live_run_cache[cache_key] = (
                             domain_id, config_rev, domain["detail_floor_utc"], seg_id,
                             time.monotonic() + _LIVE_RUN_CACHE_TTL_SECONDS, segment[0]["started_at"],
@@ -1873,7 +1881,7 @@ class UsageStore:
                     _validate_schema(db, require_callers=True)
                 else:
                     if version == 3:
-                        _validate_schema(db)
+                        _validate_schema(db, require_callers=False)
                         unresolved = db.execute(
                             "SELECT route_association FROM usage_starts s "
                             "LEFT JOIN usage_details d USING(request_id) "
@@ -1885,14 +1893,14 @@ class UsageStore:
                             if row[0] is None or RouteAssociation.from_json(row[0]).route_revision is None:
                                 raise KeyStoreError("accounting migration requires resolved legacy requests")
                     elif version == 4:
-                        _validate_schema(db)
+                        _validate_schema(db, require_callers=False)
                     else:
                         if version == 1:
                             from .connect_keys import _create_schema
                             _create_schema(db)
                         for _name, statement in _DDL:
                             db.execute(statement)
-                    _validate_schema(db)
+                    _validate_schema(db, require_callers=False)
                 epoch_metadata = db.execute("SELECT 1 FROM sqlite_master WHERE name='usage_epoch_metadata'").fetchone()
                 if epoch_metadata is None:
                     db.execute(_EPOCH_DDL)
@@ -1984,7 +1992,7 @@ class UsageStore:
                     if version == _VERSION:
                         _validate_schema(source, require_callers=True)
                     elif version == 4:
-                        _validate_schema(source)
+                        _validate_schema(source, require_callers=False)
                     destination = KeyStore.initialize(staged)
                     created = destination._created_identity
                     busy_deadline = time.monotonic() + 1.0
@@ -2010,7 +2018,7 @@ class UsageStore:
                         if copied_version == _VERSION:
                             _validate_schema(copied, require_callers=True)
                         elif copied_version == 4:
-                            _validate_schema(copied)
+                            _validate_schema(copied, require_callers=False)
                         if copied.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                             raise KeyStoreError("accounting snapshot is invalid")
                     _publish_database(destination.path, target, created)

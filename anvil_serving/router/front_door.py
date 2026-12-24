@@ -3986,39 +3986,47 @@ def make_server(host: str, port: int,
     httpd.anvil_memory_keys = api_keys
     httpd.daemon_threads = True  # don't let connection threads block shutdown
 
-    cleanup_hooks = []
+    from .backends.relay import close_upstream_pool
+    cleanup_hooks = [close_upstream_pool]
     for store in (api_keys, getattr(usage_store, "key_store", None)):
         if store is not None and hasattr(store, "close_pool"):
             cleanup_hooks.append(store.close_pool)
 
-    # Periodic bounded usage retention sweep: keeps raw per-request blobs
-    # bounded while preserving exact cumulative/daily rollups indefinitely.
-    prune_interval = int(os.environ.get("ANVIL_USAGE_PRUNE_INTERVAL_SECONDS", "3600") or "0")
-    retention_days = int(os.environ.get("ANVIL_USAGE_RETENTION_DAYS", "30") or "30")
-    if usage_store is not None and usage_domain_id is not None and prune_interval > 0 and 1 <= retention_days <= 3660:
-        prune_stop = threading.Event()
+    # Opt-in periodic bounded usage retention sweep: only runs when the
+    # operator explicitly sets ANVIL_USAGE_RETENTION_DAYS (1..3660).
+    raw_retention = os.environ.get("ANVIL_USAGE_RETENTION_DAYS", "").strip()
+    if raw_retention and usage_store is not None and usage_domain_id is not None:
+        retention_days = int(raw_retention)
+        prune_interval = int(os.environ.get("ANVIL_USAGE_PRUNE_INTERVAL_SECONDS", "3600") or "0")
+        if prune_interval > 0 and 1 <= retention_days <= 3660:
+            prune_stop = threading.Event()
 
-        def _prune_loop() -> None:
-            while not prune_stop.wait(timeout=prune_interval):
-                try:
-                    now_utc = (workload_clock or (lambda: datetime.now(timezone.utc)))().isoformat(
-                        timespec="microseconds"
-                    ).replace("+00:00", "Z")
-                    # Drain up to 10 bounded 200-row batches per sweep without starving requests.
-                    for _ in range(10):
-                        if prune_stop.is_set():
-                            return
-                        res = usage_store.prune(now_utc, domain_id=usage_domain_id, detail_days=retention_days)
-                        if not res.get("more"):
-                            break
-                        if prune_stop.wait(timeout=0.5):
-                            return
-                except Exception:
-                    pass
+            def _prune_loop() -> None:
+                while not prune_stop.wait(timeout=prune_interval):
+                    try:
+                        now_utc = (workload_clock or (lambda: datetime.now(timezone.utc)))().isoformat(
+                            timespec="microseconds"
+                        ).replace("+00:00", "Z")
+                        # Drain up to 10 bounded 200-row batches per sweep without starving requests.
+                        for _ in range(10):
+                            if prune_stop.is_set():
+                                return
+                            res = usage_store.prune(now_utc, domain_id=usage_domain_id, detail_days=retention_days)
+                            if not res.get("more"):
+                                break
+                            if prune_stop.wait(timeout=0.5):
+                                return
+                    except Exception:
+                        pass
 
-        prune_thread = threading.Thread(target=_prune_loop, name="anvil-usage-prune", daemon=True)
-        prune_thread.start()
-        cleanup_hooks.append(prune_stop.set)
+            prune_thread = threading.Thread(target=_prune_loop, name="anvil-usage-prune", daemon=True)
+            prune_thread.start()
+
+            def _stop_prune() -> None:
+                prune_stop.set()
+                prune_thread.join(timeout=2.0)
+
+            cleanup_hooks.append(_stop_prune)
 
     httpd._cleanup_hooks = tuple(cleanup_hooks)
     return httpd

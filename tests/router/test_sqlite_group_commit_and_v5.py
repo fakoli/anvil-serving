@@ -52,7 +52,7 @@ def _setup_wal_owned_store(tmp_path: Path, monkeypatch):
     config.chmod(0o600)
 
     # Enable native WAL if supported on this platform/SQLite version.
-    if (
+    wal_enabled = bool(
         os.name == "posix"
         and hasattr(sqlite3.Connection, "setconfig")
         and hasattr(sqlite3, "SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE")
@@ -60,7 +60,8 @@ def _setup_wal_owned_store(tmp_path: Path, monkeypatch):
             sqlite3.sqlite_version_info >= (3, 51, 3)
             or sqlite3.sqlite_version_info in {(3, 44, 6), (3, 50, 7)}
         )
-    ):
+    )
+    if wal_enabled:
         keys._migrate_offline(str(config), str(tmp_path / "before-wal.sqlite3"), journal_mode="WAL")
 
     store = KeyStore(store.path)
@@ -73,11 +74,11 @@ def _setup_wal_owned_store(tmp_path: Path, monkeypatch):
     run = usage.register_run(owner, domain_id=DOMAIN, configuration_revision="rev_fixture", enabled=True)
     scope = AuthorityScope(DOMAIN, "rev_fixture", (run,), ORIGIN, "2027-01-01T00:00:00.000000Z")
     clock[0] = NOW
-    return store, usage, run, scope, config, clock
+    return store, usage, run, scope, config, clock, wal_enabled
 
 
 def test_group_commit_32_concurrent_lifecycle_and_savepoint_isolation(tmp_path, monkeypatch):
-    store, usage, run, scope, _config, _clock = _setup_wal_owned_store(tmp_path, monkeypatch)
+    store, usage, run, scope, _config, _clock, wal_enabled = _setup_wal_owned_store(tmp_path, monkeypatch)
     try:
         meta, secret = store.create("burst-key", ["llm.primary"], ["/v1/chat/completions"], rpm=10000)
         barrier = threading.Barrier(32)
@@ -111,6 +112,18 @@ def test_group_commit_32_concurrent_lifecycle_and_savepoint_isolation(tmp_path, 
             rids = list(pool.map(worker, range(32)))
 
         assert len(rids) == 32
+        if wal_enabled:
+            assert store._pooled_writer is not None
+        assert store._pooled_reader is not None
+
+        # Rapid sequential/staggered leader handoffs must never error newly queued writes.
+        def quick_admit(_idx: int) -> int:
+            return store.admit(meta["key_id"])
+
+        with ThreadPoolExecutor(max_workers=8) as handoff_pool:
+            results = list(handoff_pool.map(quick_admit, range(64)))
+        assert results == [0] * 64
+
         cum = usage.query(UsageQuery(granularity="cumulative"), domain_id=DOMAIN, authority_scope=scope)
         assert cum["requests"] == 32
         assert cum["measured_output"] == 32 * 50
@@ -135,7 +148,7 @@ def test_group_commit_32_concurrent_lifecycle_and_savepoint_isolation(tmp_path, 
 
 
 def test_v5_reads_legacy_v4_inline_rows_and_compact_deduplicates(tmp_path, monkeypatch):
-    store, usage, run, scope, _config, _clock = _setup_wal_owned_store(tmp_path, monkeypatch)
+    store, usage, run, scope, _config, _clock, _wal = _setup_wal_owned_store(tmp_path, monkeypatch)
     try:
         caller = legacy_caller()
         rid = str(uuid.uuid4())
@@ -189,7 +202,7 @@ def test_v5_reads_legacy_v4_inline_rows_and_compact_deduplicates(tmp_path, monke
 
 
 def test_usage_maintenance_cli_prune_and_compact(tmp_path, monkeypatch, capsys):
-    store, usage, run, scope, config, clock = _setup_wal_owned_store(tmp_path, monkeypatch)
+    store, usage, run, scope, config, clock, _wal = _setup_wal_owned_store(tmp_path, monkeypatch)
     try:
         # Insert an old resolved request (>40 days before NOW) so prune deletes it.
         old_ts = (datetime.now(timezone.utc) - timedelta(days=45)).isoformat(timespec="microseconds").replace("+00:00", "Z")
@@ -221,7 +234,7 @@ def test_usage_maintenance_cli_prune_and_compact(tmp_path, monkeypatch, capsys):
 
 
 def test_capture_skips_redundant_observation_when_unmeasured_or_explicit(tmp_path, monkeypatch):
-    store, usage, run, scope, _config, clock = _setup_wal_owned_store(tmp_path, monkeypatch)
+    store, usage, run, scope, _config, clock, _wal = _setup_wal_owned_store(tmp_path, monkeypatch)
     # UsageInvocation timestamps accepted_at with real wall clock; align clock & scope.
     clock[0] = (datetime.now(timezone.utc) + timedelta(seconds=60)).isoformat(timespec="microseconds").replace("+00:00", "Z")
     scope = AuthorityScope(
