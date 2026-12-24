@@ -51,12 +51,16 @@ unless it has a bound route for its purpose.
 client -- bearer token --> gateway /v1/audio/* -- private hop --> topology-owned STT/TTS serve
 ```
 
-`POST /v1/audio/transcriptions` accepts JSON
-`{"purpose":"stt","audio_b64":"...","format":"wav|pcm16|webm_opus","is_final":true}`
-and returns `text`, `is_final`, `duration_ms`, `model`, and `request_id`. `duration_ms` is `null`
-when the source container has no reliably derivable duration (for example, `webm_opus`). `pcm16`
-requires an explicit `sample_rate` and is wrapped as WAV before the multipart hop to the routed
-STT serve. Interim audio is rejected: this is a one-shot boundary, not a streaming STT protocol.
+`POST /v1/audio/transcriptions` accepts either JSON
+`{"purpose":"stt","audio_b64":"...","format":"wav|pcm16|webm_opus","is_final":true}` or standard
+OpenAI `multipart/form-data` (`file`, optional `model`, `route`, `language`, `prompt`, and
+`response_format` of `json` or `text`). JSON and `json`-formatted multipart requests return `text`,
+`is_final`, `duration_ms`, `model`, and `request_id`; `response_format=text` returns `text/plain`.
+`pcm16` requires an explicit `sample_rate` and is wrapped as WAV before the multipart hop to the
+routed STT serve. Browser/OpenAI uploads (`multipart/form-data`) and JSON `webm_opus` payloads are
+normalized via pipe-only `ffmpeg` to canonical 16 kHz mono PCM16 WAV (capped at 5 minutes, with
+zero-subprocess pass-through for already-canonical WAV) so WAV-only STT backends like Parakeet accept
+them directly. Interim audio is rejected: this is a one-shot boundary, not a streaming STT protocol.
 
 `POST /v1/audio/speech` accepts JSON
 `{"purpose":"tts","input":"...","response_format":"pcm16"}` and returns JSON

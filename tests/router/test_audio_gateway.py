@@ -559,3 +559,194 @@ def test_front_door_audio_voices_normalizes_kokoro_shape_and_enforces_device_gra
         httpd.shutdown()
         httpd.server_close()
         thread.join(timeout=5)
+
+
+def _canonical_wav_16k(num_samples: int = 160) -> bytes:
+    import io
+    import wave
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(16_000)
+        wav.writeframes(b"\x01\x00" * num_samples)
+    return buf.getvalue()
+
+
+def test_canonical_pcm16_wav_passes_through_without_invoking_ffmpeg():
+    from anvil_serving.router.audio import _is_canonical_pcm16_wav, _normalize_stt_wav
+
+    wav_bytes = _canonical_wav_16k(320)
+    assert _is_canonical_pcm16_wav(wav_bytes)
+    assert not _is_canonical_pcm16_wav(b"not a wav")
+    # Non-existent ffmpeg binary proves the canonical fast path skips subprocess completely.
+    assert _normalize_stt_wav(wav_bytes, ffmpeg_bin="/nonexistent/ffmpeg") == wav_bytes
+
+
+def test_normalize_stt_wav_transcodes_non_canonical_audio_and_rejects_oversized(monkeypatch):
+    import subprocess
+    from anvil_serving.router.audio import _is_canonical_pcm16_wav, _normalize_stt_wav
+
+    seen_cmd = []
+
+    def fake_run(cmd, **kwargs):
+        seen_cmd.extend(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"\x02\x00" * 800, stderr=b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    out = _normalize_stt_wav(b"fake-webm-opus-bytes")
+    assert _is_canonical_pcm16_wav(out)
+    assert "-protocol_whitelist" in seen_cmd and "pipe" in seen_cmd
+
+    def fake_oversized(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"\x00\x00" * (301 * 16_000), stderr=b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_oversized)
+    with pytest.raises(AudioGatewayError) as exc:
+        _normalize_stt_wav(b"fake-long-audio")
+    assert exc.value.status == 400
+
+
+def test_front_door_stt_multipart_transcodes_and_returns_openai_json_and_text():
+    from anvil_serving.router.audio import _multipart_encode
+
+    transport = FakeAudioTransport()
+    canonical = _canonical_wav_16k(160)
+    transcoded_inputs: list[bytes] = []
+
+    def fake_transcoder(raw: bytes) -> bytes:
+        transcoded_inputs.append(raw)
+        return canonical
+
+    gw = AudioGateway(
+        (STT, TTS),
+        max_input_bytes=4096,
+        max_output_bytes=4096,
+        max_text_chars=256,
+        max_concurrency=2,
+        transport=transport,
+        transcoder=fake_transcoder,
+    )
+    with audio_server(gw) as (host, port):
+        body, boundary = _multipart_encode(
+            {"model": "whisper-1", "language": "en"},
+            filename="dictation.webm",
+            content_type="audio/webm",
+            audio=b"OggS-fake-browser-audio",
+        )
+        conn = http.client.HTTPConnection(host, port, timeout=5)
+        try:
+            conn.request(
+                "POST",
+                "/v1/audio/transcriptions",
+                body,
+                {
+                    "Authorization": "Bearer router-token",
+                    "Content-Type": f"multipart/form-data; boundary={boundary}",
+                },
+            )
+            resp = conn.getresponse()
+            data = json.loads(resp.read())
+            assert resp.status == 200
+            assert data["text"] == "sensitive transcript must not be logged"
+            assert data["model"] == "tdt-0.6b-v3"
+            assert data["duration_ms"] == 10
+        finally:
+            conn.close()
+
+        assert transcoded_inputs == [b"OggS-fake-browser-audio"]
+        assert b"audio/wav" in transport.calls[0]["data"]
+        assert canonical in transport.calls[0]["data"]
+
+        # response_format=text returns plain text
+        body_txt, boundary_txt = _multipart_encode(
+            {"model": "tdt-0.6b-v3", "response_format": "text"},
+            filename="dictation.webm",
+            content_type="audio/webm",
+            audio=b"OggS-fake-2",
+        )
+        conn = http.client.HTTPConnection(host, port, timeout=5)
+        try:
+            conn.request(
+                "POST",
+                "/v1/audio/transcriptions",
+                body_txt,
+                {
+                    "Authorization": "Bearer router-token",
+                    "Content-Type": f"multipart/form-data; boundary={boundary_txt}",
+                },
+            )
+            resp = conn.getresponse()
+            raw_txt = resp.read().decode("utf-8")
+            assert resp.status == 200
+            assert resp.getheader("Content-Type", "").startswith("text/plain")
+            assert raw_txt == "sensitive transcript must not be logged"
+        finally:
+            conn.close()
+
+
+def test_json_webm_opus_transcription_normalizes_to_wav_for_parakeet():
+    transport = FakeAudioTransport()
+    canonical = _canonical_wav_16k(160)
+    gw = AudioGateway(
+        (STT, TTS),
+        max_input_bytes=4096,
+        max_output_bytes=4096,
+        max_text_chars=256,
+        max_concurrency=2,
+        transport=transport,
+        transcoder=lambda _: canonical,
+    )
+    out = gw.dispatch_transcription({
+        "purpose": "stt",
+        "audio_b64": base64.b64encode(b"fake-webm").decode(),
+        "format": "webm_opus",
+        "is_final": True,
+    })
+    assert out["text"] == "sensitive transcript must not be logged"
+    assert b"audio/wav" in transport.calls[0]["data"]
+    assert canonical in transport.calls[0]["data"]
+
+
+def test_multipart_rejects_nested_parts_bad_purpose_and_records_transcoder_errors():
+    from anvil_serving.router.audio import parse_stt_multipart
+
+    nested = (
+        b"--outer\r\n"
+        b'Content-Disposition: form-data; name="file"\r\n'
+        b"Content-Type: multipart/mixed; boundary=inner\r\n\r\n"
+        b"--inner\r\nContent-Type: text/plain\r\n\r\nhi\r\n--inner--\r\n"
+        b"--outer--\r\n"
+    )
+    with pytest.raises(AudioGatewayError) as nested_err:
+        parse_stt_multipart(nested, "multipart/form-data; boundary=outer", 4096)
+    assert nested_err.value.status == 400
+
+    log = DecisionLog()
+
+    def failing_transcoder(_raw: bytes) -> bytes:
+        raise AudioGatewayError(502, "upstream_error", "transcode unavailable")
+
+    gw = AudioGateway(
+        (STT, TTS),
+        max_input_bytes=4096,
+        max_output_bytes=4096,
+        max_text_chars=256,
+        max_concurrency=2,
+        transport=FakeAudioTransport(),
+        decision_log=log,
+        transcoder=failing_transcoder,
+    )
+    with pytest.raises(AudioGatewayError) as bad_purpose:
+        gw.dispatch_transcription_multipart(b"abc", {"purpose": "tts"})
+    assert bad_purpose.value.status == 400
+
+    with pytest.raises(AudioGatewayError) as bad_fmt:
+        gw.dispatch_transcription_multipart(b"abc", {"response_format": "verbose_json"})
+    assert bad_fmt.value.status == 400
+
+    with pytest.raises(AudioGatewayError) as trans_err:
+        gw.dispatch_transcription_multipart(b"abc", {})
+    assert trans_err.value.status == 502
+    assert log.summary()["count"] == 1

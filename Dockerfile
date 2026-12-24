@@ -84,6 +84,14 @@ ENV ANVIL_CONFIG=/etc/anvil/config.toml
 
 FROM runtime AS router
 
+# ffmpeg enables safe pipe-only STT normalization (WebM/MP3/OGG/M4A -> 16 kHz mono
+# PCM16 WAV) for WAV-only upstream STT engines like Parakeet.
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+USER anvil
+
 EXPOSE 8000
 
 # Liveness: GET /healthz is always unauthenticated (ADR-0004) so this needs no token.
@@ -135,8 +143,8 @@ CMD ["--host", "0.0.0.0", "--port", "8765", "--allow-public-bind", "--state-db",
 
 FROM runtime AS scribe
 
-# Anvil Scribe decodes Ogg Opus with ffmpeg (ADR-0048). Only this target carries
-# ffmpeg; the router, dashboard and controller images stay without it.
+# Anvil Scribe decodes Ogg Opus with ffmpeg (ADR-0048). The router and scribe/agent
+# targets carry ffmpeg; the dashboard and controller images stay without it.
 USER root
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
