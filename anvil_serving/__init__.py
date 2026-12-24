@@ -1,2 +1,2 @@
 """Explicit local AI serving, gateway, evidence, voice, media, and fleet capabilities."""
-__version__ = "3.7.1"
+__version__ = "3.8.0"

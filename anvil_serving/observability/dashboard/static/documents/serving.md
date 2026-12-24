@@ -7,7 +7,7 @@
 > **Operate, qualify, and expose local AI capabilities through explicit contracts.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Source Version](https://img.shields.io/badge/source-3.7.1-blue.svg)](CHANGELOG.md)
+[![Source Version](https://img.shields.io/badge/source-3.8.0-blue.svg)](CHANGELOG.md)
 [![Docs](https://img.shields.io/badge/docs-anvilserving.com-blue.svg)](https://anvilserving.com/)
 
 [Get started](https://github.com/fakoli/anvil-serving/blob/main/docs/GETTING-STARTED.md) ·
@@ -39,7 +39,7 @@ promotion behind that path.
 | **Anvil Media** | Run bounded named image/video workflows with durable artifacts. | `media` |
 | **Anvil Scribe** | Record dictation first, then rewrite it on demand with saved profiles. | `scribe` |
 | **Anvil Agent** | Talk to your own agents from smart glasses, and let them drive the HUD. | `agent` |
-| **[Anvil Memory](https://github.com/fakoli/anvil-serving/blob/v3.7.1/docs/HINDSIGHT.md#owner-commands)** | Enroll people and bots, inspect bank health and manage scoped access. | `memory` |
+| **[Anvil Memory](https://github.com/fakoli/anvil-serving/blob/v3.8.0/docs/HINDSIGHT.md#owner-commands)** | Enroll people and bots, inspect bank health and manage scoped access. | `memory` |
 | **Anvil Connect** | Publish local browser surfaces through one self-hosted, authenticated edge. | `connect` |
 | **Control Plane & Fleet** | Resolve ownership and operate declared hosts and integrations. | `topology`, `controller`, `mcp`, `fleet`, `host` |
 

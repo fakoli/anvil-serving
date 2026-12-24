@@ -6,20 +6,47 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
-## [3.7.1] - 2026-12-22
+## [3.8.0] - 2026-12-23
 
 ### Added
 
-- Curated local TTS voice catalogs (`voice-catalog/v1`), per-call voice
-  selection (`<voice_id>`, `cycle`, `random`), and `GET /v1/audio/voices`
-  discovery across `audio_runtime`, `anvil-router`, and Voice Proxy (#968).
-- Reviewed `mlx-audio==0.6.13` (`mlx==0.33.0`) runtime pin, fail-closed
-  `GET /health` readiness endpoint, and public model-label aliasing on
-  `POST /v1/audio/speech` in `anvil_serving/voice/audio_runtime.py` (#969).
+- Owned-router SQLite WAL hot-path optimization: `key_store_slots` /
+  `owner_check_slots` scaled to `max(32, MAX_CONCURRENCY)`, custody-checked
+  persistent WAL writer with single-batch baton-handoff leader-follower group
+  commit (`SAVEPOINT` isolation, `PRAGMA synchronous=FULL`, FIFO `_writer_queue`
+  coordination, per-caller `self._ownership()`, `_verifier_epoch()` / `_proof`
+  FD safety, and post-commit passive WAL checkpointing), custody-checked
+  persistent query-only WAL reader, and redundant `note_observation` coalescing
+  (#972).
+- Usage accounting schema v5 (`usage_callers` caller-snapshot deduplication with
+  backward-compatible legacy v4 inline reads and idempotent `v1..v4 → v5`
+  migration) plus offline operator maintenance commands
+  `anvil-serving router usage prune` and `anvil-serving router usage compact`
+  (#972).
+- Bounded HTTP/1.1 upstream keep-alive connection pool (`_UpstreamConnectionPool`
+  with idle liveness checks, idempotent-only `GET`/`HEAD` stale-connection retry,
+  and clean drain on `server_close()`) and zero-copy OpenAI/Anthropic
+  pass-through in `anvil_serving/router/backends/relay.py` (#972).
+- Fail-closed Flare / HyperFlare Prometheus metrics adapter (`flare_*` inflight
+  requests, KV ratio, preemptions, generated tokens/throughput, and derived
+  prefix cache hit rate) in `anvil_serving/router/model_capacity.py` (#972).
+- Published the [2026-12-23 DeepSeek-V4.1-Flash-1214 BVT v3.1 & patched Flare `v0.7.10` comparison](https://github.com/fakoli/anvil-serving/blob/v3.8.0/docs/findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710.md)
+  (#971).
 - Bounded native `missing-incumbent-stop` router custody recovery phase
   (`router-managed-incarnation/v4`) requiring explicit owner authorization,
   Docker daemon absence proof for the anchored container ID, and complete host
-  `/proc` PID-namespace extinction proof.
+  `/proc` PID-namespace extinction proof (#970).
+- Reviewed `mlx-audio==0.6.13` (`mlx==0.33.0`) runtime pin, fail-closed
+  `GET /health` readiness endpoint, and public model-label aliasing on
+  `POST /v1/audio/speech` in `anvil_serving/voice/audio_runtime.py` (#969).
+- Curated local TTS voice catalogs (`voice-catalog/v1`), per-call voice
+  selection (`<voice_id>`, `cycle`, `random`), and `GET /v1/audio/voices`
+  discovery across `audio_runtime`, `anvil-router`, and Voice Proxy (#968).
+- Trusted archive source provider for pinned native model pulls through the
+  command registry (#967).
+- Anvil Connect portal ergonomics: open service tiles in new tabs while keeping
+  the portal available, and optional consent skip for shared browser clients
+  (#965, #966).
 
 ## [3.7.0] - 2026-12-20
 
