@@ -1913,9 +1913,18 @@ class UsageStore:
             self.key_store.close_pool()
             try:
                 with self.key_store._write() as db:
+                    is_wal = db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+                    if is_wal:
+                        # Refuse VACUUM if another live connection blocks WAL truncation,
+                        # avoiding WAL growth past _MAX_WAL_BYTES on an active router.
+                        ckpt = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                        if ckpt is None or ckpt[0] != 0:
+                            raise UsageError("accounting_unavailable")
                     db.execute("VACUUM")
-                    if db.execute("PRAGMA journal_mode").fetchone() == ("wal",):
-                        db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                    if is_wal:
+                        ckpt = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                        if ckpt is None or ckpt[0] != 0:
+                            raise UsageError("accounting_unavailable")
             except sqlite3.Error:
                 raise UsageError("accounting_unavailable") from None
         bytes_after = self.key_store.path.stat().st_size

@@ -115,7 +115,7 @@ def test_group_commit_32_concurrent_lifecycle_and_savepoint_isolation(tmp_path, 
         assert len(rids) == 32
         if wal_enabled:
             assert store._pooled_writer is not None
-        assert store._pooled_reader is not None
+            assert store._pooled_reader is not None
 
         # Rapid sequential/staggered leader handoffs must never error newly queued writes.
         def quick_admit(_idx: int) -> int:

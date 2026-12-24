@@ -1152,7 +1152,9 @@ class KeyStore:
             self._drop_pooled_reader_locked()
 
     def _acquire_pooled_reader(self, proof: dict):
-        """Return a custody-checked persistent query-only connection for owned-router reads."""
+        """Return a custody-checked persistent query-only WAL connection, or None if unavailable/non-WAL."""
+        if not self._pool_enabled:
+            return None
         self._check_process()
         conn = self._pooled_reader
         meta = self._pooled_reader_meta
@@ -1180,7 +1182,10 @@ class KeyStore:
             wal = _database_wal(header)
             if wal != (policy is not None):
                 raise KeyStoreError("credential storage requires offline conversion")
-            flag = _wal_runtime() if policy is not None else None
+            if policy is None or not wal:
+                _release_verifier_lease(lease)
+                return None
+            flag = _wal_runtime()
             store_identity = os.lstat(self.path)
             _secure_database(self.path, exists=True, identity=store_identity, _proof=proof)
             conn = sqlite3.connect(
@@ -1189,10 +1194,9 @@ class KeyStore:
                 isolation_level=None,
                 check_same_thread=False,
             )
-            if flag is not None:
-                conn.setconfig(flag, True)
-                if conn.getconfig(flag) is not True:
-                    raise KeyStoreError("credential native checkpoint policy differs")
+            conn.setconfig(flag, True)
+            if conn.getconfig(flag) is not True:
+                raise KeyStoreError("credential native checkpoint policy differs")
             conn.execute("PRAGMA busy_timeout=1000")
             conn.execute("PRAGMA query_only=ON")
             if conn.execute("PRAGMA user_version").fetchone()[0] not in _SUPPORTED_VERSIONS:
@@ -1236,7 +1240,9 @@ class KeyStore:
         )
 
     def _acquire_pooled_writer(self, deadline: float, proof: dict):
-        """Return a custody-checked persistent WAL writer connection, or None if not WAL."""
+        """Return a custody-checked persistent WAL writer connection, or None if disabled/non-WAL."""
+        if not self._pool_enabled:
+            return None, 0
         self._check_process()
         conn = self._pooled_writer
         meta = self._pooled_writer_meta
@@ -1338,59 +1344,60 @@ class KeyStore:
                             pass
                     raise
 
-        done = threading.Event()
-        box: list[Any] = []
-        state = [0]  # 0=pending, 1=dispatched, 2=cancelled
-        item = (fn, done, box, state)
-        deadline = time.monotonic() + _ROUTER_WRITER_WAIT_SECONDS
-        batch = None
+        with self._ownership():
+            done = threading.Event()
+            box: list[Any] = []
+            state = [0]  # 0=pending, 1=dispatched, 2=cancelled
+            item = (fn, done, box, state)
+            deadline = time.monotonic() + _ROUTER_WRITER_WAIT_SECONDS
+            batch = None
 
-        with self._batch_cond:
-            self._batch_queue.append(item)
-            while not done.is_set():
-                if not self._batch_leader_active and state[0] == 0:
-                    # Take the leader baton for ONE batch containing our own item,
-                    # then hand off immediately so no request thread starves.
-                    self._batch_leader_active = True
-                    picked = []
-                    while self._batch_queue and len(picked) < _ROUTER_BATCH_MAX:
-                        queued = self._batch_queue.popleft()
-                        if queued[3][0] == 2:
-                            continue
-                        queued[3][0] = 1
-                        picked.append(queued)
-                    if state[0] == 0:
-                        try:
-                            self._batch_queue.remove(item)
-                        except ValueError:
-                            pass
-                        else:
-                            state[0] = 1
-                            picked.append(item)
-                    batch = picked
-                    break
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    if state[0] == 0:
-                        state[0] = 2
-                        try:
-                            self._batch_queue.remove(item)
-                        except ValueError:
-                            pass
-                        raise KeyStoreError("credential writer wait expired")
-                    # Already dispatched to SQLite by the current leader; wait for
-                    # its bounded commit/rollback rather than reporting a false error.
-                    self._batch_cond.wait(timeout=0.05)
-                    continue
-                self._batch_cond.wait(timeout=min(remaining, 0.05))
+            with self._batch_cond:
+                self._batch_queue.append(item)
+                while not done.is_set():
+                    if not self._batch_leader_active and state[0] == 0:
+                        # Take the leader baton for ONE batch containing our own item,
+                        # then hand off immediately so no request thread starves.
+                        self._batch_leader_active = True
+                        picked = []
+                        while self._batch_queue and len(picked) < _ROUTER_BATCH_MAX:
+                            queued = self._batch_queue.popleft()
+                            if queued[3][0] == 2:
+                                continue
+                            queued[3][0] = 1
+                            picked.append(queued)
+                        if state[0] == 0:
+                            try:
+                                self._batch_queue.remove(item)
+                            except ValueError:
+                                pass
+                            else:
+                                state[0] = 1
+                                picked.append(item)
+                        batch = picked
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        if state[0] == 0:
+                            state[0] = 2
+                            try:
+                                self._batch_queue.remove(item)
+                            except ValueError:
+                                pass
+                            raise KeyStoreError("credential writer wait expired")
+                        # Already dispatched to SQLite by the current leader; wait for
+                        # its bounded commit/rollback rather than reporting a false error.
+                        self._batch_cond.wait(timeout=0.05)
+                        continue
+                    self._batch_cond.wait(timeout=min(remaining, 0.05))
 
-        if batch is not None:
-            try:
-                self._execute_group_batch(batch)
-            finally:
-                with self._batch_cond:
-                    self._batch_leader_active = False
-                    self._batch_cond.notify_all()
+            if batch is not None:
+                try:
+                    self._execute_group_batch(batch)
+                finally:
+                    with self._batch_cond:
+                        self._batch_leader_active = False
+                        self._batch_cond.notify_all()
 
         status, payload = box[0]
         if status == "err":
@@ -1400,72 +1407,76 @@ class KeyStore:
     def _execute_group_batch(self, batch: list[tuple[Any, threading.Event, list[Any], list[int]]]) -> None:
         non_wal = False
         try:
-            with self._ownership():
-                deadline = time.monotonic() + _ROUTER_WRITER_WAIT_SECONDS
-                ticket = object()
-                with self._writer_condition:
-                    self._writer_queue.append(ticket)
-                    try:
-                        while self._writer_queue[0] is not ticket:
-                            remaining = deadline - time.monotonic()
-                            if remaining <= 0:
-                                raise KeyStoreError("credential writer wait expired")
-                            self._writer_condition.wait(remaining)
-                    except BaseException:
-                        self._writer_queue.remove(ticket)
-                        self._writer_condition.notify_all()
-                        raise
+            deadline = time.monotonic() + _ROUTER_WRITER_WAIT_SECONDS
+            ticket = object()
+            with self._writer_condition:
+                self._writer_queue.append(ticket)
                 try:
-                    with self._pooled_writer_lock, _verifier_epoch():
-                        proof = {'objects': {}, 'ancestors': {}}
-                        try:
-                            with self._reader_custody(_proof=proof):
-                                conn, wal_bytes = self._acquire_pooled_writer(deadline, proof)
-                                if conn is None:
-                                    non_wal = True
-                                else:
-                                    outcomes: list[tuple[str, Any]] = []
-                                    conn.execute("BEGIN IMMEDIATE")
-                                    try:
-                                        for idx, (fn, _done, _box, _state) in enumerate(batch):
-                                            sp = f"anvil_gc_{idx}"
-                                            conn.execute(f"SAVEPOINT {sp}")
-                                            prev_factory = conn.row_factory
+                    while self._writer_queue[0] is not ticket:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise KeyStoreError("credential writer wait expired")
+                        self._writer_condition.wait(remaining)
+                except BaseException:
+                    self._writer_queue.remove(ticket)
+                    self._writer_condition.notify_all()
+                    raise
+            try:
+                with self._pooled_writer_lock, _verifier_epoch():
+                    proof = {'objects': {}, 'ancestors': {}}
+                    try:
+                        with self._reader_custody(_proof=proof):
+                            conn, wal_bytes = self._acquire_pooled_writer(deadline, proof)
+                            if conn is None:
+                                non_wal = True
+                            else:
+                                outcomes: list[tuple[str, Any]] = []
+                                conn.execute("BEGIN IMMEDIATE")
+                                try:
+                                    for idx, (fn, _done, _box, _state) in enumerate(batch):
+                                        sp = f"anvil_gc_{idx}"
+                                        conn.execute(f"SAVEPOINT {sp}")
+                                        prev_factory = conn.row_factory
+                                        try:
+                                            res = fn(conn)
+                                            conn.execute(f"RELEASE SAVEPOINT {sp}")
+                                            outcomes.append(("ok", res))
+                                        except BaseException as exc:
                                             try:
-                                                res = fn(conn)
+                                                conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
                                                 conn.execute(f"RELEASE SAVEPOINT {sp}")
-                                                outcomes.append(("ok", res))
-                                            except BaseException as exc:
-                                                try:
-                                                    conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
-                                                    conn.execute(f"RELEASE SAVEPOINT {sp}")
-                                                except Exception:
-                                                    raise exc
-                                                outcomes.append(("err", exc))
-                                            finally:
-                                                conn.row_factory = prev_factory
-                                        conn.execute("COMMIT")
-                                        if wal_bytes >= _WAL_CHECKPOINT_BYTES:
-                                            conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
-                                    except BaseException:
-                                        if conn.in_transaction:
-                                            try:
-                                                conn.execute("ROLLBACK")
                                             except Exception:
-                                                pass
+                                                raise exc
+                                            outcomes.append(("err", exc))
+                                        finally:
+                                            conn.row_factory = prev_factory
+                                    conn.execute("COMMIT")
+                                except BaseException:
+                                    if conn.in_transaction:
+                                        try:
+                                            conn.execute("ROLLBACK")
+                                        except Exception:
+                                            pass
+                                    self._drop_pooled_writer_locked()
+                                    raise
+                                # Deliver committed outcomes immediately before passive WAL maintenance
+                                # so a post-commit checkpoint error never misreports committed writes.
+                                for (_fn, done, box, _state), outcome in zip(batch, outcomes):
+                                    box.append(outcome)
+                                    done.set()
+                                if wal_bytes >= _WAL_CHECKPOINT_BYTES:
+                                    try:
+                                        conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+                                    except sqlite3.Error:
                                         self._drop_pooled_writer_locked()
-                                        raise
-                                    for (_fn, done, box, _state), outcome in zip(batch, outcomes):
-                                        box.append(outcome)
-                                        done.set()
-                        finally:
-                            _release_proof(proof)
-                finally:
-                    with self._writer_condition:
-                        self._writer_queue.popleft()
-                        self._writer_condition.notify_all()
+                    finally:
+                        _release_proof(proof)
+            finally:
+                with self._writer_condition:
+                    self._writer_queue.popleft()
+                    self._writer_condition.notify_all()
             if non_wal:
-                # Non-WAL store: execute each callback via standard _write()
+                # Non-WAL or closed-pool store: execute each callback via standard _write()
                 # outside _writer_condition and _writer_queue.
                 for fn, done, box, _state in batch:
                     try:
@@ -2025,26 +2036,29 @@ class KeyStore:
         if not isinstance(token, str) or not 40 <= len(token) <= 128:
             return None
         try:
+            used_pool = False
             if self._can_use_router_pool():
                 with self._reader_lock, _verifier_epoch():
                     proof = {'objects': {}, 'ancestors': {}}
                     try:
                         with self._reader_custody(_proof=proof):
                             connection = self._acquire_pooled_reader(proof)
-                            try:
-                                connection.execute("BEGIN")
+                            if connection is not None:
+                                used_pool = True
                                 try:
-                                    principal = self._authenticate_in_transaction(
-                                        connection, token, snapshot=snapshot, include_tailscale=include_tailscale)
-                                finally:
-                                    if connection.in_transaction:
-                                        connection.execute("COMMIT")
-                            except sqlite3.Error:
-                                self._drop_pooled_reader_locked()
-                                raise
+                                    connection.execute("BEGIN")
+                                    try:
+                                        principal = self._authenticate_in_transaction(
+                                            connection, token, snapshot=snapshot, include_tailscale=include_tailscale)
+                                    finally:
+                                        if connection.in_transaction:
+                                            connection.execute("COMMIT")
+                                except sqlite3.Error:
+                                    self._drop_pooled_reader_locked()
+                                    raise
                     finally:
                         _release_proof(proof)
-            else:
+            if not used_pool:
                 with self._connect() as connection:
                     connection.execute("BEGIN")
                     principal = self._authenticate_in_transaction(
