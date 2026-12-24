@@ -18,7 +18,7 @@ from anvil_serving.router.admission import RouterAdmission
 from anvil_serving.router.decision_log import TokenDirection, TokenUsage
 from anvil_serving.router.identity import legacy_caller
 from anvil_serving.router.internal import UsageInvocation
-from anvil_serving.router.keys import KeyStore, KeyStoreError
+from anvil_serving.router.keys import KeyStore
 from anvil_serving.router.usage_store import (
     AuthorityScope,
     RequestStart,

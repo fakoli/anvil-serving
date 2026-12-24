@@ -6,7 +6,7 @@ import pytest
 
 from anvil_serving.router.identity import EndUser, forwarded_caller
 from anvil_serving.router.purpose import PurposeRouter, child_request_start
-from anvil_serving.router.usage_store import Observation, RequestStart, RouteAssociation, Terminal
+from anvil_serving.router.usage_store import Observation, RouteAssociation, Terminal
 from tests.router.test_embeddings import EMBED_PM, RERANK_PM
 from tests.router.test_usage_lifecycle import AT, END, rows, start_at, store as store
 from tests.router.key_fixtures import tmp_path as tmp_path

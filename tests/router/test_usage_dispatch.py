@@ -257,7 +257,6 @@ def test_device_admission_preserves_actual_grant_and_required_webui_before_bucke
             assert db.execute("SELECT COUNT(*) FROM buckets").fetchone()[0]==0
         assert post(conn,headers={"Authorization":"Bearer "+secret,"X-OpenWebUI-User-Jwt":assertion})[0]==200
     [terminal]=wait_details(usage)
-    from anvil_serving.router.usage_store import RequestStart
     [saved]=rows(usage,"usage_starts")
     caller=usage.decode_start(saved["start_payload"]).caller
     assert caller.actor.id=="service:fixture" and caller.end_user.subject=="user:fixture"
@@ -349,7 +348,6 @@ def test_keepalive_webui_two_users_then_direct_key_and_configured_scope(store,mo
     from tests.router.test_front_door_auth import _scoped_policy
     from anvil_serving.control_plane.authorization import INFERENCE_USE
     from anvil_serving.router import front_door
-    from anvil_serving.router.usage_store import RequestStart
     usage,*_=store
     keys=usage.key_store
     first,first_secret=keys.create("forwarded",["llm.primary"],[CHAT])

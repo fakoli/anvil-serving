@@ -634,7 +634,10 @@ def dispatch_usage(argv=None) -> CommandResult:
 
 def dispatch_usage_maintenance(argv=None) -> CommandResult:
     """Local protected usage retention pruning and v5 caller compaction."""
+    from contextlib import nullcontext
     from datetime import datetime, timezone
+    import os
+    from pathlib import Path
     from .router.config import ConfigError, load_server_config
     from .router.keys import KeyStore, KeyStoreError
     from .router.usage_store import UsageError as StoreUsageError, UsageStore
@@ -654,6 +657,7 @@ def dispatch_usage_maintenance(argv=None) -> CommandResult:
     try:
         store_path = args.store
         domain_id = args.domain_id
+        cfg = None
         if args.config is not None:
             cfg = load_server_config(args.config)
             if store_path is None:
@@ -662,6 +666,19 @@ def dispatch_usage_maintenance(argv=None) -> CommandResult:
                 domain_id = cfg.usage_domain_id
         if not store_path:
             raise UsageError("Provide --store PATH or --config PATH with api_keys_path.", code="invalid_usage_maintenance")
+
+        def _custody(store: KeyStore):
+            if (
+                cfg is not None
+                and os.name == "posix"
+                and cfg.router_owner_id
+                and cfg.router_owner_roster == (cfg.router_owner_id,)
+                and cfg.admission_state_path
+                and cfg.api_keys_path
+                and Path(cfg.api_keys_path).expanduser().absolute() == store.path
+            ):
+                return store._offline_custody(cfg, allow_retained=True)
+            return nullcontext()
 
         if args.action == "prune":
             if not domain_id:
@@ -683,19 +700,21 @@ def dispatch_usage_maintenance(argv=None) -> CommandResult:
                     "max_batches": args.max_batches,
                 }
                 return CommandResult(data=preview, human_stdout=json.dumps(preview, indent=2) + "\n")
-            usage = UsageStore(KeyStore(store_path))
+            store = KeyStore(store_path)
+            usage = UsageStore(store)
             now_utc = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
             total_detail = 0
             total_daily = 0
             batches = 0
             last = {}
-            for _ in range(args.max_batches):
-                last = usage.prune(now_utc, domain_id=domain_id, detail_days=args.detail_days, daily_days=args.daily_days)
-                batches += 1
-                total_detail += last["detail_deleted"]
-                total_daily += last["daily_deleted"]
-                if not last.get("more"):
-                    break
+            with _custody(store):
+                for _ in range(args.max_batches):
+                    last = usage.prune(now_utc, domain_id=domain_id, detail_days=args.detail_days, daily_days=args.daily_days)
+                    batches += 1
+                    total_detail += last["detail_deleted"]
+                    total_daily += last["daily_deleted"]
+                    if not last.get("more"):
+                        break
             data = {
                 "action": "prune",
                 "dry_run": False,
@@ -721,8 +740,10 @@ def dispatch_usage_maintenance(argv=None) -> CommandResult:
                 "batch_size": args.batch_size,
             }
             return CommandResult(data=preview, human_stdout=json.dumps(preview, indent=2) + "\n")
-        usage = UsageStore(KeyStore(store_path))
-        result = usage.compact(deduplicate=True, vacuum=not args.no_vacuum, batch_size=args.batch_size)
+        store = KeyStore(store_path)
+        usage = UsageStore(store)
+        with _custody(store):
+            result = usage.compact(deduplicate=True, vacuum=not args.no_vacuum, batch_size=args.batch_size)
         data = {"action": "compact", "dry_run": False, **result}
         return CommandResult(data=data, human_stdout=json.dumps(data, indent=2) + "\n")
     except (StoreUsageError, KeyStoreError, ConfigError) as exc:

@@ -431,7 +431,15 @@ def _posix_private_path(path: Path, *, directory: bool, header=False, _proof=Non
         try:
             listed = path.lstat() if _parent_fd is None else os.stat(path.name, dir_fd=_parent_fd, follow_symlinks=False)
             retained = None if _proof is None else _proof['objects'].get(path)
-            shared = _verifier_connections and not directory
+            # Only retain FDs that protect SQLite/lock inodes; non-SQLite files
+            # atomically replaced across router operations (e.g. state JSON) must
+            # not accumulate in _verifier_fds across long-lived pool lifetimes.
+            lock_sensitive = (
+                _proof is not None
+                or (listed.st_dev, listed.st_ino) in _verifier_inodes
+                or path.name.endswith((".sqlite3", ".db", "-wal", "-shm", "-journal", ".lock"))
+            )
+            shared = bool(_verifier_connections and not directory and lock_sensitive)
             descriptor = retained
             if descriptor is None and shared:
                 descriptor = _verifier_inodes.get((listed.st_dev, listed.st_ino))

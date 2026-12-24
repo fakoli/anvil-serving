@@ -1876,15 +1876,17 @@ class UsageStore:
         deduplicated = 0
         orphans_deleted = 0
         if deduplicate:
+            last_rowid = 0
             while True:
                 def _dedup_chunk(db):
                     rows = db.execute(
-                        "SELECT request_id, start_payload FROM usage_starts "
-                        "WHERE substr(caller, 1, 7) != ? LIMIT ?",
-                        (_CALLER_HASH_PREFIX, batch_size),
+                        "SELECT rowid, request_id, start_payload FROM usage_starts "
+                        "WHERE rowid > ? AND substr(caller, 1, 7) != ? "
+                        "ORDER BY rowid LIMIT ?",
+                        (last_rowid, _CALLER_HASH_PREFIX, batch_size),
                     ).fetchall()
                     if not rows:
-                        return 0
+                        return 0, last_rowid
                     updated = 0
                     for row in rows:
                         start = self._decode_start(db, row["start_payload"])
@@ -1894,8 +1896,8 @@ class UsageStore:
                             (ch, start.to_compact_json(ch), row["request_id"]),
                         )
                         updated += 1
-                    return updated
-                n = self._run_write(_dedup_chunk)
+                    return updated, rows[-1]["rowid"]
+                n, last_rowid = self._run_write(_dedup_chunk)
                 deduplicated += n
                 if n < batch_size:
                     break
