@@ -1,6 +1,6 @@
 ---
-title: Anvil Serving
-description: Operate, qualify, and expose local AI capabilities through explicit, reviewable contracts.
+title: Serve and benchmark local AI models
+description: Run AI models on your own GPUs, connect apps through one authenticated gateway, and compare measured performance with reproducible recipes.
 hide:
   - navigation
   - toc

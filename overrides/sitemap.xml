@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  {# Distinct sources can share an output URL. MkDocs update_date is the build date. #}
+  {% for file in pages | selectattr("page") | rejectattr("page.is_link") | selectattr("page.canonical_url") | unique(attribute="page.canonical_url", case_sensitive=true) %}
+  <url><loc>{{ file.page.canonical_url | e }}</loc></url>
+  {% endfor %}
+</urlset>
