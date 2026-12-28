@@ -93,6 +93,32 @@ Import mode is the foundation for tests and reproducible comparisons. It never n
 
 Every snapshot stores the raw file path, source URL or import path, fetch/import timestamp, parser name and version, SHA256 content hash, parse status, and parse error if parsing fails.
 
+## Complementary External Quality Priors
+
+The CLI SQLite adapters above focus on recipe and throughput priors. For
+pre-campaign candidate shortlisting and quant-retention checks, pair them with
+dated research reads from independent quality leaderboards recorded in the
+campaign source registry as `external-prior`:
+
+- **[OpenEvals Local LLM Leaderboard](https://huggingface.co/spaces/OpenEvals/local-llm-leaderboard):**
+  evaluates exact local quants and fine-tunes (`GGUF`, `EXL3`, `NVFP4`, `MXFP4`,
+  `FP8`) inside a shared coding-agent harness (`DeepSWE-113`, `Terminal-Bench 2.1`,
+  `Terminal-Bench 4.1`, `AutomationBench`, and `PLE`). Prefer its raw JSON
+  tables (`index.json`, `results.json`, `tb21.json`, `tb41.json`,
+  `automationbench.json`, `ple.json`, `ties.json`, `speed.json`) and
+  `methodology.html` over rank alone; inspect `ties.json` paired-bootstrap CIs
+  before separating adjacent quants, record `official` versus `provisional`
+  reasoning effort, and note that custom SM120 engines (such as `FLARE` cores)
+  are not directly covered.
+- **[Artificial Analysis](https://artificialanalysis.ai/models):** hosted
+  capability and reasoning-cost priors for shortlisting model families before
+  checking local quant retention and hardware-matched throughput.
+- **[Local Inference Lab Aiderboard](https://evals.local-inference-lab.ai/aider):**
+  quant-level code-editing runs with per-run retry and verifier breakdowns.
+
+These quality leaderboards do not have CLI SQLite import adapters yet and never
+substitute for Anvil's local functional, capacity, and quality qualification gates.
+
 ## Initialize A Store
 
 ```bash
