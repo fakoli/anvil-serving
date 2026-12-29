@@ -115,10 +115,9 @@ def validate_budget_control(observations, expected_identity, *, lower_boundary=N
         return rows[1]
 
     primary = check_bracket(observations, lower=False)
-    if lower_boundary is None:
-        if primary["cutoff"] is None:
+    secondary = check_bracket(lower_boundary, lower=True) if lower_boundary is not None else None
+    if primary["cutoff"] is None:
+        if secondary is None:
             raise ValueError("a single exact boundary cannot establish enforcement")
-    else:
-        secondary = check_bracket(lower_boundary, lower=True)
         if any(row["reasoning_tokens"] != row["requested_limit"] for row in (primary, secondary)):
             raise ValueError("lower-cap sequence requires two exact boundaries")

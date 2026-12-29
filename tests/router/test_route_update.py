@@ -345,7 +345,9 @@ def test_budget_field_requires_one_fixed_relay():
             load_bytes(candidate)
 
 
-def test_guide_budget_setting_translates_only_on_the_configured_relay():
+@pytest.mark.parametrize("totals", [{"max_tokens": 16}, {"max_completion_tokens": 16},
+                                    {"max_tokens": 16, "max_completion_tokens": 16}])
+def test_guide_budget_setting_translates_only_on_the_configured_relay(totals):
     guide = (Path(__file__).resolve().parents[2] / "docs/cli/router.md").read_text(encoding="utf-8")
     section = guide.split("## Set a reasoning limit for a local relay", 1)[1].split("## Live route updates", 1)[0]
     setting = section.split("```toml", 1)[1].split("```", 1)[0].strip()
@@ -370,8 +372,7 @@ def test_guide_budget_setting_translates_only_on_the_configured_relay():
         assert len(captured) == 1
         return captured[0]
 
-    base = {"model": "llm.primary", "messages": [{"role": "user", "content": "Solve."}],
-            "max_tokens": 16}
+    base = {"model": "llm.primary", "messages": [{"role": "user", "content": "Solve."}], **totals}
     original = relay(legacy, {**base, "thinking_budget": 4})
     translated = relay(opted, {**base, "thinking_budget": 4})
     rolled_back = relay(restored, {**base, "thinking_budget": 4})
@@ -379,10 +380,10 @@ def test_guide_budget_setting_translates_only_on_the_configured_relay():
 
     assert rolled_back == original
     assert original["thinking_budget"] == 4 and "thinking_token_budget" not in original
-    assert translated["thinking_token_budget"] == 4 and "thinking_budget" not in translated
-    assert translated["max_tokens"] == original["max_tokens"] == 16
+    assert absent["max_tokens"] == 16 and "max_completion_tokens" not in absent
     assert "thinking_budget" not in absent and "thinking_token_budget" not in absent
-    assert absent["max_tokens"] == 16
+    assert original == {**absent, "thinking_budget": 4}
+    assert translated == {**absent, "thinking_token_budget": 4}
     assert route_updates.route_digest(opted) != route_updates.route_digest(legacy)
     assert route_updates.route_digest(restored) == route_updates.route_digest(legacy)
     assert route_updates.route_projection(restored) == route_updates.route_projection(legacy)
