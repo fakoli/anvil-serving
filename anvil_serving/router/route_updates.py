@@ -237,7 +237,9 @@ def validate_change(current, candidate, requested_mode=None):
                  and tier.metadata_source == new.metadata_source == "configured"
                  and tier.max_concurrency != "auto" and new.max_concurrency != "auto"
                  and (tier.thinking_budget_field is None and new.thinking_budget_field is None
-                      or tier.model == new.model and tier.base_url == new.base_url),
+                      or tier.model == new.model and tier.base_url == new.base_url
+                      and tier.engine == new.engine and tier.quantization == new.quantization
+                      and (tier.params or {}).get("fingerprint") == (new.params or {}).get("fingerprint")),
                  "route_target_restart_required")
         old_prefill, new_prefill = tier.prefill_offload, new.prefill_offload
         prefill_toggle = (

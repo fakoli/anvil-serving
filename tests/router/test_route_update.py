@@ -335,6 +335,22 @@ def test_thinking_budget_route_rejects_hot_changes_atomically(tmp_path, opted_in
         manager.close()
 
 
+def test_same_endpoint_engine_switch_cannot_inherit_budget_translation():
+    for setting in ("", _THINKING_BUDGET_FIELD):
+        current = load_bytes(configuration(extra=setting + '\nengine = "flare"'))
+        for change in (
+            'engine = "sglang"',
+            'engine = "flare"\nquantization = "fp8"',
+            'engine = "flare"\nparams = { fingerprint = { engine_version = "new" } }',
+        ):
+            candidate = load_bytes(configuration(extra=setting + "\n" + change))
+            if setting:
+                with pytest.raises(route_updates.RouteUpdateError, match="route_target_restart_required"):
+                    route_updates.validate_change(current, candidate)
+            else:
+                assert route_updates.validate_change(current, candidate)["tier_ids"] == ["a"]
+
+
 def test_budget_field_requires_one_fixed_relay():
     direct = configuration(extra=_THINKING_BUDGET_FIELD)
     redirect = b'\n[router.unavailable_redirects]\n"llm.primary" = "llm.anchor_b"\n'

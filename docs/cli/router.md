@@ -1169,17 +1169,27 @@ replaced or copied store, not as a renumbered device.
 
 ## Set a reasoning limit for a local relay
 
-Use this setting only for a Chat Completions endpoint that accepts
-`thinking_token_budget`. In the existing local OpenAI tier, set a fixed
-`model` and `base_url`, use configured metadata and add one line.
+[FLARE](https://github.com/NVIDIA/hyperflare-inference/blob/v0.8.0/docs/api.md#L952)
+and [vLLM](https://docs.vllm.ai/en/stable/features/reasoning_outputs/) accept
+`thinking_token_budget` on compatible Chat Completions servers. Check that the
+model and server support a reasoning limit. In the local OpenAI tier, set a
+fixed `model` and `base_url`, use configured metadata and add one line.
 
 ```toml
 thinking_budget_field = "thinking_token_budget"
 ```
 
+The setting applies only to this tier. The router never guesses from
+the engine label. Remove the setting when switching to a server that
+uses a different field. For example, [SGLang strict thinking](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/thinking_budget.mdx)
+uses `custom_params.thinking_budget`. This option does not translate to that
+nested field. With the option absent the relay keeps its existing behavior.
+
 The tier must be direct, with no redirects, replicas or active prefill
 offload. Other protocols cannot use this tier. The setting requires a
-managed restart. If you use route state, initialize a separate authority
+managed restart. While enabled, changes to the endpoint, model, engine,
+quantization or build fingerprint also require a restart, even if the URL
+stays the same. If you use route state, initialize a separate authority
 for the new boot configuration. Preserve the previous configuration and
 its authority together. To roll back, restore that pair through the same
 managed restart path and verify that the upstream receives the original
