@@ -11,8 +11,6 @@ import pytest
 from anvil_serving.router.availability import AvailabilityResult
 from anvil_serving.router import route_updates
 from anvil_serving.router.admission import RouterAdmission
-from anvil_serving.router.backends.relay import RelayBackend
-from anvil_serving.router.dialects.openai import OpenAIDialect
 from anvil_serving.router.config import ConfigError, load_bytes
 from anvil_serving.router.model_metadata import build_router_status
 from anvil_serving.router.route_updates import initialize_route_state
@@ -347,17 +345,22 @@ def test_budget_field_requires_one_fixed_relay():
 
 @pytest.mark.parametrize("totals", [{"max_tokens": 16}, {"max_completion_tokens": 16},
                                     {"max_tokens": 16, "max_completion_tokens": 16}])
-def test_guide_budget_setting_translates_only_on_the_configured_relay(totals):
+def test_guide_budget_setting_translates_only_on_the_configured_relay(tmp_path, totals):
     guide = (Path(__file__).resolve().parents[2] / "docs/cli/router.md").read_text(encoding="utf-8")
     section = guide.split("## Set a reasoning limit for a local relay", 1)[1].split("## Live route updates", 1)[0]
     setting = section.split("```toml", 1)[1].split("```", 1)[0].strip()
     assert setting == _THINKING_BUDGET_FIELD
-    legacy_raw = configuration()
-    legacy = load_bytes(legacy_raw)
-    opted = load_bytes(configuration(extra=setting))
-    restored = load_bytes(legacy_raw)
+    path = tmp_path / "router.toml"
+    base = {"model": "llm.primary", "messages": [{"role": "user", "content": "Solve."}], **totals}
 
-    def relay(config, payload):
+    def restart(extra):
+        state = tmp_path / ("opted.json" if extra else "legacy.json")
+        raw = configuration(extra=extra).replace(
+            b"[server]", f'[server]\nroute_state_path = "{state}"'.encode(),
+        )
+        if not state.exists():
+            initialize_route_state(raw, state)
+        path.write_bytes(raw)
         captured = []
 
         def transport(url, *, data, headers, timeout):
@@ -367,17 +370,25 @@ def test_guide_budget_setting_translates_only_on_the_configured_relay(totals):
                 "usage": {"prompt_tokens": 2, "completion_tokens": 1},
             }).encode()
 
-        backend = RelayBackend(config.tier("a"), env={"MODEL_TOKEN": "fixture"}, transport=transport)
-        assert list(backend.generate(OpenAIDialect().parse_request(payload))) == ["ok"]
-        assert len(captured) == 1
-        return captured[0]
+        server = build_server(str(path), port=0, transport=transport, availability=ExactIdentity(),
+                              env={"ROUTER_TOKEN": "test-route-operator", "MODEL_TOKEN": "fixture"})
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        try:
+            for body in ({**base, "thinking_budget": 4}, base):
+                status, response = request(server, "/v1/chat/completions", body)
+                assert status == 200 and response["choices"][0]["message"]["content"] == "ok"
+            assert len(captured) == 2
+            return server.anvil_routing.active_route_snapshot().config, captured
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(5)
 
-    base = {"model": "llm.primary", "messages": [{"role": "user", "content": "Solve."}], **totals}
-    original = relay(legacy, {**base, "thinking_budget": 4})
-    translated = relay(opted, {**base, "thinking_budget": 4})
-    rolled_back = relay(restored, {**base, "thinking_budget": 4})
-    absent = relay(opted, base)
-
+    legacy, (original, plain) = restart("")
+    opted, (translated, absent) = restart(setting)
+    restored, (rolled_back, restored_plain) = restart("")
+    assert restored_plain == absent == plain
     assert rolled_back == original
     assert original["thinking_budget"] == 4 and "thinking_token_budget" not in original
     assert absent["max_tokens"] == 16 and "max_completion_tokens" not in absent

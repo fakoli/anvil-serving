@@ -1179,8 +1179,11 @@ thinking_budget_field = "thinking_token_budget"
 
 The tier must be direct, with no redirects, replicas or active prefill
 offload. Other protocols cannot use this tier. The setting requires a
-managed restart. To roll back, remove it through the same operator path
-and verify that the upstream receives the original `thinking_budget` field.
+managed restart. If you use route state, initialize a separate authority
+for the new boot configuration. Preserve the previous configuration and
+its authority together. To roll back, restore that pair through the same
+managed restart path and verify that the upstream receives the original
+`thinking_budget` field.
 
 Clients still send `thinking_budget`. Use a positive 32-bit unsigned integer,
 enable thinking and supply a larger `max_tokens` or `max_completion_tokens`.
