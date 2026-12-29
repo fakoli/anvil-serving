@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from anvil_serving.benchmarking import aider, aider_adapter, campaign_execution, harnesses, worker
+from anvil_serving.model_controls import validate_budget_control
 from anvil_serving.benchmarking.jobs import BenchmarkJobError
 from anvil_serving.benchmarking.preflight import run_benchmark_preflight
 from anvil_serving.benchmarking.request_controls import resolve_job_request_controls
@@ -357,3 +358,127 @@ def test_unset_budget_field_preserves_legacy_passthrough():
     body = captured[0]
     assert body["max_tokens"] == 16 and body["thinking_budget"] == 4
     assert "thinking_token_budget" not in body and "max_completion_tokens" not in body
+
+
+def _budget_identity():
+    return {
+        "route": "llm.primary",
+        "route_revision": "synthetic-generation",
+        "override_digest": "synthetic-settings",
+        "binding": "fixture-binding",
+        "relay_build": "relay-fixture",
+        "engine_build": "engine-fixture",
+        "model": "concrete-model",
+        "effort": "high",
+        "prompt_digest": "sha256:fixture",
+    }
+
+
+def _budget_evidence(request_id, reasoning, *, limit=None, cutoff=False, **changes):
+    record = {
+        "request_id": request_id,
+        "identity": _budget_identity(),
+        "total_output_tokens": 65536,
+        "requested_limit": limit,
+        "forwarded_limit": limit,
+        "reasoning_tokens": reasoning,
+        "visible_tokens": 12,
+        "finish_reason": "stop",
+        "answer_correct": True,
+        "retries": 0,
+        "fallback": False,
+        "cutoff": {"request_id": request_id, "limit": limit} if cutoff else None,
+        "forwarded_field": "thinking_token_budget" if limit is not None else None,
+    }
+    record.update(changes)
+    return record
+
+
+def _bracket(cap, *, cutoff=None, reasoning=None, prefix="req"):
+    before = _budget_evidence(f"{prefix}-before", 300)
+    capped = _budget_evidence(
+        f"{prefix}-cap", reasoning if reasoning is not None else min(cap, 180),
+        limit=cap, cutoff=bool(cutoff),
+    )
+    after = _budget_evidence(f"{prefix}-after", 320)
+    return [before, capped, after]
+
+
+def test_budget_control_accepts_correlated_cutoff_bracket():
+    assert validate_budget_control(_bracket(256, cutoff=True), _budget_identity()) is None
+
+
+def test_budget_control_accepts_exact_boundary_with_lower_cap_sequence():
+    primary = _bracket(256, cutoff=False, reasoning=256, prefix="primary")
+    lower = _bracket(128, cutoff=False, reasoning=128, prefix="lower")
+    assert validate_budget_control(primary, _budget_identity(), lower_boundary=lower) is None
+
+
+@pytest.mark.parametrize(("changes", "reason"), [
+    ({"total_output_tokens": 32768}, "wrong total"),
+    ({"identity": {**_budget_identity(), "engine_build": "other"}}, "stale identity"),
+    ({"requested_limit": True}, "boolean limit"),
+    ({"forwarded_limit": 128}, "forwarded mismatch"),
+    ({"reasoning_tokens": 0}, "zero reasoning"),
+    ({"visible_tokens": 0}, "zero visible"),
+    ({"reasoning_tokens": 256, "visible_tokens": 65300}, "tokens exceed total"),
+    ({"finish_reason": "length"}, "truncated finish"),
+    ({"answer_correct": False}, "wrong answer"),
+    ({"retries": 1}, "retry"),
+    ({"fallback": True}, "fallback"),
+    ({"cutoff": True}, "uncorrelated cutoff"),
+    ({"cutoff": {"request_id": "other", "limit": 256}}, "wrong request"),
+    ({"cutoff": {"request_id": "req-cap", "limit": 128}}, "wrong cutoff limit"),
+    ({"forwarded_field": "thinking_budget"}, "wrong wire field"),
+    ({"identity": {**_budget_identity(), "route_revision": "other"}}, "stale route"),
+    ({"identity": {**_budget_identity(), "binding": "other"}}, "stale binding"),
+    ({"identity": {**_budget_identity(), "relay_build": "other"}}, "stale relay"),
+    ({"identity": {**_budget_identity(), "model": "other"}}, "stale model"),
+])
+def test_budget_control_refuses_inconclusive_records(changes, reason):
+    sequence = _bracket(256, cutoff=True)
+    sequence[1].update(changes)
+    with pytest.raises(ValueError):
+        validate_budget_control(sequence, _budget_identity())
+
+
+def test_budget_control_refuses_missing_duplicate_and_misordered_evidence():
+    sequence = _bracket(256, cutoff=True)
+    missing = dict(sequence[1])
+    del missing["visible_tokens"]
+    with pytest.raises(ValueError, match="missing"):
+        validate_budget_control([sequence[0], missing, sequence[2]], _budget_identity())
+    duplicate = _bracket(256, cutoff=True)
+    duplicate[2]["request_id"] = duplicate[0]["request_id"]
+    with pytest.raises(ValueError, match="duplicate"):
+        validate_budget_control(duplicate, _budget_identity())
+    with pytest.raises(ValueError, match="before, capped, and after"):
+        validate_budget_control(sequence[:2], _budget_identity())
+    uncapped_low = _bracket(256, cutoff=True, reasoning=256)
+    uncapped_low[0]["reasoning_tokens"] = 256
+    with pytest.raises(ValueError, match="exceed 256"):
+        validate_budget_control(uncapped_low, _budget_identity())
+
+
+def test_budget_control_refuses_cutoff_or_boundary_gaps():
+    for reasoning in (128, 256):
+        with pytest.raises(ValueError, match="exact boundary"):
+            validate_budget_control(_bracket(256, reasoning=reasoning), _budget_identity())
+    with pytest.raises(ValueError, match="lower-cap"):
+        validate_budget_control(
+            _bracket(256, reasoning=256), _budget_identity(),
+            lower_boundary=_bracket(256, reasoning=256, prefix="lower"),
+        )
+    with pytest.raises(ValueError, match="lower-cap sequence"):
+        validate_budget_control(
+            _bracket(256, reasoning=256), _budget_identity(),
+            lower_boundary=_bracket(128, reasoning=64, prefix="lower"),
+        )
+    with pytest.raises(ValueError, match="capped reasoning"):
+        sequence = _bracket(256, cutoff=True)
+        sequence[1]["reasoning_tokens"] = 257
+        validate_budget_control(sequence, _budget_identity())
+    with pytest.raises(ValueError, match="requested and forwarded"):
+        sequence = _bracket(256, cutoff=True)
+        sequence[1]["forwarded_limit"] = 128
+        validate_budget_control(sequence, _budget_identity())

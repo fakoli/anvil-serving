@@ -4,12 +4,15 @@ import json
 import os
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
 from anvil_serving.router.availability import AvailabilityResult
 from anvil_serving.router import route_updates
 from anvil_serving.router.admission import RouterAdmission
+from anvil_serving.router.backends.relay import RelayBackend
+from anvil_serving.router.dialects.openai import OpenAIDialect
 from anvil_serving.router.config import ConfigError, load_bytes
 from anvil_serving.router.model_metadata import build_router_status
 from anvil_serving.router.route_updates import initialize_route_state
@@ -340,3 +343,46 @@ def test_budget_field_requires_one_fixed_relay():
     for candidate in (direct + redirect, configuration(extra=_THINKING_BUDGET_FIELD + "\n" + PREFILL_DECLARATION)):
         with pytest.raises(ConfigError, match="direct routes|fixed local"):
             load_bytes(candidate)
+
+
+def test_guide_budget_setting_translates_only_on_the_configured_relay():
+    guide = (Path(__file__).resolve().parents[2] / "docs/cli/router.md").read_text(encoding="utf-8")
+    section = guide.split("## Set a reasoning limit for a local relay", 1)[1].split("## Live route updates", 1)[0]
+    setting = section.split("```toml", 1)[1].split("```", 1)[0].strip()
+    assert setting == _THINKING_BUDGET_FIELD
+    legacy_raw = configuration()
+    legacy = load_bytes(legacy_raw)
+    opted = load_bytes(configuration(extra=setting))
+    restored = load_bytes(legacy_raw)
+
+    def relay(config, payload):
+        captured = []
+
+        def transport(url, *, data, headers, timeout):
+            captured.append(json.loads(data))
+            return json.dumps({
+                "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 2, "completion_tokens": 1},
+            }).encode()
+
+        backend = RelayBackend(config.tier("a"), env={"MODEL_TOKEN": "fixture"}, transport=transport)
+        assert list(backend.generate(OpenAIDialect().parse_request(payload))) == ["ok"]
+        assert len(captured) == 1
+        return captured[0]
+
+    base = {"model": "llm.primary", "messages": [{"role": "user", "content": "Solve."}],
+            "max_tokens": 16}
+    original = relay(legacy, {**base, "thinking_budget": 4})
+    translated = relay(opted, {**base, "thinking_budget": 4})
+    rolled_back = relay(restored, {**base, "thinking_budget": 4})
+    absent = relay(opted, base)
+
+    assert rolled_back == original
+    assert original["thinking_budget"] == 4 and "thinking_token_budget" not in original
+    assert translated["thinking_token_budget"] == 4 and "thinking_budget" not in translated
+    assert translated["max_tokens"] == original["max_tokens"] == 16
+    assert "thinking_budget" not in absent and "thinking_token_budget" not in absent
+    assert absent["max_tokens"] == 16
+    assert route_updates.route_digest(opted) != route_updates.route_digest(legacy)
+    assert route_updates.route_digest(restored) == route_updates.route_digest(legacy)
+    assert route_updates.route_projection(restored) == route_updates.route_projection(legacy)
