@@ -1206,6 +1206,13 @@ def validate_budget_layer(body: Mapping[str, Any]) -> Optional[int]:
         raise ValueError("thinking_budget needs a larger output limit")
 
     # Tool schemas, generated content and messages are data, not request controls.
+    if _has_nested_or_alternate_budget(body):
+        raise ValueError("use only top-level thinking_budget")
+    return totals[0] if totals else None
+
+
+def _has_nested_or_alternate_budget(body: Mapping[str, Any]) -> bool:
+    """Detect reasoning-budget controls hidden below the top-level field."""
     alternate = {"thinking_token_budget", "thinking_budget_field", "thinking_budget_tokens",
                  "reasoning_budget", "reasoning_token_budget", "reasoning_budget_tokens",
                  "budget_tokens", "max_thinking_tokens", "max_reasoning_tokens"}
@@ -1214,17 +1221,22 @@ def validate_budget_layer(body: Mapping[str, Any]) -> Optional[int]:
         item = pending.pop()
         if isinstance(item, Mapping):
             if alternate.intersection(item) or (item is not body and "thinking_budget" in item):
-                raise ValueError("use only top-level thinking_budget")
+                return True
             for key, value in item.items():
                 if item is body and key in {"messages", "tools", "tool_choice", "functions", "response_format"}:
                     continue
                 if (key in {"reasoning", "thinking"} and isinstance(value, Mapping)
                         and {"budget", "max_tokens", "token_budget"}.intersection(value)):
-                    raise ValueError("use only top-level thinking_budget")
+                    return True
                 pending.append(value)
         elif isinstance(item, (list, tuple)):
             pending.extend(item)
-    return totals[0] if totals else None
+    return False
+
+
+def has_reasoning_budget(body: Mapping[str, Any]) -> bool:
+    """Whether a request or override layer contains any reasoning budget."""
+    return "thinking_budget" in body or _has_nested_or_alternate_budget(body)
 
 
 def validate_enabled_thinking(body: Mapping[str, Any]) -> None:
@@ -2227,8 +2239,8 @@ def _parse_router_config(
             raise ConfigError(
                 f"unavailable redirect {alias!r} must name an alias of a different tier"
             )
-        if any(tiers_by_id[model_routes[name]].thinking_budget_field for name in (source, destination)):
-            raise ConfigError("budget-enabled tiers require direct routes without unavailable redirects")
+        if tiers_by_id[model_routes[source]].thinking_budget_field:
+            raise ConfigError("budget-enabled tiers require direct routes and cannot be redirect sources")
         if tiers_by_id[model_routes[source]].replicas:
             raise ConfigError(
                 f"unavailable redirect {alias!r} requires a direct source tier; "

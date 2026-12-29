@@ -30,7 +30,7 @@ UNAVAILABLE = b'{"error": {"type": "service_unavailable", "message": "the config
 REDIRECT = 'llm.secondary = "llm.primary"'
 
 
-def toml(redirects=REDIRECT, routes="", tiers=""):
+def toml(redirects=REDIRECT, routes="", tiers="", primary=""):
     def tier(name, port):
         return f"""
 [[router.tiers]]
@@ -45,7 +45,7 @@ auth_env = "SYNTHETIC_{name.upper()}_KEY"
 health_path = "/health"
 """
     table = f"\n[router.unavailable_redirects]\n{redirects}\n" if redirects is not None else ""
-    return ("[router]\n" + tier("primary", 30002) + tier("secondary", 30003) + tiers + f"""
+    return ("[router]\n" + tier("primary", 30002) + primary + tier("secondary", 30003) + tiers + f"""
 [router.model_routes]
 llm.primary = "primary-local"
 llm.secondary = "secondary-local"
@@ -851,3 +851,73 @@ def test_the_redirect_header_does_not_outlive_its_request_on_a_kept_alive_connec
         assert conn.sock is socket, "the later requests must reuse the redirected request's connection"
     assert [status for status, _, _ in later] == [404, 200]
     assert all(HEADER not in headers for _, headers, _ in later)
+
+
+# --- thinking budget on the redirect target ---------------------------------
+
+def thinking_config():
+    return load_bytes(toml(primary='thinking_budget_field = "thinking_token_budget"\n'))
+
+
+@pytest.mark.parametrize("path", [CHAT, "/v1/messages", "/v1/responses"])
+@pytest.mark.parametrize("stream", [True, False])
+def test_ordinary_requests_can_redirect_to_a_budget_enabled_tier(store, path, stream):
+    routing, sent = rig(thinking_config())
+    with server(routing, store, accounting=False) as conn:
+        status, headers, _ = call(conn, path, stream=stream)
+    assert status == 200 and headers[HEADER] == "llm.secondary" and sent["secondary"] == []
+    [request] = sent["primary"]
+    assert request["model"] == "primary-model"
+    assert not {key for key in request if "budget" in key or "thinking" in key}
+
+
+@pytest.mark.parametrize("fields", [
+    {"thinking_budget": 1024},
+    {"thinking_token_budget": 1024},
+    {"thinking": {"type": "enabled", "budget_tokens": 1024}},
+], ids=["thinking-budget", "alternate", "nested"])
+def test_a_budget_control_on_the_unavailable_source_is_not_redirected(store, fields):
+    routing, sent = rig(thinking_config())
+    with server(routing, store, accounting=False) as conn:
+        response = call(conn, max_tokens=2048, **fields)
+    refused(response, sent)
+
+
+def test_direct_chat_to_the_budget_field_target_translates_the_budget_once(store):
+    routing, sent = rig(thinking_config())
+    with server(routing, store, accounting=False) as conn:
+        status, headers, _ = call(conn, alias="llm.primary", thinking_budget=1024, max_tokens=2048)
+    assert status == 200 and HEADER not in headers and sent["secondary"] == []
+    [request] = sent["primary"]
+    assert {key: value for key, value in request.items() if "budget" in key or "thinking" in key} == {
+        "thinking_token_budget": 1024}
+    assert request["max_tokens"] == 2048
+
+
+@pytest.mark.parametrize("tier", ["primary", "secondary"])
+@pytest.mark.parametrize("layer", ["extra_body_defaults", "extra_body"])
+def test_operator_budget_prevents_a_redirect(store, tier, layer):
+    changes = {"primary": {"thinking_budget_field": "thinking_token_budget"}, "secondary": {}}
+    changes[tier][layer] = {"thinking_budget": 64}
+    routing, sent = rig(configured(**changes))
+    with server(routing, store, accounting=False) as conn:
+        refused(call(conn, max_tokens=128), sent)
+
+
+def test_effort_and_schema_fields_are_not_budgets(store):
+    routing, sent = rig(thinking_config())
+    schema = {"properties": {"thinking_budget": {"type": "number"}}}
+    tool = {"type": "function", "function": {"name": "count", "parameters": schema}}
+    with server(routing, store, accounting=False) as conn:
+        status, headers, _ = call(conn, reasoning_effort="high", tools=[tool])
+    assert status == 200 and headers[HEADER] == "llm.secondary"
+    assert sent["primary"][0]["reasoning_effort"] == "high"
+
+
+@pytest.mark.parametrize("path", ["/v1/messages", "/v1/responses"])
+def test_non_chat_requests_cannot_inherit_a_budget(store, path):
+    routing, sent = rig(configured(primary={"thinking_budget_field": "thinking_token_budget",
+                                            "extra_body_defaults": {"thinking_budget": 4}}))
+    with server(routing, store, accounting=False) as conn:
+        status, _, _ = call(conn, path, alias="llm.primary")
+    assert status == 400 and not any(sent.values())

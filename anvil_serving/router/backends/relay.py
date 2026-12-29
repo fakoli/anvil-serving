@@ -1996,16 +1996,16 @@ class RelayBackend:
             request.raw if isinstance(request.raw, Mapping) else {}
         )
         if self._tier.thinking_budget_field is not None:
-            if (request.dialect != DIALECT_OPENAI or self._tier.dialect != DIALECT_OPENAI
-                    or "_anvil_responses" in raw):
-                raise BackendClientError(400, "invalid_request_error",
-                                         "thinking budget translation requires an OpenAI chat request")
             try:
                 caller_total = validate_budget_layer(raw)
             except ValueError as exc:
                 raise BackendClientError(400, "invalid_request_error", str(exc)) from exc
             if any("thinking_budget" in layer for layer in
                    (raw, self._tier.extra_body_defaults or {}, self._tier.extra_body or {})):
+                if (request.dialect != DIALECT_OPENAI or self._tier.dialect != DIALECT_OPENAI
+                        or "_anvil_responses" in raw):
+                    raise BackendClientError(400, "invalid_request_error",
+                                             "thinking budget translation requires an OpenAI chat request")
                 _require_enabled_thinking(raw)
             if "thinking_budget" in raw:
                 _validate_relay_thinking_budget(raw, caller_total)
