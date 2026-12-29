@@ -480,6 +480,11 @@ def test_budget_control_refuses_cutoff_or_boundary_gaps():
             _bracket(256, reasoning=256), _budget_identity(),
             lower_boundary=_bracket(128, reasoning=64, prefix="lower"),
         )
+    with pytest.raises(ValueError, match="lower-cap sequence"):
+        validate_budget_control(
+            _bracket(256, cutoff=True), _budget_identity(),
+            lower_boundary=_bracket(128, reasoning=64, prefix="lower"),
+        )
     with pytest.raises(ValueError, match="capped reasoning"):
         sequence = _bracket(256, cutoff=True)
         sequence[1]["reasoning_tokens"] = 257
