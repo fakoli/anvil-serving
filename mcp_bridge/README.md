@@ -55,6 +55,27 @@ this configured context only for confirmed operations; it never invents a host
 identity or adds lifecycle authority to an ordinary media connection. Missing
 context is still refused by the controller's mutation gate.
 
+## Resilience and tool-catalog caching
+
+- `ANVIL_MCP_STARTUP_RETRY_MS`: bounded startup retry budget for transient
+  transport or HTTP `502`/`503`/`504` failures (default `10000`, clamped to
+  `[0, 25000]`). Discovery and `tools/list` share each attempt's remaining
+  deadline. Auth, TLS/certificate, protocol, identity, and HTTP `4xx` errors
+  always fail closed immediately without retrying or consulting a cache.
+- `ANVIL_MCP_TOOL_CACHE_DIR`: directory for the owner-only (`0600`) cached tool
+  catalog (`schemaVersion`, `controllerUrl`, `protocolVersion`, and `tools`
+  only — never bearer tokens or memory content). Enabled by default only for
+  `/v1/memory/mcp` under `${XDG_CACHE_HOME:-~/.cache}/anvil-serving/mcp-tool-cache`;
+  set to `""` to disable caching.
+- After a cached startup during an outage, the bridge runs full live
+  `checkServerIdentity` and `listTools()` before dispatching any tool call,
+  refreshes registered tool definitions (`notifications/tools/list_changed`),
+  and retries mid-session transient drops at most once strictly for
+  unconfirmed read-only tools (`readOnlyHint === true`, `memory_recall`,
+  `memory_banks`). Mutating calls (`memory_retain`, `confirm=true`) are never
+  auto-replayed; a failing shared session is retired for new calls without
+  aborting unrelated in-flight requests.
+
 The packaged Hermes example at
 [`examples/hermes/`](../examples/hermes/README.md) uses this bridge with an
 explicit caller-only media tool allowlist. Its skill consumes only named

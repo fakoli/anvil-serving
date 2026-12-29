@@ -3481,7 +3481,7 @@ var recursive = /* @__PURE__ */ new WeakMap();
 var NONE = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
-function isRecursive(inst, stack, resolve2) {
+function isRecursive(inst, stack, resolve) {
   const cached2 = recursive.get(inst);
   if (cached2 !== void 0)
     return cached2 ? PROVEN : NONE;
@@ -3491,7 +3491,7 @@ function isRecursive(inst, stack, resolve2) {
   let result = NONE;
   const check = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve2);
+      const answer = isRecursive(child, stack, resolve);
       if (answer > result)
         result = answer;
     }
@@ -3502,7 +3502,7 @@ function isRecursive(inst, stack, resolve2) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve2) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -3566,7 +3566,7 @@ function isRecursive(inst, stack, resolve2) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve2 ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -11266,14 +11266,14 @@ function inputRequiredRoundsExceededMessage(method, maxRounds) {
   return `Multi-round-trip request '${method}' still required input after ${maxRounds} rounds (inputRequired.maxRounds)`;
 }
 function sleep(ms, signal) {
-  return new Promise((resolve2, reject) => {
+  return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(signal.reason instanceof SdkError ? signal.reason : new SdkError(SdkErrorCode.RequestTimeout, String(signal.reason)));
       return;
     }
     const timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
-      resolve2();
+      resolve();
     }, ms);
     const onAbort = () => {
       clearTimeout(timer);
@@ -12117,7 +12117,7 @@ var Protocol = class {
     const flowStartedAt = Date.now();
     let onAbort;
     let cleanupMessageId;
-    return new Promise((resolve2, reject) => {
+    return new Promise((resolve, reject) => {
       const earlyReject = (error2) => {
         reject(error2);
       };
@@ -12186,7 +12186,7 @@ var Protocol = class {
         }
         if (decoded.kind === "invalid") return reject(decoded.error);
         if (decoded.kind === "input_required") {
-          if (options?.allowInputRequired === true) return resolve2(manualInputRequiredValue(decoded));
+          if (options?.allowInputRequired === true) return resolve(manualInputRequiredValue(decoded));
           const flow = {
             codec,
             request,
@@ -12198,11 +12198,11 @@ var Protocol = class {
               params
             }, resultSchema, legOptions)
           };
-          return resolve2(this._resolveNonCompleteResult(decoded, flow));
+          return resolve(this._resolveNonCompleteResult(decoded, flow));
         }
         const result = decoded.result;
         validateStandardSchema(resultSchema, result).then((parseResult) => {
-          if (parseResult.success) resolve2(parseResult.data);
+          if (parseResult.success) resolve(parseResult.data);
           else reject(new SdkError(SdkErrorCode.InvalidResult, `Invalid result for ${request.method}: ${parseResult.error}`));
         }, reject);
       });
@@ -15186,7 +15186,7 @@ var require_compile = /* @__PURE__ */ __commonJSMin((exports) => {
     ref = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId, ref);
     const schOrFunc = root.refs[ref];
     if (schOrFunc) return schOrFunc;
-    let _sch = resolve2.call(this, root, ref);
+    let _sch = resolve.call(this, root, ref);
     if (_sch === void 0) {
       const schema = (_a3 = root.localRefs) === null || _a3 === void 0 ? void 0 : _a3[ref];
       const { schemaId } = this.opts;
@@ -15212,7 +15212,7 @@ var require_compile = /* @__PURE__ */ __commonJSMin((exports) => {
   function sameSchemaEnv(s1, s2) {
     return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
   }
-  function resolve2(root, ref) {
+  function resolve(root, ref) {
     let sch;
     while (typeof (sch = this.refs[ref]) == "string") ref = sch;
     return sch || this.schemas[ref] || resolveSchema.call(this, root, ref);
@@ -15662,7 +15662,7 @@ var require_fast_uri = /* @__PURE__ */ __commonJSMin((exports, module) => {
     else if (typeof uri === "object") uri = parse2(serialize(uri, options), options);
     return uri;
   }
-  function resolve2(baseURI, relativeURI, options) {
+  function resolve(baseURI, relativeURI, options) {
     const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
     const resolved = resolveComponent(parse2(baseURI, schemelessOptions), parse2(relativeURI, schemelessOptions), schemelessOptions, true);
     schemelessOptions.skipEscape = true;
@@ -15836,7 +15836,7 @@ var require_fast_uri = /* @__PURE__ */ __commonJSMin((exports, module) => {
   const fastUri = {
     SCHEMES,
     normalize,
-    resolve: resolve2,
+    resolve,
     resolveComponent,
     equal,
     serialize,
@@ -21404,14 +21404,14 @@ var ProbeWindow = class ProbeWindow2 {
   */
   async exchange(buildRequest, timeoutMs) {
     const id = `server-discover-probe-${++this._probeCounter}`;
-    return new Promise((resolve2) => {
+    return new Promise((resolve) => {
       let settled = false;
       const settle2 = (reply) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         if (this._pending?.id === id) this._pending = void 0;
-        resolve2(reply);
+        resolve(reply);
       };
       const timer = setTimeout(() => settle2({ kind: "timeout" }), timeoutMs);
       this._pending = {
@@ -22625,13 +22625,13 @@ var Client = class extends Protocol {
     let onCallerAbort;
     let resolveOpening;
     let rejectOpening;
-    const opening = new Promise((resolve2, reject) => {
-      resolveOpening = resolve2;
+    const opening = new Promise((resolve, reject) => {
+      resolveOpening = resolve;
       rejectOpening = reject;
     });
     let resolveClosed;
-    const closed = new Promise((resolve2) => {
-      resolveClosed = resolve2;
+    const closed = new Promise((resolve) => {
+      resolveClosed = resolve;
     });
     const settle2 = (outcome) => {
       if (state === "closed") return;
@@ -27189,14 +27189,14 @@ function inputRequiredRoundsExceededMessage2(method, maxRounds) {
   return `Multi-round-trip request '${method}' still required input after ${maxRounds} rounds (inputRequired.maxRounds)`;
 }
 function sleep2(ms, signal) {
-  return new Promise((resolve2, reject) => {
+  return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(signal.reason instanceof SdkError2 ? signal.reason : new SdkError2(SdkErrorCode2.RequestTimeout, String(signal.reason)));
       return;
     }
     const timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
-      resolve2();
+      resolve();
     }, ms);
     const onAbort = () => {
       clearTimeout(timer);
@@ -27995,7 +27995,7 @@ var Protocol2 = class {
     const flowStartedAt = Date.now();
     let onAbort;
     let cleanupMessageId;
-    return new Promise((resolve2, reject) => {
+    return new Promise((resolve, reject) => {
       const earlyReject = (error2) => {
         reject(error2);
       };
@@ -28064,7 +28064,7 @@ var Protocol2 = class {
         }
         if (decoded.kind === "invalid") return reject(decoded.error);
         if (decoded.kind === "input_required") {
-          if (options?.allowInputRequired === true) return resolve2(manualInputRequiredValue2(decoded));
+          if (options?.allowInputRequired === true) return resolve(manualInputRequiredValue2(decoded));
           const flow = {
             codec,
             request,
@@ -28076,11 +28076,11 @@ var Protocol2 = class {
               params
             }, resultSchema, legOptions)
           };
-          return resolve2(this._resolveNonCompleteResult(decoded, flow));
+          return resolve(this._resolveNonCompleteResult(decoded, flow));
         }
         const result = decoded.result;
         validateStandardSchema2(resultSchema, result).then((parseResult) => {
-          if (parseResult.success) resolve2(parseResult.data);
+          if (parseResult.success) resolve(parseResult.data);
           else reject(new SdkError2(SdkErrorCode2.InvalidResult, `Invalid result for ${request.method}: ${parseResult.error}`));
         }, reject);
       });
@@ -31016,7 +31016,7 @@ var require_compile2 = /* @__PURE__ */ __commonJSMin2((exports) => {
     ref = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId, ref);
     const schOrFunc = root.refs[ref];
     if (schOrFunc) return schOrFunc;
-    let _sch = resolve2.call(this, root, ref);
+    let _sch = resolve.call(this, root, ref);
     if (_sch === void 0) {
       const schema = (_a3 = root.localRefs) === null || _a3 === void 0 ? void 0 : _a3[ref];
       const { schemaId } = this.opts;
@@ -31042,7 +31042,7 @@ var require_compile2 = /* @__PURE__ */ __commonJSMin2((exports) => {
   function sameSchemaEnv(s1, s2) {
     return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
   }
-  function resolve2(root, ref) {
+  function resolve(root, ref) {
     let sch;
     while (typeof (sch = this.refs[ref]) == "string") ref = sch;
     return sch || this.schemas[ref] || resolveSchema.call(this, root, ref);
@@ -31492,7 +31492,7 @@ var require_fast_uri2 = /* @__PURE__ */ __commonJSMin2((exports, module) => {
     else if (typeof uri === "object") uri = parse2(serialize(uri, options), options);
     return uri;
   }
-  function resolve2(baseURI, relativeURI, options) {
+  function resolve(baseURI, relativeURI, options) {
     const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
     const resolved = resolveComponent(parse2(baseURI, schemelessOptions), parse2(relativeURI, schemelessOptions), schemelessOptions, true);
     schemelessOptions.skipEscape = true;
@@ -31666,7 +31666,7 @@ var require_fast_uri2 = /* @__PURE__ */ __commonJSMin2((exports, module) => {
   const fastUri = {
     SCHEMES,
     normalize,
-    resolve: resolve2,
+    resolve,
     resolveComponent,
     equal,
     serialize,
@@ -37135,7 +37135,7 @@ var StdioServerTransport = class {
   }
   send(message) {
     if (this._closed) return Promise.reject(/* @__PURE__ */ new Error("StdioServerTransport is closed"));
-    return new Promise((resolve2, reject) => {
+    return new Promise((resolve, reject) => {
       const json = serializeMessage2(message);
       let settled = false;
       const onError = (error2) => {
@@ -37150,14 +37150,14 @@ var StdioServerTransport = class {
         settled = true;
         this._stdout.off("error", onError);
         this._stdout.off("drain", onDrain);
-        resolve2();
+        resolve();
       };
       this._stdout.once("error", onError);
       if (this._stdout.write(json)) {
         if (settled) return;
         settled = true;
         this._stdout.off("error", onError);
-        resolve2();
+        resolve();
       } else if (!settled) this._stdout.once("drain", onDrain);
     });
   }
@@ -37211,14 +37211,14 @@ var StdioConnectionChannel = class {
   */
   async whenRequestsAnswered(timeoutMs) {
     if (this._closed || this._pendingRequests.size === 0) return true;
-    return await new Promise((resolve2) => {
+    return await new Promise((resolve) => {
       const waiter = () => {
         clearTimeout(timer);
-        resolve2(true);
+        resolve(true);
       };
       const timer = setTimeout(() => {
         this._drainWaiters = this._drainWaiters.filter((pending) => pending !== waiter);
-        resolve2(false);
+        resolve(false);
       }, timeoutMs);
       this._drainWaiters.push(waiter);
     });
@@ -37563,7 +37563,7 @@ function toError(value) {
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 var MODERN_PROTOCOL_VERSION = "2026-07-28";
@@ -37764,18 +37764,27 @@ function extractHttpStatus(record2) {
   }
   return null;
 }
-function isTransientConnectError(error2) {
+function isTransientConnectError(error2, options = {}) {
+  const allowGenericTimeout = options.allowGenericTimeout === true;
   const chain = errorChain(error2);
   const messages = [];
+  const codes = [];
   for (const entry of chain) {
     if (typeof entry === "string") {
       messages.push(entry);
-    } else if (typeof entry.message === "string") {
-      messages.push(entry.message);
+    } else {
+      if (typeof entry.message === "string") {
+        messages.push(entry.message);
+      }
+      if (typeof entry.code === "string") {
+        codes.push(entry.code.toUpperCase());
+      }
     }
   }
   const combined = messages.join("\n").toLowerCase();
-  if (combined.includes("controller identity mismatch") || combined.includes("controller advertised no mcp tools") || combined.includes("unsupported mcp protocol version") || combined.includes("insufficient scope") || combined.includes("insufficient_scope") || combined.includes("unauthorized") || combined.includes("forbidden") || combined.includes("authentication_error") || combined.includes("invalid or missing api key") || /-32022\b/.test(combined)) {
+  if (codes.some(
+    (code) => code.startsWith("ERR_TLS_") || code.startsWith("CERT_") || code.includes("SELF_SIGNED_CERT") || code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE" || code === "UNABLE_TO_GET_ISSUER_CERT" || code === "UNABLE_TO_GET_ISSUER_CERT_LOCALLY" || code === "DEPTH_ZERO_SELF_SIGNED_CERT"
+  ) || combined.includes("controller identity mismatch") || combined.includes("controller advertised no mcp tools") || combined.includes("unsupported mcp protocol version") || combined.includes("insufficient scope") || combined.includes("insufficient_scope") || combined.includes("unauthorized") || combined.includes("forbidden") || combined.includes("authentication_error") || combined.includes("invalid or missing api key") || /\bcertificate\b|\bssl\b|\btls\b|self[- ]signed/.test(combined) || /-32022\b/.test(combined)) {
     return false;
   }
   let sawTransientStatus = false;
@@ -37791,7 +37800,7 @@ function isTransientConnectError(error2) {
       }
     }
   }
-  if (/\b(?:http|status(?:\s+code)?)\s*[:=]?\s*4\d\d\b|\b401\s+unauthorized\b|\b403\s+forbidden\b/.test(combined)) {
+  if (/\b(?:http|status(?:\s+code)?)\s*[:=]?\s*4\d\d\b/.test(combined)) {
     return false;
   }
   if (sawTransientStatus) {
@@ -37800,13 +37809,16 @@ function isTransientConnectError(error2) {
   if (/\b(?:http|status(?:\s+code)?)\s*[:=]?\s*(?:502|503|504)\b|\b(?:502|503|504)\s+(?:bad gateway|service unavailable|gateway timeout)\b/.test(combined)) {
     return true;
   }
-  for (const entry of chain) {
-    if (typeof entry !== "object") continue;
-    if (typeof entry.code === "string" && TRANSIENT_ERROR_CODES.has(entry.code.toUpperCase())) {
-      return true;
-    }
+  if (codes.some((code) => TRANSIENT_ERROR_CODES.has(code))) {
+    return true;
   }
-  return /\b(?:econnrefused|econnreset|econnaborted|etimedout|epipe|ehostunreach|enetunreach|eai_again|enotfound|und_err_connect_timeout|und_err_socket)\b/i.test(combined) || /fetch failed|socket hang up|network error|timed out|timeout|aborted|connection refused|connection reset|premature close|other side closed/i.test(combined);
+  if (/\b(?:econnrefused|econnreset|econnaborted|etimedout|epipe|ehostunreach|enetunreach|eai_again|enotfound|und_err_connect_timeout|und_err_socket)\b/i.test(combined) || /socket hang up|network error|connection refused|connection reset|connection closed|not connected|premature close|other side closed/i.test(combined)) {
+    return true;
+  }
+  if (allowGenericTimeout && /fetch failed|timed out|timeout|aborted/i.test(combined)) {
+    return true;
+  }
+  return false;
 }
 function parseStartupRetryMs(env) {
   const raw = env.ANVIL_MCP_STARTUP_RETRY_MS;
@@ -37820,7 +37832,7 @@ function parseStartupRetryMs(env) {
   if (!Number.isSafeInteger(parsed)) {
     usageError("ANVIL_MCP_STARTUP_RETRY_MS must be a non-negative integer");
   }
-  return Math.min(MAX_STARTUP_RETRY_MS, Math.max(0, parsed));
+  return Math.min(MAX_STARTUP_RETRY_MS, parsed);
 }
 function resolveToolCacheDir(controllerUrl, env) {
   if (Object.hasOwn(env, "ANVIL_MCP_TOOL_CACHE_DIR")) {
@@ -37828,7 +37840,7 @@ function resolveToolCacheDir(controllerUrl, env) {
     if (explicit === "") {
       return null;
     }
-    return isAbsolute(explicit) ? explicit : resolve(explicit);
+    return isAbsolute(explicit) ? explicit : resolvePath(explicit);
   }
   if (controllerUrl.pathname === "/v1/memory/mcp") {
     const xdg = env.XDG_CACHE_HOME?.trim();
@@ -38024,7 +38036,14 @@ function sleep3(ms) {
     setTimeout(resolvePromise, ms);
   });
 }
-async function connectOnce(options, timeoutMs, emitDriftNotice) {
+function connectTimeoutError() {
+  return Object.assign(new Error("connect timeout"), { code: "ETIMEDOUT" });
+}
+async function connectOnce(options, attemptDeadlineMs, lastDriftNoticeDetail, onRemoteClose) {
+  const connectRemainingMs = attemptDeadlineMs - Date.now();
+  if (connectRemainingMs <= 0) {
+    throw connectTimeoutError();
+  }
   const remote = new Client(
     {
       name: "anvil-serving-mcp-bridge",
@@ -38048,9 +38067,12 @@ async function connectOnce(options, timeoutMs, emitDriftNotice) {
       onInsufficientScope: "throw"
     }
   );
+  remote.onclose = () => {
+    onRemoteClose(remote);
+  };
   await remote.connect(remoteTransport, {
-    timeout: timeoutMs,
-    maxTotalTimeout: timeoutMs
+    timeout: connectRemainingMs,
+    maxTotalTimeout: connectRemainingMs
   });
   try {
     const remoteIdentity = remote.getServerVersion();
@@ -38066,48 +38088,67 @@ async function connectOnce(options, timeoutMs, emitDriftNotice) {
     if (!decision.ok) {
       usageError(decision.detail);
     }
-    if (decision.kind === "drift" && emitDriftNotice) {
-      process.stderr.write(
-        `${safeDiagnosticText(decision.detail, options.token, MAX_DIAGNOSTIC_LINE)}
+    let nextDriftNoticeDetail = "";
+    if (decision.kind === "drift") {
+      nextDriftNoticeDetail = decision.detail;
+      if (decision.detail !== lastDriftNoticeDetail) {
+        process.stderr.write(
+          `${safeDiagnosticText(decision.detail, options.token, MAX_DIAGNOSTIC_LINE)}
 `
-      );
+        );
+      }
+    }
+    const listRemainingMs = attemptDeadlineMs - Date.now();
+    if (listRemainingMs <= 0) {
+      throw connectTimeoutError();
     }
     const listed = await remote.listTools(void 0, {
       cacheMode: "refresh",
-      timeout: timeoutMs,
-      maxTotalTimeout: timeoutMs
+      timeout: listRemainingMs,
+      maxTotalTimeout: listRemainingMs
     });
     if (listed.tools.length === 0) {
       usageError("controller advertised no MCP tools");
     }
     const toolsByName = new Map(listed.tools.map((tool) => [tool.name, tool]));
     return {
-      session: { remote, toolsByName },
-      tools: listed.tools
+      session: { remote, toolsByName, inFlight: 0, retired: false },
+      tools: listed.tools,
+      lastDriftNoticeDetail: nextDriftNoticeDetail
     };
   } catch (error2) {
     await remote.close().catch(() => void 0);
     throw error2;
   }
 }
-async function connectAndDiscover(options, retryBudgetMs, emitDriftNotice) {
+async function connectAndDiscover(options, retryBudgetMs, lastDriftNoticeDetail, onRemoteClose) {
   if (retryBudgetMs <= 0) {
-    return connectOnce(options, 3e4, emitDriftNotice);
+    return connectOnce(
+      options,
+      Date.now() + 3e4,
+      lastDriftNoticeDetail,
+      onRemoteClose
+    );
   }
   const deadline = Date.now() + retryBudgetMs;
   let delayMs = RETRY_BASE_DELAY_MS;
   let lastError;
   while (true) {
     const remainingMs = deadline - Date.now();
-    const attemptTimeoutMs = Math.max(
-      RETRY_BASE_DELAY_MS,
-      Math.min(remainingMs, RETRY_ATTEMPT_TIMEOUT_MS)
-    );
+    if (remainingMs <= 0) {
+      throw lastError ?? connectTimeoutError();
+    }
+    const attemptDeadlineMs = Date.now() + Math.min(remainingMs, RETRY_ATTEMPT_TIMEOUT_MS);
     try {
-      return await connectOnce(options, attemptTimeoutMs, emitDriftNotice);
+      return await connectOnce(
+        options,
+        attemptDeadlineMs,
+        lastDriftNoticeDetail,
+        onRemoteClose
+      );
     } catch (error2) {
       lastError = error2;
-      if (!isTransientConnectError(error2)) {
+      if (!isTransientConnectError(error2, { allowGenericTimeout: true })) {
         throw error2;
       }
       const afterMs = deadline - Date.now();
@@ -38130,17 +38171,32 @@ async function buildBridge(options) {
   let activeSession = null;
   let connectInFlight = null;
   let closed = false;
-  let driftNoticeEmitted = false;
+  let lastDriftNoticeDetail = "";
   let initialTools;
+  const dropSession = (session, force = false) => {
+    if (activeSession === session) {
+      activeSession = null;
+    }
+    session.retired = true;
+    if (force || session.inFlight === 0) {
+      void session.remote.close().catch(() => void 0);
+    }
+  };
+  const handleRemoteClose = (remote) => {
+    if (activeSession?.remote === remote) {
+      dropSession(activeSession, true);
+    }
+  };
   try {
     const connected = await connectAndDiscover(
       options,
       options.startupRetryMs,
-      !driftNoticeEmitted
+      lastDriftNoticeDetail,
+      handleRemoteClose
     );
     activeSession = connected.session;
     initialTools = connected.tools;
-    driftNoticeEmitted = true;
+    lastDriftNoticeDetail = connected.lastDriftNoticeDetail;
     if (options.toolCacheDir && cacheFile) {
       await writeToolCache(
         options.toolCacheDir,
@@ -38150,7 +38206,7 @@ async function buildBridge(options) {
       );
     }
   } catch (error2) {
-    if (!isTransientConnectError(error2) || !cacheFile) {
+    if (!isTransientConnectError(error2, { allowGenericTimeout: true }) || !cacheFile) {
       throw error2;
     }
     const cachedTools = await readToolCache(cacheFile, options.controllerUrl.href);
@@ -38162,6 +38218,17 @@ async function buildBridge(options) {
     );
     initialTools = cachedTools;
   }
+  const server = new McpServer(
+    {
+      name: "anvil-serving",
+      version: options.serverVersion
+    },
+    {
+      capabilities: { tools: { listChanged: true } },
+      instructions: "Operate Anvil Serving through explicit, bounded tools. Media generation accepts named workflows only. Mutating tools retain their dry-run, confirmation, and human gates."
+    }
+  );
+  const registeredTools = /* @__PURE__ */ new Map();
   const ensureConnected = async () => {
     if (activeSession !== null) {
       return activeSession;
@@ -38172,15 +38239,17 @@ async function buildBridge(options) {
     const pending = (async () => {
       const connected = await connectOnce(
         options,
-        RECONNECT_TIMEOUT_MS,
-        !driftNoticeEmitted
+        Date.now() + RECONNECT_TIMEOUT_MS,
+        lastDriftNoticeDetail,
+        handleRemoteClose
       );
       if (closed) {
         await connected.session.remote.close().catch(() => void 0);
         throw new Error("bridge closed");
       }
-      driftNoticeEmitted = true;
+      lastDriftNoticeDetail = connected.lastDriftNoticeDetail;
       activeSession = connected.session;
+      syncRegisteredTools(connected.tools, true);
       if (options.toolCacheDir && cacheFile) {
         await writeToolCache(
           options.toolCacheDir,
@@ -38200,61 +38269,70 @@ async function buildBridge(options) {
       }
     }
   };
-  const dropSession = (session) => {
-    if (activeSession === session) {
-      activeSession = null;
-    }
-    void session.remote.close().catch(() => void 0);
-  };
-  const invokeOnSession = async (session, toolName, args, argumentsValue, confirmed) => {
-    const liveTool = session.toolsByName.get(toolName);
-    if (!liveTool) {
-      return {
-        content: [
-          {
-            type: "text",
-            text: "tool is not currently available from controller"
-          }
-        ],
-        isError: true
-      };
-    }
+  const invokeOnSession = async (session, liveTool, args, argumentsValue, confirmed) => {
     const timeout = requestTimeout(argumentsValue, options.controllerUrl.pathname);
-    return await session.remote.callTool(
-      {
-        name: toolName,
-        arguments: args,
-        ...confirmed && options.executionContext ? { context: options.executionContext } : {}
-      },
-      {
-        timeout,
-        maxTotalTimeout: timeout,
-        toolDefinition: liveTool,
-        ...confirmed ? { headers: { "X-Anvil-Idempotency-Key": randomUUID() } } : {}
+    session.inFlight += 1;
+    try {
+      return await session.remote.callTool(
+        {
+          name: liveTool.name,
+          arguments: args,
+          ...confirmed && options.executionContext ? { context: options.executionContext } : {}
+        },
+        {
+          timeout,
+          maxTotalTimeout: timeout,
+          toolDefinition: liveTool,
+          ...confirmed ? { headers: { "X-Anvil-Idempotency-Key": randomUUID() } } : {}
+        }
+      );
+    } finally {
+      session.inFlight -= 1;
+      if (session.retired && session.inFlight === 0) {
+        void session.remote.close().catch(() => void 0);
       }
-    );
-  };
-  const server = new McpServer(
-    {
-      name: "anvil-serving",
-      version: options.serverVersion
-    },
-    {
-      capabilities: { tools: {} },
-      instructions: "Operate Anvil Serving through explicit, bounded tools. Media generation accepts named workflows only. Mutating tools retain their dry-run, confirmation, and human gates."
     }
-  );
-  for (const tool of initialTools) {
-    server.registerTool(
-      tool.name,
-      toolConfig(tool),
-      async (argumentsValue) => {
-        const args = jsonObject(argumentsValue);
-        const confirmed = args.confirm === true && args.dry_run !== true;
-        let session;
-        try {
-          session = await ensureConnected();
-        } catch (error2) {
+  };
+  const createToolHandler = (toolName) => {
+    return async (argumentsValue) => {
+      const args = jsonObject(argumentsValue);
+      const confirmed = args.confirm === true && args.dry_run !== true;
+      let session;
+      try {
+        session = await ensureConnected();
+      } catch (error2) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: safeErrorText(error2, options.token)
+            }
+          ],
+          isError: true
+        };
+      }
+      const liveTool = session.toolsByName.get(toolName);
+      if (!liveTool) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: "tool is not currently available from controller"
+            }
+          ],
+          isError: true
+        };
+      }
+      try {
+        return await invokeOnSession(
+          session,
+          liveTool,
+          args,
+          argumentsValue,
+          confirmed
+        );
+      } catch (error2) {
+        if (!isTransientConnectError(error2)) {
           return {
             content: [
               {
@@ -38265,83 +38343,109 @@ async function buildBridge(options) {
             isError: true
           };
         }
+        dropSession(session);
+        if (!isReadOnlyTool(liveTool) || confirmed) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: safeErrorText(error2, options.token)
+              }
+            ],
+            isError: true
+          };
+        }
+        let retriedSession;
+        try {
+          retriedSession = await ensureConnected();
+        } catch (retryConnectError) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: safeErrorText(retryConnectError, options.token)
+              }
+            ],
+            isError: true
+          };
+        }
+        const retriedTool = retriedSession.toolsByName.get(toolName);
+        if (!retriedTool) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: "tool is not currently available from controller"
+              }
+            ],
+            isError: true
+          };
+        }
         try {
           return await invokeOnSession(
-            session,
-            tool.name,
+            retriedSession,
+            retriedTool,
             args,
             argumentsValue,
             confirmed
           );
-        } catch (error2) {
-          if (!isTransientConnectError(error2)) {
-            return {
-              content: [
-                {
-                  type: "text",
-                  text: safeErrorText(error2, options.token)
-                }
-              ],
-              isError: true
-            };
+        } catch (retryCallError) {
+          if (isTransientConnectError(retryCallError)) {
+            dropSession(retriedSession);
           }
-          dropSession(session);
-          const liveTool = session.toolsByName.get(tool.name) ?? tool;
-          if (!isReadOnlyTool(liveTool) || confirmed) {
-            return {
-              content: [
-                {
-                  type: "text",
-                  text: safeErrorText(error2, options.token)
-                }
-              ],
-              isError: true
-            };
-          }
-          let retriedSession;
-          try {
-            retriedSession = await ensureConnected();
-          } catch (retryConnectError) {
-            return {
-              content: [
-                {
-                  type: "text",
-                  text: safeErrorText(retryConnectError, options.token)
-                }
-              ],
-              isError: true
-            };
-          }
-          try {
-            return await invokeOnSession(
-              retriedSession,
-              tool.name,
-              args,
-              argumentsValue,
-              confirmed
-            );
-          } catch (retryCallError) {
-            if (isTransientConnectError(retryCallError)) {
-              dropSession(retriedSession);
-            }
-            return {
-              content: [
-                {
-                  type: "text",
-                  text: safeErrorText(retryCallError, options.token)
-                }
-              ],
-              isError: true
-            };
-          }
+          return {
+            content: [
+              {
+                type: "text",
+                text: safeErrorText(retryCallError, options.token)
+              }
+            ],
+            isError: true
+          };
         }
       }
-    );
-  }
+    };
+  };
+  const syncRegisteredTools = (tools, notifyIfChanged) => {
+    let changed = false;
+    const nextNames = /* @__PURE__ */ new Set();
+    for (const tool of tools) {
+      nextNames.add(tool.name);
+      const fingerprint = JSON.stringify(tool);
+      const existing = registeredTools.get(tool.name);
+      if (existing && existing.fingerprint === fingerprint) {
+        continue;
+      }
+      if (existing) {
+        existing.handle.remove();
+      }
+      const handle = server.registerTool(
+        tool.name,
+        toolConfig(tool),
+        createToolHandler(tool.name)
+      );
+      registeredTools.set(tool.name, { fingerprint, handle });
+      changed = true;
+    }
+    for (const [name, entry] of [...registeredTools.entries()]) {
+      if (!nextNames.has(name)) {
+        entry.handle.remove();
+        registeredTools.delete(name);
+        changed = true;
+      }
+    }
+    if (changed && notifyIfChanged && server.isConnected()) {
+      try {
+        server.sendToolListChanged();
+      } catch {
+      }
+    }
+  };
+  syncRegisteredTools(initialTools, false);
   server.server.onclose = () => {
     closed = true;
     if (activeSession !== null) {
-      dropSession(activeSession);
+      dropSession(activeSession, true);
     }
   };
   return server;
