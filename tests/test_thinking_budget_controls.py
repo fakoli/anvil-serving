@@ -11,6 +11,8 @@ from anvil_serving.benchmarking.preflight import run_benchmark_preflight
 from anvil_serving.benchmarking.request_controls import resolve_job_request_controls
 from anvil_serving.benchmarking.submission import validate_submission_spec
 from anvil_serving.router.backends.relay import RelayBackend
+from anvil_serving.router.config import validate_budget_layer
+from anvil_serving.router.serve import RoutingBackend
 from anvil_serving.router.dialects.openai import OpenAIDialect
 from anvil_serving.router.internal import BackendClientError
 from tests.router.helpers import make_tier
@@ -155,3 +157,203 @@ def test_router_rejects_invalid_or_cross_dialect_budget_before_dispatch(budget, 
     with pytest.raises(BackendClientError) as error:
         list(backend.generate(request))
     assert error.value.status == 400 and not sent
+
+
+def _budget_tier(**changes):
+    return replace(make_tier("openai"), model="concrete-model",
+                   thinking_budget_field="thinking_token_budget", **changes)
+
+
+def _buffered_transport(captured):
+    def transport(url, *, data, headers, timeout):
+        captured.append(json.loads(data))
+        return json.dumps({
+            "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 2, "completion_tokens": 1},
+        }).encode()
+    return transport
+
+
+def test_budget_layer_validates_canonical_and_recursive_controls():
+    assert validate_budget_layer({"thinking_budget": 4}) is None
+    assert validate_budget_layer({"thinking_budget": 4, "max_completion_tokens": 16}) == 16
+    assert validate_budget_layer({"thinking_budget": 2**32 - 1, "max_tokens": 2**32}) == 2**32
+    assert validate_budget_layer({
+        "messages": [{"thinking_budget": 4}],
+        "tools": [{"function": {"parameters": {"thinking_token_budget": 4}}}],
+        "response_format": {"schema": {"budget_tokens": 4}},
+        "chat_template_kwargs": {"enable_thinking": True},
+    }) is None
+
+
+@pytest.mark.parametrize("body", [
+    {"thinking_budget": True}, {"thinking_budget": 0}, {"thinking_budget": 2**32},
+    {"max_tokens": 16, "max_completion_tokens": 32}, {"max_tokens": 0},
+    {"thinking_budget": 4, "max_tokens": 4}, {"thinking_token_budget": 4},
+    {"reasoning": {"budget": 4}}, {"metadata": {"thinking_budget": 4}},
+])
+def test_budget_layer_rejects_invalid_or_aliased_controls(body):
+    with pytest.raises(ValueError):
+        validate_budget_layer(body)
+
+
+@pytest.mark.parametrize("total_field", ["max_tokens", "max_completion_tokens"])
+def test_opted_tier_captures_single_budget_and_total_alias(total_field):
+    captured = []
+    backend = RelayBackend(_budget_tier(), env={"EXAMPLE_KEY": "fixture"},
+                           transport=_buffered_transport(captured))
+    request = OpenAIDialect().parse_request({
+        "model": "llm.primary",
+        "messages": [{"role": "user", "content": "Solve."}],
+        total_field: 16, "thinking_budget": 4,
+    })
+    assert list(backend.generate(request)) == ["ok"]
+    assert len(captured) == 1
+    body = captured[0]
+    assert body["model"] == "concrete-model"
+    assert body["thinking_token_budget"] == 4
+    assert body["max_tokens"] == 16
+    assert "thinking_budget" not in body and "max_completion_tokens" not in body
+
+
+@pytest.mark.parametrize("defaults,hard,caller,expected", [
+    ({"thinking_budget": 8, "max_completion_tokens": 64}, None,
+     {"thinking_budget": 4, "max_tokens": 32}, (4, 32)),
+    ({"thinking_budget": 8, "max_tokens": 64},
+     {"thinking_budget": 6, "max_completion_tokens": 48},
+     {"thinking_budget": 4, "max_completion_tokens": 32}, (6, 48)),
+    ({"thinking_budget": 8}, None, {"max_completion_tokens": 32}, (8, 32)),
+    (None, {"thinking_budget": 8}, {"max_tokens": 32}, (8, 32)),
+    ({"thinking_budget": 8, "max_completion_tokens": 64}, None, {}, (8, 64)),
+    (None, {"thinking_budget": 8, "max_completion_tokens": 64}, {}, (8, 64)),
+    ({"thinking_budget": 8, "max_tokens": 64}, None,
+     {"max_completion_tokens": 32}, (8, 32)),
+])
+def test_opted_tier_budget_precedence_and_operator_only_maps(
+    defaults, hard, caller, expected,
+):
+    captured = []
+    backend = RelayBackend(_budget_tier(extra_body_defaults=defaults, extra_body=hard),
+                           env={"EXAMPLE_KEY": "fixture"},
+                           transport=_buffered_transport(captured))
+    request = OpenAIDialect().parse_request({
+        "model": "llm.primary",
+        "messages": [{"role": "user", "content": "Solve."}], **caller,
+    })
+    assert list(backend.generate(request)) == ["ok"]
+    body = captured[0]
+    assert (body["thinking_token_budget"], body["max_tokens"]) == expected
+    assert "thinking_budget" not in body and "max_completion_tokens" not in body
+
+
+def test_budget_tier_does_not_invent_a_budget_or_override_enabled_reasoning():
+    backend = RelayBackend(_budget_tier(extra_body_defaults={"reasoning_effort": "none"}),
+                           env={"EXAMPLE_KEY": "fixture"})
+    request = OpenAIDialect().parse_request({"max_tokens": 32, "reasoning_effort": "high"})
+    body = backend._build_body(request)
+    assert "thinking_budget" not in body and "thinking_token_budget" not in body
+    request.raw["thinking_budget"] = 4
+    body = backend._build_body(request)
+    assert body["reasoning_effort"] == "high" and body["thinking_token_budget"] == 4
+
+
+def test_clamp_cannot_mask_conflicts_or_exhaust_budget_headroom():
+    tier = _budget_tier(max_output_tokens=16)
+    conflict = OpenAIDialect().parse_request({"max_tokens": 64, "max_completion_tokens": 32})
+    with pytest.raises(BackendClientError):
+        RoutingBackend._apply_output_cap(conflict, tier, warn=False)
+    captured = []
+    backend = RelayBackend(tier, env={"EXAMPLE_KEY": "fixture"}, transport=_buffered_transport(captured))
+    for budget in (16, 8):
+        request = OpenAIDialect().parse_request({"max_tokens": 64, "thinking_budget": budget})
+        RoutingBackend._apply_output_cap(request, tier, warn=False)
+        if budget == 16:
+            with pytest.raises(BackendClientError):
+                list(backend.generate(request))
+            assert not captured
+        else:
+            assert list(backend.generate(request)) == ["ok"]
+            assert captured[0]["max_tokens"] == 16 and captured[0]["thinking_token_budget"] == 8
+
+
+@pytest.mark.parametrize(("defaults", "hard", "raw"), [
+    (None, {"thinking_budget": 8, "max_tokens": 32},
+     {"max_tokens": 32, "thinking_budget": 0}),
+    (None, {"thinking_budget": 8, "max_tokens": 32},
+     {"max_tokens": 32, "thinking_budget": 2**32}),
+    (None, {"thinking_budget": 8, "max_tokens": 32},
+     {"max_tokens": 16, "thinking_budget": 4, "reasoning_effort": "none"}),
+    (None, {"thinking_budget": 8, "max_tokens": 32,
+            "chat_template_kwargs": {"enable_thinking": False}},
+     {"max_tokens": 16, "thinking_budget": 4}),
+    (None, {"thinking_budget": 8, "max_tokens": 32},
+     {"max_tokens": 16, "thinking_budget": 4,
+      "chat_template_kwargs": {"enable_thinking": False}}),
+    (None, None, {"max_tokens": 16, "max_completion_tokens": 32, "thinking_budget": 4}),
+    (None, None, {"thinking_budget": 4}),
+    (None, {"max_tokens": 64}, {"thinking_budget": 4}),
+    (None, {"thinking_budget": 4}, {}),
+    ({"thinking_budget": 8}, None, {"max_tokens": 8}),
+    (None, {"max_tokens": 3}, {"thinking_budget": 4, "max_tokens": 8}),
+    (None, None, {"max_tokens": 16, "chat_template_kwargs": {"thinking_token_budget": 4}}),
+    (None, None, {"max_tokens": 16, "thinking_budget": 4, "reasoning": {"effort": "none"}}),
+    (None, None, {"max_tokens": 16, "thinking_budget": 4, "thinking": {"type": "disabled"}}),
+    (None, None, {"max_tokens": 16, "thinking_budget": 4, "enable_thinking": False}),
+    (None, None, {"max_tokens": 16, "thinking_budget": 4, "chat_template_kwargs": {"enable_thinking": 0}}),
+    (None, None, {"max_tokens": 4, "thinking_budget": 4}),
+    (None, None, {"max_completion_tokens": 4, "thinking_budget": 4}),
+    (None, None, {"max_tokens": 16, "thinking_token_budget": 4}),
+    (None, None, {"max_tokens": 16, "thinking_budget_field": "thinking_token_budget"}),
+    (None, None, {"max_tokens": 16, "chat_template_kwargs": {"thinking": {"budget": 4}}}),
+    (None, {"thinking_token_budget": 4, "max_tokens": 16},
+     {"max_tokens": 16, "thinking_budget": 4}),
+    (None, None, {"max_tokens": 16, "metadata": {"thinking_budget": 4}}),
+    (None, None, {"max_tokens": 16, "reasoning": {"budget": 4}}),
+    ({"metadata": {"thinking_budget": 4}, "max_tokens": 16}, None,
+     {"max_tokens": 16, "thinking_budget": 4}),
+    (None, None, {"max_tokens": 16, "thinking_budget": 4, "_anvil_responses": True}),
+])
+def test_opted_tier_rejects_invalid_controls_with_zero_transport(defaults, hard, raw):
+    captured = []
+    backend = RelayBackend(_budget_tier(extra_body_defaults=defaults, extra_body=hard),
+                           env={"EXAMPLE_KEY": "fixture"},
+                           transport=_buffered_transport(captured))
+    request = OpenAIDialect().parse_request({
+        "model": "llm.primary",
+        "messages": [{"role": "user", "content": "Solve."}], **raw,
+    })
+    with pytest.raises(BackendClientError) as error:
+        list(backend.generate(request))
+    assert error.value.status == 400
+    assert not captured
+
+
+def test_opted_budget_rejects_cross_dialect_tier_before_transport():
+    captured = []
+    tier = replace(make_tier("anthropic"), model="concrete-model",
+                   thinking_budget_field="thinking_token_budget")
+    backend = RelayBackend(tier, env={"EXAMPLE_KEY": "fixture"},
+                           transport=_buffered_transport(captured))
+    request = OpenAIDialect().parse_request({
+        "model": "llm.primary",
+        "messages": [{"role": "user", "content": "Solve."}],
+        "max_tokens": 16, "thinking_budget": 4,
+    })
+    with pytest.raises(BackendClientError) as error:
+        list(backend.generate(request))
+    assert error.value.status == 400 and not captured
+
+
+def test_unset_budget_field_preserves_legacy_passthrough():
+    captured = []
+    backend = RelayBackend(make_tier("openai"), env={"EXAMPLE_KEY": "fixture"},
+                           transport=_buffered_transport(captured))
+    request = OpenAIDialect().parse_request({
+        "model": "llm.primary",
+        "messages": [{"role": "user", "content": "Solve."}],
+        "max_completion_tokens": 16, "thinking_budget": 4,
+    })
+    assert list(backend.generate(request)) == ["ok"]
+    body = captured[0]
+    assert body["max_tokens"] == 16 and body["thinking_budget"] == 4
+    assert "thinking_token_budget" not in body and "max_completion_tokens" not in body

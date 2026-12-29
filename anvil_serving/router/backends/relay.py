@@ -34,6 +34,7 @@ from ..config import (
     ConfigError,
     PrefillOffloadConfig,
     Tier,
+    validate_budget_layer,
 )
 from ..dialects.translate import (
     anthropic_messages_to_openai,
@@ -108,6 +109,22 @@ def _validate_relay_thinking_budget(body: Mapping[str, Any], max_output_tokens: 
                 if isinstance(template_controls, Mapping) else None)
     except ValueError as exc:
         raise BackendClientError(400, "invalid_request_error", str(exc)) from exc
+
+
+def _require_enabled_thinking(body: Mapping[str, Any]) -> None:
+    # Inspect protocol controls only. Tool arguments and message contents are data.
+    for field in ("chat_template_kwargs", "reasoning", "thinking"):
+        if field in body and not isinstance(body[field], Mapping):
+            raise BackendClientError(400, "invalid_request_error", "expected an object for thinking controls")
+    template = body.get("chat_template_kwargs", {})
+    thinking = body.get("thinking", {})
+    reasoning = body.get("reasoning", {})
+    efforts = (body.get("reasoning_effort"), template.get("reasoning_effort"), reasoning.get("effort"))
+    if (body.get("enable_thinking", True) is not True or template.get("enable_thinking", True) is not True
+            or thinking.get("type") == "disabled" or thinking.get("enabled", True) is not True
+            or reasoning.get("enabled", True) is not True
+            or any(isinstance(value, str) and value.strip().lower() == "none" for value in efforts)):
+        raise BackendClientError(400, "invalid_request_error", "thinking budget requires enabled thinking")
 
 
 class _ClosingIterator:
@@ -1930,7 +1947,9 @@ class RelayBackend:
         # genericity:T003 -- see the Anthropic branch above for the rationale.
         # extra_body_defaults are SOFT (the request wins); extra_body is the HARD override.
         self._apply_tier_extra_body(body)
-        if "thinking_budget" in raw:
+        if self._tier.thinking_budget_field is not None:
+            self._translate_budget(request, body)
+        elif "thinking_budget" in raw:
             # Operator overrides keep precedence, but cannot erase output headroom.
             _validate_relay_thinking_budget(body, body.get("max_tokens"))
         if self._tier.strip_reasoning_history and isinstance(body.get("messages"), list):
@@ -1959,12 +1978,46 @@ class RelayBackend:
                 body["messages"] = messages
         return body
 
+    def _translate_budget(self, request: InternalRequest, body: Dict[str, Any]) -> None:
+        """Normalize each total before applying precedence across aliases."""
+        try:
+            soft = validate_budget_layer(self._tier.extra_body_defaults or {})
+            hard = validate_budget_layer(self._tier.extra_body or {})
+        except ValueError as exc:
+            raise BackendClientError(400, "invalid_request_error", str(exc)) from exc
+        # Admission can supply a ceiling without the caller specifying an allowance.
+        explicit = "max_tokens" in request.raw or "max_completion_tokens" in request.raw
+        total = hard or (request.max_tokens if explicit else soft)
+        if total is not None and self._tier.max_output_tokens is not None:
+            total = min(total, self._tier.max_output_tokens)
+        body.pop("max_completion_tokens", None)
+        if total is not None:
+            body["max_tokens"] = total
+        if "thinking_budget" in body:
+            _require_enabled_thinking(body)
+            _validate_relay_thinking_budget(body, total)
+            body[self._tier.thinking_budget_field] = body.pop("thinking_budget")
+
     def _validate_request(self, request: InternalRequest) -> None:
-        """Reject media translations that cannot preserve caller evidence."""
+        """Reject unsupported translations and invalid controls before tier overrides."""
         raw: Mapping[str, Any] = (
             request.raw if isinstance(request.raw, Mapping) else {}
         )
-        if "thinking_budget" in raw:
+        if self._tier.thinking_budget_field is not None:
+            if (request.dialect != DIALECT_OPENAI or self._tier.dialect != DIALECT_OPENAI
+                    or "_anvil_responses" in raw):
+                raise BackendClientError(400, "invalid_request_error",
+                                         "thinking budget translation requires an OpenAI chat request")
+            try:
+                caller_total = validate_budget_layer(raw)
+            except ValueError as exc:
+                raise BackendClientError(400, "invalid_request_error", str(exc)) from exc
+            if any("thinking_budget" in layer for layer in
+                   (raw, self._tier.extra_body_defaults or {}, self._tier.extra_body or {})):
+                _require_enabled_thinking(raw)
+            if "thinking_budget" in raw:
+                _validate_relay_thinking_budget(raw, caller_total)
+        elif "thinking_budget" in raw:
             if request.dialect != DIALECT_OPENAI or self._tier.dialect != DIALECT_OPENAI:
                 raise BackendClientError(
                     400, "invalid_request_error", "cross-dialect thinking budgets are unsupported",

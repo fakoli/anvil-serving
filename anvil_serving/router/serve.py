@@ -56,6 +56,7 @@ from .config import (
     load_snapshot,
     load_server_config,
     normalize_model_alias,
+    validate_budget_layer,
 )
 from .decision_log import (
     AttemptRecord,
@@ -72,6 +73,7 @@ from .gateway import ProtocolGateway
 from .internal import (
     Backend,
     BackendDelta,
+    BackendClientError,
     InternalRequest,
     ModelDelta,
     NoAvailableTierError,
@@ -1434,6 +1436,13 @@ class RoutingBackend:
         if requested <= cap:
             return
 
+        if tier.thinking_budget_field is not None:
+            try:
+                validate_budget_layer(request.raw)
+            except ValueError as exc:
+                raise BackendClientError(
+                    400, "invalid_request_error", str(exc)
+                ) from exc
         request.raw["_anvil_output_clamp"] = {
             "requested": requested,
             "applied": cap,

@@ -1206,24 +1206,22 @@ def validate_budget_layer(body: Mapping[str, Any]) -> Optional[int]:
         raise ValueError("thinking_budget needs a larger output limit")
 
     # Tool schemas, generated content and messages are data, not request controls.
-    pending = [value for key, value in body.items() if key not in {
-        "messages", "tools", "tool_choice", "functions", "response_format", "thinking_budget",
-    }]
-    alternate = {"thinking_token_budget", "thinking_budget_tokens", "reasoning_budget",
-                 "reasoning_token_budget", "reasoning_budget_tokens", "budget_tokens",
-                 "max_thinking_tokens", "max_reasoning_tokens"}
-    for field in ("reasoning", "thinking"):
-        controls = body.get(field)
-        if isinstance(controls, Mapping) and {"budget", "max_tokens", "token_budget"}.intersection(controls):
-            raise ValueError("use only top-level thinking_budget")
-    if alternate.intersection(body):
-        raise ValueError("use only top-level thinking_budget")
+    alternate = {"thinking_token_budget", "thinking_budget_field", "thinking_budget_tokens",
+                 "reasoning_budget", "reasoning_token_budget", "reasoning_budget_tokens",
+                 "budget_tokens", "max_thinking_tokens", "max_reasoning_tokens"}
+    pending = [body]
     while pending:
         item = pending.pop()
         if isinstance(item, Mapping):
-            if "thinking_budget" in item or alternate.intersection(item):
+            if alternate.intersection(item) or (item is not body and "thinking_budget" in item):
                 raise ValueError("use only top-level thinking_budget")
-            pending.extend(item.values())
+            for key, value in item.items():
+                if item is body and key in {"messages", "tools", "tool_choice", "functions", "response_format"}:
+                    continue
+                if (key in {"reasoning", "thinking"} and isinstance(value, Mapping)
+                        and {"budget", "max_tokens", "token_budget"}.intersection(value)):
+                    raise ValueError("use only top-level thinking_budget")
+                pending.append(value)
         elif isinstance(item, (list, tuple)):
             pending.extend(item)
     return totals[0] if totals else None
