@@ -1185,15 +1185,20 @@ uses a different field. For example, [SGLang strict thinking](https://github.com
 uses `custom_params.thinking_budget`. This option does not translate to that
 nested field. With the option absent the relay keeps its existing behavior.
 
-The tier must be direct, with no redirects, replicas or active prefill
-offload. Other protocols cannot use this tier. The setting requires a
-managed restart. While enabled, changes to the endpoint, model, engine,
-quantization or build fingerprint also require a restart, even if the URL
-stays the same. If you use route state, initialize a separate authority
-for the new boot configuration. Preserve the previous configuration and
-its authority together. To roll back, restore that pair through the same
-managed restart path and verify that the upstream receives the original
-`thinking_budget` field.
+The tier can receive ordinary [unavailable redirects](../CONFIGURATION.md#unavailable-redirects)
+but cannot redirect to another tier, use replicas or enable prefill offload.
+If the caller or either tier specifies a reasoning budget, the request
+stays on its original route and the normal unavailable response applies.
+Only direct Chat Completions requests can use a budget. Messages and
+Responses continue to work without one.
+
+The setting requires a managed restart. While enabled, changes to the
+endpoint, model, engine, quantization or build fingerprint also require a
+restart, even if the URL stays the same. If you use route state, initialize
+a separate authority for the new boot configuration. Preserve the previous
+configuration and its authority together. To roll back, restore that pair
+through the same managed restart path and verify that the upstream
+receives the original `thinking_budget` field.
 
 Clients still send `thinking_budget`. Use a positive 32-bit unsigned integer,
 enable thinking and supply a larger `max_tokens` or `max_completion_tokens`.

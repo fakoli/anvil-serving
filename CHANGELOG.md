@@ -15,6 +15,8 @@ All notable changes to this project are documented here. The format is based on
 - The router rejects conflicting reasoning settings when loading a tier
   with budget translation enabled. The configured budget must leave room
   for an answer under the tier's output limit.
+- A tier that translates reasoning budgets can receive ordinary fallback
+  requests. A budget from the caller or either tier prevents the redirect.
 
 ## [3.8.1] - 2026-12-23
 

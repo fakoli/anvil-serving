@@ -53,6 +53,7 @@ from .config import (
     RouterConfig,
     Tier,
     _REPLICA_ID_RE,
+    has_reasoning_budget,
     load_snapshot,
     load_server_config,
     normalize_model_alias,
@@ -950,6 +951,17 @@ class RoutingBackend:
         if target.metadata_source == METADATA_UPSTREAM:
             effective = resolve_runtime_tier(target, self._availability_for(target))
         if effective is None or not self._fits(request, effective):
+            return None
+        if target.thinking_budget_field is not None and any(
+            has_reasoning_budget(layer)
+            for layer in (
+                request.raw,
+                source.extra_body_defaults or {},
+                source.extra_body or {},
+                target.extra_body_defaults or {},
+                target.extra_body or {},
+            )
+        ):
             return None
         return snapshot, target_alias, target, readiness.reason
 
