@@ -407,6 +407,7 @@ def _bracket(cap, *, cutoff=None, reasoning=None, prefix="req"):
 def test_budget_control_accepts_correlated_cutoff_bracket():
     primary = _bracket(256, cutoff=True)
     assert validate_budget_control(primary, _budget_identity()) is None
+    validate_budget_control(primary, _budget_identity(), lower_boundary=_bracket(128, prefix="lower"))
     lower = _bracket(128, cutoff=True, reasoning=120, prefix="lower")
     validate_budget_control(primary, _budget_identity(), lower_boundary=lower)
     lower[1]["cutoff"]["limit"] = 256
