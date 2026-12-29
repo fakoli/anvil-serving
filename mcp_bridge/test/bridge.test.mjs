@@ -4,7 +4,9 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
   Client as ModernClient,
@@ -898,5 +900,538 @@ test("strict policy refuses a drifted controller for a live client", async () =>
   } finally {
     await client.close();
     await controller.close();
+  }
+});
+
+async function getUnusedPort() {
+  const server = createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  const port = typeof address === "object" && address !== null ? address.port : 0;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+async function startMemoryController(options = {}) {
+  const port = options.port ?? 0;
+  const serverVersion = options.serverVersion ?? VERSION;
+  const meta = {
+    [SERVER_INFO_KEY]: {
+      name: "anvil-serving",
+      version: serverVersion,
+    },
+  };
+  let recallCalls = 0;
+  let retainCalls = 0;
+  const server = createServer(async (request, response) => {
+    if (request.method === "GET") {
+      response.writeHead(405, { Allow: "POST" });
+      response.end();
+      return;
+    }
+    if (options.rejectUnauthorized || request.headers.authorization !== `Bearer ${TOKEN}`) {
+      response.writeHead(401, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ error: { type: "authentication_error", message: "invalid or missing API key" } }));
+      return;
+    }
+    let raw = "";
+    for await (const chunk of request) {
+      raw += chunk;
+    }
+    const body = JSON.parse(raw);
+    let payload;
+    if (body.method === "server/discover") {
+      payload = controllerResult(body.id, {
+        supportedVersions: ["2026-07-28"],
+        capabilities: { tools: {} },
+        instructions: "Memory controller.",
+        ttlMs: 30_000,
+        cacheScope: "private",
+      }, meta);
+    } else if (body.method === "tools/list") {
+      payload = controllerResult(body.id, {
+        tools: [
+          {
+            name: "memory_recall",
+            description: "Recall memories.",
+            inputSchema: {
+              type: "object",
+              properties: { query: { type: "string" } },
+              required: ["query"],
+            },
+          },
+          {
+            name: "memory_retain",
+            description: "Retain memory.",
+            inputSchema: {
+              type: "object",
+              properties: { content: { type: "string" } },
+              required: ["content"],
+            },
+          },
+        ],
+        ttlMs: 30_000,
+        cacheScope: "private",
+      }, meta);
+    } else if (body.method === "tools/call") {
+      if (body.params.name === "memory_recall") {
+        recallCalls += 1;
+        if (options.failFirstRecall && recallCalls === 1) {
+          request.socket.destroy();
+          return;
+        }
+        payload = controllerResult(body.id, {
+          content: [{ type: "text", text: `recall-ok:${body.params.arguments.query}` }],
+          isError: false,
+        }, meta);
+      } else if (body.params.name === "memory_retain") {
+        retainCalls += 1;
+        if (options.failFirstRetain && retainCalls === 1) {
+          request.socket.destroy();
+          return;
+        }
+        payload = controllerResult(body.id, {
+          content: [{ type: "text", text: `retain-ok:${body.params.arguments.content}` }],
+          isError: false,
+        }, meta);
+      } else {
+        payload = { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "unknown tool" } };
+      }
+    } else {
+      payload = { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "method not found" } };
+    }
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify(payload));
+  });
+  server.listen(port, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  const actualPort = typeof address === "object" && address !== null ? address.port : 0;
+  return {
+    port: actualPort,
+    url: `http://127.0.0.1:${actualPort}/v1/memory/mcp`,
+    get recallCalls() { return recallCalls; },
+    get retainCalls() { return retainCalls; },
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
+function bridgeTransportWithEnv(Transport, controllerUrl, extraArgs = [], extraEnv = {}) {
+  return new Transport({
+    command: process.execPath,
+    args: [
+      BRIDGE,
+      "--controller-url",
+      controllerUrl,
+      "--auth-env",
+      "ANVIL_CONTROLLER_TOKEN",
+      "--server-version",
+      VERSION,
+      ...extraArgs,
+    ],
+    env: {
+      ...process.env,
+      ANVIL_CONTROLLER_TOKEN: TOKEN,
+      ...extraEnv,
+    },
+  });
+}
+
+test("transient startup error classification keeps auth/identity/protocol fail-closed", async () => {
+  const { isTransientConnectError } = await import(pathToFileURL(BRIDGE).href);
+  assert.equal(isTransientConnectError(new Error("connect ECONNREFUSED 127.0.0.1:8000")), true);
+  assert.equal(isTransientConnectError(new Error("fetch failed", { cause: Object.assign(new Error("refused"), { code: "ECONNREFUSED" }) })), true);
+  assert.equal(isTransientConnectError(new Error("HTTP 503 Service Unavailable")), true);
+  assert.equal(isTransientConnectError(Object.assign(new Error("bad gateway"), { status: 502 })), true);
+  assert.equal(isTransientConnectError(new Error("Connection closed")), true);
+  assert.equal(isTransientConnectError(new Error("Not connected")), true);
+  // Generic timeout/abort/fetch-failed without transport code are startup-only
+  assert.equal(isTransientConnectError(new Error("Request timed out")), false);
+  assert.equal(isTransientConnectError(new Error("Request timed out"), { allowGenericTimeout: true }), true);
+  assert.equal(isTransientConnectError(new Error("This operation was aborted")), false);
+  // TLS certificate errors must fail closed even on startup fetch failed
+  assert.equal(
+    isTransientConnectError(
+      new Error("fetch failed", { cause: Object.assign(new Error("unable to verify the first certificate"), { code: "UNABLE_TO_VERIFY_LEAF_SIGNATURE" }) }),
+      { allowGenericTimeout: true },
+    ),
+    false,
+  );
+  assert.equal(isTransientConnectError(new Error("controller identity mismatch: wrong version")), false);
+  assert.equal(isTransientConnectError(new Error("HTTP 401 Unauthorized")), false);
+  assert.equal(isTransientConnectError(Object.assign(new Error("denied"), { status: 403 })), false);
+  assert.equal(isTransientConnectError(new Error("unsupported MCP protocol version (-32022)")), false);
+  assert.equal(isTransientConnectError(new Error("controller advertised no MCP tools")), false);
+});
+
+test("bridge retries a transient startup outage until the controller listens", async () => {
+  const port = await getUnusedPort();
+  const controllerUrl = `http://127.0.0.1:${port}/v1/memory/mcp`;
+  let controller = null;
+  const starter = setTimeout(async () => {
+    controller = await startMemoryController({ port });
+  }, 500);
+  const client = new LegacyClient({ name: "startup-retry-test", version: "1.0.0" });
+  try {
+    await client.connect(
+      bridgeTransportWithEnv(LegacyStdioClientTransport, controllerUrl, [], {
+        ANVIL_MCP_STARTUP_RETRY_MS: "5000",
+        ANVIL_MCP_TOOL_CACHE_DIR: "",
+      }),
+    );
+    const res = await client.callTool({ name: "memory_recall", arguments: { query: "boot-recovery" } });
+    assert.equal(res.isError, false);
+    assert.equal(res.content[0].text, "recall-ok:boot-recovery");
+  } finally {
+    clearTimeout(starter);
+    await client.close();
+    if (controller) await controller.close();
+  }
+});
+
+test("extended outage serves 0600 cached catalog and reconnects live on tool call", async () => {
+  const cacheDir = await mkdtemp(join(tmpdir(), "anvil-mcp-cache-"));
+  const port = await getUnusedPort();
+  let controller = await startMemoryController({ port });
+  const controllerUrl = controller.url;
+  const client1 = new LegacyClient({ name: "cache-populate-test", version: "1.0.0" });
+  try {
+    // Run 1: populate verified tool cache
+    await client1.connect(
+      bridgeTransportWithEnv(LegacyStdioClientTransport, controllerUrl, [], {
+        ANVIL_MCP_STARTUP_RETRY_MS: "0",
+        ANVIL_MCP_TOOL_CACHE_DIR: cacheDir,
+      }),
+    );
+    const entries = await readdir(cacheDir);
+    assert.equal(entries.length, 1);
+    const cacheFile = join(cacheDir, entries[0]);
+    const fileMode = (await stat(cacheFile)).mode & 0o777;
+    assert.equal(fileMode, 0o600);
+    const rawCache = await readFile(cacheFile, "utf8");
+    assert.ok(!rawCache.includes(TOKEN), "cache file must never contain bearer token");
+    await client1.close();
+    await controller.close();
+    controller = null;
+
+    // Run 2: controller completely offline during initialize + tools/list
+    const client2 = new LegacyClient({ name: "cache-offline-test", version: "1.0.0" });
+    try {
+      await client2.connect(
+        bridgeTransportWithEnv(LegacyStdioClientTransport, controllerUrl, [], {
+          ANVIL_MCP_STARTUP_RETRY_MS: "0",
+          ANVIL_MCP_TOOL_CACHE_DIR: cacheDir,
+        }),
+      );
+      const listed = await client2.listTools();
+      assert.deepEqual(listed.tools.map((t) => t.name).sort(), ["memory_recall", "memory_retain"]);
+
+      // While still offline, callTool returns isError: true without crashing the bridge
+      const offlineCall = await client2.callTool({ name: "memory_recall", arguments: { query: "offline" } });
+      assert.equal(offlineCall.isError, true);
+
+      // Controller returns: next callTool connects live and succeeds
+      controller = await startMemoryController({ port });
+      const liveCall = await client2.callTool({ name: "memory_retain", arguments: { content: "after-boot" } });
+      assert.equal(liveCall.isError, false);
+      assert.equal(liveCall.content[0].text, "retain-ok:after-boot");
+      assert.equal(controller.retainCalls, 1);
+    } finally {
+      await client2.close();
+    }
+  } finally {
+    if (controller) await controller.close();
+    await rm(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test("non-transient startup 401 fails closed even with a valid cached catalog", async () => {
+  const cacheDir = await mkdtemp(join(tmpdir(), "anvil-mcp-authfail-"));
+  const port = await getUnusedPort();
+  let controller = await startMemoryController({ port });
+  const controllerUrl = controller.url;
+  const client1 = new LegacyClient({ name: "cache-seed", version: "1.0.0" });
+  try {
+    await client1.connect(
+      bridgeTransportWithEnv(LegacyStdioClientTransport, controllerUrl, [], {
+        ANVIL_MCP_STARTUP_RETRY_MS: "0",
+        ANVIL_MCP_TOOL_CACHE_DIR: cacheDir,
+      }),
+    );
+    await client1.close();
+    await controller.close();
+
+    controller = await startMemoryController({ port, rejectUnauthorized: true });
+    const client2 = new LegacyClient({ name: "auth-fail-test", version: "1.0.0" });
+    try {
+      await assert.rejects(
+        client2.connect(
+          bridgeTransportWithEnv(LegacyStdioClientTransport, controllerUrl, [], {
+            ANVIL_MCP_STARTUP_RETRY_MS: "3000",
+            ANVIL_MCP_TOOL_CACHE_DIR: cacheDir,
+          }),
+        ),
+      );
+    } finally {
+      await client2.close();
+    }
+  } finally {
+    if (controller) await controller.close();
+    await rm(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test("cached startup enforces live strict identity before dispatching tool calls", async () => {
+  const cacheDir = await mkdtemp(join(tmpdir(), "anvil-mcp-strict-defer-"));
+  const port = await getUnusedPort();
+  let controller = await startMemoryController({ port, serverVersion: VERSION });
+  const controllerUrl = controller.url;
+  const client1 = new LegacyClient({ name: "strict-seed", version: "1.0.0" });
+  try {
+    await client1.connect(
+      bridgeTransportWithEnv(LegacyStdioClientTransport, controllerUrl, ["--server-version-policy", "strict"], {
+        ANVIL_MCP_STARTUP_RETRY_MS: "0",
+        ANVIL_MCP_TOOL_CACHE_DIR: cacheDir,
+      }),
+    );
+    await client1.close();
+    await controller.close();
+    controller = null;
+
+    const client2 = new LegacyClient({ name: "strict-defer-test", version: "1.0.0" });
+    try {
+      await client2.connect(
+        bridgeTransportWithEnv(LegacyStdioClientTransport, controllerUrl, ["--server-version-policy", "strict"], {
+          ANVIL_MCP_STARTUP_RETRY_MS: "0",
+          ANVIL_MCP_TOOL_CACHE_DIR: cacheDir,
+        }),
+      );
+      controller = await startMemoryController({ port, serverVersion: "9.9.9" });
+      const res = await client2.callTool({ name: "memory_recall", arguments: { query: "blocked" } });
+      assert.equal(res.isError, true);
+      assert.match(res.content[0].text, /controller identity mismatch/i);
+      assert.equal(controller.recallCalls, 0);
+    } finally {
+      await client2.close();
+    }
+  } finally {
+    if (controller) await controller.close();
+    await rm(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test("mid-session drop retries read-only recall once and never replays mutating retain", async () => {
+  const controller = await startMemoryController({
+    failFirstRecall: true,
+    failFirstRetain: true,
+  });
+  const client = new LegacyClient({ name: "mid-session-test", version: "1.0.0" });
+  try {
+    await client.connect(
+      bridgeTransportWithEnv(LegacyStdioClientTransport, controller.url, [], {
+        ANVIL_MCP_STARTUP_RETRY_MS: "0",
+        ANVIL_MCP_TOOL_CACHE_DIR: "",
+      }),
+    );
+    // Read-only recall retries once and succeeds
+    const recallRes = await client.callTool({ name: "memory_recall", arguments: { query: "drop-ok" } });
+    assert.equal(recallRes.isError, false);
+    assert.equal(recallRes.content[0].text, "recall-ok:drop-ok");
+    assert.equal(controller.recallCalls, 2);
+
+    // Mutating retain drops the session and returns isError: true WITHOUT auto-replay
+    const retainFail = await client.callTool({ name: "memory_retain", arguments: { content: "once" } });
+    assert.equal(retainFail.isError, true);
+    assert.equal(controller.retainCalls, 1);
+
+    // Next retain establishes a fresh connection and succeeds
+    const retainOk = await client.callTool({ name: "memory_retain", arguments: { content: "second" } });
+    assert.equal(retainOk.isError, false);
+    assert.equal(retainOk.content[0].text, "retain-ok:second");
+    assert.equal(controller.retainCalls, 2);
+  } finally {
+    await client.close();
+    await controller.close();
+  }
+});
+
+test("read 503 does not abort an unrelated in-flight retain on the shared session", async () => {
+  let retainCalls = 0;
+  let recallCalls = 0;
+  let releaseRetain;
+  const retainStarted = new Promise((resolve) => {
+    releaseRetain = resolve;
+  });
+  let finishRetain;
+  const retainGate = new Promise((resolve) => {
+    finishRetain = resolve;
+  });
+  const meta = { [SERVER_INFO_KEY]: { name: "anvil-serving", version: VERSION } };
+  const server = createServer(async (request, response) => {
+    if (request.method === "GET") {
+      response.writeHead(405, { Allow: "POST" });
+      response.end();
+      return;
+    }
+    let raw = "";
+    for await (const chunk of request) raw += chunk;
+    const body = JSON.parse(raw);
+    if (body.method === "server/discover") {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify(controllerResult(body.id, {
+        supportedVersions: ["2026-07-28"],
+        capabilities: { tools: {} },
+        ttlMs: 30_000,
+        cacheScope: "private",
+      }, meta)));
+    } else if (body.method === "tools/list") {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify(controllerResult(body.id, {
+        tools: [
+          { name: "memory_recall", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
+          { name: "memory_retain", inputSchema: { type: "object", properties: { content: { type: "string" } }, required: ["content"] } },
+        ],
+        ttlMs: 30_000,
+        cacheScope: "private",
+      }, meta)));
+    } else if (body.method === "tools/call" && body.params.name === "memory_retain") {
+      retainCalls += 1;
+      releaseRetain();
+      await retainGate;
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify(controllerResult(body.id, {
+        content: [{ type: "text", text: "retain-survived" }],
+        isError: false,
+      }, meta)));
+    } else if (body.method === "tools/call" && body.params.name === "memory_recall") {
+      recallCalls += 1;
+      if (recallCalls === 1) {
+        response.writeHead(503, { "Content-Type": "application/json" });
+        response.end(JSON.stringify({ error: { message: "503 Service Unavailable" } }));
+        return;
+      }
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify(controllerResult(body.id, {
+        content: [{ type: "text", text: "recall-recovered" }],
+        isError: false,
+      }, meta)));
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const addr = server.address();
+  const url = `http://127.0.0.1:${addr.port}/v1/memory/mcp`;
+  const client = new LegacyClient({ name: "concurrent-drop-test", version: "1.0.0" });
+  try {
+    await client.connect(
+      bridgeTransportWithEnv(LegacyStdioClientTransport, url, [], {
+        ANVIL_MCP_STARTUP_RETRY_MS: "0",
+        ANVIL_MCP_TOOL_CACHE_DIR: "",
+      }),
+    );
+    const retainPromise = client.callTool({ name: "memory_retain", arguments: { content: "keep-alive" } });
+    await retainStarted;
+    const recallRes = await client.callTool({ name: "memory_recall", arguments: { query: "trigger-503" } });
+    assert.equal(recallRes.isError, false);
+    assert.equal(recallRes.content[0].text, "recall-recovered");
+    finishRetain();
+    const retainRes = await retainPromise;
+    assert.equal(retainRes.isError, false);
+    assert.equal(retainRes.content[0].text, "retain-survived");
+    assert.equal(retainCalls, 1);
+  } finally {
+    await client.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("cached startup refreshes registered tools when live controller adds a tool", async () => {
+  const cacheDir = await mkdtemp(join(tmpdir(), "anvil-mcp-refresh-"));
+  const port = await getUnusedPort();
+  let extraTool = false;
+  const meta = { [SERVER_INFO_KEY]: { name: "anvil-serving", version: VERSION } };
+  const startCustom = async () => {
+    const server = createServer(async (request, response) => {
+      if (request.method === "GET") {
+        response.writeHead(405, { Allow: "POST" });
+        response.end();
+        return;
+      }
+      let raw = "";
+      for await (const chunk of request) raw += chunk;
+      const body = JSON.parse(raw);
+      if (body.method === "server/discover") {
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(controllerResult(body.id, {
+          supportedVersions: ["2026-07-28"],
+          capabilities: { tools: {} },
+          ttlMs: 30_000,
+          cacheScope: "private",
+        }, meta)));
+      } else if (body.method === "tools/list") {
+        const tools = [
+          { name: "memory_recall", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
+        ];
+        if (extraTool) {
+          tools.push({ name: "memory_banks", inputSchema: { type: "object", properties: {} } });
+        }
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(controllerResult(body.id, {
+          tools,
+          ttlMs: 30_000,
+          cacheScope: "private",
+        }, meta)));
+      } else if (body.method === "tools/call") {
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(controllerResult(body.id, {
+          content: [{ type: "text", text: `ok:${body.params.name}` }],
+          isError: false,
+        }, meta)));
+      }
+    });
+    server.listen(port, "127.0.0.1");
+    await once(server, "listening");
+    return () => new Promise((resolve) => server.close(resolve));
+  };
+
+  let closeServer = await startCustom();
+  const url = `http://127.0.0.1:${port}/v1/memory/mcp`;
+  const client1 = new LegacyClient({ name: "refresh-seed", version: "1.0.0" });
+  try {
+    await client1.connect(
+      bridgeTransportWithEnv(LegacyStdioClientTransport, url, [], {
+        ANVIL_MCP_STARTUP_RETRY_MS: "0",
+        ANVIL_MCP_TOOL_CACHE_DIR: cacheDir,
+      }),
+    );
+    await client1.close();
+    await closeServer();
+    closeServer = null;
+
+    const client2 = new LegacyClient({ name: "refresh-live", version: "1.0.0" });
+    try {
+      await client2.connect(
+        bridgeTransportWithEnv(LegacyStdioClientTransport, url, [], {
+          ANVIL_MCP_STARTUP_RETRY_MS: "0",
+          ANVIL_MCP_TOOL_CACHE_DIR: cacheDir,
+        }),
+      );
+      assert.deepEqual((await client2.listTools()).tools.map((t) => t.name), ["memory_recall"]);
+
+      extraTool = true;
+      closeServer = await startCustom();
+      const first = await client2.callTool({ name: "memory_recall", arguments: { query: "hi" } });
+      assert.equal(first.isError, false);
+      assert.deepEqual((await client2.listTools()).tools.map((t) => t.name).sort(), ["memory_banks", "memory_recall"]);
+      const second = await client2.callTool({ name: "memory_banks", arguments: {} });
+      assert.equal(second.isError, false);
+      assert.equal(second.content[0].text, "ok:memory_banks");
+    } finally {
+      await client2.close();
+    }
+  } finally {
+    if (closeServer) await closeServer();
+    await rm(cacheDir, { recursive: true, force: true });
   }
 });

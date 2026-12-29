@@ -8,19 +8,44 @@ import {
   fromJsonSchema,
   McpServer,
   type JSONValue,
+  type RegisteredTool,
 } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 
 const MODERN_PROTOCOL_VERSION = "2026-07-28";
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
 const MAX_REQUEST_TIMEOUT_MS = 1_860_000;
+const DEFAULT_STARTUP_RETRY_MS = 10_000;
+const MAX_STARTUP_RETRY_MS = 25_000;
+const RETRY_BASE_DELAY_MS = 250;
+const RETRY_MAX_DELAY_MS = 2_000;
+const RETRY_ATTEMPT_TIMEOUT_MS = 5_000;
+const RECONNECT_TIMEOUT_MS = 10_000;
+const TOOL_CACHE_SCHEMA_VERSION = 1;
 const MAX_ERROR_TEXT = 4_096;
 const MAX_DIAGNOSTIC_FIELD = 64;
 const MAX_DIAGNOSTIC_LINE = 512;
 const ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
+const TRANSIENT_ERROR_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ECONNABORTED",
+  "ETIMEDOUT",
+  "EPIPE",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EAI_AGAIN",
+  "ENOTFOUND",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
+const READ_ONLY_MEMORY_TOOLS = new Set(["memory_recall", "memory_banks"]);
 
 export const SERVER_VERSION_POLICIES = ["strict", "same-major", "any"] as const;
 export type ServerVersionPolicy = (typeof SERVER_VERSION_POLICIES)[number];
@@ -245,6 +270,276 @@ interface BridgeOptions {
   serverVersion: string;
   serverVersionPolicy: ServerVersionPolicy;
   executionContext: Record<string, string> | undefined;
+  startupRetryMs: number;
+  toolCacheDir: string | null;
+}
+
+interface CachedToolCatalog {
+  schemaVersion: number;
+  controllerUrl: string;
+  protocolVersion: string;
+  tools: Tool[];
+}
+
+interface LiveSession {
+  remote: Client;
+  toolsByName: Map<string, Tool>;
+  inFlight: number;
+  retired: boolean;
+}
+
+function errorChain(error: unknown): Array<Record<string, unknown> | string> {
+  const chain: Array<Record<string, unknown> | string> = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current !== undefined && current !== null && chain.length < 6) {
+    if (seen.has(current)) break;
+    seen.add(current);
+    if (typeof current === "object") {
+      const record = current as Record<string, unknown>;
+      chain.push(record);
+      current = record.cause;
+    } else {
+      chain.push(String(current));
+      break;
+    }
+  }
+  return chain;
+}
+
+function extractHttpStatus(record: Record<string, unknown>): number | null {
+  for (const field of ["status", "statusCode", "httpStatus"]) {
+    const value = record[field];
+    if (typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599) {
+      return value;
+    }
+  }
+  if (typeof record.response === "object" && record.response !== null) {
+    const nested = (record.response as Record<string, unknown>).status;
+    if (typeof nested === "number" && Number.isInteger(nested) && nested >= 100 && nested <= 599) {
+      return nested;
+    }
+  }
+  return null;
+}
+
+/**
+ * Classify whether a startup or tool-call error is a transient transport or
+ * gateway availability failure. Identity, protocol, TLS, auth, scope, and HTTP
+ * 4xx errors always return false so callers fail closed without retrying or
+ * consulting a cached tool catalog.
+ */
+export function isTransientConnectError(
+  error: unknown,
+  options: { allowGenericTimeout?: boolean } = {},
+): boolean {
+  const allowGenericTimeout = options.allowGenericTimeout === true;
+  const chain = errorChain(error);
+  const messages: string[] = [];
+  const codes: string[] = [];
+  for (const entry of chain) {
+    if (typeof entry === "string") {
+      messages.push(entry);
+    } else {
+      if (typeof entry.message === "string") {
+        messages.push(entry.message);
+      }
+      if (typeof entry.code === "string") {
+        codes.push(entry.code.toUpperCase());
+      }
+    }
+  }
+  const combined = messages.join("\n").toLowerCase();
+
+  // Fail closed on identity, protocol, TLS/certificate, authorization, or empty-catalog errors.
+  if (
+    codes.some(
+      (code) =>
+        code.startsWith("ERR_TLS_") ||
+        code.startsWith("CERT_") ||
+        code.includes("SELF_SIGNED_CERT") ||
+        code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE" ||
+        code === "UNABLE_TO_GET_ISSUER_CERT" ||
+        code === "UNABLE_TO_GET_ISSUER_CERT_LOCALLY" ||
+        code === "DEPTH_ZERO_SELF_SIGNED_CERT",
+    ) ||
+    combined.includes("controller identity mismatch") ||
+    combined.includes("controller advertised no mcp tools") ||
+    combined.includes("unsupported mcp protocol version") ||
+    combined.includes("insufficient scope") ||
+    combined.includes("insufficient_scope") ||
+    combined.includes("unauthorized") ||
+    combined.includes("forbidden") ||
+    combined.includes("authentication_error") ||
+    combined.includes("invalid or missing api key") ||
+    /\bcertificate\b|\bssl\b|\btls\b|self[- ]signed/.test(combined) ||
+    /-32022\b/.test(combined)
+  ) {
+    return false;
+  }
+
+  let sawTransientStatus = false;
+  for (const entry of chain) {
+    if (typeof entry !== "object") continue;
+    const status = extractHttpStatus(entry);
+    if (status !== null) {
+      if (status >= 400 && status < 500) {
+        return false;
+      }
+      if (status === 502 || status === 503 || status === 504) {
+        sawTransientStatus = true;
+      }
+    }
+  }
+  if (/\b(?:http|status(?:\s+code)?)\s*[:=]?\s*4\d\d\b/.test(combined)) {
+    return false;
+  }
+  if (sawTransientStatus) {
+    return true;
+  }
+  if (
+    /\b(?:http|status(?:\s+code)?)\s*[:=]?\s*(?:502|503|504)\b|\b(?:502|503|504)\s+(?:bad gateway|service unavailable|gateway timeout)\b/.test(combined)
+  ) {
+    return true;
+  }
+
+  if (codes.some((code) => TRANSIENT_ERROR_CODES.has(code))) {
+    return true;
+  }
+  if (
+    /\b(?:econnrefused|econnreset|econnaborted|etimedout|epipe|ehostunreach|enetunreach|eai_again|enotfound|und_err_connect_timeout|und_err_socket)\b/i.test(combined) ||
+    /socket hang up|network error|connection refused|connection reset|connection closed|not connected|premature close|other side closed/i.test(combined)
+  ) {
+    return true;
+  }
+  if (allowGenericTimeout && /fetch failed|timed out|timeout|aborted/i.test(combined)) {
+    return true;
+  }
+  return false;
+}
+
+function parseStartupRetryMs(env: NodeJS.ProcessEnv): number {
+  const raw = env.ANVIL_MCP_STARTUP_RETRY_MS;
+  if (raw === undefined || raw === "") {
+    return DEFAULT_STARTUP_RETRY_MS;
+  }
+  if (!/^\d+$/.test(raw)) {
+    usageError("ANVIL_MCP_STARTUP_RETRY_MS must be a non-negative integer");
+  }
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isSafeInteger(parsed)) {
+    usageError("ANVIL_MCP_STARTUP_RETRY_MS must be a non-negative integer");
+  }
+  return Math.min(MAX_STARTUP_RETRY_MS, parsed);
+}
+
+export function resolveToolCacheDir(
+  controllerUrl: URL,
+  env: NodeJS.ProcessEnv,
+): string | null {
+  if (Object.hasOwn(env, "ANVIL_MCP_TOOL_CACHE_DIR")) {
+    const explicit = env.ANVIL_MCP_TOOL_CACHE_DIR ?? "";
+    if (explicit === "") {
+      return null;
+    }
+    return isAbsolute(explicit) ? explicit : resolvePath(explicit);
+  }
+  if (controllerUrl.pathname === "/v1/memory/mcp") {
+    const xdg = env.XDG_CACHE_HOME?.trim();
+    const base = xdg ? xdg : join(homedir(), ".cache");
+    return join(base, "anvil-serving", "mcp-tool-cache");
+  }
+  return null;
+}
+
+export function toolCacheFilePath(options: {
+  toolCacheDir: string;
+  controllerUrl: URL;
+  token: string;
+  serverVersion: string;
+  serverVersionPolicy: ServerVersionPolicy;
+}): string {
+  const tokenDigest = createHash("sha256").update(options.token).digest("hex");
+  const key = createHash("sha256")
+    .update(
+      `${options.controllerUrl.href}\0${tokenDigest}\0${options.serverVersion}\0${options.serverVersionPolicy}`,
+    )
+    .digest("hex");
+  return join(options.toolCacheDir, `${key}.json`);
+}
+
+function isValidCachedTool(value: unknown): value is Tool {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.name !== "string" || record.name.length === 0) {
+    return false;
+  }
+  const schema = record.inputSchema;
+  return typeof schema === "object" && schema !== null && !Array.isArray(schema);
+}
+
+export async function readToolCache(
+  cacheFile: string,
+  expectedControllerUrl: string,
+): Promise<Tool[] | null> {
+  try {
+    const info = await lstat(cacheFile);
+    if (!info.isFile()) {
+      return null;
+    }
+    const raw = await readFile(cacheFile, "utf8");
+    const parsed = JSON.parse(raw) as Partial<CachedToolCatalog>;
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed) ||
+      parsed.schemaVersion !== TOOL_CACHE_SCHEMA_VERSION ||
+      parsed.controllerUrl !== expectedControllerUrl ||
+      parsed.protocolVersion !== MODERN_PROTOCOL_VERSION ||
+      !Array.isArray(parsed.tools) ||
+      parsed.tools.length === 0 ||
+      !parsed.tools.every(isValidCachedTool)
+    ) {
+      return null;
+    }
+    return parsed.tools;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeToolCache(
+  cacheDir: string,
+  cacheFile: string,
+  controllerUrl: string,
+  tools: Tool[],
+): Promise<void> {
+  const tempFile = `${cacheFile}.${process.pid}.${randomUUID()}.tmp`;
+  const payload: CachedToolCatalog = {
+    schemaVersion: TOOL_CACHE_SCHEMA_VERSION,
+    controllerUrl,
+    protocolVersion: MODERN_PROTOCOL_VERSION,
+    tools,
+  };
+  try {
+    await mkdir(cacheDir, { recursive: true, mode: 0o700 });
+    await writeFile(tempFile, JSON.stringify(payload), {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    await rename(tempFile, cacheFile);
+  } catch {
+    await unlink(tempFile).catch(() => undefined);
+  }
+}
+
+function isReadOnlyTool(tool: Tool): boolean {
+  return (
+    tool.annotations?.readOnlyHint === true ||
+    READ_ONLY_MEMORY_TOOLS.has(tool.name)
+  );
 }
 
 function usageError(message: string): never {
@@ -334,6 +629,8 @@ function parseOptions(argv: string[], env: NodeJS.ProcessEnv): BridgeOptions {
     serverVersion,
     serverVersionPolicy: serverVersionPolicy as ServerVersionPolicy,
     executionContext,
+    startupRetryMs: parseStartupRetryMs(env),
+    toolCacheDir: resolveToolCacheDir(controllerUrl, env),
   };
 }
 
@@ -389,7 +686,26 @@ function toolConfig(tool: Tool) {
   };
 }
 
-async function buildBridge(options: BridgeOptions): Promise<McpServer> {
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolvePromise) => {
+    setTimeout(resolvePromise, ms);
+  });
+}
+
+function connectTimeoutError(): Error {
+  return Object.assign(new Error("connect timeout"), { code: "ETIMEDOUT" });
+}
+
+async function connectOnce(
+  options: BridgeOptions,
+  attemptDeadlineMs: number,
+  lastDriftNoticeDetail: string,
+  onRemoteClose: (remote: Client) => void,
+): Promise<{ session: LiveSession; tools: Tool[]; lastDriftNoticeDetail: string }> {
+  const connectRemainingMs = attemptDeadlineMs - Date.now();
+  if (connectRemainingMs <= 0) {
+    throw connectTimeoutError();
+  }
   const remote = new Client(
     {
       name: "anvil-serving-mcp-bridge",
@@ -413,40 +729,171 @@ async function buildBridge(options: BridgeOptions): Promise<McpServer> {
       onInsufficientScope: "throw",
     },
   );
+  remote.onclose = () => {
+    onRemoteClose(remote);
+  };
   await remote.connect(remoteTransport, {
-    timeout: 30_000,
-    maxTotalTimeout: 30_000,
+    timeout: connectRemainingMs,
+    maxTotalTimeout: connectRemainingMs,
   });
 
-  const remoteIdentity = remote.getServerVersion();
-  const negotiatedProtocol =
-    remote.getNegotiatedProtocolVersion() ?? MODERN_PROTOCOL_VERSION;
-  const decision = checkServerIdentity(
-    remoteIdentity?.name,
-    remoteIdentity?.version,
-    options.serverVersion,
-    options.serverVersionPolicy,
-    options.token,
-    negotiatedProtocol,
-  );
-  if (!decision.ok) {
-    await remote.close();
-    usageError(decision.detail);
+  try {
+    const remoteIdentity = remote.getServerVersion();
+    const negotiatedProtocol =
+      remote.getNegotiatedProtocolVersion() ?? MODERN_PROTOCOL_VERSION;
+    const decision = checkServerIdentity(
+      remoteIdentity?.name,
+      remoteIdentity?.version,
+      options.serverVersion,
+      options.serverVersionPolicy,
+      options.token,
+      negotiatedProtocol,
+    );
+    if (!decision.ok) {
+      usageError(decision.detail);
+    }
+    let nextDriftNoticeDetail = "";
+    if (decision.kind === "drift") {
+      nextDriftNoticeDetail = decision.detail;
+      if (decision.detail !== lastDriftNoticeDetail) {
+        process.stderr.write(
+          `${safeDiagnosticText(decision.detail, options.token, MAX_DIAGNOSTIC_LINE)}\n`,
+        );
+      }
+    }
+
+    const listRemainingMs = attemptDeadlineMs - Date.now();
+    if (listRemainingMs <= 0) {
+      throw connectTimeoutError();
+    }
+    const listed = await remote.listTools(undefined, {
+      cacheMode: "refresh",
+      timeout: listRemainingMs,
+      maxTotalTimeout: listRemainingMs,
+    });
+    if (listed.tools.length === 0) {
+      usageError("controller advertised no MCP tools");
+    }
+    const toolsByName = new Map(listed.tools.map((tool) => [tool.name, tool]));
+    return {
+      session: { remote, toolsByName, inFlight: 0, retired: false },
+      tools: listed.tools,
+      lastDriftNoticeDetail: nextDriftNoticeDetail,
+    };
+  } catch (error) {
+    await remote.close().catch(() => undefined);
+    throw error;
   }
-  if (decision.kind === "drift") {
-    process.stderr.write(
-      `${safeDiagnosticText(decision.detail, options.token, MAX_DIAGNOSTIC_LINE)}\n`,
+}
+
+async function connectAndDiscover(
+  options: BridgeOptions,
+  retryBudgetMs: number,
+  lastDriftNoticeDetail: string,
+  onRemoteClose: (remote: Client) => void,
+): Promise<{ session: LiveSession; tools: Tool[]; lastDriftNoticeDetail: string }> {
+  if (retryBudgetMs <= 0) {
+    return connectOnce(
+      options,
+      Date.now() + 30_000,
+      lastDriftNoticeDetail,
+      onRemoteClose,
     );
   }
+  const deadline = Date.now() + retryBudgetMs;
+  let delayMs = RETRY_BASE_DELAY_MS;
+  let lastError: unknown;
+  while (true) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      throw lastError ?? connectTimeoutError();
+    }
+    const attemptDeadlineMs = Date.now() + Math.min(remainingMs, RETRY_ATTEMPT_TIMEOUT_MS);
+    try {
+      return await connectOnce(
+        options,
+        attemptDeadlineMs,
+        lastDriftNoticeDetail,
+        onRemoteClose,
+      );
+    } catch (error) {
+      lastError = error;
+      if (!isTransientConnectError(error, { allowGenericTimeout: true })) {
+        throw error;
+      }
+      const afterMs = deadline - Date.now();
+      if (afterMs <= 0) {
+        throw lastError;
+      }
+      await sleep(Math.min(delayMs, afterMs));
+      delayMs = Math.min(delayMs * 2, RETRY_MAX_DELAY_MS);
+    }
+  }
+}
 
-  const listed = await remote.listTools(undefined, {
-    cacheMode: "refresh",
-    timeout: 30_000,
-    maxTotalTimeout: 30_000,
-  });
-  if (listed.tools.length === 0) {
-    await remote.close();
-    usageError("controller advertised no MCP tools");
+async function buildBridge(options: BridgeOptions): Promise<McpServer> {
+  const cacheFile = options.toolCacheDir
+    ? toolCacheFilePath({
+        toolCacheDir: options.toolCacheDir,
+        controllerUrl: options.controllerUrl,
+        token: options.token,
+        serverVersion: options.serverVersion,
+        serverVersionPolicy: options.serverVersionPolicy,
+      })
+    : null;
+
+  let activeSession: LiveSession | null = null;
+  let connectInFlight: Promise<LiveSession> | null = null;
+  let closed = false;
+  let lastDriftNoticeDetail = "";
+  let initialTools: Tool[];
+
+  const dropSession = (session: LiveSession, force = false) => {
+    if (activeSession === session) {
+      activeSession = null;
+    }
+    session.retired = true;
+    if (force || session.inFlight === 0) {
+      void session.remote.close().catch(() => undefined);
+    }
+  };
+
+  const handleRemoteClose = (remote: Client) => {
+    if (activeSession?.remote === remote) {
+      dropSession(activeSession, true);
+    }
+  };
+
+  try {
+    const connected = await connectAndDiscover(
+      options,
+      options.startupRetryMs,
+      lastDriftNoticeDetail,
+      handleRemoteClose,
+    );
+    activeSession = connected.session;
+    initialTools = connected.tools;
+    lastDriftNoticeDetail = connected.lastDriftNoticeDetail;
+    if (options.toolCacheDir && cacheFile) {
+      await writeToolCache(
+        options.toolCacheDir,
+        cacheFile,
+        options.controllerUrl.href,
+        connected.tools,
+      );
+    }
+  } catch (error) {
+    if (!isTransientConnectError(error, { allowGenericTimeout: true }) || !cacheFile) {
+      throw error;
+    }
+    const cachedTools = await readToolCache(cacheFile, options.controllerUrl.href);
+    if (!cachedTools) {
+      throw error;
+    }
+    process.stderr.write(
+      "notice: controller temporarily unreachable at startup; serving cached tool catalog and deferring live identity verification until tool call\n",
+    );
+    initialTools = cachedTools;
   }
 
   const server = new McpServer(
@@ -455,37 +902,135 @@ async function buildBridge(options: BridgeOptions): Promise<McpServer> {
       version: options.serverVersion,
     },
     {
-      capabilities: { tools: {} },
+      capabilities: { tools: { listChanged: true } },
       instructions:
         "Operate Anvil Serving through explicit, bounded tools. " +
         "Media generation accepts named workflows only. " +
         "Mutating tools retain their dry-run, confirmation, and human gates.",
     },
   );
-  for (const tool of listed.tools) {
-    server.registerTool(
-      tool.name,
-      toolConfig(tool),
-      async (argumentsValue): Promise<CallToolResult> => {
-        const args = jsonObject(argumentsValue);
-        const confirmed = args.confirm === true && args.dry_run !== true;
-        try {
-          return await remote.callTool(
+
+  const registeredTools = new Map<
+    string,
+    { fingerprint: string; handle: RegisteredTool }
+  >();
+
+  const ensureConnected = async (): Promise<LiveSession> => {
+    if (activeSession !== null) {
+      return activeSession;
+    }
+    if (connectInFlight !== null) {
+      return connectInFlight;
+    }
+    const pending = (async (): Promise<LiveSession> => {
+      const connected = await connectOnce(
+        options,
+        Date.now() + RECONNECT_TIMEOUT_MS,
+        lastDriftNoticeDetail,
+        handleRemoteClose,
+      );
+      if (closed) {
+        await connected.session.remote.close().catch(() => undefined);
+        throw new Error("bridge closed");
+      }
+      lastDriftNoticeDetail = connected.lastDriftNoticeDetail;
+      activeSession = connected.session;
+      syncRegisteredTools(connected.tools, true);
+      if (options.toolCacheDir && cacheFile) {
+        await writeToolCache(
+          options.toolCacheDir,
+          cacheFile,
+          options.controllerUrl.href,
+          connected.tools,
+        );
+      }
+      return connected.session;
+    })();
+    connectInFlight = pending;
+    try {
+      return await pending;
+    } finally {
+      if (connectInFlight === pending) {
+        connectInFlight = null;
+      }
+    }
+  };
+
+  const invokeOnSession = async (
+    session: LiveSession,
+    liveTool: Tool,
+    args: Record<string, JSONValue>,
+    argumentsValue: unknown,
+    confirmed: boolean,
+  ): Promise<CallToolResult> => {
+    const timeout = requestTimeout(argumentsValue, options.controllerUrl.pathname);
+    session.inFlight += 1;
+    try {
+      return await session.remote.callTool(
+        {
+          name: liveTool.name,
+          arguments: args,
+          ...(confirmed && options.executionContext
+            ? { context: options.executionContext }
+            : {}),
+        },
+        {
+          timeout,
+          maxTotalTimeout: timeout,
+          toolDefinition: liveTool,
+          ...(confirmed
+            ? { headers: { "X-Anvil-Idempotency-Key": randomUUID() } }
+            : {}),
+        },
+      );
+    } finally {
+      session.inFlight -= 1;
+      if (session.retired && session.inFlight === 0) {
+        void session.remote.close().catch(() => undefined);
+      }
+    }
+  };
+
+  const createToolHandler = (toolName: string) => {
+    return async (argumentsValue: unknown): Promise<CallToolResult> => {
+      const args = jsonObject(argumentsValue);
+      const confirmed = args.confirm === true && args.dry_run !== true;
+      let session: LiveSession;
+      try {
+        session = await ensureConnected();
+      } catch (error) {
+        return {
+          content: [
             {
-              name: tool.name,
-              arguments: args,
-              ...(confirmed && options.executionContext ? { context: options.executionContext } : {}),
+              type: "text",
+              text: safeErrorText(error, options.token),
             },
+          ],
+          isError: true,
+        };
+      }
+      const liveTool = session.toolsByName.get(toolName);
+      if (!liveTool) {
+        return {
+          content: [
             {
-              timeout: requestTimeout(argumentsValue, options.controllerUrl.pathname),
-              maxTotalTimeout: requestTimeout(argumentsValue, options.controllerUrl.pathname),
-              toolDefinition: tool,
-              ...(confirmed
-                ? { headers: { "X-Anvil-Idempotency-Key": randomUUID() } }
-                : {}),
+              type: "text",
+              text: "tool is not currently available from controller",
             },
-          );
-        } catch (error) {
+          ],
+          isError: true,
+        };
+      }
+      try {
+        return await invokeOnSession(
+          session,
+          liveTool,
+          args,
+          argumentsValue,
+          confirmed,
+        );
+      } catch (error) {
+        if (!isTransientConnectError(error)) {
           return {
             content: [
               {
@@ -496,11 +1041,116 @@ async function buildBridge(options: BridgeOptions): Promise<McpServer> {
             isError: true,
           };
         }
-      },
-    );
-  }
+        dropSession(session);
+        // Only retry read-only, unconfirmed tools once after a transient drop;
+        // never auto-replay mutating calls (e.g. memory_retain or confirm=true).
+        if (!isReadOnlyTool(liveTool) || confirmed) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: safeErrorText(error, options.token),
+              },
+            ],
+            isError: true,
+          };
+        }
+        let retriedSession: LiveSession;
+        try {
+          retriedSession = await ensureConnected();
+        } catch (retryConnectError) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: safeErrorText(retryConnectError, options.token),
+              },
+            ],
+            isError: true,
+          };
+        }
+        const retriedTool = retriedSession.toolsByName.get(toolName);
+        if (!retriedTool) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: "tool is not currently available from controller",
+              },
+            ],
+            isError: true,
+          };
+        }
+        try {
+          return await invokeOnSession(
+            retriedSession,
+            retriedTool,
+            args,
+            argumentsValue,
+            confirmed,
+          );
+        } catch (retryCallError) {
+          if (isTransientConnectError(retryCallError)) {
+            dropSession(retriedSession);
+          }
+          return {
+            content: [
+              {
+                type: "text",
+                text: safeErrorText(retryCallError, options.token),
+              },
+            ],
+            isError: true,
+          };
+        }
+      }
+    };
+  };
+
+  const syncRegisteredTools = (tools: Tool[], notifyIfChanged: boolean) => {
+    let changed = false;
+    const nextNames = new Set<string>();
+    for (const tool of tools) {
+      nextNames.add(tool.name);
+      const fingerprint = JSON.stringify(tool);
+      const existing = registeredTools.get(tool.name);
+      if (existing && existing.fingerprint === fingerprint) {
+        continue;
+      }
+      if (existing) {
+        existing.handle.remove();
+      }
+      const handle = server.registerTool(
+        tool.name,
+        toolConfig(tool),
+        createToolHandler(tool.name),
+      );
+      registeredTools.set(tool.name, { fingerprint, handle });
+      changed = true;
+    }
+    for (const [name, entry] of [...registeredTools.entries()]) {
+      if (!nextNames.has(name)) {
+        entry.handle.remove();
+        registeredTools.delete(name);
+        changed = true;
+      }
+    }
+    if (changed && notifyIfChanged && server.isConnected()) {
+      try {
+        server.sendToolListChanged();
+      } catch {
+        // Ignore notification errors if the client transport closed concurrently.
+      }
+    }
+  };
+
+  syncRegisteredTools(initialTools, false);
+
   server.server.onclose = () => {
-    void remote.close();
+    closed = true;
+    if (activeSession !== null) {
+      dropSession(activeSession, true);
+    }
   };
   return server;
 }
