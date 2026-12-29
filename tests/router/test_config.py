@@ -277,6 +277,35 @@ def test_budget_tier_accepts_equal_total_aliases(tmp_path, field):
     assert getattr(load(_write(tmp_path, raw)).tiers[0], field)["thinking_budget"] == 1
 
 
+@pytest.mark.parametrize(("defaults", "hard"), [
+    ('thinking_budget = 8', 'reasoning_effort = "none"'),
+    ('reasoning_effort = "none"', 'thinking_budget = 8'),
+    ('thinking = { type = "disabled" }', 'thinking_budget = 8'),
+    ('thinking_budget = 16', 'max_completion_tokens = 32'),
+    ('thinking_budget = 8', 'max_tokens = 8'),
+    ('max_tokens = 8', 'thinking_budget = 8'),
+])
+def test_configured_budget_rejects_conflicting_layers(tmp_path, defaults, hard):
+    raw = _tier_extra(_ONE_TIER, _THINKING_BUDGET_FIELD, 'max_output_tokens = 16',
+                      f'extra_body_defaults = {{ {defaults} }}', f'extra_body = {{ {hard} }}')
+    with pytest.raises(ConfigError):
+        load(_write(tmp_path, raw))
+
+
+def test_legacy_budget_passthrough_ignores_translation_rules(tmp_path):
+    raw = _tier_extra(_ONE_TIER, 'max_output_tokens = 16', 'extra_body = { thinking_budget = "x" }')
+    assert load(_write(tmp_path, raw)).tiers[0].extra_body["thinking_budget"] == "x"
+
+
+def test_overridable_default_and_hard_budget_below_ceiling_can_load(tmp_path):
+    raw = _tier_extra(_ONE_TIER, _THINKING_BUDGET_FIELD, 'max_output_tokens = 16',
+                      'extra_body_defaults = { thinking_budget = 16, max_tokens = 32, reasoning_effort = "none" }',
+                      'extra_body = { thinking_budget = 15, max_completion_tokens = 16, reasoning_effort = "high" }')
+    tier = load(_write(tmp_path, raw)).tiers[0]
+    assert tier.extra_body_defaults["thinking_budget"] == 16
+    assert tier.extra_body["thinking_budget"] == 15
+
+
 def test_audio_route_requires_safe_dark_owned_upstream_and_tts_sample_rate(tmp_path):
     config = load(_write(tmp_path, _ONE_TIER + """
 [[router.audio_routes]]

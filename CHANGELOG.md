@@ -12,6 +12,9 @@ All notable changes to this project are documented here. The format is based on
   `thinking_token_budget` for FLARE and compatible vLLM servers. The
   per-tier `thinking_budget_field` setting leaves other routes unchanged.
   Switching engines on a configured tier requires a restart.
+- The router rejects conflicting reasoning settings when loading a tier
+  with budget translation enabled. The configured budget must leave room
+  for an answer under the tier's output limit.
 
 ## [3.8.1] - 2026-12-23
 

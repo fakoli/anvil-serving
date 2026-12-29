@@ -35,6 +35,7 @@ from ..config import (
     PrefillOffloadConfig,
     Tier,
     validate_budget_layer,
+    validate_enabled_thinking,
 )
 from ..dialects.translate import (
     anthropic_messages_to_openai,
@@ -112,19 +113,10 @@ def _validate_relay_thinking_budget(body: Mapping[str, Any], max_output_tokens: 
 
 
 def _require_enabled_thinking(body: Mapping[str, Any]) -> None:
-    # Inspect protocol controls only. Tool arguments and message contents are data.
-    for field in ("chat_template_kwargs", "reasoning", "thinking"):
-        if field in body and not isinstance(body[field], Mapping):
-            raise BackendClientError(400, "invalid_request_error", "expected an object for thinking controls")
-    template = body.get("chat_template_kwargs", {})
-    thinking = body.get("thinking", {})
-    reasoning = body.get("reasoning", {})
-    efforts = (body.get("reasoning_effort"), template.get("reasoning_effort"), reasoning.get("effort"))
-    if (body.get("enable_thinking", True) is not True or template.get("enable_thinking", True) is not True
-            or thinking.get("type") == "disabled" or thinking.get("enabled", True) is not True
-            or reasoning.get("enabled", True) is not True
-            or any(isinstance(value, str) and value.strip().lower() == "none" for value in efforts)):
-        raise BackendClientError(400, "invalid_request_error", "thinking budget requires enabled thinking")
+    try:
+        validate_enabled_thinking(body)
+    except ValueError as exc:
+        raise BackendClientError(400, "invalid_request_error", str(exc)) from exc
 
 
 class _ClosingIterator:

@@ -1202,6 +1202,12 @@ caller first. A hard `extra_body` value wins over the caller, which wins
 over `extra_body_defaults`. A tier ceiling can reduce an explicit total.
 It cannot supply the missing allowance for a budget.
 
+At load time, a tier with translation enabled checks each map and then
+applies hard overrides to the defaults. The combined settings must enable
+thinking whenever they set a budget. Leave room for an answer under both
+the effective output allowance and the tier's `max_output_tokens` ceiling.
+If neither map sets an allowance, the caller must supply it.
+
 The relay checks the final headroom and changes the field name once.
 Without a budget it adds neither field. Invalid controls fail before
 transport. Check translation and rollback offline from the source tree.

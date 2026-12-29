@@ -1227,6 +1227,22 @@ def validate_budget_layer(body: Mapping[str, Any]) -> Optional[int]:
     return totals[0] if totals else None
 
 
+def validate_enabled_thinking(body: Mapping[str, Any]) -> None:
+    # Inspect protocol controls only. Tool arguments and message contents are data.
+    for control in ("chat_template_kwargs", "reasoning", "thinking"):
+        if control in body and not isinstance(body[control], Mapping):
+            raise ValueError("expected an object for thinking controls")
+    template = body.get("chat_template_kwargs", {})
+    thinking = body.get("thinking", {})
+    reasoning = body.get("reasoning", {})
+    efforts = (body.get("reasoning_effort"), template.get("reasoning_effort"), reasoning.get("effort"))
+    if (body.get("enable_thinking", True) is not True or template.get("enable_thinking", True) is not True
+            or thinking.get("type") == "disabled" or thinking.get("enabled", True) is not True
+            or reasoning.get("enabled", True) is not True
+            or any(isinstance(value, str) and value.strip().lower() == "none" for value in efforts)):
+        raise ValueError("thinking budget requires enabled thinking")
+
+
 def _parse_tier(raw: object) -> Tier:
     if not isinstance(raw, dict):
         raise ConfigError(f"tier entry must be a table, got {type(raw).__name__}")
@@ -1684,15 +1700,22 @@ def _parse_tier(raw: object) -> Tier:
                 or (prefill_offload is not None and prefill_offload.enabled)):
             raise ConfigError(f"tier {tid!r}: thinking_budget_field needs a fixed local OpenAI endpoint and model")
         _normalized_replica_endpoint(base_url, f"tier {tid!r}: base_url")
-        for settings in (extra_body_defaults, extra_body):
-            if settings is None:
-                continue
-            if "model" in settings:
-                raise ConfigError(f"tier {tid!r}: a budget-enabled tier cannot override its model")
-            try:
-                validate_budget_layer(settings)
-            except ValueError as exc:
-                raise ConfigError(f"tier {tid!r}: {exc}") from exc
+        defaults = extra_body_defaults or {}
+        overrides = extra_body or {}
+        controls = {**defaults, **overrides}
+        if "model" in controls:
+            raise ConfigError(f"tier {tid!r}: a budget-enabled tier cannot override its model")
+        try:
+            # Validate each layer, then apply the hard total even if it uses the other alias.
+            default_total = validate_budget_layer(defaults)
+            override_total = validate_budget_layer(overrides)
+            if "thinking_budget" in controls:
+                validate_enabled_thinking(controls)
+                for limit in (override_total or default_total, tier_max_output_tokens):
+                    if limit is not None and controls["thinking_budget"] >= limit:
+                        raise ValueError("configured thinking_budget must be below the output limit")
+        except ValueError as exc:
+            raise ConfigError(f"tier {tid!r}: {exc}") from exc
 
     return Tier(
         id=tid,
