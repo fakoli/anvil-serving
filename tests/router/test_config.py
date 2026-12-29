@@ -173,6 +173,110 @@ def test_replica_unknown_member_keys_and_shared_identity_requirements(tmp_path):
         load(_write(tmp_path, upstream))
 
 
+_THINKING_BUDGET_FIELD = 'thinking_budget_field = "thinking_token_budget"'
+
+
+def _tier_extra(router, *entries):
+    return router.replace("[router.model_routes]", "\n".join(entries) + "\n[router.model_routes]")
+
+
+def test_thinking_budget_field_opt_in_and_legacy_omission(tmp_path):
+    legacy = load(_write(tmp_path, _ONE_TIER))
+    assert legacy.tiers[0].thinking_budget_field is None
+    opted = load(_write(tmp_path, _tier_extra(_ONE_TIER, _THINKING_BUDGET_FIELD)))
+    tier = opted.tiers[0]
+    assert tier.thinking_budget_field == "thinking_token_budget"
+    assert tier.model == "primary-model" and tier.base_url == "http://127.0.0.1:30000/v1"
+
+
+@pytest.mark.parametrize("line", [
+    'thinking_budget_field = ""',
+    'thinking_budget_field = "thinking_budget"',
+    'thinking_budget_field = "thinking_token_budget "',
+    'thinking_budget_field = 1',
+    'thinking_budget_field = true',
+    'thinking_budget_field = ["thinking_token_budget"]',
+    'thinking_budget_field = { name = "thinking_token_budget" }',
+])
+def test_thinking_budget_field_rejects_invalid_values_and_kinds(tmp_path, line):
+    with pytest.raises(ConfigError):
+        load(_write(tmp_path, _tier_extra(_ONE_TIER, line)))
+
+
+@pytest.mark.parametrize(("before", "after"), [
+    ('dialect = "openai"', 'dialect = "anthropic"'),
+    ('privacy = "local"', 'privacy = "cloud"'),
+    ('model = "primary-model"', ''),
+    ('model = "primary-model"', 'model = ""'),
+    ('model = "primary-model"', 'model = "   "'),
+    ('base_url = "http://127.0.0.1:30000/v1"', 'base_url = ""'),
+    ('base_url = "http://127.0.0.1:30000/v1"', 'base_url = "   "'),
+    ('model = "primary-model"', 'model = "primary-model"\nmetadata_source = "upstream"'),
+])
+def test_thinking_budget_field_rejects_incompatible_targets(tmp_path, before, after):
+    candidate = _tier_extra(_ONE_TIER.replace(before, after), _THINKING_BUDGET_FIELD)
+    with pytest.raises(ConfigError):
+        load(_write(tmp_path, candidate))
+
+
+def test_thinking_budget_field_rejects_replica_tier(tmp_path):
+    with pytest.raises(ConfigError):
+        load(_write(tmp_path, _tier_extra(_REPLICA_TIER, _THINKING_BUDGET_FIELD)))
+
+
+@pytest.mark.parametrize("field", ["extra_body", "extra_body_defaults"])
+@pytest.mark.parametrize("value", ["1", "4294967295"])
+def test_body_maps_accept_uint32_thinking_budget(tmp_path, field, value):
+    raw = _tier_extra(_ONE_TIER, _THINKING_BUDGET_FIELD, f'{field} = {{ thinking_budget = {value} }}')
+    config = load(_write(tmp_path, raw))
+    assert config.tiers[0].thinking_budget_field == "thinking_token_budget"
+    assert getattr(config.tiers[0], field)["thinking_budget"] == int(value)
+
+
+@pytest.mark.parametrize("field", ["extra_body", "extra_body_defaults"])
+@pytest.mark.parametrize("entry", [
+    'thinking_budget = "1024"',
+    'thinking_budget = true',
+    'thinking_budget = 1024.0',
+    'thinking_budget = 0',
+    'thinking_budget = -1',
+    'thinking_budget = 4294967296',
+    'thinking_budget = [1024]',
+    'thinking_budget = { value = 1024 }',
+])
+def test_body_maps_reject_bad_thinking_budget_types_and_uint32(tmp_path, field, entry):
+    raw = _tier_extra(_ONE_TIER, _THINKING_BUDGET_FIELD, f'{field} = {{ {entry} }}')
+    with pytest.raises(ConfigError):
+        load(_write(tmp_path, raw))
+
+
+@pytest.mark.parametrize("field", ["extra_body", "extra_body_defaults"])
+@pytest.mark.parametrize("entry", [
+    'thinking_token_budget = 1024',
+    'thinking_budget_tokens = 1024',
+    'budget_tokens = 1024',
+    'thinking = { budget_tokens = 1024 }',
+    'chat_template_kwargs = { thinking_budget = 1024 }',
+    'metadata = { thinking_token_budget = 1024 }',
+    'model = "other"',
+    'max_tokens = 2, max_completion_tokens = 3',
+    'thinking_budget = 2, max_completion_tokens = 2',
+    'reasoning = { max_tokens = 2 }',
+    'max_completion_tokens = true',
+])
+def test_budget_tier_rejects_ambiguous_overrides(tmp_path, field, entry):
+    raw = _tier_extra(_ONE_TIER, _THINKING_BUDGET_FIELD, f'{field} = {{ {entry} }}')
+    with pytest.raises(ConfigError):
+        load(_write(tmp_path, raw))
+
+
+@pytest.mark.parametrize("field", ["extra_body", "extra_body_defaults"])
+def test_budget_tier_accepts_equal_total_aliases(tmp_path, field):
+    raw = _tier_extra(_ONE_TIER, _THINKING_BUDGET_FIELD,
+                      f'{field} = {{ thinking_budget = 1, max_tokens = 2, max_completion_tokens = 2 }}')
+    assert getattr(load(_write(tmp_path, raw)).tiers[0], field)["thinking_budget"] == 1
+
+
 def test_audio_route_requires_safe_dark_owned_upstream_and_tts_sample_rate(tmp_path):
     config = load(_write(tmp_path, _ONE_TIER + """
 [[router.audio_routes]]

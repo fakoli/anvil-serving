@@ -97,11 +97,16 @@ def _digest(value):
 
 def route_projection(config):
     ordered_tiers = sorted(config.tiers, key=lambda tier: tier.id)
+    tiers = {}
+    for tier in ordered_tiers:
+        values = {key: _plain(getattr(tier, key)) for key in sorted(_HOT_FIELDS)}
+        if tier.thinking_budget_field is not None:
+            values["thinking_budget_field"] = tier.thinking_budget_field
+        tiers[tier.id] = values
     projection = {
         "schema": "router-route-projection/v2",
         "model_routes": dict(config.model_routes),
-        "tiers": {tier.id: {key: _plain(getattr(tier, key)) for key in sorted(_HOT_FIELDS)}
-                  for tier in ordered_tiers},
+        "tiers": tiers,
     }
     disabled = [tier.id for tier in ordered_tiers if tier.prefill_offload and not tier.prefill_offload.enabled]
     if disabled:
@@ -195,13 +200,18 @@ def _config_from_projection(base, projection):
         values = projection["tiers"][tier.id]
         # Legacy request settings inherit from the hash-bound boot configuration.
         # Before v3, every declared prefill endpoint was active.
-        _require(type(values) is dict and set(values) == (_LEGACY_HOT_FIELDS if legacy else _HOT_FIELDS))
+        expected = _LEGACY_HOT_FIELDS if legacy else _HOT_FIELDS
+        if tier.thinking_budget_field is not None:
+            _require(not legacy and type(values) is dict
+                     and values.get("thinking_budget_field") == tier.thinking_budget_field)
+            expected = expected | {"thinking_budget_field"}
+        _require(type(values) is dict and set(values) == expected)
         changed = replace(tier, **values)
         if changed.prefill_offload is not None:
             changed = replace(changed, prefill_offload=replace(
                 changed.prefill_offload, enabled=changed.id not in disabled,
             ))
-        if changed != tier:
+        if changed != tier or tier.thinking_budget_field is not None:
             changed = _parse_tier(_tier_document(changed))
         tiers.append(changed)
     candidate = freeze_config(replace(base, tiers=tuple(tiers), model_routes=routes))
@@ -225,7 +235,9 @@ def validate_change(current, candidate, requested_mode=None):
             continue
         _require(not tier.replicas and not new.replicas
                  and tier.metadata_source == new.metadata_source == "configured"
-                 and tier.max_concurrency != "auto" and new.max_concurrency != "auto",
+                 and tier.max_concurrency != "auto" and new.max_concurrency != "auto"
+                 and (tier.thinking_budget_field is None and new.thinking_budget_field is None
+                      or tier.model == new.model and tier.base_url == new.base_url),
                  "route_target_restart_required")
         old_prefill, new_prefill = tier.prefill_offload, new.prefill_offload
         prefill_toggle = (
@@ -278,7 +290,8 @@ def validate_change(current, candidate, requested_mode=None):
         for config in (current, candidate):
             tier = config.route_tier(alias)
             _require(not tier.replicas and tier.metadata_source == "configured"
-                     and tier.max_concurrency != "auto" and tier.model_identity,
+                     and tier.max_concurrency != "auto" and tier.model_identity
+                     and tier.thinking_budget_field is None,
                      "route_target_restart_required")
     affected_tiers = set(changed_tiers) | set(prefill_toggles)
     if len(prefill_toggles) == 1 and not changed_tiers and not moved_aliases:

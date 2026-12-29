@@ -10,13 +10,15 @@ import pytest
 from anvil_serving.router.availability import AvailabilityResult
 from anvil_serving.router import route_updates
 from anvil_serving.router.admission import RouterAdmission
+from anvil_serving.router.config import ConfigError, load_bytes
+from anvil_serving.router.model_metadata import build_router_status
 from anvil_serving.router.route_updates import initialize_route_state
 from anvil_serving.router import serve as serve_module
 from anvil_serving.router.serve import build_server
 from anvil_serving.router.keys import KeyStore
 from anvil_serving.router.usage_store import UsageStore
 from tests.router.helpers import StaticBackend, slow_per_server_slots
-from tests.router.test_route_state import Runtime, configuration
+from tests.router.test_route_state import PREFILL_DECLARATION, Runtime, apply, configuration
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="route authority requires POSIX durability")
 
@@ -271,3 +273,70 @@ def test_active_sse_keeps_old_backend_while_alias_switches_new_requests(live_rou
     old.release.set()
     worker.join(5)
     assert not worker.is_alive() and b"old-one" in received[0] and b"old-two" in received[0]
+
+
+_THINKING_BUDGET_FIELD = 'thinking_budget_field = "thinking_token_budget"'
+
+
+def test_thinking_budget_field_legacy_digest_and_active_round_trip(tmp_path):
+    legacy = load_bytes(configuration())
+    raw = configuration(extra=_THINKING_BUDGET_FIELD)
+    opted = load_bytes(raw)
+    assert "thinking_budget_field" not in route_updates.route_projection(legacy)["tiers"]["a"]
+    assert route_updates.route_digest(legacy) != route_updates.route_digest(opted)
+    assert (build_router_status(legacy, started_at=0)["config_sha256"]
+            != build_router_status(opted, started_at=0)["config_sha256"])
+    path = tmp_path / "routes.json"
+    initialize_route_state(raw, path)
+    manager = route_updates.RouteUpdateManager(Runtime(raw), raw, path)
+    try:
+        manager.restore()
+        apply(manager, configuration(concurrency=2, extra=_THINKING_BUDGET_FIELD))
+    finally:
+        manager.close()
+
+    restored = route_updates.RouteUpdateManager(Runtime(raw), raw, path)
+    try:
+        assert restored.restore()["route_revision"] == 1
+        tier = restored.routing.snapshot.config.tier("a")
+        assert tier.thinking_budget_field == "thinking_token_budget"
+        assert tier.max_concurrency == 2
+    finally:
+        restored.close()
+
+
+@pytest.mark.parametrize("opted_in", [False, True])
+def test_thinking_budget_route_rejects_hot_changes_atomically(tmp_path, opted_in):
+    opted = configuration(extra=_THINKING_BUDGET_FIELD)
+    raw = opted if opted_in else configuration()
+    path = tmp_path / "routes.json"
+    initialize_route_state(raw, path)
+    manager = route_updates.RouteUpdateManager(Runtime(raw), raw, path)
+    try:
+        manager.restore()
+        original = manager.routing.snapshot
+        saved = path.read_bytes()
+        candidates = [opted]
+        if opted_in:
+            candidates = [
+                configuration(), configuration(selected="b", extra=_THINKING_BUDGET_FIELD),
+                configuration(model="other", extra=_THINKING_BUDGET_FIELD),
+                opted.replace(b"30001/v1", b"30009/v1"),
+                configuration(extra=_THINKING_BUDGET_FIELD + "\nextra_body = { thinking_budget = -1 }"),
+            ]
+        for candidate in candidates:
+            with pytest.raises(route_updates.RouteUpdateError, match="restart_required|candidate_invalid"):
+                manager.preview(candidate)
+            assert manager.routing.snapshot == original
+            assert not manager.routing.holds
+            assert path.read_bytes() == saved
+    finally:
+        manager.close()
+
+
+def test_budget_field_requires_one_fixed_relay():
+    direct = configuration(extra=_THINKING_BUDGET_FIELD)
+    redirect = b'\n[router.unavailable_redirects]\n"llm.primary" = "llm.anchor_b"\n'
+    for candidate in (direct + redirect, configuration(extra=_THINKING_BUDGET_FIELD + "\n" + PREFILL_DECLARATION)):
+        with pytest.raises(ConfigError, match="direct routes|fixed local"):
+            load_bytes(candidate)

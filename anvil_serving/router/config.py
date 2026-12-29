@@ -154,6 +154,7 @@ _TIER_KEYS = frozenset({
     "replica_identity",
     "replica_strategy",
     "prefill_offload",
+    "thinking_budget_field",
 })
 _ROUTER_KEYS = frozenset({
     "tiers",
@@ -382,6 +383,10 @@ class Tier:
     replica_identity: Optional[ReplicaIdentity] = None
     replica_strategy: str = "round_robin"
     prefill_offload: Optional[PrefillOffloadConfig] = None
+    # Optional opt-in spelling translation for a fixed local OpenAI relay tier.
+    # Only the literal "thinking_token_budget" is supported; absent preserves
+    # legacy passthrough behavior. Kept last for positional compatibility.
+    thinking_budget_field: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -1187,6 +1192,43 @@ def _parse_prefill_offload(
     )
 
 
+def validate_budget_layer(body: Mapping[str, Any]) -> Optional[int]:
+    """Check one request or override map before precedence can hide an invalid field."""
+    if "thinking_budget" in body:
+        budget = body["thinking_budget"]
+        if type(budget) is not int or not 0 < budget < 2**32:
+            raise ValueError("thinking_budget must be a positive 32-bit integer")
+    totals = [body[key] for key in ("max_tokens", "max_completion_tokens") if key in body]
+    if any(type(total) is not int or total <= 0 or total != totals[0] for total in totals):
+        raise ValueError("output limits must be positive integers and agree")
+
+    if "thinking_budget" in body and totals and totals[0] <= body["thinking_budget"]:
+        raise ValueError("thinking_budget needs a larger output limit")
+
+    # Tool schemas, generated content and messages are data, not request controls.
+    pending = [value for key, value in body.items() if key not in {
+        "messages", "tools", "tool_choice", "functions", "response_format", "thinking_budget",
+    }]
+    alternate = {"thinking_token_budget", "thinking_budget_tokens", "reasoning_budget",
+                 "reasoning_token_budget", "reasoning_budget_tokens", "budget_tokens",
+                 "max_thinking_tokens", "max_reasoning_tokens"}
+    for field in ("reasoning", "thinking"):
+        controls = body.get(field)
+        if isinstance(controls, Mapping) and {"budget", "max_tokens", "token_budget"}.intersection(controls):
+            raise ValueError("use only top-level thinking_budget")
+    if alternate.intersection(body):
+        raise ValueError("use only top-level thinking_budget")
+    while pending:
+        item = pending.pop()
+        if isinstance(item, Mapping):
+            if "thinking_budget" in item or alternate.intersection(item):
+                raise ValueError("use only top-level thinking_budget")
+            pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+    return totals[0] if totals else None
+
+
 def _parse_tier(raw: object) -> Tier:
     if not isinstance(raw, dict):
         raise ConfigError(f"tier entry must be a table, got {type(raw).__name__}")
@@ -1635,6 +1677,25 @@ def _parse_tier(raw: object) -> Tier:
             )
         prefill_offload = _parse_prefill_offload(raw_prefill, tid, base_url)
 
+    thinking_budget_field = raw.get("thinking_budget_field")
+    if "thinking_budget_field" in raw:
+        if thinking_budget_field != "thinking_token_budget":
+            raise ConfigError(f"tier {tid!r}: unsupported thinking_budget_field")
+        if (privacy != PRIVACY_LOCAL or dialect != DIALECT_OPENAI or has_replicas
+                or metadata_source != METADATA_CONFIGURED or not (tier_model or "").strip()
+                or (prefill_offload is not None and prefill_offload.enabled)):
+            raise ConfigError(f"tier {tid!r}: thinking_budget_field needs a fixed local OpenAI endpoint and model")
+        _normalized_replica_endpoint(base_url, f"tier {tid!r}: base_url")
+        for settings in (extra_body_defaults, extra_body):
+            if settings is None:
+                continue
+            if "model" in settings:
+                raise ConfigError(f"tier {tid!r}: a budget-enabled tier cannot override its model")
+            try:
+                validate_budget_layer(settings)
+            except ValueError as exc:
+                raise ConfigError(f"tier {tid!r}: {exc}") from exc
+
     return Tier(
         id=tid,
         base_url=base_url,
@@ -1661,6 +1722,7 @@ def _parse_tier(raw: object) -> Tier:
         replica_identity=replica_identity,
         replica_strategy=replica_strategy,
         prefill_offload=prefill_offload,
+        thinking_budget_field=thinking_budget_field,
     )
 
 
@@ -2144,6 +2206,8 @@ def _parse_router_config(
             raise ConfigError(
                 f"unavailable redirect {alias!r} must name an alias of a different tier"
             )
+        if any(tiers_by_id[model_routes[name]].thinking_budget_field for name in (source, destination)):
+            raise ConfigError("budget-enabled tiers require direct routes without unavailable redirects")
         if tiers_by_id[model_routes[source]].replicas:
             raise ConfigError(
                 f"unavailable redirect {alias!r} requires a direct source tier; "
