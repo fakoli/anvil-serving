@@ -379,6 +379,8 @@ def _canonical_public_config(config: RouterConfig) -> bytes:
             tiers[-1]["replica_identity"] = {
                 key: getattr(tier.replica_identity, key) for key in _FINGERPRINT_KEYS
             }
+        if tier.thinking_budget_field is not None:
+            tiers[-1]["thinking_budget_field"] = tier.thinking_budget_field
     payload = {"model_routes": sorted(config.model_routes.items()), "tiers": tiers}
     if config.unavailable_redirects:
         # Present only when declared, so every existing identity is unchanged.

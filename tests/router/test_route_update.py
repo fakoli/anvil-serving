@@ -4,19 +4,22 @@ import json
 import os
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
 from anvil_serving.router.availability import AvailabilityResult
 from anvil_serving.router import route_updates
 from anvil_serving.router.admission import RouterAdmission
+from anvil_serving.router.config import ConfigError, load_bytes
+from anvil_serving.router.model_metadata import build_router_status
 from anvil_serving.router.route_updates import initialize_route_state
 from anvil_serving.router import serve as serve_module
 from anvil_serving.router.serve import build_server
 from anvil_serving.router.keys import KeyStore
 from anvil_serving.router.usage_store import UsageStore
 from tests.router.helpers import StaticBackend, slow_per_server_slots
-from tests.router.test_route_state import Runtime, configuration
+from tests.router.test_route_state import PREFILL_DECLARATION, Runtime, apply, configuration
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="route authority requires POSIX durability")
 
@@ -271,3 +274,143 @@ def test_active_sse_keeps_old_backend_while_alias_switches_new_requests(live_rou
     old.release.set()
     worker.join(5)
     assert not worker.is_alive() and b"old-one" in received[0] and b"old-two" in received[0]
+
+
+_THINKING_BUDGET_FIELD = 'thinking_budget_field = "thinking_token_budget"'
+
+
+def test_thinking_budget_field_legacy_digest_and_active_round_trip(tmp_path):
+    legacy = load_bytes(configuration())
+    raw = configuration(extra=_THINKING_BUDGET_FIELD)
+    opted = load_bytes(raw)
+    assert "thinking_budget_field" not in route_updates.route_projection(legacy)["tiers"]["a"]
+    assert route_updates.route_digest(legacy) != route_updates.route_digest(opted)
+    assert (build_router_status(legacy, started_at=0)["config_sha256"]
+            != build_router_status(opted, started_at=0)["config_sha256"])
+    path = tmp_path / "routes.json"
+    initialize_route_state(raw, path)
+    manager = route_updates.RouteUpdateManager(Runtime(raw), raw, path)
+    try:
+        manager.restore()
+        apply(manager, configuration(concurrency=2, extra=_THINKING_BUDGET_FIELD))
+    finally:
+        manager.close()
+
+    restored = route_updates.RouteUpdateManager(Runtime(raw), raw, path)
+    try:
+        assert restored.restore()["route_revision"] == 1
+        tier = restored.routing.snapshot.config.tier("a")
+        assert tier.thinking_budget_field == "thinking_token_budget"
+        assert tier.max_concurrency == 2
+    finally:
+        restored.close()
+
+
+@pytest.mark.parametrize("opted_in", [False, True])
+def test_thinking_budget_route_rejects_hot_changes_atomically(tmp_path, opted_in):
+    opted = configuration(extra=_THINKING_BUDGET_FIELD)
+    raw = opted if opted_in else configuration()
+    path = tmp_path / "routes.json"
+    initialize_route_state(raw, path)
+    manager = route_updates.RouteUpdateManager(Runtime(raw), raw, path)
+    try:
+        manager.restore()
+        original = manager.routing.snapshot
+        saved = path.read_bytes()
+        candidates = [opted]
+        if opted_in:
+            candidates = [
+                configuration(), configuration(selected="b", extra=_THINKING_BUDGET_FIELD),
+                configuration(model="other", extra=_THINKING_BUDGET_FIELD),
+                opted.replace(b"30001/v1", b"30009/v1"),
+                configuration(extra=_THINKING_BUDGET_FIELD + "\nextra_body = { thinking_budget = -1 }"),
+            ]
+        for candidate in candidates:
+            with pytest.raises(route_updates.RouteUpdateError, match="restart_required|candidate_invalid"):
+                manager.preview(candidate)
+            assert manager.routing.snapshot == original
+            assert not manager.routing.holds
+            assert path.read_bytes() == saved
+    finally:
+        manager.close()
+
+
+def test_same_endpoint_engine_switch_cannot_inherit_budget_translation():
+    for setting in ("", _THINKING_BUDGET_FIELD):
+        current = load_bytes(configuration(extra=setting + '\nengine = "flare"'))
+        for change in (
+            'engine = "sglang"',
+            'engine = "flare"\nquantization = "fp8"',
+            'engine = "flare"\nparams = { fingerprint = { engine_version = "new" } }',
+        ):
+            candidate = load_bytes(configuration(extra=setting + "\n" + change))
+            if setting:
+                with pytest.raises(route_updates.RouteUpdateError, match="route_target_restart_required"):
+                    route_updates.validate_change(current, candidate)
+            else:
+                assert route_updates.validate_change(current, candidate)["tier_ids"] == ["a"]
+
+
+def test_budget_field_requires_one_fixed_relay():
+    direct = configuration(extra=_THINKING_BUDGET_FIELD)
+    redirect = b'\n[router.unavailable_redirects]\n"llm.primary" = "llm.anchor_b"\n'
+    for candidate in (direct + redirect, configuration(extra=_THINKING_BUDGET_FIELD + "\n" + PREFILL_DECLARATION)):
+        with pytest.raises(ConfigError, match="direct routes|fixed local"):
+            load_bytes(candidate)
+
+
+@pytest.mark.parametrize("totals", [{"max_tokens": 16}, {"max_completion_tokens": 16},
+                                    {"max_tokens": 16, "max_completion_tokens": 16}])
+def test_guide_budget_setting_translates_only_on_the_configured_relay(tmp_path, totals):
+    guide = (Path(__file__).resolve().parents[2] / "docs/cli/router.md").read_text(encoding="utf-8")
+    section = guide.split("## Set a reasoning limit for a local relay", 1)[1].split("## Live route updates", 1)[0]
+    setting = section.split("```toml", 1)[1].split("```", 1)[0].strip()
+    assert setting == _THINKING_BUDGET_FIELD
+    path = tmp_path / "router.toml"
+    base = {"model": "llm.primary", "messages": [{"role": "user", "content": "Solve."}], **totals}
+
+    def restart(extra):
+        state = tmp_path / ("opted.json" if extra else "legacy.json")
+        raw = configuration(extra=extra).replace(
+            b"[server]", f'[server]\nroute_state_path = "{state}"'.encode(),
+        )
+        if not state.exists():
+            initialize_route_state(raw, state)
+        path.write_bytes(raw)
+        captured = []
+
+        def transport(url, *, data, headers, timeout):
+            captured.append(json.loads(data))
+            return json.dumps({
+                "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 2, "completion_tokens": 1},
+            }).encode()
+
+        server = build_server(str(path), port=0, transport=transport, availability=ExactIdentity(),
+                              env={"ROUTER_TOKEN": "test-route-operator", "MODEL_TOKEN": "fixture"})
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        try:
+            for body in ({**base, "thinking_budget": 4}, base):
+                status, response = request(server, "/v1/chat/completions", body)
+                assert status == 200 and response["choices"][0]["message"]["content"] == "ok"
+            assert len(captured) == 2
+            return server.anvil_routing.active_route_snapshot().config, captured
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(5)
+
+    legacy, (original, plain) = restart("")
+    opted, (translated, absent) = restart(setting)
+    restored, (rolled_back, restored_plain) = restart("")
+    assert restored_plain == absent == plain
+    assert rolled_back == original
+    assert original["thinking_budget"] == 4 and "thinking_token_budget" not in original
+    assert absent["max_tokens"] == 16 and "max_completion_tokens" not in absent
+    assert "thinking_budget" not in absent and "thinking_token_budget" not in absent
+    assert original == {**absent, "thinking_budget": 4}
+    assert translated == {**absent, "thinking_token_budget": 4}
+    assert route_updates.route_digest(opted) != route_updates.route_digest(legacy)
+    assert route_updates.route_digest(restored) == route_updates.route_digest(legacy)
+    assert route_updates.route_projection(restored) == route_updates.route_projection(legacy)

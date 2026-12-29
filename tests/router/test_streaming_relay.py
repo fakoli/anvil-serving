@@ -33,7 +33,7 @@ from anvil_serving.router.availability import AvailabilityResult
 from anvil_serving.router.config import ReplicaIdentity, ReplicaMember, RouterConfig, Tier
 from anvil_serving.router.front_door import make_server
 from anvil_serving.router.serve import ReplicaRuntime, RoutingBackend
-from anvil_serving.router.internal import InternalRequest, Message
+from anvil_serving.router.internal import BackendClientError, InternalRequest, Message
 from anvil_serving.router.request_control import RequestControl
 from tests.router.helpers import make_tier as _tier
 from tests.router.test_backends import _CompletedPressure
@@ -937,3 +937,101 @@ def test_large_openai_passthrough_avoids_copying_and_uses_compact_json():
     assert with_sys["messages"][0] == {"role": "system", "content": "Injected system prompt"}
     assert with_sys["messages"][1] is no_sys_messages[0]
     assert len(no_sys_messages) == len(raw_messages) - 1
+
+
+@pytest.mark.parametrize("stream", (True, False))
+@pytest.mark.parametrize("with_tools", (False, True))
+def test_opt_in_thinking_budget_stream_and_buffered_wire(stream, with_tools):
+    request_body = {
+        "model": "llm.primary",
+        "messages": [{"role": "user", "content": "hi"}],
+        "stream": stream, "thinking_budget": 4, "max_tokens": 16,
+        "reasoning_effort": "high",
+        "chat_template_kwargs": {"enable_thinking": True},
+    }
+    if with_tools:
+        request_body["tools"] = [{"type": "function", "function": {
+            "name": "budget_probe", "parameters": {
+                "type": "object",
+                "properties": {"thinking_budget": {"type": "integer"}}}}}]
+        request_body["tool_choice"] = {
+            "type": "function", "function": {"name": "budget_probe"}}
+        request_body["response_format"] = {
+            "type": "json_schema", "json_schema": {
+                "name": "budget_probe", "schema": {
+                    "type": "object",
+                    "properties": {"thinking_budget": {"type": "integer"}}}}}
+    tier = replace(_tier("openai"), thinking_budget_field="thinking_token_budget")
+    if stream:
+        transport = FakeStreamTransport(_openai_sse(
+            {"choices": [{"index": 0, "delta": {"content": "ok"}}]},
+            {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+        ))
+        backend = RelayBackend(tier, env={"EXAMPLE_KEY": "k"},
+                               stream_transport=transport)
+    else:
+        captured = []
+
+        def transport(url, *, data, headers, timeout):
+            captured.append(json.loads(data))
+            return json.dumps({
+                "choices": [{"message": {"content": "ok"},
+                             "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }).encode()
+
+        backend = RelayBackend(tier, env={"EXAMPLE_KEY": "k"},
+                               transport=transport)
+    request = OpenAIDialect().parse_request(request_body)
+    assert "".join(backend.generate(request)) == "ok"
+    upstream = transport.bodies[0] if stream else captured[0]
+    assert upstream["model"] == "concrete-model"
+    assert upstream["thinking_token_budget"] == 4
+    assert upstream["max_tokens"] == 16
+    assert "thinking_budget" not in upstream and "max_completion_tokens" not in upstream
+    assert upstream["stream"] is stream
+    assert upstream["reasoning_effort"] == "high"
+    assert upstream["chat_template_kwargs"] == {"enable_thinking": True}
+    if with_tools:
+        assert upstream["tools"] == request_body["tools"]
+        assert upstream["tool_choice"] == request_body["tool_choice"]
+        assert upstream["response_format"] == request_body["response_format"]
+
+
+def test_opt_in_streaming_operator_only_budget_normalizes_total_alias():
+    transport = FakeStreamTransport(_openai_sse(
+        {"choices": [{"index": 0, "delta": {"content": "ok"}}]},
+        {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+    ))
+    tier = replace(_tier("openai"), thinking_budget_field="thinking_token_budget",
+                   extra_body_defaults={"thinking_budget": 8})
+    backend = RelayBackend(tier, env={"EXAMPLE_KEY": "k"},
+                           stream_transport=transport)
+    request = OpenAIDialect().parse_request({
+        "model": "llm.primary",
+        "messages": [{"role": "user", "content": "hi"}],
+        "stream": True, "max_completion_tokens": 32,
+    })
+    assert list(backend.generate(request)) == ["ok"]
+    upstream = transport.bodies[0]
+    assert upstream["thinking_token_budget"] == 8
+    assert upstream["max_tokens"] == 32
+    assert "thinking_budget" not in upstream and "max_completion_tokens" not in upstream
+
+
+def test_opt_in_streaming_rejects_invalid_caller_before_transport():
+    transport = FakeStreamTransport(_openai_sse(
+        {"choices": [{"index": 0, "delta": {"content": "ok"}}]}))
+    tier = replace(_tier("openai"), thinking_budget_field="thinking_token_budget",
+                   extra_body={"thinking_budget": 8, "max_tokens": 32})
+    backend = RelayBackend(tier, env={"EXAMPLE_KEY": "k"},
+                           stream_transport=transport)
+    request = OpenAIDialect().parse_request({
+        "model": "llm.primary",
+        "messages": [{"role": "user", "content": "hi"}],
+        "stream": True, "max_tokens": 32, "thinking_budget": 0,
+    })
+    with pytest.raises(BackendClientError) as error:
+        list(backend.generate(request))
+    assert error.value.status == 400
+    assert not transport.bodies and transport.response is None

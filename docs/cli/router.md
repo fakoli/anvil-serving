@@ -1167,6 +1167,72 @@ refusal that remains once both the host tool and the image carry the fix means a
 the owner, the state path or a custody digest differs. Treat that as a
 replaced or copied store, not as a renumbered device.
 
+## Set a reasoning limit for a local relay
+
+[FLARE](https://github.com/NVIDIA/hyperflare-inference/blob/v0.8.0/docs/api.md#L952)
+and [vLLM](https://docs.vllm.ai/en/stable/features/reasoning_outputs/) accept
+`thinking_token_budget` on compatible Chat Completions servers. Check that the
+model and server support a reasoning limit. In the local OpenAI tier, set a
+fixed `model` and `base_url`, use configured metadata and add one line.
+
+```toml
+thinking_budget_field = "thinking_token_budget"
+```
+
+The setting applies only to this tier. The router never guesses from
+the engine label. Remove the setting when switching to a server that
+uses a different field. For example, [SGLang strict thinking](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/thinking_budget.mdx)
+uses `custom_params.thinking_budget`. This option does not translate to that
+nested field. With the option absent the relay keeps its existing behavior.
+
+The tier must be direct, with no redirects, replicas or active prefill
+offload. Other protocols cannot use this tier. The setting requires a
+managed restart. While enabled, changes to the endpoint, model, engine,
+quantization or build fingerprint also require a restart, even if the URL
+stays the same. If you use route state, initialize a separate authority
+for the new boot configuration. Preserve the previous configuration and
+its authority together. To roll back, restore that pair through the same
+managed restart path and verify that the upstream receives the original
+`thinking_budget` field.
+
+Clients still send `thinking_budget`. Use a positive 32-bit unsigned integer,
+enable thinking and supply a larger `max_tokens` or `max_completion_tokens`.
+If both totals appear together, they must agree. The router checks the
+caller first. A hard `extra_body` value wins over the caller, which wins
+over `extra_body_defaults`. A tier ceiling can reduce an explicit total.
+It cannot supply the missing allowance for a budget.
+
+The relay checks the final headroom and changes the field name once.
+Without a budget it adds neither field. Invalid controls fail before
+transport. Check translation and rollback offline from the source tree.
+
+```sh
+python3 -m pytest -q tests/test_thinking_budget_controls.py tests/router/test_route_update.py
+```
+
+The checks replay synthetic records through `validate_budget_control`.
+They exercise both cutoff signals and repeated limits without a live model.
+
+### Verify enforcement separately
+
+Get owner approval before a live check. Use Anvil Review → Pi → router →
+local engine. Hold the prompt, model, effort, route, overrides and total
+allowance of 65,536 tokens fixed.
+
+1. Run uncapped, then with a 256-token reasoning limit, then uncapped again.
+   Both uncapped counts must exceed 256.
+2. Require a positive reasoning count at or below 256 and a correct visible
+   answer with a normal stop. Match the cutoff to the request ID and limit or repeat
+   at a second, lower positive limit and observe both exact boundaries.
+3. Keep private records of each request ID, requested and forwarded limits,
+   measured usage, remaining answer allowance, admission wait and time to
+   first text. Treat missing or contradictory evidence, retries, fallback,
+   truncation and ambiguous early stops as inconclusive.
+
+Repeat the check after any route revision, binding, model, effort, relay
+or engine build change. Restore the approved configuration and verify
+health after the trial.
+
 ## Live route updates
 
 After the one-time managed install initializes `[server].route_state_path`, an
