@@ -14,6 +14,7 @@ from .fleet import commands as fleet_commands
 from .forge import commands as forge_commands
 from .harness import commands as harness_commands
 from .host import commands as host_commands
+from .maintenance import commands as maintenance_commands
 from .models import commands as model_commands
 from .media import commands as media_commands
 from .memory import commands as memory_commands
@@ -55,6 +56,7 @@ ROOT_ORDER = (
     "mcp",
     "controller",
     "host",
+    "maintenance",
     "doctor",
     "upgrade",
     "topology",
@@ -106,6 +108,7 @@ def build_command_tree(
 FAMILIES = (
     product_commands,
     host_commands,
+    maintenance_commands,
     router_commands,
     fleet_commands,
     serves_commands,

@@ -512,6 +512,7 @@ PRODUCT_FAMILIES = (
             "mcp",
             "controller",
             "host",
+            "maintenance",
             "doctor",
             "upgrade",
             "topology",
