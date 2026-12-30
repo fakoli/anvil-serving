@@ -4,15 +4,16 @@ from __future__ import annotations
 import http.client
 import json
 import math
+import os
 import re
 import threading
 
 import pytest
 
 from anvil_serving.router.availability import AvailabilityResult
-from anvil_serving.router.config import RouterConfig, Tier
+from anvil_serving.router.config import RouterConfig, ServerConfig, Tier
 from anvil_serving.router.decision_log import DecisionLog
-from anvil_serving.router.front_door import PROMETHEUS_ENDPOINT
+from anvil_serving.router.front_door import PROMETHEUS_ENDPOINT, USAGE_METRICS_ENDPOINT, make_server
 from anvil_serving.router.internal import (
     InternalRequest,
     Message,
@@ -699,3 +700,243 @@ def test_thread_safety_under_concurrent_updates():
         expected * 0.1,
         rel_tol=1e-9,
     )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="metrics_scrape_token_file requires POSIX O_NOFOLLOW")
+def test_metrics_scrape_token_gates_endpoint_and_isolates_scopes(tmp_path):
+    from anvil_serving.control_plane.authorization import load_authorization_policy
+
+    scrape_token = "synth-metrics-scrape-token-0123456789"
+    operator_token = "synth-usage-operator-token-0123456789"
+    inference_token = "synth-inference-auth-token-0123456789"
+
+    token_file = tmp_path / "metrics-scrape.token"
+    token_file.write_text(scrape_token + "\n", encoding="utf-8")
+    token_file.chmod(0o600)
+
+    policy_file = tmp_path / "policy.json"
+    policy_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "clients": [
+                    {
+                        "id": "usage-reader",
+                        "scopes": ["workloads:read"],
+                        "credential_env": "SYNTH_USAGE_READ_TOKEN",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    policy = load_authorization_policy(
+        str(policy_file),
+        env={"SYNTH_USAGE_READ_TOKEN": operator_token},
+        legacy_token=inference_token,
+    )
+
+    config = _make_config()
+    routing = RoutingBackend(
+        config,
+        {
+            "primary-local": _CountingBackend(prompt_tokens=15, completion_tokens=6),
+            "secondary-local": _CountingBackend(),
+        },
+        availability=_StubAvailability(),
+        capacity_metrics=_stub_metrics,
+        start_background=False,
+    )
+    server_cfg = ServerConfig(
+        auth_env="SYNTH_INFERENCE_TOKEN",
+        metrics_scrape_token_file=str(token_file),
+    )
+    httpd = make_server(
+        "127.0.0.1",
+        0,
+        routing,
+        auth_token=inference_token,
+        authorization_policy=policy,
+        server_config=server_cfg,
+    )
+    thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+    thread.start()
+    try:
+        host, port = httpd.server_address[:2]
+
+        # Valid scrape token succeeds on GET /metrics (and trailing slash).
+        for metrics_path in (PROMETHEUS_ENDPOINT, PROMETHEUS_ENDPOINT + "/"):
+            status, headers, raw = http_get(host, port, metrics_path, token=scrape_token)
+            assert status == 200
+            assert headers["Content-Type"] == "text/plain; version=0.0.4; charset=utf-8"
+            assert "anvil_router_requests_total" in raw.decode("utf-8")
+
+        # Missing, invalid, inference, and operator tokens are all rejected on GET /metrics with zero leakage.
+        for bad_token in (None, "wrong-scrape-token-value", inference_token, operator_token):
+            status, _, raw = http_get(host, port, PROMETHEUS_ENDPOINT, token=bad_token)
+            assert status == 401
+            assert b"anvil_router_" not in raw
+
+        # x-api-key header carrying scrape token is rejected (Bearer-only).
+        conn = http.client.HTTPConnection(host, port, timeout=5)
+        try:
+            conn.request("GET", PROMETHEUS_ENDPOINT, headers={"x-api-key": scrape_token})
+            resp = conn.getresponse()
+            body = resp.read()
+            assert resp.status == 401
+            assert b"anvil_router_" not in body
+        finally:
+            conn.close()
+
+        # Duplicate Authorization headers fail closed.
+        conn = http.client.HTTPConnection(host, port, timeout=5)
+        try:
+            conn.putrequest("GET", PROMETHEUS_ENDPOINT)
+            conn.putheader("Authorization", f"Bearer {scrape_token}")
+            conn.putheader("Authorization", "Bearer extra-token")
+            conn.endheaders()
+            resp = conn.getresponse()
+            body = resp.read()
+            assert resp.status == 401
+            assert b"anvil_router_" not in body
+        finally:
+            conn.close()
+
+        # Scrape token is strictly denied on /v1/admin/usage/metrics and inference/metadata routes.
+        usage_status, _, _ = http_get(host, port, USAGE_METRICS_ENDPOINT, token=scrape_token)
+        assert usage_status == 403
+        for denied_path in ("/v1/models", "/v1/stats", "/v1/router/status"):
+            status, _, _ = http_get(host, port, denied_path, token=scrape_token)
+            assert status == 401
+
+        conn = http.client.HTTPConnection(host, port, timeout=5)
+        try:
+            conn.request(
+                "POST",
+                "/v1/chat/completions",
+                body=json.dumps({"model": "llm.primary", "messages": [{"role": "user", "content": "hi"}]}),
+                headers={"Authorization": f"Bearer {scrape_token}", "Content-Type": "application/json"},
+            )
+            resp = conn.getresponse()
+            resp.read()
+            assert resp.status == 401
+        finally:
+            conn.close()
+
+        # Inference token continues to serve chat completions; operator token passes scope auth on usage metrics.
+        conn = http.client.HTTPConnection(host, port, timeout=5)
+        try:
+            conn.request(
+                "POST",
+                "/v1/chat/completions",
+                body=json.dumps({"model": "llm.primary", "messages": [{"role": "user", "content": "hi"}]}),
+                headers={"Authorization": f"Bearer {inference_token}", "Content-Type": "application/json"},
+            )
+            resp = conn.getresponse()
+            resp.read()
+            assert resp.status == 200
+        finally:
+            conn.close()
+
+        op_status, _, _ = http_get(host, port, USAGE_METRICS_ENDPOINT, token=operator_token)
+        assert op_status != 403
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+    # Startup refuses token reuse matching either front-door auth_token or a scoped policy credential.
+    dup_auth_file = tmp_path / "dup-auth.token"
+    dup_auth_file.write_text(inference_token, encoding="utf-8")
+    dup_auth_file.chmod(0o600)
+    with pytest.raises(ValueError, match="distinct from front-door auth token"):
+        make_server(
+            "127.0.0.1",
+            0,
+            routing,
+            auth_token=inference_token,
+            server_config=ServerConfig(metrics_scrape_token_file=str(dup_auth_file)),
+        )
+
+    dup_op_file = tmp_path / "dup-op.token"
+    dup_op_file.write_text(operator_token, encoding="utf-8")
+    dup_op_file.chmod(0o600)
+    with pytest.raises(ValueError, match="distinct from scoped authorization credentials"):
+        make_server(
+            "127.0.0.1",
+            0,
+            routing,
+            auth_token=inference_token,
+            authorization_policy=policy,
+            server_config=ServerConfig(metrics_scrape_token_file=str(dup_op_file)),
+        )
+
+    # Non-inference/workloads scopes (e.g. node-admin:bootstrap) must also be rejected.
+    bootstrap_token = "synth-bootstrap-admin-token-0123456789"
+    bootstrap_policy_file = tmp_path / "bootstrap-policy.json"
+    bootstrap_policy_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "clients": [
+                    {
+                        "id": "bootstrap-admin",
+                        "scopes": ["node-admin:bootstrap"],
+                        "credential_env": "SYNTH_BOOTSTRAP_TOKEN",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    bootstrap_policy = load_authorization_policy(
+        str(bootstrap_policy_file),
+        env={"SYNTH_BOOTSTRAP_TOKEN": bootstrap_token},
+        legacy_token=inference_token,
+    )
+    dup_bootstrap_file = tmp_path / "dup-bootstrap.token"
+    dup_bootstrap_file.write_text(bootstrap_token, encoding="utf-8")
+    dup_bootstrap_file.chmod(0o600)
+    with pytest.raises(ValueError, match="distinct from scoped authorization credentials"):
+        make_server(
+            "127.0.0.1",
+            0,
+            routing,
+            auth_token=inference_token,
+            authorization_policy=bootstrap_policy,
+            server_config=ServerConfig(metrics_scrape_token_file=str(dup_bootstrap_file)),
+        )
+
+    # Reserved device-key prefix (ask_) must always be rejected.
+    ask_token_file = tmp_path / "ask-prefix.token"
+    ask_token_file.write_text("ask_" + "A" * 43, encoding="utf-8")
+    ask_token_file.chmod(0o600)
+    with pytest.raises(ValueError, match="reserved device-key prefix"):
+        make_server(
+            "127.0.0.1",
+            0,
+            routing,
+            auth_token=inference_token,
+            server_config=ServerConfig(metrics_scrape_token_file=str(ask_token_file)),
+        )
+
+    # Direct KeyStore collision (even without ask_ prefix) must also be rejected.
+    from unittest.mock import patch
+
+    non_ask_device_file = tmp_path / "device-collision.token"
+    non_ask_device_file.write_text("synth-device-collision-token-0123456789", encoding="utf-8")
+    non_ask_device_file.chmod(0o600)
+    with patch("anvil_serving.router.front_door.KeyStore") as fake_key_store_cls:
+        fake_key_store_cls.return_value._router_admission = routing._router_admission
+        fake_key_store_cls.return_value.authenticate.return_value = object()
+        with pytest.raises(ValueError, match="distinct from device API keys"):
+            make_server(
+                "127.0.0.1",
+                0,
+                routing,
+                auth_token=inference_token,
+                server_config=ServerConfig(
+                    api_keys_path=str(tmp_path / "keys.sqlite3"),
+                    metrics_scrape_token_file=str(non_ask_device_file),
+                ),
+            )
