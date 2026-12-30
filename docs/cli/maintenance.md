@@ -85,7 +85,7 @@ Additional options for `run`:
 | `--dry-run` | `false` | Explicit preview; conflicts with `--confirm` |
 | `--confirm` | `false` | Required to execute deletes or compaction |
 | `--max-batches N` | `100` | Integer in `1..10000` per database |
-| `--batch-size N` | `200` | Integer in `1..50000` rows per batch (SQL `IN` clauses chunked to `<= 900` IDs) |
+| `--batch-size N` | `200` | Integer in `1..50000` rows per batch for job DBs (SQL `IN` clauses chunked to `<= 900` IDs); for `keys.sqlite3`, controls caller-deduplication batch size only (`UsageStore.prune()` always removes up to 200 detail and 200 daily rows per call) |
 | `--force-vacuum` | `false` | Run `VACUUM` even when freelist bytes are below threshold |
 
 Invalid flag values (zero/negative days, `--daily-days < --detail-days`,

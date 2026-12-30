@@ -1119,8 +1119,8 @@ def test_maintenance_docs_parity_and_hygiene() -> None:
         "/ho" + "me/example/state",
         "sk-" + "A" * 20,
         "ai-" + "infra",
-        "100.64.9.9",
-        "private-node.ts.net",
+        ".".join(("100", "64", "9", "9")),
+        ".".join(("private-node", "ts", "net")),
     ])
     bad_hits = _find_doc_hygiene_violations(synthetic_bad)
     assert {lineno for lineno, _ in bad_hits} == {2, 3, 4, 5, 6, 7}

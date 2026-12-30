@@ -930,8 +930,9 @@ prefix (`vllm:`, `sglang:`, `flare_`, `llamacpp:`, `tensorfold:`, `ignis:` /
 `ignis_`). Exact names `up` and `target_info` plus standard runtime prefixes
 (`process_`, `python_`, `promhttp_`, `go_`, `http_`, `runtime_`, `jvm_`,
 `node_`, `scrape_`) are ignored; absent or runtime-only payloads degrade to
-readiness-only `none`. Conflicting engine prefixes, unknown metric prefixes,
-malformed lines, or invalid escape sequences fail closed as `unknown`.
+readiness-only `none`. Conflicting engine prefixes, malformed lines, invalid
+escape sequences, or payloads containing only unrecognized metric prefixes (with
+no recognized engine prefix) fail closed as `unknown`.
 
 Canonical metric families (`CANONICAL_METRICS`):
 
@@ -1016,9 +1017,10 @@ to `MAX_SLOTS = 16` and `MAX_BYTES = 65536`), keyed by slot identifier:
 ```
 
 For backwards compatibility with single-slot observers, every update also
-mirrors one valid slot to `monitoring/active-recipe.json` (preferring the
-lowest configured active port, promoting another active slot on withdraw, or
-recording `withdrawn` when no active slot remains). On first run without
+mirrors one valid slot to `monitoring/active-recipe.json` (preferring the first
+active port in configured `ports` order, then ascending unconfigured port, or
+falling back to the updated slot entry — which may be `pending` or `withdrawn` —
+or first ranked slot when no active slot remains). On first run without
 `active-serves.json`, an existing valid `active-recipe.json` seeds the
 multi-slot map. Slot publication checks `bound_port` matches the pending slot
 before probing and never writes model API keys into receipts.
