@@ -931,6 +931,9 @@ def test_maintenance_cli_registered_and_manifest_includes_commands(capsys: pytes
     paths = {row["path"] for row in manifest["commands"]}
     assert "maintenance status" in paths
     assert "maintenance run" in paths
+    for row in manifest["commands"]:
+        if row["path"] in {"maintenance", "maintenance status", "maintenance run"}:
+            assert row["docs_anchor"] == "docs/CLI.md"
 
 
 def test_maintenance_cli_status_prometheus_and_json(
