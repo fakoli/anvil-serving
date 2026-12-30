@@ -515,6 +515,13 @@ def _process_keys_db(
         report["vacuum_reason"] = "preview"
         return report
 
+    if os.name == "posix" and any(
+        os.path.lexists(str(validated_path) + suffix) for suffix in (".router-owner", ".sqlite-policy")
+    ):
+        report["status"] = "locked"
+        report["reason"] = "owner_custody_required"
+        return report
+
     if not has_details:
         should_vacuum, vac_reason = _decide_vacuum(
             int(report["freelist_bytes_before"] or 0),
@@ -547,13 +554,6 @@ def _process_keys_db(
         report["reason"] = "unsupported_schema_version"
         return report
 
-    if os.name == "posix" and any(
-        os.path.lexists(str(validated_path) + suffix) for suffix in (".router-owner", ".sqlite-policy")
-    ):
-        report["status"] = "locked"
-        report["reason"] = "owner_custody_required"
-        return report
-
     now_utc = _format_utc(now_dt)
     detail_deleted = 0
     daily_deleted = 0
@@ -570,7 +570,27 @@ def _process_keys_db(
             report["reason"] = "domain_not_found"
             return report
 
-        for dom in target_domains:
+        # Prioritize domains with eligible rows so low max_batches cannot starve later domains.
+        if len(target_domains) > 1:
+            check_conn = _connect_ro(validated_path, timeout_s=busy_timeout_seconds)
+            try:
+                domain_has_work: dict[str, bool] = {}
+                for dom in target_domains:
+                    d_elig, day_elig, _ = _count_keys_eligible(
+                        check_conn,
+                        now_dt=now_dt,
+                        detail_days=detail_days,
+                        daily_days=daily_days,
+                        domain_id=dom,
+                    )
+                    domain_has_work[dom] = (d_elig + day_elig) > 0
+            finally:
+                check_conn.close()
+            target_domains = [d for d in target_domains if domain_has_work[d]] + [
+                d for d in target_domains if not domain_has_work[d]
+            ]
+
+        for dom_index, dom in enumerate(target_domains):
             while batches_used < max_batches:
                 res = usage_store.prune(
                     now_utc,
@@ -586,7 +606,23 @@ def _process_keys_db(
                 if batches_used >= max_batches:
                     more = True
                     break
-            if batches_used >= max_batches and more:
+            if batches_used >= max_batches:
+                if not more and dom_index + 1 < len(target_domains):
+                    rem_conn = _connect_ro(validated_path, timeout_s=busy_timeout_seconds)
+                    try:
+                        for rem_dom in target_domains[dom_index + 1 :]:
+                            d_elig, day_elig, _ = _count_keys_eligible(
+                                rem_conn,
+                                now_dt=now_dt,
+                                detail_days=detail_days,
+                                daily_days=daily_days,
+                                domain_id=rem_dom,
+                            )
+                            if d_elig > 0 or day_elig > 0:
+                                more = True
+                                break
+                    finally:
+                        rem_conn.close()
                 break
 
         report["pruned_rows"] = {"detail": detail_deleted, "daily": daily_deleted}

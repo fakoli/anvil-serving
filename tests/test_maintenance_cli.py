@@ -620,6 +620,90 @@ def test_keys_force_vacuum_and_wal_reporting(tmp_path: Path, monkeypatch: pytest
     assert keys_db["wal_bytes"] == 0
 
 
+def test_unmigrated_keys_db_honors_owner_custody_guard(tmp_path: Path) -> None:
+    state_root = _make_state_root(tmp_path)
+    keys_path = state_root / "keys.sqlite3"
+    KeyStore.initialize(keys_path)
+    freelist_before = _inflate_freelist(keys_path, payload_bytes=128 * 1024)
+    assert freelist_before > 0
+
+    for suffix in (".router-owner", ".sqlite-policy"):
+        marker = Path(str(keys_path) + suffix)
+        marker.write_text("{}", encoding="utf-8")
+        try:
+            report = maintenance.run_maintenance(
+                state_root=state_root,
+                confirm=True,
+                force_vacuum=True,
+                now=NOW_DT,
+            )
+            assert report["ok"] is False
+            keys_db = report["databases"]["keys"]
+            assert keys_db["status"] == "locked"
+            assert keys_db["reason"] == "owner_custody_required"
+            assert keys_db["vacuumed"] is False
+            assert keys_db["freelist_bytes_before"] == freelist_before
+        finally:
+            marker.unlink()
+
+
+def test_keys_multi_domain_prune_sets_more_and_finishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state_root = _make_state_root(tmp_path)
+    keys_path = state_root / "keys.sqlite3"
+    key_store = KeyStore.initialize(keys_path)
+    usage = UsageStore(key_store)
+    usage.migrate()
+
+    owner = RunOwner("host_fixture", ident(), 1, 2, 1, 2, os.geteuid(), 1, 3, 123, 456)
+    clock = [ORIGIN]
+    monkeypatch.setattr(ledger, "_linux_owner", lambda *args, **kwargs: (owner, ()))
+    monkeypatch.setattr(ledger, "_now", lambda: clock[0])
+
+    for dom in ("domain_a", "domain_b"):
+        run = usage.register_run(
+            owner,
+            domain_id=dom,
+            configuration_revision="config_fixture",
+            enabled=True,
+        )
+        scope = AuthorityScope(dom, "config_fixture", (run,), ORIGIN, "2027-01-01T00:00:00.000000Z")
+        at = "2025-05-01T10:00:00.000000Z"
+        clock[0] = at
+        start = RequestStart(ident(), run, at, legacy_caller(), "chat", "llm.primary", attempt_id=ident())
+        usage.start(start, authority_scope=scope)
+        ended = (
+            dt.datetime.fromisoformat(at[:-1]) + dt.timedelta(seconds=1)
+        ).isoformat(timespec="microseconds") + "Z"
+        usage.finalize(terminal(start, ended_at=ended, tokens=tokens()))
+
+    clock[0] = NOW_ISO
+    first = maintenance.run_maintenance(
+        state_root=state_root,
+        confirm=True,
+        max_batches=1,
+        now=NOW_DT,
+    )
+    keys1 = first["databases"]["keys"]
+    assert keys1["status"] == "ok"
+    assert keys1["batches"] == 1
+    assert keys1["pruned_rows"] == {"detail": 1, "daily": 1}
+    assert keys1["more"] is True
+
+    second = maintenance.run_maintenance(
+        state_root=state_root,
+        confirm=True,
+        max_batches=1,
+        now=NOW_DT,
+    )
+    keys2 = second["databases"]["keys"]
+    assert keys2["status"] == "ok"
+    assert keys2["batches"] == 1
+    assert keys2["pruned_rows"] == {"detail": 1, "daily": 1}
+    assert keys2["more"] is False
+
+
 def test_stale_temp_inventory_is_read_only(tmp_path: Path) -> None:
     state_root = _make_state_root(tmp_path)
     temp_root = state_root / "tmp"
