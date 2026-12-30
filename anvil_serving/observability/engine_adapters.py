@@ -706,6 +706,8 @@ def _parse_labels(label_text: str) -> dict[str, str] | None:
     """Parse Prometheus label assignments without backtracking; ``None`` on syntax error."""
     if not label_text or not label_text.strip():
         return {}
+    if label_text.rstrip().endswith(","):
+        return None
     labels: dict[str, str] = {}
     offset = 0
     length = len(label_text)
@@ -723,8 +725,6 @@ def _parse_labels(label_text: str) -> dict[str, str] | None:
             return None
         labels[key] = unescaped
         offset = match.end()
-        if offset == length and label_text.rstrip().endswith(","):
-            return None
     return labels
 
 
@@ -1031,6 +1031,7 @@ def _extract_scalar(
     """
     by_sched: dict[tuple[str | None, str | None, str | None], float] = {}
     by_sched_sub: dict[tuple[tuple[str | None, str | None, str | None], tuple[str, ...]], float] = {}
+    seen_scheds: set[tuple[str | None, str | None, str | None]] = set()
     saw_any = False
     invalid = False
 
@@ -1046,10 +1047,14 @@ def _extract_scalar(
             continue
         sched = _scheduler_key(line.labels)
         if sum_labels:
+            if sched not in seen_scheds and len(seen_scheds) >= MAX_SCHEDULER_COUNT:
+                invalid = True
+                continue
             sub_key = (sched, tuple(line.labels.get(label, "") for label in sum_labels))
             if sub_key not in by_sched_sub and len(by_sched_sub) >= MAX_SCHEDULER_COUNT * 16:
                 invalid = True
                 continue
+            seen_scheds.add(sched)
             prior = by_sched_sub.get(sub_key)
             if prior is None:
                 by_sched_sub[sub_key] = scaled_value
@@ -1104,6 +1109,11 @@ def _derive_ratio(
     num = values.get(numerator)
     den = values.get(denominator)
     if num is None or den is None:
+        if (
+            capabilities.get(numerator) == MetricCapabilityState.UNKNOWN.value
+            or capabilities.get(denominator) == MetricCapabilityState.UNKNOWN.value
+        ):
+            capabilities[target] = MetricCapabilityState.UNKNOWN.value
         return
     if den == 0.0:
         capabilities[target] = MetricCapabilityState.NOT_YET_OBSERVED.value

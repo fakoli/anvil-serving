@@ -601,3 +601,55 @@ def test_scheduler_cardinality_cap_enforces_exact_256_limit():
     cap_res = parse_engine_metrics(over_256)
     assert "anvil_engine_requests_running" not in cap_res.values
     assert cap_res.capabilities["anvil_engine_requests_running"] == "unknown"
+
+
+def test_derived_ratio_propagates_unknown_source_capability():
+    # Negative numerator fails to unknown; derived hit ratio must also be unknown, not not_exposed.
+    payload = "flare_cache_lookups_total 100\nflare_cache_hits_total -1\n"
+    res = parse_engine_metrics(payload)
+    assert res.values["anvil_engine_prefix_cache_queries_total"] == 100.0
+    assert "anvil_engine_prefix_cache_hits_total" not in res.values
+    assert res.capabilities["anvil_engine_prefix_cache_hits_total"] == "unknown"
+    assert "anvil_engine_prefix_cache_hit_ratio" not in res.values
+    assert res.capabilities["anvil_engine_prefix_cache_hit_ratio"] == "unknown"
+
+    # Absent source keeps derived ratio as not_exposed.
+    missing = "flare_cache_lookups_total 100\n"
+    miss_res = parse_engine_metrics(missing)
+    assert miss_res.capabilities["anvil_engine_prefix_cache_hit_ratio"] == "not_exposed"
+
+
+def test_sum_labels_enforces_exact_256_scheduler_cap():
+    exact_256 = "\n".join(
+        f'vllm:request_success_total{{dp_rank="{idx}",finished_reason="stop"}} 1'
+        for idx in range(256)
+    )
+    ok_res = parse_engine_metrics(exact_256)
+    assert ok_res.status == "available"
+    assert ok_res.values["anvil_engine_requests_completed_total"] == 256.0
+
+    over_256 = "\n".join(
+        f'vllm:request_success_total{{dp_rank="{idx}",finished_reason="stop"}} 1'
+        for idx in range(257)
+    )
+    cap_res = parse_engine_metrics(over_256)
+    assert "anvil_engine_requests_completed_total" not in cap_res.values
+    assert cap_res.capabilities["anvil_engine_requests_completed_total"] == "unknown"
+
+
+def test_trailing_comma_with_whitespace_in_labels_fails_closed():
+    for bad in (
+        'vllm:num_requests_running{model="x", } 1\n',
+        'vllm:num_requests_running{model="x",} 1\n',
+        'vllm:num_requests_running{model="x",   \t} 1\n',
+    ):
+        assert detect_engine_family(bad) == "unknown"
+        res = parse_engine_metrics(bad)
+        assert res.status == "unavailable"
+        assert res.reason == "metrics_malformed"
+
+    # Comma inside a quoted label value remains valid.
+    valid = 'vllm:num_requests_running{model="a,b"} 2\n'
+    ok_res = parse_engine_metrics(valid, expected_model="a,b")
+    assert ok_res.status == "available"
+    assert ok_res.values["anvil_engine_requests_running"] == 2.0
