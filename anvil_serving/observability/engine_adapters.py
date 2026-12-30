@@ -1270,6 +1270,15 @@ def parse_engine_metrics(
     else:
         family = None
 
+    if raw_metrics is None:
+        return EngineParseResult(
+            engine=family or "none",
+            status="readiness_only",
+            reason="metrics_not_exposed",
+            values={},
+            histograms={},
+            capabilities={name: MetricCapabilityState.NOT_EXPOSED.value for name in CANONICAL_METRICS},
+        )
     if text is None or not text.strip():
         if family is None or family == "none":
             return _readiness_only_result("metrics_not_exposed")
