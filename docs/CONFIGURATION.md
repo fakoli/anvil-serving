@@ -853,6 +853,184 @@ its reconciliation loop captures completed output into the opaque artifact
 store. Missing controller configuration fails closed without contacting the
 backend.
 
+## Front-door metrics and scrape authentication
+
+The Capability Gateway exposes engine-agnostic, monotonic Prometheus counters
+and histograms on `GET /metrics` alongside its existing
+`anvil_router_decision_buffer_*` gauges and
+`anvil_router_process_start_time_seconds`:
+
+| Metric | Type | Labels |
+| --- | --- | --- |
+| `anvil_router_requests_total` | `counter` | `alias`, `tier`, `model`, `outcome` |
+| `anvil_router_redirects_total` | `counter` | `alias`, `tier`, `model`, `reason` |
+| `anvil_router_admission_rejections_total` | `counter` | `alias`, `tier`, `model`, `reason` |
+| `anvil_router_prompt_tokens_total` | `counter` | `alias`, `tier`, `model` |
+| `anvil_router_completion_tokens_total` | `counter` | `alias`, `tier`, `model` |
+| `anvil_router_ttft_seconds` | `histogram` | `alias`, `tier`, `model`, `le` |
+| `anvil_router_e2e_seconds` | `histogram` | `alias`, `tier`, `model`, `outcome`, `le` |
+
+All labels are strictly bounded: `alias`, `tier`, and `model` map to configured
+values (unrecognized values collapse to `unknown`); `outcome`, rejection
+`reason`, and redirect `reason` use fixed enums. Caller subjects, API key IDs,
+forwarded headers, prompts, and completions never appear on `/metrics`.
+Histogram buckets are fixed in seconds:
+
+- `TTFT_LATENCY_BUCKETS`: `0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0` (plus `+Inf`)
+- `E2E_LATENCY_BUCKETS`: `0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0` (plus `+Inf`)
+
+Counters and histograms are monotonic in-process across decision ring-buffer
+evictions and reset only when the router restarts.
+
+### `[server].metrics_scrape_token_file`
+
+Configure a dedicated read-only Bearer scrape token for `GET /metrics`,
+separate from `/v1/admin/usage/metrics` and inference API keys:
+
+```toml
+[server]
+metrics_scrape_token_file = "/run/secrets/router_front_door_scrape_token"
+```
+
+Security and validation rules enforced by `load_metrics_scrape_token()`:
+
+- Must be an absolute POSIX file path with no control characters.
+- Opened with `O_NOFOLLOW`, `O_CLOEXEC`, and `O_NONBLOCK`; must be a regular,
+  unlinked-safe file (`st_nlink == 1`), owned by the router UID, with mode
+  `0400` or `0600`, max `4096` bytes, strict UTF-8, and `16..256` printable
+  characters.
+- At startup, `make_server()` refuses tokens matching `auth_token`, any
+  credential in `authorization_policy` across all `ALLOWED_SCOPES`, the
+  reserved `ask_` device-key prefix, or any key in `api_keys`.
+- When configured, `GET /metrics` accepts only a single `Authorization: Bearer`
+  header matching via `hmac.compare_digest`; missing or invalid tokens return
+  HTTP `401` with `Cache-Control: no-store` and no metric payload.
+- The scrape token is rejected on `/v1/admin/usage/metrics` (`403`) and on
+  inference/catalog routes (`401`).
+
+Example local scrape check on Primary Node:
+
+```sh
+curl -sS -H "Authorization: Bearer $(cat /run/secrets/router_front_door_scrape_token)" \
+  http://127.0.0.1:8000/metrics
+```
+
+## Unified engine telemetry adapters
+
+`anvil_serving/observability/engine_adapters.py` provides the single stdlib-only
+adapter registry translating backend Prometheus text into canonical
+`anvil_engine_*` records and explicit `anvil_engine_metric_capability` coverage
+maps (`exposed`, `not_exposed`, `unsupported`, `not_yet_observed`, `unknown`).
+
+Supported engine families (`ENGINE_FAMILIES`): `vllm`, `sglang`, `flare`,
+`llamacpp`, `tensorfold`, `ignis`, and readiness-only `none`.
+
+`detect_engine_family(raw_metrics)` identifies the backend from its metric-name
+prefix (`vllm:`, `sglang:`, `flare_`, `llamacpp:`, `tensorfold:`, `ignis:` /
+`ignis_`). Exact names `up` and `target_info` plus standard runtime prefixes
+(`process_`, `python_`, `promhttp_`, `go_`, `http_`, `runtime_`, `jvm_`,
+`node_`, `scrape_`) are ignored; absent or runtime-only payloads degrade to
+readiness-only `none`. Conflicting engine prefixes, malformed lines, invalid
+escape sequences, or payloads containing only unrecognized metric prefixes (with
+no recognized engine prefix) fail closed as `unknown`.
+
+Canonical metric families (`CANONICAL_METRICS`):
+
+- **Requests and queues:** `anvil_engine_requests_running`,
+  `anvil_engine_requests_waiting`, `anvil_engine_requests_completed_total`,
+  `anvil_engine_requests_cancelled_total`, `anvil_engine_requests_failed_total`,
+  `anvil_engine_preemptions_total`.
+- **Tokens and throughput:** `anvil_engine_input_tokens_total`,
+  `anvil_engine_output_tokens_total`, `anvil_engine_decode_tokens_total`,
+  `anvil_engine_generation_throughput_tokens_per_second`.
+- **KV cache:** `anvil_engine_kv_cache_usage_ratio`,
+  `anvil_engine_kv_cache_total_tokens`, `anvil_engine_kv_cache_free_tokens`,
+  `anvil_engine_kv_cache_cached_tokens`, `anvil_engine_kv_cache_request_tokens`.
+- **Prefix and multimodal caches:** `anvil_engine_prefix_cache_queries_total`,
+  `anvil_engine_prefix_cache_hits_total`, `anvil_engine_prefix_cache_hit_ratio`,
+  `anvil_engine_prefix_cache_lookup_tokens_total`,
+  `anvil_engine_prefix_cache_reused_tokens_total`,
+  `anvil_engine_prefix_cache_reuse_ratio`,
+  `anvil_engine_multimodal_cache_queries_total`,
+  `anvil_engine_multimodal_cache_hits_total`.
+- **Latency histograms:** `anvil_engine_ttft_seconds`,
+  `anvil_engine_e2e_seconds`, `anvil_engine_itl_seconds`.
+
+Missing counters or gauges are never fabricated as zero. Derived ratios
+propagate `unknown` if either source metric fails validation, and zero
+denominators report `not_yet_observed`. Multi-scheduler aggregation caps
+distinct scheduler labels at `MAX_SCHEDULER_COUNT = 256` and histogram buckets
+at `MAX_HISTOGRAM_BUCKETS = 128`.
+
+### Adding a new engine family
+
+1. Add the family name to `ENGINE_FAMILIES`, its unique metric prefix to
+   `_ENGINE_PREFIXES`, and alias matching to `_FAMILY_NORMALIZE_RE` in
+   `anvil_serving/observability/engine_adapters.py`.
+2. Add an adapter entry mapping raw engine metric names to canonical
+   `anvil_engine_*` keys (scalar gauges/counters and latency histograms).
+3. Add the family name to `SUPPORTED_CONTRACTS` in
+   `anvil_serving/recipe_monitoring.py` if local recipe publication supports it.
+4. Add synthetic fixture tests covering detection, canonical extraction,
+   capability coverage, conflicting prefixes, and multi-model rejection in
+   `tests/observability/test_engine_adapters.py`.
+
+## Multi-slot recipe monitoring (`active-serves.json`)
+
+Opt-in recipe monitoring is configured in `recipe-monitoring.json` under the
+operator home:
+
+```json
+{
+  "schema": "recipe-monitoring/v1",
+  "ports": [39126, 39168],
+  "engine_contracts": {"vllm-pinned": "vllm", "flare-pinned": "flare"}
+}
+```
+
+`resolve_metrics_contract(engine, config, engine_family=...)` resolves any
+supported family (`vllm`, `sglang`, `flare`, `llamacpp`, `tensorfold`, `ignis`)
+in order: exact `engine_contracts` override, declared `engine_family` metadata
+(failing closed if it conflicts with the engine prefix), normalized engine
+prefix, then family-level override.
+
+Multi-slot lifecycle state is written atomically via `dir_fd` + `O_NOFOLLOW` to
+`monitoring/active-serves.json` (schema `recipe-monitoring-serves/v1`, bounded
+to `MAX_SLOTS = 16` and `MAX_BYTES = 65536`), keyed by slot identifier:
+
+```json
+{
+  "schema": "recipe-monitoring-serves/v1",
+  "updated": 1767225600.0,
+  "slots": {
+    "39126": {
+      "schema": "recipe-monitoring/v1",
+      "slot": "39126",
+      "state": "active",
+      "container": "llm-primary",
+      "bound_port": 39126,
+      "metrics_contract": "flare",
+      "generation": "example-generation-id"
+    }
+  }
+}
+```
+
+For backwards compatibility with single-slot observers, every update also
+mirrors one valid slot to `monitoring/active-recipe.json` (preferring the first
+active port in configured `ports` order, then ascending unconfigured port, or
+falling back to the updated slot entry — which may be `pending` or `withdrawn` —
+or first ranked slot when no active slot remains). On first run without
+`active-serves.json`, an existing valid `active-recipe.json` seeds the
+multi-slot map. Slot publication checks `bound_port` matches the pending slot
+before probing and never writes model API keys into receipts.
+
+## Maintenance CLI
+
+See [`docs/cli/maintenance.md`](cli/maintenance.md) for `anvil-serving
+maintenance status` and `run` options, retention defaults (`90`/`365`/`180`
+days, 10 MiB conditional `VACUUM`), fail-closed guards, and Prometheus gauges.
+
 ## Reference files
 
 - `configs/example.toml`: direct local Primary and

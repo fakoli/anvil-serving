@@ -931,9 +931,14 @@ def test_maintenance_cli_registered_and_manifest_includes_commands(capsys: pytes
     paths = {row["path"] for row in manifest["commands"]}
     assert "maintenance status" in paths
     assert "maintenance run" in paths
+    expected_anchors = {
+        "maintenance": "docs/cli/maintenance.md",
+        "maintenance status": "docs/cli/maintenance.md#status",
+        "maintenance run": "docs/cli/maintenance.md#run",
+    }
     for row in manifest["commands"]:
-        if row["path"] in {"maintenance", "maintenance status", "maintenance run"}:
-            assert row["docs_anchor"] == "docs/CLI.md"
+        if row["path"] in expected_anchors:
+            assert row["docs_anchor"] == expected_anchors[row["path"]]
 
 
 def test_maintenance_cli_status_prometheus_and_json(
@@ -1054,3 +1059,72 @@ def test_maintenance_cli_run_confirm_returns_nonzero_on_rejected_target(
     assert code != 0
     assert "rejected (symlink)" in captured.out
     assert "failed" in captured.err.lower()
+
+
+def _find_doc_hygiene_violations(text: str) -> list[tuple[int, str]]:
+    import re
+
+    loopback_host = "local" + "host"
+    rules = (
+        ("loopback_hostname_url", re.compile(rf"https?://{loopback_host}(?::\d+)?(?:/|\b)", re.IGNORECASE)),
+        ("personal_path", re.compile(r"(?:/home/[A-Za-z0-9._-]+|/Users/[A-Za-z0-9._-]+|/data/[A-Za-z0-9._-]+)")),
+        ("literal_credential", re.compile(r"\b(?:sk-[A-Za-z0-9]{12,}|ghp_[A-Za-z0-9]{12,}|AKIA[0-9A-Z]{16})\b")),
+        ("private_repo_ref", re.compile(r"\bai-" + r"infra\b", re.IGNORECASE)),
+        # Allow reserved synthetic fixtures (100.64.0.0/24 and example.ts.net) per AGENTS.md.
+        ("private_host_or_tailnet", re.compile(r"(?:\b100\.(?:64\.(?!0\.)\d+|(?:6[5-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+)\.\d+\b|\b(?!example\.ts\.net\b)[A-Za-z0-9-]+\.ts\.net\b)", re.IGNORECASE)),
+    )
+    violations: list[tuple[int, str]] = []
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        for label, pattern in rules:
+            if pattern.search(line):
+                violations.append((lineno, label))
+    return violations
+
+
+def test_maintenance_docs_parity_and_hygiene() -> None:
+    import re
+    from anvil_serving.commands import COMMAND_TREE
+
+    repo_root = Path(__file__).resolve().parents[1]
+    doc_path = repo_root / "docs" / "cli" / "maintenance.md"
+    doc_text = doc_path.read_text(encoding="utf-8")
+
+    # Every CLI flag on maintenance status|run must appear in docs/cli/maintenance.md.
+    maint_root = next(node for node in COMMAND_TREE.nodes if node.name == "maintenance")
+    declared_flags: set[str] = set()
+    for child in maint_root.children:
+        for opt in child.options:
+            for flag in opt.flags:
+                if flag.startswith("--"):
+                    declared_flags.add(flag)
+    missing_flags = sorted(flag for flag in declared_flags if flag not in doc_text)
+    assert missing_flags == []
+
+    # Every anvil_maintenance_* gauge emitted by render_maintenance_prometheus must be documented.
+    maint_src = Path(maintenance.__file__).read_text(encoding="utf-8")
+    emitted_metrics = set(re.findall(r"anvil_maintenance_[a-z0-9_]+", maint_src))
+    missing_metrics = sorted(metric for metric in emitted_metrics if metric not in doc_text)
+    assert missing_metrics == []
+
+    # Defaults must match D007 constants.
+    assert str(maintenance.DEFAULT_DETAIL_DAYS) in doc_text
+    assert str(maintenance.DEFAULT_DAILY_DAYS) in doc_text
+    assert str(maintenance.DEFAULT_JOB_DAYS) in doc_text
+    assert str(maintenance.DEFAULT_VACUUM_FREELIST_BYTES) in doc_text
+
+    # Negative check: forbidden patterns are caught with offending line numbers.
+    synthetic_bad = "\n".join([
+        "clean line",
+        "http://" + "local" + "host:8000/metrics",
+        "/ho" + "me/example/state",
+        "sk-" + "A" * 20,
+        "ai-" + "infra",
+        ".".join(("100", "64", "9", "9")),
+        ".".join(("private-node", "ts", "net")),
+    ])
+    bad_hits = _find_doc_hygiene_violations(synthetic_bad)
+    assert {lineno for lineno, _ in bad_hits} == {2, 3, 4, 5, 6, 7}
+
+    # Real docs must pass with zero violations.
+    assert _find_doc_hygiene_violations(doc_text) == []
+    assert _find_doc_hygiene_violations((repo_root / "docs" / "CONFIGURATION.md").read_text(encoding="utf-8")) == []
