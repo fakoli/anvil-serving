@@ -673,6 +673,35 @@ def _decode_payload(raw_metrics: str | bytes | None, *, max_bytes: int) -> tuple
     return text, None
 
 
+def _unescape_label_value(raw_val: str) -> str | None:
+    """Decode Prometheus label escapes (``\\\\``, ``\\\"``, ``\\n``) in one pass."""
+    if "\\" not in raw_val:
+        return raw_val
+    out: list[str] = []
+    i = 0
+    length = len(raw_val)
+    while i < length:
+        ch = raw_val[i]
+        if ch != "\\":
+            out.append(ch)
+            i += 1
+            continue
+        i += 1
+        if i >= length:
+            return None
+        esc = raw_val[i]
+        if esc == "n":
+            out.append("\n")
+        elif esc == '"':
+            out.append('"')
+        elif esc == "\\":
+            out.append("\\")
+        else:
+            return None
+        i += 1
+    return "".join(out)
+
+
 def _parse_labels(label_text: str) -> dict[str, str] | None:
     """Parse Prometheus label assignments without backtracking; ``None`` on syntax error."""
     if not label_text or not label_text.strip():
@@ -689,12 +718,9 @@ def _parse_labels(label_text: str) -> dict[str, str] | None:
         key = match.group("name")
         if key in labels:
             return None
-        raw_val = match.group("value")
-        unescaped = (
-            raw_val.replace(r"\n", "\n")
-            .replace(r"\"", '"')
-            .replace(r"\\", "\\")
-        )
+        unescaped = _unescape_label_value(match.group("value"))
+        if unescaped is None:
+            return None
         labels[key] = unescaped
         offset = match.end()
         if offset == length and label_text.rstrip().endswith(","):
@@ -895,10 +921,10 @@ def _extract_histogram(
         if not math.isfinite(line.value) or line.value < 0.0:
             return None, MetricCapabilityState.UNKNOWN.value
         sched = _scheduler_key(line.labels)
-        if len(buckets_by_sched) > MAX_SCHEDULER_COUNT or len(counts_by_sched) > MAX_SCHEDULER_COUNT:
-            return None, MetricCapabilityState.UNKNOWN.value
 
         if line.name == bucket_name:
+            if sched not in buckets_by_sched and len(buckets_by_sched) >= MAX_SCHEDULER_COUNT:
+                return None, MetricCapabilityState.UNKNOWN.value
             raw_le = line.labels.get("le")
             if raw_le is None:
                 return None, MetricCapabilityState.UNKNOWN.value
@@ -914,12 +940,16 @@ def _extract_histogram(
             elif prior != line.value:
                 return None, MetricCapabilityState.UNKNOWN.value
         elif line.name == count_name:
+            if sched not in counts_by_sched and len(counts_by_sched) >= MAX_SCHEDULER_COUNT:
+                return None, MetricCapabilityState.UNKNOWN.value
             prior = counts_by_sched.get(sched)
             if prior is None:
                 counts_by_sched[sched] = line.value
             elif prior != line.value:
                 return None, MetricCapabilityState.UNKNOWN.value
         elif line.name == sum_name:
+            if sched not in sums_by_sched and len(sums_by_sched) >= MAX_SCHEDULER_COUNT:
+                return None, MetricCapabilityState.UNKNOWN.value
             prior = sums_by_sched.get(sched)
             if prior is None:
                 sums_by_sched[sched] = line.value
@@ -1016,17 +1046,17 @@ def _extract_scalar(
             continue
         sched = _scheduler_key(line.labels)
         if sum_labels:
-            if len(by_sched_sub) > MAX_SCHEDULER_COUNT * 16:
+            sub_key = (sched, tuple(line.labels.get(label, "") for label in sum_labels))
+            if sub_key not in by_sched_sub and len(by_sched_sub) >= MAX_SCHEDULER_COUNT * 16:
                 invalid = True
                 continue
-            sub_key = (sched, tuple(line.labels.get(label, "") for label in sum_labels))
             prior = by_sched_sub.get(sub_key)
             if prior is None:
                 by_sched_sub[sub_key] = scaled_value
             elif prior != scaled_value:
                 invalid = True
         else:
-            if len(by_sched) > MAX_SCHEDULER_COUNT:
+            if sched not in by_sched and len(by_sched) >= MAX_SCHEDULER_COUNT:
                 invalid = True
                 continue
             prior = by_sched.get(sched)

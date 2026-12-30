@@ -558,3 +558,46 @@ def test_multi_scheduler_histogram_aggregation_deduplicates_tp_ranks():
 def test_detect_engine_family_rejects_mixed_malformed_line():
     # A valid line beside a broken line must not mask a potential conflict.
     assert detect_engine_family('flare_active_requests 2\nvllm:num_requests_running{bad 1\n') == "unknown"
+
+
+def test_label_escape_decoding_preserves_literal_backslash_n_and_rejects_invalid_escape():
+    # In Prometheus text format, \\n decodes to literal backslash + 'n', not backslash + newline.
+    escaped_payload = r'vllm:num_requests_running{model="foo\\nbar"} 2' + "\n"
+    matched = parse_engine_metrics(escaped_payload, expected_model=r"foo\nbar")
+    assert matched.status == "available"
+    assert matched.observed_model == r"foo\nbar"
+    assert matched.values["anvil_engine_requests_running"] == 2.0
+
+    # Must not match backslash + actual newline.
+    wrong = parse_engine_metrics(escaped_payload, expected_model="foo\\\nbar")
+    assert wrong.status == "unavailable"
+    assert wrong.reason == "unexpected_model_label"
+
+    # Single \n decodes to an actual newline, and \\" decodes to backslash + quote.
+    newline_quote = r'vllm:num_requests_running{model="a\nb\\\"c"} 3' + "\n"
+    nq_res = parse_engine_metrics(newline_quote, expected_model='a\nb\\"c')
+    assert nq_res.status == "available"
+    assert nq_res.values["anvil_engine_requests_running"] == 3.0
+
+    # Unknown escape sequence fails closed as malformed.
+    bad_escape = r'vllm:num_requests_running{model="foo\xbar"} 1' + "\n"
+    assert detect_engine_family(bad_escape) == "unknown"
+    bad_res = parse_engine_metrics(bad_escape)
+    assert bad_res.status == "unavailable"
+    assert bad_res.reason == "metrics_malformed"
+
+
+def test_scheduler_cardinality_cap_enforces_exact_256_limit():
+    exact_256 = "\n".join(
+        f'vllm:num_requests_running{{dp_rank="{idx}"}} 1' for idx in range(256)
+    )
+    ok_res = parse_engine_metrics(exact_256)
+    assert ok_res.status == "available"
+    assert ok_res.values["anvil_engine_requests_running"] == 256.0
+
+    over_256 = "\n".join(
+        f'vllm:num_requests_running{{dp_rank="{idx}"}} 1' for idx in range(257)
+    )
+    cap_res = parse_engine_metrics(over_256)
+    assert "anvil_engine_requests_running" not in cap_res.values
+    assert cap_res.capabilities["anvil_engine_requests_running"] == "unknown"
