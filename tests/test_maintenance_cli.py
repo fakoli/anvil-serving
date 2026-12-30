@@ -648,7 +648,7 @@ def test_absent_optional_dbs_do_not_fail_run(tmp_path: Path, monkeypatch: pytest
 
 def test_locked_db_handled_cleanly_without_crashing_others(tmp_path: Path) -> None:
     state_root = _make_state_root(tmp_path)
-    bench_path = _seed_benchmark_jobs_db(
+    _seed_benchmark_jobs_db(
         state_root,
         [("b-old", "completed", _bench_record(finished_at="2025-01-01T00:00:00Z"))],
     )
