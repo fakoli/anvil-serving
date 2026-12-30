@@ -1174,6 +1174,8 @@ def inventory_stale_temp_dirs(
                     root_stale_count += 1
                     root_stale_bytes += size_bytes
                     total_stale_bytes += size_bytes
+                    if entry_truncated:
+                        truncated = True
                     stale_entries.append({
                         "name": entry.name,
                         "path": str(entry_path),

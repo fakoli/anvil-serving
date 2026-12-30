@@ -824,6 +824,7 @@ def test_stale_temp_inventory_is_read_only(tmp_path: Path) -> None:
     assert inv["stale_count"] == 1
     assert inv["stale_bytes"] == 1024
     assert inv["skipped_symlinks"] == 1
+    assert inv["truncated"] is False
     assert inv["entries"][0]["name"] == "old-run"
     assert inv["entries"][0]["kind"] == "directory"
     assert inv["entries"][0]["age_days"] >= 9.9
@@ -831,6 +832,31 @@ def test_stale_temp_inventory_is_read_only(tmp_path: Path) -> None:
     assert stale_dir.exists()
     assert stale_file.exists()
     assert fresh_dir.exists()
+
+
+def test_stale_temp_inventory_propagates_entry_truncation(tmp_path: Path) -> None:
+    state_root = _make_state_root(tmp_path)
+    temp_root = state_root / "tmp"
+    temp_root.mkdir()
+
+    stale_dir = temp_root / "many-files"
+    stale_dir.mkdir()
+    for idx in range(3):
+        f = stale_dir / f"file-{idx}.bin"
+        f.write_bytes(b"x" * 100)
+    old_mtime = (NOW_DT - dt.timedelta(days=10)).timestamp()
+    os.utime(stale_dir, (old_mtime, old_mtime))
+
+    inv = maintenance.inventory_stale_temp_dirs(
+        [temp_root],
+        now=NOW_DT,
+        stale_days=7,
+        max_walk_entries=1,
+    )
+    assert inv["stale_count"] == 1
+    assert inv["entries"][0]["truncated"] is True
+    assert inv["truncated"] is True
+    assert inv["stale_bytes"] < 300
 
 
 def test_prometheus_rendering_and_no_path_leaks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
