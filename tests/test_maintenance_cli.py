@@ -1128,3 +1128,53 @@ def test_maintenance_docs_parity_and_hygiene() -> None:
     # Real docs must pass with zero violations.
     assert _find_doc_hygiene_violations(doc_text) == []
     assert _find_doc_hygiene_violations((repo_root / "docs" / "CONFIGURATION.md").read_text(encoding="utf-8")) == []
+
+
+def test_preview_quiescent_and_active_wal_database(tmp_path: Path) -> None:
+    import sqlite3
+    from anvil_serving import maintenance
+
+    now = "2026-10-07T12:00:00Z"
+    state_root = tmp_path / "state"
+    state_root.mkdir(mode=0o700)
+    db_path = state_root / "benchmark-jobs.sqlite3"
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute(
+            "CREATE TABLE benchmark_jobs ("
+            "run_id TEXT PRIMARY KEY, spec_sha256 TEXT NOT NULL, "
+            "state TEXT NOT NULL, revision INTEGER NOT NULL, record TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO benchmark_jobs VALUES ('b-1', 'd', 'completed', 1, ?)",
+            ('{"finished_at":"2020-01-01T00:00:00Z"}',),
+        )
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        conn.close()
+    for suffix in ("-wal", "-shm"):
+        sidecar = Path(f"{db_path}{suffix}")
+        if sidecar.exists():
+            sidecar.unlink()
+
+    report_q = maintenance.run_maintenance(state_root=state_root, confirm=False, now=now)
+    assert report_q["databases"]["benchmark_jobs"]["status"] == "ok"
+    assert report_q["databases"]["benchmark_jobs"]["eligible_rows"]["jobs"] == 1
+    assert sorted(p.name for p in state_root.iterdir()) == ["benchmark-jobs.sqlite3"]
+
+    # Active WAL writer with uncheckpointed row must still be visible in preview.
+    writer = sqlite3.connect(str(db_path))
+    try:
+        writer.execute("PRAGMA wal_autocheckpoint = 0")
+        writer.execute(
+            "INSERT INTO benchmark_jobs VALUES ('b-2', 'd', 'completed', 1, ?)",
+            ('{"finished_at":"2020-01-01T00:00:00Z"}',),
+        )
+        writer.commit()
+        report_a = maintenance.run_maintenance(state_root=state_root, confirm=False, now=now)
+        assert report_a["databases"]["benchmark_jobs"]["status"] == "ok"
+        assert report_a["databases"]["benchmark_jobs"]["eligible_rows"]["jobs"] == 2
+    finally:
+        writer.close()
