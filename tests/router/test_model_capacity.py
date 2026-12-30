@@ -359,21 +359,56 @@ flare_cache_hits_total 12
     assert row["live"]["generation_throughput_tokens_per_second"] is None
     assert row["live"]["prefix_cache_hit_rate"] is None
 
-    # All-invalid/NaN scrape degrades cleanly to unavailable/metrics_missing.
+    # Syntactically valid but all-invalid/NaN/Inf scrape degrades cleanly to metrics_missing.
     all_invalid = b"""\
 flare_http_inflight_requests NaN
 flare_kv_cache_usage_ratio -0.1
 flare_generated_tokens_last_minute +Inf
-flare_preemptions_total not_a_number
 """
     assert fetch_engine_metrics(
         tier, env={}, opener=_metrics_opener(all_invalid)
     ) == MetricsSnapshot("unavailable", {}, "metrics_missing")
 
+    # Non-numeric Prometheus syntax fails closed as metrics_malformed via the shared adapter.
+    malformed = b"""\
+flare_http_inflight_requests NaN
+flare_preemptions_total not_a_number
+"""
+    assert fetch_engine_metrics(
+        tier, env={}, opener=_metrics_opener(malformed)
+    ) == MetricsSnapshot("unavailable", {}, "metrics_malformed")
+
     # Non-matching engine prefix remains unsupported.
     assert fetch_engine_metrics(
         replace(_tier(), engine="flaregun"), env={}
     ) == MetricsSnapshot("unavailable", {}, "metrics_unsupported_engine")
+
+
+def test_engine_metrics_llamacpp_passes_model_query_and_maps_via_shared_adapter():
+    payload = b"""\
+llamacpp:requests_processing{model="qwen35-122b-a10b-nvfp4"} 2
+llamacpp:requests_deferred{model="qwen35-122b-a10b-nvfp4"} 1
+llamacpp:tokens_predicted_total{model="qwen35-122b-a10b-nvfp4"} 400
+llamacpp:predicted_tokens_seconds{model="qwen35-122b-a10b-nvfp4"} 55.5
+llamacpp:kv_cache_usage_ratio{model="qwen35-122b-a10b-nvfp4"} 0.3
+"""
+    seen = {}
+    result = fetch_engine_metrics(
+        replace(_tier(), engine="llama.cpp"),
+        env={},
+        opener=_metrics_opener(payload, seen),
+    )
+    assert seen["url"] == "http://127.0.0.1:30002/metrics?model=qwen35-122b-a10b-nvfp4"
+    assert result == MetricsSnapshot(
+        "available",
+        {
+            "requests_running": 2.0,
+            "requests_waiting": 1.0,
+            "generation_tokens_total": 400.0,
+            "generation_throughput_tokens_per_second": 55.5,
+            "kv_cache_usage_fraction": 0.3,
+        },
+    )
 
 
 def test_replica_pressure_cache_handles_flare_without_requests_waiting():
