@@ -27,6 +27,7 @@ from typing import Callable, Mapping, Optional
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from ..observability.engine_adapters import (
+    _parse_labels,
     get_engine_adapter,
     normalize_engine_family,
     parse_engine_metrics,
@@ -312,6 +313,14 @@ def _interrupt_metrics_connection(
             except OSError:
                 pass
     connection.close()
+
+
+def _label_value(labels: str, name: str) -> Optional[str]:
+    """Return one Prometheus label value via the shared single-pass parser."""
+    parsed = _parse_labels(labels)
+    if parsed is None:
+        return None
+    return parsed.get(name)
 
 
 def _default_metrics_read(
