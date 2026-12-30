@@ -104,7 +104,10 @@ from .request_control import (
     request_control,
 )
 from .router_telemetry import (
+    RouterMetrics,
+    UNKNOWN_LABEL,
     aggregate_stats,
+    classify_request_outcome,
     find_request,
     render_capacity_prometheus,
     render_process_prometheus,
@@ -846,6 +849,7 @@ class RoutingBackend:
         # `is None`, not truthiness: DecisionLog defines __len__, so an empty
         # (sink-enabled) log is falsy and `or` would silently replace it.
         self._decision_log = DecisionLog() if decision_log is None else decision_log
+        self._metrics = RouterMetrics.from_config(frozen_config)
         self._thread_local: threading.local = threading.local()
         self._realtime_gateway: Optional[RealtimeGateway] = None
         self._workload_registry: Optional[RouterWorkloadRegistry] = None
@@ -989,8 +993,34 @@ class RoutingBackend:
             snapshot = self._active_route_runtime
             tier = snapshot.config.route_tier(alias)
             if tier is None:
+                self._metrics.record_request(
+                    alias=alias,
+                    tier=UNKNOWN_LABEL,
+                    model=UNKNOWN_LABEL,
+                    outcome="rejected",
+                    e2e_seconds=planning_s,
+                )
+                self._metrics.record_admission_rejection(
+                    alias=alias,
+                    tier=UNKNOWN_LABEL,
+                    model=UNKNOWN_LABEL,
+                    reason="unknown_model",
+                )
                 raise NoAvailableTierError(request.model, (), kind="unknown_model")
             if self._held_route(alias, tier.id):
+                self._metrics.record_request(
+                    alias=alias,
+                    tier=tier.id,
+                    model=tier.model,
+                    outcome="rejected",
+                    e2e_seconds=planning_s,
+                )
+                self._metrics.record_admission_rejection(
+                    alias=alias,
+                    tier=tier.id,
+                    model=tier.model,
+                    reason="route_held",
+                )
                 raise NoAvailableTierError(request.model, (tier.id,), kind="unavailable")
             redirect = None
             # The plan is honored only for the exact snapshot it was made
@@ -1205,6 +1235,7 @@ class RoutingBackend:
             self._config = prepared.config
             self._backends = dict(prepared.backends)
             self._active_route_runtime = prepared
+            self._metrics.update_allowed_labels_from_config(prepared.config)
             return prepared
 
     def close(self) -> None:
@@ -1319,6 +1350,53 @@ class RoutingBackend:
             ), *attempts)
             if readiness_reason is None:
                 readiness_reason = redirect.readiness_reason
+        metric_alias = normalize_model_alias(request.model)
+        metric_outcome = classify_request_outcome(
+            served=served, reason=reason, workload_outcome=workload_outcome,
+        )
+        metric_prompt_tokens = (
+            prompt_tokens if (served or prompt_tokens_source == "upstream") else 0
+        )
+        metric_completion_tokens = (
+            completion_tokens
+            if (served or (metric_outcome != "rejected" and completion_tokens > 0))
+            else 0
+        )
+        metric_e2e_s = max(0, int(latency_ms)) / 1000.0
+        metric_ttft_s = (
+            time_to_first_content_ms / 1000.0
+            if isinstance(time_to_first_content_ms, int)
+            and not isinstance(time_to_first_content_ms, bool)
+            and time_to_first_content_ms >= 0
+            else None
+        )
+        try:
+            self._metrics.record_request(
+                alias=metric_alias,
+                tier=tier.id,
+                model=tier.model,
+                outcome=metric_outcome,
+                prompt_tokens=metric_prompt_tokens,
+                completion_tokens=metric_completion_tokens,
+                e2e_seconds=metric_e2e_s,
+                ttft_seconds=metric_ttft_s,
+            )
+            if metric_outcome == "rejected":
+                self._metrics.record_admission_rejection(
+                    alias=metric_alias,
+                    tier=tier.id,
+                    model=tier.model,
+                    reason=reason,
+                )
+            if redirect is not None:
+                self._metrics.record_redirect(
+                    alias=redirect.alias,
+                    tier=tier.id,
+                    model=tier.model,
+                    reason=redirect.readiness_reason,
+                )
+        except Exception:
+            pass
         decision = DecisionRecord(
             kind="chat",
             requested_tier=redirect.tier.id if redirect is not None else tier.id,
@@ -2022,9 +2100,13 @@ class RoutingBackend:
         capacity_query = (
             {"model": query["model"]} if "model" in query else {}
         )
+        alias_filter: Optional[str] = None
+        if "model" in query and len(query["model"]) == 1:
+            alias_filter = normalize_model_alias(query["model"][0])
         capacity = self.model_capacity(capacity_query)
         return (
             render_prometheus(self._decision_log.records, query)
+            + self._metrics.render_prometheus(alias=alias_filter)
             + render_capacity_prometheus(capacity)
             + render_process_prometheus(self._started_at, self._decision_log.capacity)
         )
