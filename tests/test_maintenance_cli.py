@@ -912,3 +912,145 @@ def test_library_hygiene_no_prints_or_forbidden_tokens() -> None:
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             assert node.func.id != "print"
+
+
+def test_maintenance_cli_registered_and_manifest_includes_commands(capsys: pytest.CaptureFixture[str]) -> None:
+    from anvil_serving import cli
+    from anvil_serving.commands import COMMAND_TREE
+
+    root = next(node for node in COMMAND_TREE.nodes if node.name == "maintenance")
+    child_names = {child.name for child in root.children}
+    assert child_names == {"status", "run"}
+    run_node = next(child for child in root.children if child.name == "run")
+    assert run_node.mutation_class == "mutate"
+    confirm_opt = next(opt for opt in run_node.options if "--confirm" in opt.flags)
+    assert confirm_opt.requires_confirmation is True
+
+    assert cli.main(["--command-manifest"]) == 0
+    manifest = json.loads(capsys.readouterr().out)
+    paths = {row["path"] for row in manifest["commands"]}
+    assert "maintenance status" in paths
+    assert "maintenance run" in paths
+    for row in manifest["commands"]:
+        if row["path"] in {"maintenance", "maintenance status", "maintenance run"}:
+            assert row["docs_anchor"] == "docs/CLI.md"
+
+
+def test_maintenance_cli_status_prometheus_and_json(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from anvil_serving import cli
+
+    state_root = _make_state_root(tmp_path)
+    _seed_keys_db(state_root, monkeypatch)
+
+    assert cli.main(["maintenance", "status", "--state-dir", str(state_root), "--format", "prometheus"]) == 0
+    prom_out = capsys.readouterr().out
+    assert "# TYPE anvil_maintenance_ok gauge" in prom_out
+    assert "anvil_maintenance_ok 1" in prom_out
+    assert "anvil_maintenance_confirmed 0" in prom_out
+    assert 'anvil_maintenance_db_status{db="keys",status="ok"} 1' in prom_out
+    assert 'anvil_maintenance_db_status{db="benchmark_jobs",status="absent"} 1' in prom_out
+    assert str(state_root) not in prom_out
+
+    assert cli.main(["maintenance", "status", "--state-dir", str(state_root), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["data"]["schema"] == maintenance.SCHEMA_VERSION
+    assert payload["data"]["dry_run"] is True
+    assert payload["data"]["retention"]["detail_days"] == 90
+    assert payload["data"]["retention"]["daily_days"] == 365
+    assert payload["data"]["retention"]["job_days"] == 180
+
+
+def test_maintenance_cli_run_preview_default_and_confirm_mutate(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from anvil_serving import cli
+
+    state_root = _make_state_root(tmp_path)
+    bench_path = _seed_benchmark_jobs_db(
+        state_root,
+        [("b-old", "completed", _bench_record(finished_at="2020-01-01T00:00:00Z"))],
+    )
+    before_bytes = bench_path.read_bytes()
+
+    # Running without --confirm previews read-only and mutates nothing.
+    assert cli.main(["maintenance", "run", "--state-dir", str(state_root), "--format", "json"]) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert preview["mode"] == "preview"
+    assert preview["confirm"] is False
+    assert preview["dry_run"] is True
+    assert preview["databases"]["benchmark_jobs"]["eligible_rows"] == {"jobs": 1}
+    assert preview["databases"]["benchmark_jobs"]["pruned_rows"] == {"jobs": 0}
+    assert bench_path.read_bytes() == before_bytes
+
+    # Confirmed run deletes eligible expired row and compacts when forced.
+    assert cli.main([
+        "maintenance", "run", "--state-dir", str(state_root),
+        "--confirm", "--force-vacuum", "--format", "json",
+    ]) == 0
+    applied = json.loads(capsys.readouterr().out)
+    assert applied["mode"] == "run"
+    assert applied["confirm"] is True
+    assert applied["databases"]["benchmark_jobs"]["pruned_rows"] == {"jobs": 1}
+    assert applied["databases"]["benchmark_jobs"]["vacuumed"] is True
+    assert applied["databases"]["benchmark_jobs"]["vacuum_reason"] == "forced"
+
+
+@pytest.mark.parametrize(
+    "bad_args",
+    [
+        ["--detail-days", "0"],
+        ["--detail-days", "-5"],
+        ["--detail-days", "nope"],
+        ["--daily-days", "30", "--detail-days", "90"],
+        ["--job-days", "0"],
+        ["--max-batches", "0"],
+        ["--batch-size", "-1"],
+        ["--vacuum-threshold-bytes", "-1"],
+        ["--stale-temp-days", "-1"],
+        ["--busy-timeout", "0"],
+        ["--dry-run"],
+    ],
+)
+def test_maintenance_cli_run_rejects_invalid_args_without_mutation(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    bad_args: list[str],
+) -> None:
+    from anvil_serving import cli
+
+    state_root = _make_state_root(tmp_path)
+    bench_path = _seed_benchmark_jobs_db(
+        state_root,
+        [("b-old", "completed", _bench_record(finished_at="2020-01-01T00:00:00Z"))],
+    )
+    before_bytes = bench_path.read_bytes()
+
+    code = cli.main(["maintenance", "run", "--state-dir", str(state_root), "--confirm", *bad_args])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.err.strip()
+    assert bench_path.read_bytes() == before_bytes
+
+
+def test_maintenance_cli_run_confirm_returns_nonzero_on_rejected_target(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from anvil_serving import cli
+
+    state_root = _make_state_root(tmp_path)
+    outside = tmp_path / "outside.sqlite3"
+    outside.write_bytes(b"")
+    os.symlink(outside, state_root / "benchmark-jobs.sqlite3")
+
+    code = cli.main(["maintenance", "run", "--state-dir", str(state_root), "--confirm", "--format", "text"])
+    captured = capsys.readouterr()
+    assert code != 0
+    assert "rejected (symlink)" in captured.out
+    assert "failed" in captured.err.lower()
