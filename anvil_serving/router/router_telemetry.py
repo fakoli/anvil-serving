@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import re
+import threading
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Optional
 from dataclasses import dataclass
@@ -570,16 +571,564 @@ def render_capacity_prometheus(snapshot: Mapping[str, Any]) -> str:
 
 
 __all__ = [
+    "ADMISSION_REJECTION_REASONS",
     "DEFAULT_STATS_LIMIT",
+    "E2E_LATENCY_BUCKETS",
     "MAX_STATS_LIMIT",
+    "REDIRECT_REASONS",
+    "REQUEST_OUTCOMES",
+    "RouterMetrics",
+    "TTFT_LATENCY_BUCKETS",
+    "UNKNOWN_LABEL",
     "aggregate_stats",
+    "classify_request_outcome",
     "find_request",
+    "normalize_admission_rejection_reason",
+    "normalize_outcome",
+    "normalize_redirect_reason",
     "render_capacity_prometheus",
     "render_prometheus",
     "collect_usage_snapshot",
     "render_usage_prometheus",
     "UsageSnapshot",
 ]
+
+
+# In-process monotonic front-door counters and histograms.
+# Unlike DecisionLog buffer gauges, these survive ring-buffer eviction and
+# reset only on process restart (paired with anvil_router_process_start_time_seconds).
+
+UNKNOWN_LABEL = "unknown"
+_SAFE_METRIC_LABEL_RE = re.compile(r"^[A-Za-z0-9._:/+@-]{1,128}$")
+_MAX_METRIC_GROUPS = 256
+_US_PER_SECOND = Decimal(1_000_000)
+_MAX_DURATION_US = 86_400_000_000  # 24h ceiling per observation
+_MAX_TOKEN_INCREMENT = _MAX_MEASUREMENT
+
+REQUEST_OUTCOMES: tuple[str, ...] = (
+    "served",
+    "error",
+    "rejected",
+    "cancelled",
+    "timeout",
+    "unknown",
+)
+_REQUEST_OUTCOMES_SET = frozenset(REQUEST_OUTCOMES)
+
+ADMISSION_REJECTION_REASONS: tuple[str, ...] = (
+    "over_context",
+    "media_admission_invalid_policy",
+    "media_admission_image_limit",
+    "media_admission_video_limit",
+    "tools_unsupported",
+    "quiesced",
+    "unavailable",
+    "upstream_metadata_unavailable",
+    "unknown_model",
+    "route_held",
+    "unknown",
+)
+_ADMISSION_REJECTION_REASONS_SET = frozenset(ADMISSION_REJECTION_REASONS)
+
+REDIRECT_REASONS: tuple[str, ...] = (
+    "health_http",
+    "health_transport",
+    "identity_http",
+    "identity_transport",
+    "identity_malformed",
+    "identity_mismatch",
+    "identity_oversized",
+    "upstream_metadata_context_missing",
+    "upstream_metadata_identity_mismatch",
+    "upstream_metadata_model_count",
+    "upstream_metadata_model_invalid",
+    "upstream_metadata_output_limit_conflict",
+    "unavailable",
+    "unknown",
+)
+_REDIRECT_REASONS_SET = frozenset(REDIRECT_REASONS)
+_REDIRECT_REASON_FAMILIES: tuple[tuple[str, str], ...] = (
+    ("health_http_", "health_http"),
+    ("health_transport_", "health_transport"),
+    ("identity_http_", "identity_http"),
+    ("identity_transport_", "identity_transport"),
+)
+
+# Fixed Prometheus histogram buckets (seconds); +Inf is always appended on render.
+TTFT_LATENCY_BUCKETS: tuple[float, ...] = (
+    0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0,
+)
+E2E_LATENCY_BUCKETS: tuple[float, ...] = (
+    0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0,
+)
+
+
+def normalize_outcome(value: Any) -> str:
+    """Return a bounded outcome label or ``UNKNOWN_LABEL``."""
+    if isinstance(value, str):
+        candidate = value.strip().lower()
+        if candidate in _REQUEST_OUTCOMES_SET:
+            return candidate
+    return UNKNOWN_LABEL
+
+
+def normalize_admission_rejection_reason(value: Any) -> str:
+    """Return a bounded admission-rejection reason label or ``UNKNOWN_LABEL``."""
+    if isinstance(value, str):
+        candidate = value.strip().lower()
+        if candidate in _ADMISSION_REJECTION_REASONS_SET:
+            return candidate
+    return UNKNOWN_LABEL
+
+
+def normalize_redirect_reason(value: Any) -> str:
+    """Return a bounded redirect reason label or ``UNKNOWN_LABEL``."""
+    if isinstance(value, str):
+        candidate = value.strip().lower()
+        for prefix, normalized in _REDIRECT_REASON_FAMILIES:
+            if candidate.startswith(prefix):
+                return normalized
+        if candidate in _REDIRECT_REASONS_SET:
+            return candidate
+    return UNKNOWN_LABEL
+
+
+def classify_request_outcome(
+    *, served: bool, reason: Any, workload_outcome: Any = None,
+) -> str:
+    """Map one terminal router lifecycle outcome to a bounded ``REQUEST_OUTCOMES`` enum."""
+    if served:
+        return "served"
+    outcome_text = (
+        str(workload_outcome.value if hasattr(workload_outcome, "value") else workload_outcome)
+        .strip()
+        .lower()
+        if workload_outcome is not None
+        else ""
+    )
+    reason_text = reason.strip().lower() if isinstance(reason, str) else ""
+    if reason_text == "client_disconnected" or outcome_text in {"disconnected", "cancelled"}:
+        return "cancelled"
+    if outcome_text == "timeout":
+        return "timeout"
+    if reason_text in _ADMISSION_REJECTION_REASONS_SET or reason_text.startswith("media_admission_"):
+        return "rejected"
+    return "error"
+
+
+def _sanitize_allowlist(values: Iterable[Any], *, lowercase: bool = False) -> frozenset[str]:
+    result: set[str] = set()
+    for item in values:
+        if not isinstance(item, str):
+            continue
+        candidate = item.strip()
+        if lowercase:
+            candidate = candidate.lower()
+        if _SAFE_METRIC_LABEL_RE.fullmatch(candidate):
+            result.add(candidate)
+    return frozenset(result)
+
+
+def _extract_config_allowlists(config: Any) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    model_routes = getattr(config, "model_routes", None)
+    tiers = getattr(config, "tiers", ())
+    aliases: list[Any] = []
+    if isinstance(model_routes, Mapping):
+        aliases.extend(model_routes.keys())
+    unavailable_redirects = getattr(config, "unavailable_redirects", None)
+    if isinstance(unavailable_redirects, Mapping):
+        aliases.extend(unavailable_redirects.keys())
+        aliases.extend(unavailable_redirects.values())
+    tier_ids: list[Any] = []
+    models: list[Any] = []
+    if isinstance(tiers, Iterable):
+        for tier in tiers:
+            tier_ids.append(getattr(tier, "id", None))
+            models.append(getattr(tier, "model", None))
+    return (
+        _sanitize_allowlist(aliases, lowercase=True),
+        _sanitize_allowlist(tier_ids, lowercase=False),
+        _sanitize_allowlist(models, lowercase=False),
+    )
+
+
+def _to_nonnegative_int(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return 0
+    if value <= 0:
+        return 0
+    return min(value, _MAX_TOKEN_INCREMENT)
+
+
+def _to_nonnegative_us(seconds: Any) -> Optional[int]:
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+        return None
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    micros = int(round(seconds * 1_000_000))
+    return min(max(micros, 0), _MAX_DURATION_US)
+
+
+def _format_bucket_bound(value: float) -> str:
+    if value.is_integer():
+        return str(int(value))
+    return f"{value:g}"
+
+
+def _format_seconds_us(value_us: int) -> str:
+    if value_us <= 0:
+        return "0"
+    rendered = format(Decimal(value_us) / _US_PER_SECOND, "f")
+    if "." in rendered:
+        rendered = rendered.rstrip("0").rstrip(".")
+    return rendered or "0"
+
+
+def _format_labels(pairs: Sequence[tuple[str, str]]) -> str:
+    return ",".join(f'{name}="{_prometheus_label(value)}"' for name, value in pairs)
+
+
+def _bucket_index(value_us: int, bounds_us: tuple[int, ...]) -> int:
+    for index, bound_us in enumerate(bounds_us):
+        if value_us <= bound_us:
+            return index
+    return len(bounds_us)
+
+
+class RouterMetrics:
+    """Thread-safe, in-process monotonic front-door Prometheus counters and histograms.
+
+    Label cardinality is strictly bounded to configured ``alias``, ``tier``,
+    and ``model`` allowlists plus fixed ``outcome`` and ``reason`` enums. Any
+    unrecognized, empty, or unsafe value collapses to ``UNKNOWN_LABEL``.
+    Caller subjects, credential identifiers, forwarded user headers, prompts,
+    and completions are never accepted or emitted.
+    """
+
+    def __init__(
+        self,
+        *,
+        allowed_aliases: Iterable[str] = (),
+        allowed_tiers: Iterable[str] = (),
+        allowed_models: Iterable[str] = (),
+        max_groups: int = _MAX_METRIC_GROUPS,
+    ) -> None:
+        if isinstance(max_groups, bool) or not isinstance(max_groups, int) or max_groups < 1:
+            raise ValueError("max_groups must be a positive integer")
+        self._lock = threading.Lock()
+        self._max_groups = max_groups
+        self._allowed_aliases = _sanitize_allowlist(allowed_aliases, lowercase=True)
+        self._allowed_tiers = _sanitize_allowlist(allowed_tiers, lowercase=False)
+        self._allowed_models = _sanitize_allowlist(allowed_models, lowercase=False)
+        self._ttft_bounds_us = tuple(int(round(bound * 1_000_000)) for bound in TTFT_LATENCY_BUCKETS)
+        self._e2e_bounds_us = tuple(int(round(bound * 1_000_000)) for bound in E2E_LATENCY_BUCKETS)
+        self._requests: dict[tuple[str, str, str, str], int] = {}
+        self._redirects: dict[tuple[str, str, str, str], int] = {}
+        self._admission_rejections: dict[tuple[str, str, str, str], int] = {}
+        self._prompt_tokens: dict[tuple[str, str, str], int] = {}
+        self._completion_tokens: dict[tuple[str, str, str], int] = {}
+        # Each histogram stores [bin_0, ..., bin_n (+Inf), count, sum_us].
+        self._ttft_hist: dict[tuple[str, str, str], list[int]] = {}
+        self._e2e_hist: dict[tuple[str, str, str, str], list[int]] = {}
+
+    @classmethod
+    def from_config(cls, config: Any, *, max_groups: int = _MAX_METRIC_GROUPS) -> "RouterMetrics":
+        """Create a ``RouterMetrics`` registry bounded to a ``RouterConfig``."""
+        aliases, tiers, models = _extract_config_allowlists(config)
+        return cls(
+            allowed_aliases=aliases,
+            allowed_tiers=tiers,
+            allowed_models=models,
+            max_groups=max_groups,
+        )
+
+    def update_allowed_labels(
+        self,
+        *,
+        allowed_aliases: Iterable[str] = (),
+        allowed_tiers: Iterable[str] = (),
+        allowed_models: Iterable[str] = (),
+    ) -> None:
+        """Replace allowsets used for bounding subsequent observations."""
+        aliases = _sanitize_allowlist(allowed_aliases, lowercase=True)
+        tiers = _sanitize_allowlist(allowed_tiers, lowercase=False)
+        models = _sanitize_allowlist(allowed_models, lowercase=False)
+        with self._lock:
+            self._allowed_aliases = aliases
+            self._allowed_tiers = tiers
+            self._allowed_models = models
+
+    def update_allowed_labels_from_config(self, config: Any) -> None:
+        """Replace allowsets from an updated ``RouterConfig`` snapshot."""
+        aliases, tiers, models = _extract_config_allowlists(config)
+        with self._lock:
+            self._allowed_aliases = aliases
+            self._allowed_tiers = tiers
+            self._allowed_models = models
+
+    @staticmethod
+    def _bound_label(value: Any, allowed: frozenset[str], *, lowercase: bool = False) -> str:
+        if not isinstance(value, str):
+            return UNKNOWN_LABEL
+        candidate = value.strip()
+        if lowercase:
+            candidate = candidate.lower()
+        if candidate in allowed:
+            return candidate
+        return UNKNOWN_LABEL
+
+    def _bounded_key(
+        self,
+        table: Mapping[tuple[str, ...], Any],
+        key: tuple[str, ...],
+        fallback: tuple[str, ...],
+    ) -> tuple[str, ...]:
+        if key in table or len(table) < self._max_groups:
+            return key
+        return fallback
+
+    def _observe_histogram(
+        self,
+        table: dict[tuple[str, ...], list[int]],
+        key: tuple[str, ...],
+        fallback: tuple[str, ...],
+        value_us: int,
+        bounds_us: tuple[int, ...],
+    ) -> None:
+        target = self._bounded_key(table, key, fallback)
+        entry = table.get(target)
+        if entry is None:
+            entry = [0] * (len(bounds_us) + 3)
+            table[target] = entry
+        entry[_bucket_index(value_us, bounds_us)] += 1
+        entry[-2] += 1
+        entry[-1] += value_us
+
+    def record_request(
+        self,
+        *,
+        alias: Any,
+        tier: Any,
+        model: Any,
+        outcome: Any,
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        e2e_seconds: Optional[float] = None,
+        ttft_seconds: Optional[float] = None,
+    ) -> None:
+        """Record one completed or terminated request monotonically."""
+        safe_outcome = normalize_outcome(outcome)
+        prompt_inc = _to_nonnegative_int(prompt_tokens)
+        completion_inc = _to_nonnegative_int(completion_tokens)
+        e2e_us = _to_nonnegative_us(e2e_seconds)
+        ttft_us = _to_nonnegative_us(ttft_seconds)
+        with self._lock:
+            safe_alias = self._bound_label(alias, self._allowed_aliases, lowercase=True)
+            safe_tier = self._bound_label(tier, self._allowed_tiers)
+            safe_model = self._bound_label(model, self._allowed_models)
+
+            base_key = (safe_alias, safe_tier, safe_model)
+            base_fallback = (UNKNOWN_LABEL, UNKNOWN_LABEL, UNKNOWN_LABEL)
+            req_key = self._bounded_key(
+                self._requests,
+                (safe_alias, safe_tier, safe_model, safe_outcome),
+                (UNKNOWN_LABEL, UNKNOWN_LABEL, UNKNOWN_LABEL, safe_outcome),
+            )
+            self._requests[req_key] = self._requests.get(req_key, 0) + 1
+
+            if prompt_inc > 0:
+                tok_key = self._bounded_key(self._prompt_tokens, base_key, base_fallback)
+                self._prompt_tokens[tok_key] = self._prompt_tokens.get(tok_key, 0) + prompt_inc
+            if completion_inc > 0:
+                tok_key = self._bounded_key(self._completion_tokens, base_key, base_fallback)
+                self._completion_tokens[tok_key] = self._completion_tokens.get(tok_key, 0) + completion_inc
+            if e2e_us is not None:
+                self._observe_histogram(
+                    self._e2e_hist,
+                    (safe_alias, safe_tier, safe_model, safe_outcome),
+                    (UNKNOWN_LABEL, UNKNOWN_LABEL, UNKNOWN_LABEL, safe_outcome),
+                    e2e_us,
+                    self._e2e_bounds_us,
+                )
+            if ttft_us is not None:
+                self._observe_histogram(
+                    self._ttft_hist,
+                    base_key,
+                    base_fallback,
+                    ttft_us,
+                    self._ttft_bounds_us,
+                )
+
+    def record_redirect(
+        self,
+        *,
+        alias: Any,
+        tier: Any,
+        model: Any,
+        reason: Any,
+    ) -> None:
+        """Record one configured unavailable redirect monotonically."""
+        safe_reason = normalize_redirect_reason(reason)
+        with self._lock:
+            safe_alias = self._bound_label(alias, self._allowed_aliases, lowercase=True)
+            safe_tier = self._bound_label(tier, self._allowed_tiers)
+            safe_model = self._bound_label(model, self._allowed_models)
+            key = self._bounded_key(
+                self._redirects,
+                (safe_alias, safe_tier, safe_model, safe_reason),
+                (UNKNOWN_LABEL, UNKNOWN_LABEL, UNKNOWN_LABEL, safe_reason),
+            )
+            self._redirects[key] = self._redirects.get(key, 0) + 1
+
+    def record_admission_rejection(
+        self,
+        *,
+        alias: Any,
+        tier: Any,
+        model: Any,
+        reason: Any,
+    ) -> None:
+        """Record one admission/policy rejection monotonically."""
+        safe_reason = normalize_admission_rejection_reason(reason)
+        with self._lock:
+            safe_alias = self._bound_label(alias, self._allowed_aliases, lowercase=True)
+            safe_tier = self._bound_label(tier, self._allowed_tiers)
+            safe_model = self._bound_label(model, self._allowed_models)
+            key = self._bounded_key(
+                self._admission_rejections,
+                (safe_alias, safe_tier, safe_model, safe_reason),
+                (UNKNOWN_LABEL, UNKNOWN_LABEL, UNKNOWN_LABEL, safe_reason),
+            )
+            self._admission_rejections[key] = self._admission_rejections.get(key, 0) + 1
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return a detached plain-dict snapshot of all monotonic counters and histograms."""
+        with self._lock:
+            def copy_hist(
+                table: Mapping[tuple[str, ...], list[int]],
+                bounds: tuple[float, ...],
+            ) -> dict[tuple[str, ...], dict[str, Any]]:
+                out: dict[tuple[str, ...], dict[str, Any]] = {}
+                for key, entry in sorted(table.items()):
+                    cumulative = 0
+                    buckets: dict[str, int] = {}
+                    for index, bound in enumerate(bounds):
+                        cumulative += entry[index]
+                        buckets[_format_bucket_bound(bound)] = cumulative
+                    cumulative += entry[len(bounds)]
+                    buckets["+Inf"] = cumulative
+                    out[key] = {
+                        "buckets": buckets,
+                        "count": entry[-2],
+                        "sum_seconds": float(Decimal(entry[-1]) / _US_PER_SECOND),
+                    }
+                return out
+
+            return {
+                "requests_total": dict(sorted(self._requests.items())),
+                "redirects_total": dict(sorted(self._redirects.items())),
+                "admission_rejections_total": dict(sorted(self._admission_rejections.items())),
+                "prompt_tokens_total": dict(sorted(self._prompt_tokens.items())),
+                "completion_tokens_total": dict(sorted(self._completion_tokens.items())),
+                "ttft_seconds": copy_hist(self._ttft_hist, TTFT_LATENCY_BUCKETS),
+                "e2e_seconds": copy_hist(self._e2e_hist, E2E_LATENCY_BUCKETS),
+            }
+
+    @staticmethod
+    def _render_histogram(
+        lines: list[str],
+        name: str,
+        help_text: str,
+        label_names: Sequence[str],
+        table: Sequence[tuple[tuple[str, ...], tuple[int, ...]]],
+        bounds: tuple[float, ...],
+    ) -> None:
+        lines.append(f"# HELP {name} {help_text}")
+        lines.append(f"# TYPE {name} histogram")
+        le_labels = tuple(_format_bucket_bound(bound) for bound in bounds) + ("+Inf",)
+        for key, entry in table:
+            base_pairs = tuple(zip(label_names, key))
+            cumulative = 0
+            for index, le_value in enumerate(le_labels):
+                cumulative += entry[index]
+                labels = _format_labels((*base_pairs, ("le", le_value)))
+                lines.append(f"{name}_bucket{{{labels}}} {cumulative}")
+            base_labels = _format_labels(base_pairs)
+            lines.append(f"{name}_sum{{{base_labels}}} {_format_seconds_us(entry[-1])}")
+            lines.append(f"{name}_count{{{base_labels}}} {entry[-2]}")
+
+    def render_prometheus(self, *, alias: Optional[str] = None) -> str:
+        """Render all monotonic front-door counters and histograms in Prometheus text format."""
+        alias_filter = alias.strip().lower() if isinstance(alias, str) else None
+        with self._lock:
+            def matches(key: tuple[str, ...]) -> bool:
+                return alias_filter is None or key[0] == alias_filter
+
+            requests = sorted((k, v) for k, v in self._requests.items() if matches(k))
+            redirects = sorted((k, v) for k, v in self._redirects.items() if matches(k))
+            rejections = sorted((k, v) for k, v in self._admission_rejections.items() if matches(k))
+            prompt_tokens = sorted((k, v) for k, v in self._prompt_tokens.items() if matches(k))
+            completion_tokens = sorted((k, v) for k, v in self._completion_tokens.items() if matches(k))
+            ttft = sorted((k, tuple(v)) for k, v in self._ttft_hist.items() if matches(k))
+            e2e = sorted((k, tuple(v)) for k, v in self._e2e_hist.items() if matches(k))
+
+        lines: list[str] = []
+        counter_specs = (
+            (
+                "anvil_router_requests_total",
+                "Total routed requests handled by the front door by outcome.",
+                ("alias", "tier", "model", "outcome"),
+                requests,
+            ),
+            (
+                "anvil_router_redirects_total",
+                "Total configured unavailable redirects executed by the front door.",
+                ("alias", "tier", "model", "reason"),
+                redirects,
+            ),
+            (
+                "anvil_router_admission_rejections_total",
+                "Total requests rejected before dispatch by admission or policy checks.",
+                ("alias", "tier", "model", "reason"),
+                rejections,
+            ),
+            (
+                "anvil_router_prompt_tokens_total",
+                "Total prompt tokens accounted for served or upstream-reported requests.",
+                ("alias", "tier", "model"),
+                prompt_tokens,
+            ),
+            (
+                "anvil_router_completion_tokens_total",
+                "Total completion tokens accounted for served or streamed requests.",
+                ("alias", "tier", "model"),
+                completion_tokens,
+            ),
+        )
+        for name, help_text, label_names, rows in counter_specs:
+            lines.append(f"# HELP {name} {help_text}")
+            lines.append(f"# TYPE {name} counter")
+            for key, value in rows:
+                labels = _format_labels(tuple(zip(label_names, key)))
+                lines.append(f"{name}{{{labels}}} {value}")
+
+        self._render_histogram(
+            lines,
+            "anvil_router_ttft_seconds",
+            "Time to first content or stream event in seconds.",
+            ("alias", "tier", "model"),
+            ttft,
+            TTFT_LATENCY_BUCKETS,
+        )
+        self._render_histogram(
+            lines,
+            "anvil_router_e2e_seconds",
+            "End-to-end front-door request duration in seconds.",
+            ("alias", "tier", "model", "outcome"),
+            e2e,
+            E2E_LATENCY_BUCKETS,
+        )
+        return "\n".join(lines) + "\n"
 
 
 # Protected usage uses committed accounting, never the public decision buffer.
