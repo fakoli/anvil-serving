@@ -1000,7 +1000,7 @@ to `MAX_SLOTS = 16` and `MAX_BYTES = 65536`), keyed by slot identifier:
 ```json
 {
   "schema": "recipe-monitoring-serves/v1",
-  "updated": "2026-01-01T00:00:00Z",
+  "updated": 1767225600.0,
   "slots": {
     "39126": {
       "schema": "recipe-monitoring/v1",
