@@ -653,3 +653,36 @@ def test_trailing_comma_with_whitespace_in_labels_fails_closed():
     ok_res = parse_engine_metrics(valid, expected_model="a,b")
     assert ok_res.status == "available"
     assert ok_res.values["anvil_engine_requests_running"] == 2.0
+
+
+def test_exact_ignored_names_do_not_mask_unknown_prefixes():
+    # Exact "up" and "target_info" degrade to readiness-only.
+    for exact in ("up 1\n", 'target_info{service="x"} 1\n'):
+        assert detect_engine_family(exact) == "none"
+        res = parse_engine_metrics(exact)
+        assert res.engine == "none"
+        assert res.status == "readiness_only"
+        assert res.reason == "metrics_not_exposed"
+
+    # Unknown metrics that merely share a prefix ("up", "target_info") fail closed.
+    for unknown in (
+        "upstream_requests_running 1\n",
+        "uptime_seconds 42\n",
+        "update_failures_total 3\n",
+        "target_info_extra 1\n",
+    ):
+        assert detect_engine_family(unknown) == "unknown"
+        res = parse_engine_metrics(unknown)
+        assert res.engine == "unknown"
+        assert res.status == "unavailable"
+        assert res.reason == "unknown_engine_prefix"
+        assert res.values == {}
+
+
+def test_lone_surrogate_str_payload_fails_closed():
+    assert detect_engine_family("\ud800") == "unknown"
+    res = parse_engine_metrics("\ud800")
+    assert res.status == "unavailable"
+    assert res.reason == "metrics_malformed"
+    assert res.values == {}
+    assert all(state == "unknown" for state in res.capabilities.values())

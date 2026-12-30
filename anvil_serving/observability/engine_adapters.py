@@ -51,6 +51,7 @@ _ENGINE_PREFIXES: tuple[tuple[str, str], ...] = (
     ("ignis_", "ignis"),
 )
 
+_IGNORED_EXACT_NAMES: frozenset[str] = frozenset({"up", "target_info"})
 _IGNORED_PREFIXES: tuple[str, ...] = (
     "process_",
     "python_",
@@ -60,9 +61,7 @@ _IGNORED_PREFIXES: tuple[str, ...] = (
     "runtime_",
     "jvm_",
     "node_",
-    "up",
     "scrape_",
-    "target_info",
 )
 
 _FAMILY_NORMALIZE_RE = re.compile(
@@ -665,7 +664,13 @@ def _decode_payload(raw_metrics: str | bytes | None, *, max_bytes: int) -> tuple
         except UnicodeDecodeError:
             return None, "metrics_malformed"
     elif isinstance(raw_metrics, str):
-        if len(raw_metrics) > max_bytes or len(raw_metrics.encode("utf-8")) > max_bytes:
+        if len(raw_metrics) > max_bytes:
+            return None, "metrics_oversized"
+        try:
+            encoded = raw_metrics.encode("utf-8")
+        except UnicodeEncodeError:
+            return None, "metrics_malformed"
+        if len(encoded) > max_bytes:
             return None, "metrics_oversized"
         text = raw_metrics
     else:
@@ -764,7 +769,7 @@ def _family_for_metric_name(name: str) -> str | None:
 
 
 def _is_ignored_metric_name(name: str) -> bool:
-    return any(name == p or name.startswith(p) for p in _IGNORED_PREFIXES)
+    return name in _IGNORED_EXACT_NAMES or name.startswith(_IGNORED_PREFIXES)
 
 
 def _detected_families(lines: list[_ParsedLine]) -> set[str]:
