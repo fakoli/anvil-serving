@@ -1,21 +1,25 @@
 """Bounded TensorFold telemetry v1; absent evidence never becomes zero."""
 from __future__ import annotations
 
-import json
 import math
-import re
 from decimal import Decimal, InvalidOperation
+
+from .observability.engine_adapters import (
+    _METRIC_LINE_RE,
+    _decode_payload,
+    _parse_labels,
+    parse_engine_metrics,
+)
 
 SCHEMA = "anvil-serving.tensorfold-telemetry/v1"
 PREFIX = "tensorfold:"
+_MAX_TELEMETRY_BYTES = 256 * 1024
 HISTOGRAMS = ("arrival_to_admission", "admission_to_prefill", "prefill_to_first_token")
 BUCKETS = (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, math.inf)
 CAPABILITIES = {
     "streams": "active-streams", "kv": "global-kv-allocation",
     "timing": "engine-admission-timing", "full_context_bound": "full-context-concurrency",
 }
-_LINE = re.compile(r'([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{(.*)\})?\s+(\S+)\s*\Z')
-_LABEL = re.compile(r'([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\]|\\.)*)"(?:,|$)')
 
 
 class _Unavailable(ValueError):
@@ -23,24 +27,24 @@ class _Unavailable(ValueError):
 
 
 def _series(raw):
-    if not isinstance(raw, str) or len(raw) > 256 * 1024 or len(raw.encode("utf-8")) > 256 * 1024:
+    if not isinstance(raw, str):
         raise ValueError("telemetry must be text bounded to 256 KiB")
+    text, err = _decode_payload(raw, max_bytes=_MAX_TELEMETRY_BYTES)
+    if err == "metrics_oversized":
+        raise ValueError("telemetry must be text bounded to 256 KiB")
+    if err is not None or text is None:
+        raise ValueError("malformed telemetry series")
     result = {}
-    for line in raw.splitlines():
+    for line in text.splitlines():
         if not line.startswith((PREFIX + "anvil_", PREFIX + "kv_cache_usage_", PREFIX + "requests_running", PREFIX + "requests_waiting")):
             continue
-        match = _LINE.fullmatch(line)
+        match = _METRIC_LINE_RE.fullmatch(line.strip())
         if match is None:
             raise ValueError("malformed telemetry series")
-        name, label_text, value_text = match.groups()
-        labels, offset = {}, 0
-        for label in _LABEL.finditer(label_text or ""):
-            if label.start() != offset or label[1] in labels:
-                raise ValueError("malformed or duplicate telemetry label")
-            labels[label[1]] = json.loads('"' + label[2] + '"')
-            offset = label.end()
-        if offset != len(label_text or ""):
-            raise ValueError("malformed telemetry labels")
+        name, label_text, value_text = match.group("name"), match.group("labels") or "", match.group("value")
+        labels = _parse_labels(label_text)
+        if labels is None:
+            raise ValueError("malformed or duplicate telemetry label")
         try:
             value = Decimal(value_text)
         except InvalidOperation as exc:
@@ -217,4 +221,12 @@ def parse_metrics(raw: str) -> dict:
 def parse_request_counts(raw: str) -> dict[str, int]:
     """Validate the two unlabeled engine gauges even during partial stream publication."""
     series = _series(raw)
-    return {state: _value(series, "requests_" + state) for state in ("running", "waiting")}
+    counts = {state: _value(series, "requests_" + state) for state in ("running", "waiting")}
+    # Cross-check against the shared TensorFold adapter so namespace/scope rules stay unified.
+    parsed = parse_engine_metrics(raw, engine="tensorfold", max_bytes=_MAX_TELEMETRY_BYTES)
+    if parsed.status != "available":
+        raise ValueError("invalid telemetry request counts")
+    for state in ("running", "waiting"):
+        if parsed.values.get(f"anvil_engine_requests_{state}") != float(counts[state]):
+            raise ValueError("ambiguous telemetry request count: " + state)
+    return counts

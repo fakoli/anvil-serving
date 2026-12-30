@@ -66,7 +66,13 @@ from .audio import (
     audio_purpose_for_path,
     parse_stt_multipart,
 )
-from .config import AUDIO_STT, AUDIO_TTS, PURPOSE_EMBEDDING, PURPOSE_RERANK
+from .config import (
+    AUDIO_STT,
+    AUDIO_TTS,
+    PURPOSE_EMBEDDING,
+    PURPOSE_RERANK,
+    load_metrics_scrape_token,
+)
 from .front_door_runtime import ClientAdmission, DeliveryWorker
 from .model_metadata import device_model_capabilities, device_router_status
 from .request_control import RequestControl, RequestControlError, RequestDeadlineExceeded
@@ -104,6 +110,7 @@ from .memory_mcp import MemoryMCP
 from .realtime import REALTIME_PATH, RealtimeError, RealtimeGateway, is_websocket_upgrade
 from .tailscale import forwarded_device_id
 from ..control_plane.authorization import (
+    ALLOWED_SCOPES,
     AuthorizationPolicy,
     INFERENCE_USE,
     WORKLOADS_READ,
@@ -599,7 +606,8 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                   usage_store=None, usage_run_id=None, usage_authority=None, webui_bindings=(), usage_domain_id=None, usage_metrics=None, router_admission=None,
                   media_signed_downloads: str | None = None, route_manager=None,
                   bind_host: str = "127.0.0.1", realtime: Optional[RealtimeGateway] = None,
-                  memory_review_service=None):
+                  memory_review_service=None,
+                  metrics_scrape_token: Optional[str] = None):
     if gateway is not None:
         signed_downloads = (os.environ.get("ANVIL_MEDIA_SIGNED_DOWNLOADS", "0")
                             if media_signed_downloads is None else media_signed_downloads)
@@ -1283,6 +1291,59 @@ def _make_handler(backend: Backend, timeout: Optional[float],
             supplied = _extract_bearer_token(self.headers)
             return supplied is not None and hmac.compare_digest(
                 supplied.encode("utf-8"), auth_token.encode("utf-8")
+            )
+
+        def _metrics_scrape_authenticated(self) -> bool:
+            """Accept only the dedicated read-only scrape token via one Bearer header."""
+            if metrics_scrape_token is None:
+                return False
+            try:
+                authorization = self.headers.get_all("Authorization") or []
+                api_keys_hdr = self.headers.get_all("x-api-key") or []
+            except Exception:
+                return False
+            if len(authorization) != 1 or api_keys_hdr:
+                return False
+            header = authorization[0]
+            if type(header) is not str:
+                return False
+            scheme, separator, value = header.partition(" ")
+            if not separator or scheme.strip().lower() != "bearer":
+                return False
+            supplied = value.strip()
+            if not supplied:
+                return False
+            return hmac.compare_digest(
+                supplied.encode("utf-8"), metrics_scrape_token.encode("utf-8")
+            )
+
+        def _serve_prometheus_metrics(self, target_backend) -> None:
+            metrics_fn = getattr(target_backend, "prometheus_metrics", None)
+            if metrics_fn is None:
+                routing = getattr(self.server, "anvil_routing", None)
+                metrics_fn = getattr(routing, "prometheus_metrics", None)
+            query = urllib.parse.parse_qs(
+                urllib.parse.urlparse(self.path).query,
+                keep_blank_values=True,
+            )
+            if not callable(metrics_fn):
+                self._error(404, "not_found", f"no route {PROMETHEUS_ENDPOINT}")
+                return
+            try:
+                metrics = metrics_fn(query)
+            except KeyError:
+                self._error(
+                    404, "model_not_found", "unknown configured model"
+                )
+                return
+            except ValueError as exc:
+                self._error(400, "invalid_request", str(exc))
+                return
+            self._text(
+                200,
+                metrics,
+                content_type="text/plain; version=0.0.4; charset=utf-8",
+                extra_headers={"Cache-Control": "no-store"},
             )
 
         def _operator_route(self, method: str) -> Optional[OperatorRoute]:
@@ -2692,10 +2753,21 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                         self.close_connection = True
 
                 route = self.path.split("?", 1)[0].rstrip("/")
+                # When a dedicated read-only scrape token file is configured,
+                # GET /metrics accepts ONLY that token (strictly separate from
+                # inference keys, device keys, and /v1/admin/usage/metrics).
+                if route == PROMETHEUS_ENDPOINT and metrics_scrape_token is not None:
+                    if not self._metrics_scrape_authenticated():
+                        self._json(401, {"error": {
+                            "type": "authentication_error",
+                            "message": "invalid or missing scrape token",
+                        }}, extra_headers={"Cache-Control": "no-store"})
+                    else:
+                        self._serve_prometheus_metrics(backend)
                 # Every route requires auth EXCEPT GET /healthz -- container
                 # healthchecks must not need a token (ADR-0004). The `/health`
                 # alias is NOT exempt: only the literal `/healthz` path is.
-                if route != _HEALTHZ_PATH and not self._authenticated():
+                elif route != _HEALTHZ_PATH and not self._authenticated():
                     self._json(401, {"error": {
                         "type": "authentication_error",
                         "message": "invalid or missing API key",
@@ -2920,35 +2992,7 @@ def _make_handler(backend: Backend, timeout: Optional[float],
                         extra_headers={"Cache-Control": "no-store"},
                     )
                 elif route == PROMETHEUS_ENDPOINT:
-                    metrics_fn = getattr(backend, "prometheus_metrics", None)
-                    if metrics_fn is None:
-                        routing = getattr(self.server, "anvil_routing", None)
-                        metrics_fn = getattr(routing, "prometheus_metrics", None)
-                    query = urllib.parse.parse_qs(
-                        urllib.parse.urlparse(self.path).query,
-                        keep_blank_values=True,
-                    )
-                    if not callable(metrics_fn):
-                        self._error(404, "not_found", f"no route {route}")
-                        return
-                    try:
-                        metrics = metrics_fn(query)
-                    except KeyError:
-                        self._error(
-                            404, "model_not_found", "unknown configured model"
-                        )
-                        return
-                    except ValueError as exc:
-                        self._error(400, "invalid_request", str(exc))
-                        return
-                    self._text(
-                        200,
-                        metrics,
-                        content_type=(
-                            "text/plain; version=0.0.4; charset=utf-8"
-                        ),
-                        extra_headers={"Cache-Control": "no-store"},
-                    )
+                    self._serve_prometheus_metrics(backend)
                 elif route == "/v1/models":
                     discovery_fn = getattr(backend, "model_discovery", None)
                     if discovery_fn is None:
@@ -4031,6 +4075,24 @@ def make_server(host: str, port: int,
             # An opaque injected producer cannot establish complete native scope.
             router_admission.unknown("media")
     validated_operator_routes = _validated_operator_routes(operator_routes)
+    metrics_scrape_token: Optional[str] = None
+    if server_config is not None and server_config.metrics_scrape_token_file is not None:
+        metrics_scrape_token = load_metrics_scrape_token(server_config.metrics_scrape_token_file)
+        if metrics_scrape_token.startswith("ask_"):
+            raise ValueError("metrics scrape token must not use the reserved device-key prefix")
+        if auth_token is not None and hmac.compare_digest(
+            metrics_scrape_token.encode("utf-8"), auth_token.encode("utf-8")
+        ):
+            raise ValueError("metrics scrape token must be distinct from front-door auth token")
+        if api_keys is not None and api_keys.authenticate(
+            metrics_scrape_token, check_owner=False, include_tailscale=True
+        ) is not None:
+            raise ValueError("metrics scrape token must be distinct from device API keys")
+        if authorization_policy is not None and any(
+            check_scope(authorization_policy, metrics_scrape_token, scope).allowed
+            for scope in ALLOWED_SCOPES
+        ):
+            raise ValueError("metrics scrape token must be distinct from scoped authorization credentials")
     httpd = _RouterHTTPServer(
         (host, port),
         _make_handler(
@@ -4041,6 +4103,7 @@ def make_server(host: str, port: int,
             usage_store, usage_run_id, usage_authority, webui_bindings, usage_domain_id, usage_metrics, router_admission,
                     media_signed_downloads, route_manager, bind_host=host, realtime=realtime,
                     memory_review_service=memory_review_service,
+                    metrics_scrape_token=metrics_scrape_token,
         ),
     )
     if server_config is not None and server_config.tailscale is not None:

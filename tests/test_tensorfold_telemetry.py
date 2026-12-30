@@ -194,3 +194,20 @@ def test_tensorfold_histograms_survive_collector_and_cli_json_redaction(monkeypa
     result = json.loads(envelope['data'])
     assert result['telemetry']['timing']['histograms'] == parse_metrics(metrics())['timing']['histograms']
     assert 'opaque-test-secret' not in output
+
+
+def test_tensorfold_delegation_parity_and_conflict_rejection():
+    from anvil_serving.observability.engine_adapters import parse_engine_metrics
+
+    raw = metrics(active=2)
+    tf = parse_metrics(raw)
+    canonical = parse_engine_metrics(raw, engine='tensorfold', max_bytes=256 * 1024)
+    assert canonical.status == 'available'
+    assert canonical.values['anvil_engine_requests_running'] == 2.0
+    assert canonical.values['anvil_engine_kv_cache_total_tokens'] == tf['kv']['total_pages'] * tf['kv']['page_size_tokens']
+    assert canonical.values['anvil_engine_kv_cache_free_tokens'] == tf['kv']['free_pages'] * tf['kv']['page_size_tokens']
+    assert canonical.values['anvil_engine_kv_cache_request_tokens'] == tf['kv']['allocated_pages'] * tf['kv']['page_size_tokens']
+    assert canonical.histograms['anvil_engine_ttft_seconds'].count == tf['timing']['histograms']['prefill_to_first_token']['count']
+
+    with pytest.raises(ValueError, match='invalid telemetry request counts'):
+        parse_request_counts('tensorfold:requests_running 1\ntensorfold:requests_waiting 2\nvllm:num_requests_running 9\n')

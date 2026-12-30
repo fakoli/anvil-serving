@@ -26,6 +26,13 @@ import time
 from typing import Callable, Mapping, Optional
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
+from ..observability.engine_adapters import (
+    _parse_labels,
+    get_engine_adapter,
+    normalize_engine_family,
+    parse_engine_metrics,
+    to_capacity_values,
+)
 from .admission import AdmissionSnapshot, MemberAdmissionSnapshot, TierAdmission, _reason_code
 from .availability import (
     AvailabilityResult,
@@ -50,15 +57,6 @@ from .replica_scheduler import (
 
 CAPACITY_PARAMS_KEY = "capacity"
 _MAX_METRICS_BYTES = 1024 * 1024
-_METRIC_RE = re.compile(
-    r"^(?P<name>[A-Za-z_:][A-Za-z0-9_:]*)"
-    r"(?:\{(?P<labels>[^}]*)\})?\s+"
-    r"(?P<value>[-+]?(?:(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?|[Ii][Nn][Ff])|[Nn][Aa][Nn])"
-    r"(?:\s+[-+]?[0-9]+)?$"
-)
-_LABEL_RE = re.compile(
-    r'(?:^|,)(?P<name>[A-Za-z_][A-Za-z0-9_]*)="(?P<value>(?:[^"\\]|\\.)*)"'
-)
 _ROLE_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 _MEMBER_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
 _QUALIFICATION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
@@ -73,63 +71,10 @@ _MEMBER_REASONS = frozenset({
     "replica_probe_not_configured", "replica_member_unknown",
     "member_readiness_not_configured", "availability_member_check_failed",
 })
-
-# Each adapter only accepts its own documented namespace.  A metrics endpoint
-# may expose the same scheduler from every tensor/pipeline rank, as well as
-# independent vLLM engines or SGLang data-parallel schedulers.  The parser
-# below keeps the TP/PP rank-zero copy for each scheduler, then sums load,
-# counters, and generation rates across schedulers.  Cache utilization and
-# cache-hit rates are unweighted scheduler averages, matching vLLM's own
-# aggregate scheduler logging for KV utilization.
-_VLLM_METRICS = {
-    "vllm:num_requests_running": "requests_running",
-    "vllm:num_requests_waiting": "requests_waiting",
-    "vllm:kv_cache_usage_perc": "kv_cache_usage_fraction",
-    "vllm:num_preemptions_total": "preemptions_total",
-    "vllm:mm_cache_queries_total": "multimodal_cache_queries_total",
-    "vllm:mm_cache_hits_total": "multimodal_cache_hits_total",
-    "vllm:generation_tokens_total": "generation_tokens_total",
-    "vllm:prefix_cache_queries_total": "prefix_cache_queries_total",
-    "vllm:prefix_cache_hits_total": "prefix_cache_hits_total",
-}
-_SGLANG_METRICS = {
-    "sglang:num_running_reqs": "requests_running",
-    "sglang:num_queue_reqs": "requests_waiting",
-    "sglang:token_usage": "kv_cache_usage_fraction",
-    "sglang:generation_tokens_total": "generation_tokens_total",
-    "sglang:gen_throughput": "generation_throughput_tokens_per_second",
-    "sglang:cache_hit_rate": "prefix_cache_hit_rate",
-}
-_LLAMACPP_METRICS = {
-    "llamacpp:requests_processing": "requests_running",
-    "llamacpp:requests_deferred": "requests_waiting",
-    "llamacpp:tokens_predicted_total": "generation_tokens_total",
-    "llamacpp:predicted_tokens_seconds": "generation_throughput_tokens_per_second",
-}
-_FLARE_METRICS = {
-    "flare_http_inflight_requests": "requests_running",
-    "flare_kv_cache_usage_ratio": "kv_cache_usage_fraction",
-    "flare_preemptions_total": "preemptions_total",
-    "flare_generated_tokens_total": "generation_tokens_total",
-    "flare_generated_tokens_last_minute": "generation_throughput_tokens_per_second",
-    "flare_cache_lookups_total": "prefix_cache_queries_total",
-    "flare_cache_hits_total": "prefix_cache_hits_total",
-}
-_SUMMED_SCHEDULER_METRICS = frozenset({
-    "requests_running",
-    "requests_waiting",
-    "preemptions_total",
-    "multimodal_cache_queries_total",
-    "multimodal_cache_hits_total",
-    "generation_tokens_total",
-    "generation_throughput_tokens_per_second",
-    "prefix_cache_queries_total",
-    "prefix_cache_hits_total",
-})
-_AVERAGED_SCHEDULER_METRICS = frozenset({
-    "kv_cache_usage_fraction",
-    "prefix_cache_hit_rate",
-})
+# Declared engine families whose `/metrics` endpoints are supported for router
+# capacity snapshots. Raw parsing, TP/PP rank-zero dedup, DP aggregation, and
+# fail-closed validation live in ``anvil_serving.observability.engine_adapters``.
+_CAPACITY_ENGINE_FAMILIES = frozenset({"vllm", "sglang", "flare", "llamacpp"})
 
 
 @dataclass(frozen=True)
@@ -351,41 +296,6 @@ def _metrics_url(tier: Tier, *, llama_router: bool = False) -> str:
     return urlunsplit((parsed.scheme, parsed.netloc, "/metrics", query, ""))
 
 
-def _label_value(labels: str, name: str) -> Optional[str]:
-    for match in _LABEL_RE.finditer(labels):
-        if match.group("name") == name:
-            return (
-                match.group("value")
-                .replace(r"\\", "\\")
-                .replace(r'\"', '"')
-                .replace(r"\n", "\n")
-            )
-    return None
-
-
-def _metric_matches_tier(labels: str, model: Optional[str]) -> bool:
-    model_labels = tuple(
-        value
-        for name in ("model_name", "model")
-        if (value := _label_value(labels, name)) is not None
-    )
-    if model and any(value != model for value in model_labels):
-        return False
-    return all(
-        (value := _label_value(labels, name)) is None or value == "0"
-        for name in ("tp_rank", "pp_rank")
-    )
-
-
-def _scheduler_key(labels: str) -> tuple[Optional[str], Optional[str], Optional[str]]:
-    """Return the documented scheduler identity after TP/PP canonicalization."""
-    return (
-        _label_value(labels, "engine"),
-        _label_value(labels, "dp_rank"),
-        _label_value(labels, "engine_type"),
-    )
-
-
 def _interrupt_metrics_connection(
     connection: http.client.HTTPConnection, owned_socket: socket.socket | None = None
 ) -> None:
@@ -403,6 +313,14 @@ def _interrupt_metrics_connection(
             except OSError:
                 pass
     connection.close()
+
+
+def _label_value(labels: str, name: str) -> Optional[str]:
+    """Return one Prometheus label value via the shared single-pass parser."""
+    parsed = _parse_labels(labels)
+    if parsed is None:
+        return None
+    return parsed.get(name)
 
 
 def _default_metrics_read(
@@ -465,89 +383,11 @@ def _default_metrics_read(
         _interrupt_metrics_connection(connection, owned_socket[0])
 
 
-def _flare_sample_valid(metric: str, value: float) -> bool:
-    if metric == "kv_cache_usage_fraction":
-        return 0.0 <= value <= 1.0
-    return value >= 0.0
-
-
-def _postprocess_flare_metrics(selected: dict[str, float]) -> None:
-    tokens_last_minute = selected.pop("generation_throughput_tokens_per_second", None)
-    if tokens_last_minute is not None:
-        throughput = tokens_last_minute / 60.0
-        if math.isfinite(throughput):
-            selected["generation_throughput_tokens_per_second"] = throughput
-    queries = selected.get("prefix_cache_queries_total")
-    hits = selected.get("prefix_cache_hits_total")
-    if queries is not None and hits is not None and queries > 0.0 and hits <= queries:
-        hit_rate = hits / queries
-        if math.isfinite(hit_rate):
-            selected["prefix_cache_hit_rate"] = hit_rate
-
-
-def _parse_metrics(
-    payload: bytes,
-    model: Optional[str],
-    metrics: Mapping[str, str],
-    *,
-    sample_valid: Optional[Callable[[str, float], bool]] = None,
-    postprocess: Optional[Callable[[dict[str, float]], None]] = None,
-) -> Mapping[str, float]:
-    text = payload.decode("utf-8")
-    samples: dict[str, dict[tuple[Optional[str], Optional[str], Optional[str]], float]] = {}
-    conflicted: set[str] = set()
-    for line in text.splitlines():
-        if not line or line.startswith("#"):
-            continue
-        match = _METRIC_RE.fullmatch(line.strip())
-        if match is None or match.group("name") not in metrics:
-            continue
-        labels = match.group("labels") or ""
-        if not _metric_matches_tier(labels, model):
-            continue
-        metric = metrics[match.group("name")]
-        value = float(match.group("value"))
-        if not math.isfinite(value) or (
-            sample_valid is not None and not sample_valid(metric, value)
-        ):
-            conflicted.add(metric)
-            continue
-        scheduler = _scheduler_key(labels)
-        current = samples.setdefault(metric, {})
-        prior = current.get(scheduler)
-        if prior is None:
-            current[scheduler] = value
-        elif prior != value:
-            # A single logical scheduler must not produce two divergent
-            # values for one signal.  Leave it unknown rather than choose
-            # one arbitrary sample or double-count it.
-            conflicted.add(metric)
-
-    selected: dict[str, float] = {}
-    for metric, by_scheduler in samples.items():
-        if metric in conflicted:
-            continue
-        values = tuple(by_scheduler.values())
-        if metric in _SUMMED_SCHEDULER_METRICS:
-            aggregated = sum(values)
-        elif metric in _AVERAGED_SCHEDULER_METRICS:
-            aggregated = sum(values) / len(values)
-        else:
-            continue
-        if math.isfinite(aggregated):
-            selected[metric] = aggregated
-    if postprocess is not None:
-        postprocess(selected)
-    return selected
-
-
 def _fetch_metrics(
     tier: Tier,
     *,
-    metrics: Mapping[str, str],
+    engine: str,
     llama_router: bool = False,
-    sample_valid: Optional[Callable[[str, float], bool]] = None,
-    postprocess: Optional[Callable[[dict[str, float]], None]] = None,
     env: Optional[Mapping[str, str]] = None,
     opener: Optional[Callable[..., object]] = None,
     timeout: float = 1.0,
@@ -580,16 +420,17 @@ def _fetch_metrics(
         return MetricsSnapshot("unavailable", {}, "metrics_http")
     if len(payload) > max_bytes:
         return MetricsSnapshot("unavailable", {}, "metrics_oversized")
-    try:
-        values = _parse_metrics(
-            payload,
-            tier.model,
-            metrics,
-            sample_valid=sample_valid,
-            postprocess=postprocess,
-        )
-    except (UnicodeDecodeError, ValueError):
-        return MetricsSnapshot("unavailable", {}, "metrics_malformed")
+    parsed = parse_engine_metrics(
+        payload,
+        engine=engine,
+        expected_model=tier.model,
+        strict_model_scope=False,
+        allow_foreign_prefixes=True,
+        max_bytes=max_bytes,
+    )
+    if parsed.status != "available":
+        return MetricsSnapshot("unavailable", {}, parsed.reason or "metrics_missing")
+    values = to_capacity_values(parsed)
     if not values:
         return MetricsSnapshot("unavailable", {}, "metrics_missing")
     return MetricsSnapshot("available", values)
@@ -605,7 +446,7 @@ def fetch_vllm_metrics(
 ) -> MetricsSnapshot:
     """Read vLLM metrics; retained for callers using the original API."""
     return _fetch_metrics(
-        tier, metrics=_VLLM_METRICS, env=env, opener=opener,
+        tier, engine="vllm", env=env, opener=opener,
         timeout=timeout, max_bytes=max_bytes,
     )
 
@@ -618,32 +459,19 @@ def fetch_engine_metrics(
     timeout: float = 1.0,
     max_bytes: int = _MAX_METRICS_BYTES,
 ) -> MetricsSnapshot:
-    """Read documented metrics for the tier's declared engine, bounded once."""
-    engine = tier.engine.casefold() if isinstance(tier.engine, str) else ""
-    # Build/version suffixes are descriptive metadata, not a different adapter.
-    family = re.match(
-        r"^(vllm|sglang|llamacpp|llama\.cpp|llama-cpp|flare|hyperflare)(?:$|[-+@:/_])",
-        engine,
-    )
-    engine = family.group(1) if family is not None else ""
-    sample_valid = None
-    postprocess = None
-    if engine == "vllm":
-        metrics, llama_router = _VLLM_METRICS, False
-    elif engine == "sglang":
-        metrics, llama_router = _SGLANG_METRICS, False
-    elif engine in {"llamacpp", "llama.cpp", "llama-cpp"}:
-        metrics, llama_router = _LLAMACPP_METRICS, True
-    elif engine in {"flare", "hyperflare"}:
-        metrics, llama_router = _FLARE_METRICS, False
-        sample_valid = _flare_sample_valid
-        postprocess = _postprocess_flare_metrics
-    else:
+    """Read documented metrics for the tier's declared engine via shared adapters."""
+    family = normalize_engine_family(tier.engine) if isinstance(tier.engine, str) else ""
+    adapter = get_engine_adapter(family)
+    if adapter is None or family not in _CAPACITY_ENGINE_FAMILIES:
         return MetricsSnapshot("unavailable", {}, "metrics_unsupported_engine")
     return _fetch_metrics(
-        tier, metrics=metrics, llama_router=llama_router,
-        sample_valid=sample_valid, postprocess=postprocess,
-        env=env, opener=opener, timeout=timeout, max_bytes=max_bytes,
+        tier,
+        engine=family,
+        llama_router=adapter.query_model_param,
+        env=env,
+        opener=opener,
+        timeout=timeout,
+        max_bytes=max_bytes,
     )
 
 
