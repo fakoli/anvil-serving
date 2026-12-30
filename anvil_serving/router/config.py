@@ -18,6 +18,7 @@ import math
 import os
 import posixpath
 import re
+import stat
 import sys
 import tomllib
 import urllib.parse
@@ -604,6 +605,7 @@ class ServerConfig:
     usage_domain_id: Optional[str] = None
     usage_enabled: bool = False
     usage_metrics_enabled: bool = False
+    metrics_scrape_token_file: Optional[str] = None
     tailscale: ServePolicy | None = None
 
 
@@ -620,6 +622,7 @@ _SERVER_KEYS = frozenset({
     "startup_timeout_s", "idle_timeout_s", "total_timeout_s",
     "heartbeat_interval_s", "trace_export_url", "webui_identity", "tailscale",
     "router_owner_id", "router_owner_backend", "router_owner_roster", "usage_domain_id", "usage_enabled", "usage_metrics_enabled",
+    "metrics_scrape_token_file",
 })
 _WORKLOAD_HOST_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
 _MEDIA_SCOPES = frozenset(
@@ -695,7 +698,7 @@ def _parse_server_config(data: Mapping[str, Any], path: str, *, container_paths:
         raw_media_scopes = []
 
     paths: dict[str, Optional[str]] = {}
-    for key in ("admission_state_path", "route_state_path", "decision_log_path", "authorization_policy_path", "api_keys_path"):
+    for key in ("admission_state_path", "route_state_path", "decision_log_path", "authorization_policy_path", "api_keys_path", "metrics_scrape_token_file"):
         value = server.get(key)
         if value is not None and (not isinstance(value, str) or not value.strip()):
             raise ConfigError(f"[server].{key} must be a non-empty file path")
@@ -704,6 +707,11 @@ def _parse_server_config(data: Mapping[str, Any], path: str, *, container_paths:
     is_absolute = posixpath.isabs if container_paths else os.path.isabs
     if paths["api_keys_path"] is not None and not is_absolute(paths["api_keys_path"]):
         raise ConfigError("[server].api_keys_path must be an absolute file path")
+    if paths["metrics_scrape_token_file"] is not None and (
+        not is_absolute(paths["metrics_scrape_token_file"])
+        or any(ord(char) < 32 for char in paths["metrics_scrape_token_file"])
+    ):
+        raise ConfigError("[server].metrics_scrape_token_file must be an absolute file path")
     if paths["route_state_path"] is not None and (
         not is_absolute(paths["route_state_path"]) or auth_env is None
         or any(ord(char) < 32 for char in paths["route_state_path"])
@@ -833,8 +841,72 @@ def _parse_server_config(data: Mapping[str, Any], path: str, *, container_paths:
         webui_identity=webui_identity, tailscale=tailscale,
         router_owner_id=owner_id, router_owner_backend=owner_backend, router_owner_roster=tuple(owner_roster),
         usage_domain_id=usage_domain, usage_enabled=usage_enabled, usage_metrics_enabled=usage_metrics_enabled,
+        metrics_scrape_token_file=paths["metrics_scrape_token_file"],
         **durations,
     )
+
+
+_MAX_SCRAPE_TOKEN_FILE_BYTES = 4096
+_MIN_SCRAPE_TOKEN_CHARS = 16
+_MAX_SCRAPE_TOKEN_CHARS = 256
+
+
+def load_metrics_scrape_token(path: str) -> str:
+    """Read a dedicated front-door ``GET /metrics`` scrape token from a protected file.
+
+    Refuses symlinks (``O_NOFOLLOW``), non-regular files, hardlinks, files not
+    owned by the current effective UID, group/world-accessible modes, oversized
+    reads, invalid UTF-8, whitespace/control characters, and weak tokens.
+    Error messages never include token material.
+    """
+    if not isinstance(path, str) or not path.strip() or any(ord(char) < 32 for char in path):
+        raise ConfigError("[server].metrics_scrape_token_file must be a valid absolute file path")
+    expanded = os.path.expanduser(path)
+    if not os.path.isabs(expanded):
+        raise ConfigError("[server].metrics_scrape_token_file must be an absolute file path")
+    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
+        raise ConfigError("[server].metrics_scrape_token_file requires POSIX symlink protection")
+    flags = (
+        os.O_RDONLY
+        | os.O_NOFOLLOW
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        descriptor = os.open(expanded, flags)
+    except OSError:
+        raise ConfigError("[server].metrics_scrape_token_file is missing, unsafe, or unreadable") from None
+    try:
+        with os.fdopen(descriptor, "rb") as stream:
+            descriptor = -1
+            meta = os.fstat(stream.fileno())
+            if not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1:
+                raise ConfigError("[server].metrics_scrape_token_file must be a regular unlinked file")
+            if meta.st_uid != os.geteuid() or meta.st_mode & 0o077:
+                raise ConfigError("[server].metrics_scrape_token_file must be owner-only (mode 0400 or 0600)")
+            if meta.st_size > _MAX_SCRAPE_TOKEN_FILE_BYTES:
+                raise ConfigError("[server].metrics_scrape_token_file exceeds maximum allowed size")
+            raw = stream.read(_MAX_SCRAPE_TOKEN_FILE_BYTES + 1)
+            if len(raw) != meta.st_size:
+                raise ConfigError("[server].metrics_scrape_token_file changed while being read")
+    except OSError:
+        raise ConfigError("[server].metrics_scrape_token_file is missing, unsafe, or unreadable") from None
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+    try:
+        token = raw.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        raise ConfigError("[server].metrics_scrape_token_file must contain valid UTF-8 text") from None
+    if (
+        not _MIN_SCRAPE_TOKEN_CHARS <= len(token) <= _MAX_SCRAPE_TOKEN_CHARS
+        or any(ord(char) < 33 or ord(char) > 126 for char in token)
+    ):
+        raise ConfigError(
+            "[server].metrics_scrape_token_file must contain a printable token "
+            f"of {_MIN_SCRAPE_TOKEN_CHARS}..{_MAX_SCRAPE_TOKEN_CHARS} characters"
+        )
+    return token
 
 
 def load_server_config(path: str, *, container_paths: bool = False) -> ServerConfig:
