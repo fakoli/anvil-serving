@@ -431,3 +431,52 @@ def test_boolean_port_rejected_fail_closed(tmp_path, monkeypatch):
         m.withdraw(port=True, container='cand-a', pending=True)
     recipe = {'model': 'example/a', 'serve': {'engine': 'vllm-20261201', 'port': True}}
     assert m.publish(recipe, 'cand-a', registry_digest='c' * 64) is None
+
+
+def test_publish_rejects_pending_slot_bound_port_mismatch(tmp_path, monkeypatch):
+    rows = _multi_slot_env(tmp_path, monkeypatch, ports=(30000, 30001))
+    recipe_other = {'model': 'example/other', 'serve': {'engine': 'vllm-20261201', 'port': 30001}}
+    recipe_b = {'model': 'example/b', 'serve': {'engine': 'flare-20261201', 'port': 30001}}
+    rows.append(_make_row(recipe_other, container='cand-other', port=30001, served_identity='other-id'))
+
+    m.withdraw(port=30001, container='cand-other', slot='secondary', pending=True)
+    pub_other = m.publish(recipe_other, 'cand-other', registry_digest='c' * 64, slot='secondary',
+                          _fetch=lambda path: b'{"data":[{"id":"other-id"}]}')
+    # Pending slot 'primary' belongs to port 30000 for 'cand-b' (state=='pending', container=='cand-b').
+    m.withdraw(port=30000, container='cand-b', slot='primary', pending=True)
+    assert m.read_serves()['slots']['primary']['state'] == 'pending'
+    rows[0] = _make_row(recipe_b, container='cand-b', port=30001, served_identity='b-id')
+
+    with pytest.raises(ValueError, match='withdrawn or superseded'):
+        m.publish(recipe_b, 'cand-b', registry_digest='c' * 64, slot='primary',
+                  _fetch=lambda path: pytest.fail('mismatched slot bound_port must not be probed'))
+    serves = m.read_serves()
+    assert serves['slots']['secondary'] == pub_other
+    assert serves['slots']['primary']['state'] == 'pending'
+    assert serves['slots']['primary']['bound_port'] == 30000
+
+
+def test_write_encoded_uses_dir_fd_and_cleans_temp_on_failure(tmp_path, monkeypatch):
+    mon_dir = tmp_path / 'monitoring'
+    mon_dir.mkdir()
+    target = mon_dir / 'active-serves.json'
+    real_replace = m.os.replace
+    calls = []
+
+    def tracking_replace(src, dst, *, src_dir_fd=None, dst_dir_fd=None):
+        calls.append((src, dst, src_dir_fd, dst_dir_fd))
+        if src_dir_fd is None or dst_dir_fd is None:
+            raise AssertionError('os.replace must use dir_fd')
+        raise OSError('simulated replace failure')
+
+    monkeypatch.setattr(m.os, 'replace', tracking_replace)
+    dir_fd = m.os.open(mon_dir, m.os.O_RDONLY | m.os.O_DIRECTORY | m.os.O_NOFOLLOW)
+    try:
+        with pytest.raises(OSError, match='simulated replace failure'):
+            m._write_encoded(dir_fd, target.name, b'{"ok": true}\n')
+    finally:
+        m.os.close(dir_fd)
+    monkeypatch.setattr(m.os, 'replace', real_replace)
+    assert len(calls) == 1
+    assert calls[0][1] == target.name
+    assert list(mon_dir.iterdir()) == []

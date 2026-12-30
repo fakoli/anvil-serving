@@ -17,7 +17,6 @@ import re
 import secrets
 import stat
 import subprocess
-import tempfile
 import time
 
 from .observability.engine_adapters import normalize_engine_family
@@ -219,35 +218,37 @@ def _ensure_safe_target(dir_fd, name):
         raise ValueError("monitoring receipt target must be a regular file")
 
 
-def _write_encoded(dir_fd, path, payload):
-    _ensure_safe_target(dir_fd, path.name)
-    fd, temporary = tempfile.mkstemp(prefix=".active-", dir=path.parent)
+def _write_encoded(dir_fd, name, payload):
+    _ensure_safe_target(dir_fd, name)
+    for _ in range(8):
+        tmp_name = ".active-%s.tmp" % secrets.token_hex(16)
+        try:
+            fd = os.open(
+                tmp_name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                0o644,
+                dir_fd=dir_fd,
+            )
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise ValueError("could not allocate temporary monitoring receipt file")
+    replaced = False
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(payload)
             stream.flush()
             os.fchmod(stream.fileno(), 0o644)
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        os.replace(tmp_name, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        replaced = True
     finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
-
-
-def _write_path(path, value):
-    target = Path(path)
-    payload = _encode_bounded_json(value)
-    target.parent.mkdir(mode=0o755, exist_ok=True)
-    dir_fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        _write_encoded(dir_fd, target, payload)
-        os.fsync(dir_fd)
-    finally:
-        os.close(dir_fd)
-
-
-def _write(value):
-    _write_path(receipt_path(), value)
+        if not replaced:
+            try:
+                os.unlink(tmp_name, dir_fd=dir_fd)
+            except FileNotFoundError:
+                pass
 
 
 def _write_receipts(slots, legacy_entry, *, updated):
@@ -269,8 +270,8 @@ def _write_receipts(slots, legacy_entry, *, updated):
     try:
         _ensure_safe_target(dir_fd, serves_path.name)
         _ensure_safe_target(dir_fd, legacy_path.name)
-        _write_encoded(dir_fd, serves_path, serves_payload)
-        _write_encoded(dir_fd, legacy_path, legacy_payload)
+        _write_encoded(dir_fd, serves_path.name, serves_payload)
+        _write_encoded(dir_fd, legacy_path.name, legacy_payload)
         os.fsync(dir_fd)
     finally:
         os.close(dir_fd)
@@ -442,7 +443,11 @@ def publish(recipe, container, *, registry_digest=None, slot=None, _run=subproce
 
     before_slots, _legacy, _had_serves = _load_existing_state()
     before = before_slots.get(slot_id)
-    if before is None or before.get("state") not in {"pending", "active"} or before.get("container") != container:
+    if (before is None
+            or before.get("state") not in {"pending", "active"}
+            or before.get("container") != container
+            or type(before.get("bound_port")) is not int
+            or before.get("bound_port") != port):
         raise ValueError("monitoring registration was withdrawn or superseded")
 
     from .transports import _run_bounded_process
