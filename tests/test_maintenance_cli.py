@@ -27,7 +27,7 @@ DOMAIN = "domain_fixture"
 
 def _make_state_root(tmp_path: Path) -> Path:
     root = tmp_path / "state"
-    root.mkdir(mode=0o700)
+    root.mkdir(parents=True, mode=0o700)
     return root
 
 
@@ -426,6 +426,96 @@ def test_bounded_batches_report_more(tmp_path: Path) -> None:
     assert bench2["pruned_rows"] == {"jobs": 1}
     assert bench2["batches"] == 1
     assert bench2["more"] is False
+
+
+def test_chunked_in_deletes_and_streaming_cursor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Part 1: large batch_size (> 999 legacy SQLite variable limit) succeeds on both job DBs.
+    state_large = _make_state_root(tmp_path / "large")
+    bench_rows = [
+        (f"b-{i:04d}", "completed", _bench_record(finished_at="2025-12-01T00:00:00Z"))
+        for i in range(1050)
+    ]
+    media_rows = [
+        (f"job_{i:04d}", "completed", "2025-12-01T00:00:00+00:00")
+        for i in range(1050)
+    ]
+    _seed_benchmark_jobs_db(state_large, bench_rows)
+    _seed_media_jobs_db(state_large, media_rows)
+
+    res_large = maintenance.run_maintenance(
+        state_root=state_large,
+        confirm=True,
+        max_batches=1,
+        batch_size=1200,
+        now=NOW_DT,
+    )
+    assert res_large["ok"] is True
+    assert res_large["databases"]["benchmark_jobs"]["pruned_rows"] == {"jobs": 1050}
+    assert res_large["databases"]["benchmark_jobs"]["batches"] == 1
+    assert res_large["databases"]["benchmark_jobs"]["more"] is False
+    assert res_large["databases"]["media_jobs"]["pruned_rows"] == {"jobs": 1050}
+    assert res_large["databases"]["media_jobs"]["batches"] == 1
+    assert res_large["databases"]["media_jobs"]["more"] is False
+
+    # Part 2: monkeypatched small chunk size + interleaved ineligible rows verify cursor & probe.
+    monkeypatch.setattr(maintenance, "_SQLITE_IN_CHUNK_SIZE", 3)
+    state_stream = _make_state_root(tmp_path / "stream")
+    _seed_benchmark_jobs_db(
+        state_stream,
+        [
+            ("b-01", "completed", _bench_record(finished_at="2025-12-01T00:00:00Z")),
+            ("b-keep-recent", "completed", _bench_record(finished_at="2026-09-01T00:00:00Z")),
+            ("b-02", "failed", _bench_record(finished_at="2025-12-01T00:00:00Z")),
+            ("b-corrupt", "completed", "{"),
+            ("b-03", "completed", _bench_record(finished_at="2025-12-01T00:00:00Z")),
+            ("b-04", "completed", _bench_record(finished_at="2025-12-01T00:00:00Z")),
+            ("b-05", "completed", _bench_record(finished_at="2025-12-01T00:00:00Z")),
+            ("b-keep-tail", "completed", _bench_record(finished_at="2026-09-01T00:00:00Z")),
+        ],
+    )
+    _seed_media_jobs_db(
+        state_stream,
+        [
+            ("job_01", "completed", "2025-12-01T00:00:00+00:00"),
+            ("job_q", "failed", "2025-12-01T00:00:00+00:00"),
+            ("job_02", "failed", "2025-12-01T00:00:00+00:00"),
+            ("job_03", "completed", "2025-12-01T00:00:00+00:00"),
+            ("job_04", "completed", "2025-12-01T00:00:00+00:00"),
+            ("job_tail_recent", "completed", "2026-09-01T00:00:00+00:00"),
+        ],
+        quarantined_ids={"job_q"},
+    )
+
+    first = maintenance.run_maintenance(
+        state_root=state_stream,
+        confirm=True,
+        max_batches=1,
+        batch_size=4,
+        now=NOW_DT,
+    )
+    assert first["databases"]["benchmark_jobs"]["pruned_rows"] == {"jobs": 4}
+    assert first["databases"]["benchmark_jobs"]["batches"] == 1
+    assert first["databases"]["benchmark_jobs"]["more"] is True
+    # Only tail recent row remains after 4 eligible media rows -> probe must return more=False!
+    assert first["databases"]["media_jobs"]["pruned_rows"] == {"jobs": 4}
+    assert first["databases"]["media_jobs"]["batches"] == 1
+    assert first["databases"]["media_jobs"]["more"] is False
+
+    second = maintenance.run_maintenance(
+        state_root=state_stream,
+        confirm=True,
+        max_batches=1,
+        batch_size=4,
+        now=NOW_DT,
+    )
+    assert second["databases"]["benchmark_jobs"]["pruned_rows"] == {"jobs": 1}
+    assert second["databases"]["benchmark_jobs"]["batches"] == 1
+    assert second["databases"]["benchmark_jobs"]["more"] is False
+    assert second["databases"]["media_jobs"]["pruned_rows"] == {"jobs": 0}
+    assert second["databases"]["media_jobs"]["batches"] == 0
+    assert second["databases"]["media_jobs"]["more"] is False
 
 
 def test_conditional_vs_forced_vacuum_with_10mib_default(tmp_path: Path) -> None:

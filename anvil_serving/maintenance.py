@@ -39,6 +39,7 @@ DEFAULT_BUSY_TIMEOUT_SECONDS = 5.0
 DEFAULT_STALE_TEMP_DAYS = 7
 
 _TERMINAL_PRUNE_STATES = ("completed", "failed")
+_SQLITE_IN_CHUNK_SIZE = 900
 _SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
 _FAILURE_STATUSES = frozenset({"rejected", "locked", "error", "unsupported_schema"})
 _DB_SPECS = (
@@ -677,6 +678,27 @@ def _process_keys_db(
         return report
 
 
+def _delete_batched_ids(
+    conn: sqlite3.Connection,
+    *,
+    table: str,
+    id_column: str,
+    ids: Sequence[str],
+    extra_where: str = "",
+) -> int:
+    step = max(1, min(_SQLITE_IN_CHUNK_SIZE, 900))
+    deleted = 0
+    for offset in range(0, len(ids), step):
+        chunk = ids[offset : offset + step]
+        placeholders = ",".join("?" for _ in chunk)
+        cur = conn.execute(
+            f"DELETE FROM {table} WHERE state IN (?, ?) AND {id_column} IN ({placeholders}){extra_where}",
+            (*_TERMINAL_PRUNE_STATES, *chunk),
+        )
+        deleted += max(0, int(cur.rowcount))
+    return deleted
+
+
 def _benchmark_row_timestamp(raw_record: object) -> dt.datetime | None:
     if not isinstance(raw_record, str):
         return None
@@ -716,7 +738,6 @@ def _process_benchmark_jobs_db(
     report["size_bytes_after"] = size_bytes
     report["pruned_rows"] = {"jobs": 0}
     cutoff = now_dt - dt.timedelta(days=job_days)
-    max_delete = max_batches * batch_size
 
     try:
         conn = _connect_ro(validated_path, timeout_s=busy_timeout_seconds)
@@ -765,36 +786,64 @@ def _process_benchmark_jobs_db(
     try:
         rw_conn = _connect_rw(validated_path, timeout_s=busy_timeout_seconds)
         try:
-            selected_ids: list[str] = []
-            cursor = rw_conn.execute(
-                "SELECT run_id, record FROM benchmark_jobs WHERE state IN (?, ?) ORDER BY rowid",
-                _TERMINAL_PRUNE_STATES,
-            )
-            for row in cursor:
-                ts = _benchmark_row_timestamp(row["record"])
-                if ts is None or ts >= cutoff:
-                    continue
-                if len(selected_ids) >= max_delete:
-                    more = True
-                    break
-                selected_ids.append(str(row["run_id"]))
+            last_rowid = 0
+            exhausted = False
+            while batches_used < max_batches:
+                batch_ids: list[str] = []
+                cursor = rw_conn.execute(
+                    "SELECT rowid, run_id, record FROM benchmark_jobs "
+                    "WHERE state IN (?, ?) AND rowid > ? ORDER BY rowid",
+                    (*_TERMINAL_PRUNE_STATES, last_rowid),
+                )
+                try:
+                    for row in cursor:
+                        last_rowid = int(row["rowid"])
+                        ts = _benchmark_row_timestamp(row["record"])
+                        if ts is None or ts >= cutoff:
+                            continue
+                        batch_ids.append(str(row["run_id"]))
+                        if len(batch_ids) >= batch_size:
+                            break
+                    else:
+                        exhausted = True
+                finally:
+                    cursor.close()
 
-            for offset in range(0, len(selected_ids), batch_size):
-                batch = selected_ids[offset : offset + batch_size]
-                placeholders = ",".join("?" for _ in batch)
+                if not batch_ids:
+                    exhausted = True
+                    break
+
                 rw_conn.execute("BEGIN IMMEDIATE")
                 try:
-                    cur = rw_conn.execute(
-                        f"DELETE FROM benchmark_jobs WHERE state IN (?, ?) AND run_id IN ({placeholders})",
-                        (*_TERMINAL_PRUNE_STATES, *batch),
+                    deleted += _delete_batched_ids(
+                        rw_conn,
+                        table="benchmark_jobs",
+                        id_column="run_id",
+                        ids=batch_ids,
                     )
                     rw_conn.execute("COMMIT")
                 except BaseException:
                     if rw_conn.in_transaction:
                         rw_conn.execute("ROLLBACK")
                     raise
-                deleted += max(0, int(cur.rowcount))
                 batches_used += 1
+                if exhausted:
+                    break
+
+            if not exhausted:
+                probe = rw_conn.execute(
+                    "SELECT rowid, record FROM benchmark_jobs "
+                    "WHERE state IN (?, ?) AND rowid > ? ORDER BY rowid",
+                    (*_TERMINAL_PRUNE_STATES, last_rowid),
+                )
+                try:
+                    for row in probe:
+                        ts = _benchmark_row_timestamp(row["record"])
+                        if ts is not None and ts < cutoff:
+                            more = True
+                            break
+                finally:
+                    probe.close()
 
             post_prune_layout = _read_db_layout(rw_conn)
             should_vacuum, vac_reason = _decide_vacuum(
@@ -850,41 +899,56 @@ def _process_media_jobs_db(
     report["size_bytes_after"] = size_bytes
     report["pruned_rows"] = {"jobs": 0}
     cutoff = now_dt - dt.timedelta(days=job_days)
-    max_delete = max_batches * batch_size
 
-    def _scan_eligible(conn: sqlite3.Connection, *, has_queue: bool, limit: int | None) -> tuple[list[str], int, int, int, bool]:
+    def _scan_batch(
+        conn: sqlite3.Connection,
+        *,
+        has_queue: bool,
+        after_rowid: int,
+        limit: int | None,
+    ) -> tuple[list[str], int, int, int, int, bool]:
         if has_queue:
             sql = (
-                "SELECT j.id, j.updated_at, q.claimed "
+                "SELECT j.rowid AS _rowid, j.id, j.updated_at, q.claimed "
                 "FROM media_jobs j LEFT JOIN media_job_queue q ON q.job_id = j.id "
-                "WHERE j.state IN (?, ?) ORDER BY j.rowid"
+                "WHERE j.state IN (?, ?) AND j.rowid > ? ORDER BY j.rowid"
             )
         else:
-            sql = "SELECT j.id, j.updated_at, 0 AS claimed FROM media_jobs j WHERE j.state IN (?, ?) ORDER BY j.rowid"
+            sql = (
+                "SELECT j.rowid AS _rowid, j.id, j.updated_at, 0 AS claimed "
+                "FROM media_jobs j WHERE j.state IN (?, ?) AND j.rowid > ? ORDER BY j.rowid"
+            )
 
         ids: list[str] = []
         eligible = 0
         skipped_corrupt = 0
         skipped_quarantined = 0
-        has_more = False
-        for row in conn.execute(sql, _TERMINAL_PRUNE_STATES):
-            ts = _parse_rfc3339_utc(row["updated_at"])
-            if ts is None:
-                skipped_corrupt += 1
-                continue
-            if ts >= cutoff:
-                continue
-            # Never prune failed jobs still holding an uncertain submission quarantine claim.
-            if row["claimed"] == 1:
-                skipped_quarantined += 1
-                continue
-            eligible += 1
-            if limit is not None:
-                if len(ids) >= limit:
-                    has_more = True
-                    break
-                ids.append(str(row["id"]))
-        return ids, eligible, skipped_corrupt, skipped_quarantined, has_more
+        last_rowid = after_rowid
+        exhausted = False
+        cursor = conn.execute(sql, (*_TERMINAL_PRUNE_STATES, after_rowid))
+        try:
+            for row in cursor:
+                last_rowid = int(row["_rowid"])
+                ts = _parse_rfc3339_utc(row["updated_at"])
+                if ts is None:
+                    skipped_corrupt += 1
+                    continue
+                if ts >= cutoff:
+                    continue
+                # Never prune failed jobs still holding an uncertain submission quarantine claim.
+                if row["claimed"] == 1:
+                    skipped_quarantined += 1
+                    continue
+                eligible += 1
+                if limit is not None:
+                    ids.append(str(row["id"]))
+                    if len(ids) >= limit:
+                        break
+            else:
+                exhausted = True
+        finally:
+            cursor.close()
+        return ids, eligible, skipped_corrupt, skipped_quarantined, last_rowid, exhausted
 
     try:
         conn = _connect_ro(validated_path, timeout_s=busy_timeout_seconds)
@@ -897,9 +961,10 @@ def _process_media_jobs_db(
                 report["reason"] = "missing_table_media_jobs"
                 return report
             has_queue = _table_exists(conn, "media_job_queue")
-            _, eligible, skipped_corrupt, skipped_quarantined, _ = _scan_eligible(
+            _, eligible, skipped_corrupt, skipped_quarantined, _, _ = _scan_batch(
                 conn,
                 has_queue=has_queue,
+                after_rowid=0,
                 limit=None,
             )
             report["eligible_rows"] = {"jobs": eligible}
@@ -923,38 +988,53 @@ def _process_media_jobs_db(
     deleted = 0
     batches_used = 0
     more = False
+    extra_where = (
+        " AND NOT EXISTS (SELECT 1 FROM media_job_queue q WHERE q.job_id = media_jobs.id AND q.claimed = 1)"
+        if has_queue
+        else ""
+    )
     try:
         rw_conn = _connect_rw(validated_path, timeout_s=busy_timeout_seconds, foreign_keys=True)
         try:
-            selected_ids, _, _, _, more = _scan_eligible(
-                rw_conn,
-                has_queue=has_queue,
-                limit=max_delete,
-            )
-            for offset in range(0, len(selected_ids), batch_size):
-                batch = selected_ids[offset : offset + batch_size]
-                placeholders = ",".join("?" for _ in batch)
+            last_rowid = 0
+            exhausted = False
+            while batches_used < max_batches:
+                batch_ids, _, _, _, last_rowid, exhausted = _scan_batch(
+                    rw_conn,
+                    has_queue=has_queue,
+                    after_rowid=last_rowid,
+                    limit=batch_size,
+                )
+                if not batch_ids:
+                    exhausted = True
+                    break
+
                 rw_conn.execute("BEGIN IMMEDIATE")
                 try:
-                    if has_queue:
-                        cur = rw_conn.execute(
-                            "DELETE FROM media_jobs WHERE state IN (?, ?) "
-                            f"AND id IN ({placeholders}) "
-                            "AND NOT EXISTS (SELECT 1 FROM media_job_queue q WHERE q.job_id = media_jobs.id AND q.claimed = 1)",
-                            (*_TERMINAL_PRUNE_STATES, *batch),
-                        )
-                    else:
-                        cur = rw_conn.execute(
-                            f"DELETE FROM media_jobs WHERE state IN (?, ?) AND id IN ({placeholders})",
-                            (*_TERMINAL_PRUNE_STATES, *batch),
-                        )
+                    deleted += _delete_batched_ids(
+                        rw_conn,
+                        table="media_jobs",
+                        id_column="id",
+                        ids=batch_ids,
+                        extra_where=extra_where,
+                    )
                     rw_conn.execute("COMMIT")
                 except BaseException:
                     if rw_conn.in_transaction:
                         rw_conn.execute("ROLLBACK")
                     raise
-                deleted += max(0, int(cur.rowcount))
                 batches_used += 1
+                if exhausted:
+                    break
+
+            if not exhausted:
+                probe_ids, _, _, _, _, _ = _scan_batch(
+                    rw_conn,
+                    has_queue=has_queue,
+                    after_rowid=last_rowid,
+                    limit=1,
+                )
+                more = bool(probe_ids)
 
             post_prune_layout = _read_db_layout(rw_conn)
             should_vacuum, vac_reason = _decide_vacuum(
