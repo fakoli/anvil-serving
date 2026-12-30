@@ -9,6 +9,7 @@ import pytest
 from anvil_serving.router.config import (
     ConfigError,
     load,
+    load_metrics_scrape_token,
     load_server_config,
 )
 from tests.conftest import isolated_case
@@ -328,3 +329,83 @@ source_sample_rate = 24000
 """
     with pytest.raises(ConfigError, match="never localhost"):
         load(_write(tmp_path, invalid))
+
+
+def test_metrics_scrape_token_file_config_validation(tmp_path):
+    token_path = tmp_path / "metrics.token"
+    cfg = _write(
+        tmp_path,
+        f'[server]\nauth_env = "SYNTH_AUTH"\nmetrics_scrape_token_file = {json.dumps(str(token_path))}\n',
+    )
+    # Config parsing records the reference without reading the secret file.
+    parsed = load_server_config(cfg)
+    assert parsed.metrics_scrape_token_file == str(token_path)
+
+    for bad in ("relative/metrics.token", "", "   ", f"{token_path}\nextra"):
+        bad_cfg = _write(
+            tmp_path,
+            f'[server]\nauth_env = "SYNTH_AUTH"\nmetrics_scrape_token_file = {json.dumps(bad)}\n',
+        )
+        with pytest.raises(ConfigError, match="metrics_scrape_token_file"):
+            load_server_config(bad_cfg)
+
+
+def test_load_metrics_scrape_token_enforces_protected_file_contract(tmp_path):
+    secret = "synth-scrape-token-0123456789abcdef"
+    token_file = tmp_path / "scrape.token"
+    token_file.write_text(secret + "\n", encoding="utf-8")
+
+    # Mode 0600 and 0400 succeed.
+    token_file.chmod(0o600)
+    assert load_metrics_scrape_token(str(token_file)) == secret
+    token_file.chmod(0o400)
+    assert load_metrics_scrape_token(str(token_file)) == secret
+
+    # Mode 0644 fails closed without leaking token content.
+    token_file.chmod(0o644)
+    with pytest.raises(ConfigError) as exc_info:
+        load_metrics_scrape_token(str(token_file))
+    assert secret not in str(exc_info.value)
+
+    # Restore 0600 then verify symlink and hardlink rejection.
+    token_file.chmod(0o600)
+    symlink = tmp_path / "scrape-link.token"
+    symlink.symlink_to(token_file)
+    with pytest.raises(ConfigError):
+        load_metrics_scrape_token(str(symlink))
+
+    hardlink = tmp_path / "scrape-hardlink.token"
+    hardlink.hardlink_to(token_file)
+    with pytest.raises(ConfigError):
+        load_metrics_scrape_token(str(hardlink))
+    hardlink.unlink()
+
+    # Missing, oversized, invalid UTF-8, whitespace-containing, and short tokens fail closed.
+    with pytest.raises(ConfigError):
+        load_metrics_scrape_token(str(tmp_path / "missing.token"))
+
+    oversized = tmp_path / "oversized.token"
+    oversized.write_text("a" * 5000, encoding="utf-8")
+    oversized.chmod(0o600)
+    with pytest.raises(ConfigError):
+        load_metrics_scrape_token(str(oversized))
+
+    bad_utf8 = tmp_path / "bad-utf8.token"
+    bad_utf8.write_bytes(b"\xff\xfe" * 20)
+    bad_utf8.chmod(0o600)
+    with pytest.raises(ConfigError):
+        load_metrics_scrape_token(str(bad_utf8))
+
+    spaced = tmp_path / "spaced.token"
+    spaced.write_text("synth scrape token with spaces", encoding="utf-8")
+    spaced.chmod(0o600)
+    with pytest.raises(ConfigError) as exc_info:
+        load_metrics_scrape_token(str(spaced))
+    assert "synth scrape" not in str(exc_info.value)
+
+    short = tmp_path / "short.token"
+    short.write_text("too-short", encoding="utf-8")
+    short.chmod(0o600)
+    with pytest.raises(ConfigError) as exc_info:
+        load_metrics_scrape_token(str(short))
+    assert "too-short" not in str(exc_info.value)
