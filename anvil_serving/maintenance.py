@@ -124,7 +124,13 @@ def _is_locked_error(exc: BaseException) -> bool:
 
 
 def _sqlite_ro_uri(path: Path) -> str:
-    return path.absolute().as_uri() + "?mode=ro"
+    uri = path.absolute().as_uri() + "?mode=ro"
+    # Use immutable=1 on quiescent databases (no WAL/SHM sidecars present) so
+    # preview/status reads never create -wal/-shm files on disk.
+    has_wal_sidecar = any(
+        Path(f"{path}{suffix}").exists() for suffix in ("-wal", "-shm")
+    )
+    return uri if has_wal_sidecar else uri + "&immutable=1"
 
 
 def _connect_ro(path: Path, *, timeout_s: float) -> sqlite3.Connection:
