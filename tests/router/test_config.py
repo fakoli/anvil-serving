@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -350,6 +351,7 @@ def test_metrics_scrape_token_file_config_validation(tmp_path):
             load_server_config(bad_cfg)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="metrics_scrape_token_file requires POSIX O_NOFOLLOW")
 def test_load_metrics_scrape_token_enforces_protected_file_contract(tmp_path):
     secret = "synth-scrape-token-0123456789abcdef"
     token_file = tmp_path / "scrape.token"

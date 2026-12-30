@@ -110,6 +110,7 @@ from .memory_mcp import MemoryMCP
 from .realtime import REALTIME_PATH, RealtimeError, RealtimeGateway, is_websocket_upgrade
 from .tailscale import forwarded_device_id
 from ..control_plane.authorization import (
+    ALLOWED_SCOPES,
     AuthorizationPolicy,
     INFERENCE_USE,
     WORKLOADS_READ,
@@ -4077,13 +4078,19 @@ def make_server(host: str, port: int,
     metrics_scrape_token: Optional[str] = None
     if server_config is not None and server_config.metrics_scrape_token_file is not None:
         metrics_scrape_token = load_metrics_scrape_token(server_config.metrics_scrape_token_file)
+        if metrics_scrape_token.startswith("ask_"):
+            raise ValueError("metrics scrape token must not use the reserved device-key prefix")
         if auth_token is not None and hmac.compare_digest(
             metrics_scrape_token.encode("utf-8"), auth_token.encode("utf-8")
         ):
             raise ValueError("metrics scrape token must be distinct from front-door auth token")
+        if api_keys is not None and api_keys.authenticate(
+            metrics_scrape_token, check_owner=False, include_tailscale=True
+        ) is not None:
+            raise ValueError("metrics scrape token must be distinct from device API keys")
         if authorization_policy is not None and any(
             check_scope(authorization_policy, metrics_scrape_token, scope).allowed
-            for scope in (INFERENCE_USE, WORKLOADS_READ)
+            for scope in ALLOWED_SCOPES
         ):
             raise ValueError("metrics scrape token must be distinct from scoped authorization credentials")
     httpd = _RouterHTTPServer(

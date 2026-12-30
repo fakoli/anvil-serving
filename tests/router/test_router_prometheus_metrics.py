@@ -4,6 +4,7 @@ from __future__ import annotations
 import http.client
 import json
 import math
+import os
 import re
 import threading
 
@@ -701,6 +702,7 @@ def test_thread_safety_under_concurrent_updates():
     )
 
 
+@pytest.mark.skipif(os.name != "posix", reason="metrics_scrape_token_file requires POSIX O_NOFOLLOW")
 def test_metrics_scrape_token_gates_endpoint_and_isolates_scopes(tmp_path):
     from anvil_serving.control_plane.authorization import load_authorization_policy
 
@@ -868,3 +870,73 @@ def test_metrics_scrape_token_gates_endpoint_and_isolates_scopes(tmp_path):
             authorization_policy=policy,
             server_config=ServerConfig(metrics_scrape_token_file=str(dup_op_file)),
         )
+
+    # Non-inference/workloads scopes (e.g. node-admin:bootstrap) must also be rejected.
+    bootstrap_token = "synth-bootstrap-admin-token-0123456789"
+    bootstrap_policy_file = tmp_path / "bootstrap-policy.json"
+    bootstrap_policy_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "clients": [
+                    {
+                        "id": "bootstrap-admin",
+                        "scopes": ["node-admin:bootstrap"],
+                        "credential_env": "SYNTH_BOOTSTRAP_TOKEN",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    bootstrap_policy = load_authorization_policy(
+        str(bootstrap_policy_file),
+        env={"SYNTH_BOOTSTRAP_TOKEN": bootstrap_token},
+        legacy_token=inference_token,
+    )
+    dup_bootstrap_file = tmp_path / "dup-bootstrap.token"
+    dup_bootstrap_file.write_text(bootstrap_token, encoding="utf-8")
+    dup_bootstrap_file.chmod(0o600)
+    with pytest.raises(ValueError, match="distinct from scoped authorization credentials"):
+        make_server(
+            "127.0.0.1",
+            0,
+            routing,
+            auth_token=inference_token,
+            authorization_policy=bootstrap_policy,
+            server_config=ServerConfig(metrics_scrape_token_file=str(dup_bootstrap_file)),
+        )
+
+    # Reserved device-key prefix (ask_) must always be rejected.
+    ask_token_file = tmp_path / "ask-prefix.token"
+    ask_token_file.write_text("ask_" + "A" * 43, encoding="utf-8")
+    ask_token_file.chmod(0o600)
+    with pytest.raises(ValueError, match="reserved device-key prefix"):
+        make_server(
+            "127.0.0.1",
+            0,
+            routing,
+            auth_token=inference_token,
+            server_config=ServerConfig(metrics_scrape_token_file=str(ask_token_file)),
+        )
+
+    # Direct KeyStore collision (even without ask_ prefix) must also be rejected.
+    from unittest.mock import patch
+
+    non_ask_device_file = tmp_path / "device-collision.token"
+    non_ask_device_file.write_text("synth-device-collision-token-0123456789", encoding="utf-8")
+    non_ask_device_file.chmod(0o600)
+    with patch("anvil_serving.router.front_door.KeyStore") as fake_key_store_cls:
+        fake_key_store_cls.return_value._router_admission = routing._router_admission
+        fake_key_store_cls.return_value.authenticate.return_value = object()
+        with pytest.raises(ValueError, match="distinct from device API keys"):
+            make_server(
+                "127.0.0.1",
+                0,
+                routing,
+                auth_token=inference_token,
+                server_config=ServerConfig(
+                    api_keys_path=str(tmp_path / "keys.sqlite3"),
+                    metrics_scrape_token_file=str(non_ask_device_file),
+                ),
+            )
