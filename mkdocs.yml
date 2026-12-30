@@ -221,6 +221,7 @@ nav:
           - Agent: cli/agent.md
           - Anvil Connect: cli/connect.md
           - Control Plane and Fleet: cli/control-plane.md
+          - Maintenance: cli/maintenance.md
           - Host and setup: cli/host.md
           - Fleet: cli/fleet.md
           - Native Metal memory probe: cli/native-memory-probe.md

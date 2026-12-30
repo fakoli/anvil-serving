@@ -480,3 +480,47 @@ def test_write_encoded_uses_dir_fd_and_cleans_temp_on_failure(tmp_path, monkeypa
     assert len(calls) == 1
     assert calls[0][1] == target.name
     assert list(mon_dir.iterdir()) == []
+
+
+def test_configuration_docs_match_metrics_adapters_and_multi_slot_monitoring():
+    from pathlib import Path
+    from anvil_serving.observability import engine_adapters
+
+    repo_root = Path(__file__).resolve().parents[1]
+    config_doc = (repo_root / 'docs' / 'CONFIGURATION.md').read_text(encoding='utf-8')
+
+    # Front-door metrics and scrape token file config.
+    for token in (
+        'metrics_scrape_token_file',
+        'anvil_router_requests_total',
+        'anvil_router_redirects_total',
+        'anvil_router_admission_rejections_total',
+        'anvil_router_prompt_tokens_total',
+        'anvil_router_completion_tokens_total',
+        'anvil_router_ttft_seconds',
+        'anvil_router_e2e_seconds',
+        '127.0.0.1:8000/metrics',
+        'O_NOFOLLOW',
+        'ALLOWED_SCOPES',
+    ):
+        assert token in config_doc, f'missing {token} in docs/CONFIGURATION.md'
+
+    # Unified engine telemetry adapters.
+    for family in engine_adapters.ENGINE_FAMILIES:
+        assert family in config_doc, f'missing engine family {family}'
+    for metric in engine_adapters.CANONICAL_METRICS:
+        assert metric in config_doc, f'missing canonical metric {metric}'
+    assert engine_adapters.CAPABILITY_METRIC_NAME in config_doc
+
+    # Multi-slot recipe monitoring.
+    for token in (
+        m.MULTI_SLOT_SCHEMA,
+        'active-serves.json',
+        'active-recipe.json',
+        f'MAX_SLOTS = {m.MAX_SLOTS}',
+        f'MAX_BYTES = {m.MAX_BYTES}',
+        'resolve_metrics_contract',
+    ):
+        assert token in config_doc, f'missing {token} in docs/CONFIGURATION.md'
+    for contract in m.SUPPORTED_CONTRACTS:
+        assert contract in config_doc, f'missing contract {contract}'

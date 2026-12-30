@@ -55,7 +55,7 @@ def commands() -> CommandNode:
                     attribute="dispatch",
                     argv_prefix=("status",),
                 ),
-                docs_anchor="docs/CLI.md",
+                docs_anchor="docs/cli/maintenance.md#status",
             ),
             _node(
                 "run",
@@ -68,10 +68,10 @@ def commands() -> CommandNode:
                     forward_confirm_flag=True,
                 ),
                 mutation_class="mutate",
-                docs_anchor="docs/CLI.md",
+                docs_anchor="docs/cli/maintenance.md#run",
             ),
         ),
-        docs_anchor="docs/CLI.md",
+        docs_anchor="docs/cli/maintenance.md",
     )
 
 
