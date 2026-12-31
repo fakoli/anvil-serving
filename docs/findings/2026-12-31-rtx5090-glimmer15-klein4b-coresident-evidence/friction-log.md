@@ -1,0 +1,12 @@
+# Friction log — 2026-12-31 RTX 5090 co-resident campaign
+
+1. **ComfyUI `v0.35.2` removed `--offline` flag:** Startup exited with `unrecognized arguments: --offline`.
+   - *Disposition:* Fixed in the managed Klein 4B worker Compose manifest by removing `--offline` and retaining `--disable-api-nodes` with `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`; verified across standalone and co-resident renders.
+2. **Triton FP4 text-encoder compile required a C compiler inside the ComfyUI container:** Loading `qwen_3_4b_fp4_flux2.safetensors` failed with `RuntimeError: Failed to find C compiler`.
+   - *Disposition:* Installed `gcc` and `libc6-dev` in the derived Klein 4B image (`v2`) so the FP4 diagnostic arm could run cleanly, while selecting the CPU `qwen_3_4b.safetensors` encoder with `--cache-lru 1` as default for wider VRAM margin (`5.30 GiB` free on clean start).
+3. **`llama.cpp` build `13849` replaced `--draft-max` with `--spec-draft-n-max`:** Initial container launch rejected `--draft-max`.
+   - *Disposition:* Updated all portable recipes in `configs/muse-glimmer-1.5-30b-abliterated-llamacpp-rtx5090-recipes.toml` and private manifests to `--spec-draft-n-max 15`; verified live startup and Prometheus `/metrics`.
+4. **200K BPE tokenizer compressed nominal `102,400`-token `long-tools` prompt to `87,072` actual tokens:** First `eval preflight` `long-tools` run measured below the `100,000`-token threshold.
+   - *Disposition:* Re-ran `eval preflight` with `--long-tool-ctx 120000`, which measured `101,922` actual prompt tokens and passed `9/9` on both Arm 1B and Arm 3.
+5. **Windows host memory-guard policy hash mismatch and `min_commit_gib` threshold under co-resident CPU text encoding:** Upgrading the ComfyUI image to `anvil_serving 3.8.1` required migrating the Windows host memory-guard publisher and login entry to `anvil_serving 3.8.1` so `policy_sha256` matched. In addition, loading the `7.67 GiB` CPU `qwen_3_4b.safetensors` text encoder briefly pushed Windows commit headroom below the default `16 GiB` floor even with `35+ GiB` physical RAM free.
+   - *Disposition:* Migrated the host publisher/login entry to `anvil_serving 3.8.1`, set `min_commit_gib = 4` in `media-guard.toml` (retaining `4 GiB` critical / `8 GiB` soft physical RAM floors), reclaimed stale WSL2 page cache, and verified live co-resident MCP renders pass (`44.56s` cold, `6.77s` warm) alongside `glimmer15-secondary`.

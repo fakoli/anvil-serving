@@ -1,0 +1,46 @@
+{
+  "mode": "coding",
+  "model": "muse-glimmer-1.5-30b-abliterated-ud-q4kxl-dflash2",
+  "ram_before": {
+    "total_gib": 93.675,
+    "free_gib": 42.845
+  },
+  "coding": {
+    "returncode": 0,
+    "raw_path": "evidence/arm1b-q4-vis-dflash15-full/coding-raw.json",
+    "grade_path": "evidence/arm1b-q4-vis-dflash15-full/coding-grade.txt",
+    "artifact_valid": true,
+    "error": null,
+    "score": {
+      "pass_rate": 1.0,
+      "passed": 123,
+      "total": 123,
+      "whole_solution_pass_rate": 1.0,
+      "whole_solutions_passed": 21,
+      "whole_solutions_total": 21
+    }
+  },
+  "metrics": {
+    "ok": true,
+    "bytes": 6350,
+    "found": {
+      "llamacpp:prompt_tokens_total": true,
+      "llamacpp:tokens_predicted_total": true,
+      "llamacpp:requests_processing": true,
+      "llamacpp:requests_deferred": true
+    }
+  },
+  "gpu_telemetry": {
+    "count": 388,
+    "peak_used_mib": 20817,
+    "min_free_mib": 11371,
+    "min_used_mib": 20817,
+    "total_mib": 32607,
+    "peak_power_w": 471.44,
+    "peak_temp_c": 58
+  },
+  "ram_after": {
+    "total_gib": 93.675,
+    "free_gib": 40.644
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set-source/v1",
+  "campaign": {
+    "id": "2026-12-31-rtx5090-glimmer15-klein4b-coresident",
+    "date": "2026-12-31",
+    "evidence_labels": [
+      "functional",
+      "quality"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "anvil-serving.preflight/v1",
+    "anvil-serving.benchmark-decision-summary/v1",
+    "anvil-serving.coresident-eval/v1"
+  ],
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 1 MiB",
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": ["README.md"],
+      "reason": "Human index for the sanitized RTX 5090 co-resident evidence bundle."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": ["source-registry.json"],
+      "reason": "Pinned model revisions, GGUF SHA-256 sums, runtime digests, and media checkpoints."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": ["workloads.json"],
+      "reason": "Declares preflight, frozen coding, needle/OCR/prose, standalone Klein 4B, and simultaneous overlap workloads."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": ["run-plan.json", "coverage-and-gaps.md"],
+      "reason": "Three-arm LLM + two-encoder media run plan, hard gates, and coverage/exclusion record."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": ["configuration.json"],
+      "reason": "Exact model revisions, file hashes, image digests, KV geometry, and memory containment parameters."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        "raw/arm1b-q4kxl-dflash2-llm.json",
+        "raw/arm1b-q4kxl-dflash2-preflight-9of9.json",
+        "raw/arm1b-q4kxl-dflash2-coding-summary.json",
+        "raw/arm2-q4kxl-nospec-llm.json",
+        "raw/arm3-q3kxl-dflash2-llm.json",
+        "raw/arm3-q3kxl-dflash2-preflight-9of9.json",
+        "raw/klein4b-standalone-cpu.json",
+        "raw/overlap-arm1b-cpuenc-clean.json",
+        "raw/overlap-arm1b-cpuenc-lru1.json",
+        "raw/overlap-arm1b-fp4gpu.json",
+        "raw/overlap-arm3-cpuenc-lru1.json",
+        "raw/overlap-arm3-fp4gpu-lru1.json",
+        "raw/opt1-dflash-n8-f16kv.json",
+        "raw/opt2-dflash-n6-q8kv-mmq8.json",
+        "raw/opt5-dflash-n15-f16kv-mmq8-ub1024.json"
+      ],
+      "reason": "Sanitized native preflight, coding grade summary, LLM suite, standalone media, and simultaneous overlap JSON artifacts."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": ["friction-log.md"],
+      "reason": "Recorded runtime, CLI, tokenizer, and memory-guard friction items with fix-forward dispositions."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": ["restoration.json"],
+      "reason": "Resulting co-resident host state, rollback retention, and fleet boundary."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": ["summary.json", "measurements.json"],
+      "reason": "Structured decision summary and consolidated measurement tables."
+    },
+    {
+      "role": "publication-summary",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No separate social or compact publication copy was requested; the dated finding is the public report."
+    }
+  ]
+}

@@ -1,0 +1,148 @@
+{
+  "mode": "overlap",
+  "model": "muse-glimmer-1.5-30b-abliterated-ud-q3kxl-dflash2",
+  "ram_before": {
+    "total_gib": 93.675,
+    "free_gib": 36.409
+  },
+  "overlap_wall_s": 60.973,
+  "llm_results": [
+    {
+      "kind": "zip_tools",
+      "res": {
+        "passed": 3,
+        "total": 3,
+        "results": [
+          {
+            "run": 1,
+            "ok": true,
+            "parsed_args": {
+              "zip": "02139",
+              "units": "metric"
+            },
+            "finish_reason": "tool_calls",
+            "ttft_s": 0.1461,
+            "e2e_s": 0.3251,
+            "engine_decode_tps": 454.75
+          },
+          {
+            "run": 2,
+            "ok": true,
+            "parsed_args": {
+              "zip": "02139",
+              "units": "metric"
+            },
+            "finish_reason": "tool_calls",
+            "ttft_s": 0.0983,
+            "e2e_s": 0.331,
+            "engine_decode_tps": 387.09
+          },
+          {
+            "run": 3,
+            "ok": true,
+            "parsed_args": {
+              "zip": "02139",
+              "units": "metric"
+            },
+            "finish_reason": "tool_calls",
+            "ttft_s": 0.083,
+            "e2e_s": 0.6584,
+            "engine_decode_tps": 436.48
+          }
+        ]
+      }
+    },
+    {
+      "kind": "speed_4k",
+      "res": {
+        "runs": 3,
+        "prompt_tokens_median": 3045,
+        "completion_tokens_median": 512,
+        "ttft_p50_s": 0.2546,
+        "e2e_p50_s": 2.3225,
+        "engine_decode_tps_p50": 224.52,
+        "client_decode_tps_p50": 227.89,
+        "draft_acceptance_rate": 0.2158,
+        "draft_n": 4939,
+        "draft_n_accepted": 1066
+      }
+    },
+    {
+      "kind": "vision_ocr",
+      "res": {
+        "ok": true,
+        "hits": {
+          "ANVIL-5090-OCR": true,
+          "GLIMMER-1.5": true,
+          "VERIFY-9042": true
+        },
+        "ttft_s": 0.3223,
+        "e2e_s": 0.5692,
+        "engine_decode_tps": 305.63,
+        "content": "ANVIL-5090-OCR\nGLIMMER-1.5\nVERIFY-9042"
+      }
+    }
+  ],
+  "media_results": [
+    {
+      "prompt_id": "673ecb9e-9623-4012-94b6-c2b81d9adcf3",
+      "width": 512,
+      "height": 512,
+      "steps": 4,
+      "clip_device": "cpu",
+      "e2e_s": 46.834,
+      "bytes": 218712,
+      "valid_png": true,
+      "out_png": "evidence/overlap-arm3-cpuenc-lru1/overlap-klein-draft.png",
+      "profile": "draft"
+    },
+    {
+      "prompt_id": "f1753068-ce67-4e2f-93ce-e2b6914db69f",
+      "width": 768,
+      "height": 768,
+      "steps": 4,
+      "clip_device": "cpu",
+      "e2e_s": 6.875,
+      "bytes": 638787,
+      "valid_png": true,
+      "out_png": "evidence/overlap-arm3-cpuenc-lru1/overlap-klein-standard.png",
+      "profile": "standard"
+    },
+    {
+      "prompt_id": "198615b6-80ca-45f3-abbf-df53bd078523",
+      "width": 1024,
+      "height": 1024,
+      "steps": 4,
+      "clip_device": "cpu",
+      "e2e_s": 7.208,
+      "bytes": 1360186,
+      "valid_png": true,
+      "out_png": "evidence/overlap-arm3-cpuenc-lru1/overlap-klein-high.png",
+      "profile": "high"
+    }
+  ],
+  "errors": [],
+  "metrics": {
+    "ok": true,
+    "bytes": 6362,
+    "found": {
+      "llamacpp:prompt_tokens_total": true,
+      "llamacpp:tokens_predicted_total": true,
+      "llamacpp:requests_processing": true,
+      "llamacpp:requests_deferred": true
+    }
+  },
+  "gpu_telemetry": {
+    "count": 208,
+    "peak_used_mib": 24738,
+    "min_free_mib": 7450,
+    "min_used_mib": 19818,
+    "total_mib": 32607,
+    "peak_power_w": 487.3,
+    "peak_temp_c": 56
+  },
+  "ram_after": {
+    "total_gib": 93.675,
+    "free_gib": 20.959
+  }
+}

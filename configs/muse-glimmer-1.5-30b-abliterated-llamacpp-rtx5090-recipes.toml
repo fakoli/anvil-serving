@@ -1,0 +1,232 @@
+schema = "anvil-serving.serve-recipes/v1"
+
+[[recipe]]
+model = "Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-UD-Q4_K_XL-Vision-DFlash2-131K"
+status = "candidate"
+source = "2026-12-31 RTX 5090 co-resident secondary LLM (8-bit vision + DFlash2 + ubatch 1024) paired with FLUX.2 Klein 4B FP8 image worker"
+family = "muse-glimmer-1.5-moe-vl"
+total_params_b = 30
+
+[recipe.download]
+repo = "Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF"
+revision = "9c0bbd09f5a4d2d5baca2af7220283a78ba0f01f"
+volume = "llamacpp-models"
+cache_mount = "/models"
+require_complete_cache = true
+
+[recipe.hardware]
+gpu = "NVIDIA GeForce RTX 5090"
+arch = "sm_120"
+vram_total_gb = 32
+vram_note = "Measured 21,129 MiB steady solo with mmproj-Q8_0 (11,059 MiB free; 20,551 / 20,863 MiB with mmproj-Q4_K_M), leaving headroom for simultaneous co-resident FLUX.2 Klein 4B FP8 image generation (26,762 MiB combined peak with CPU text encoder, 5,426 MiB free)."
+
+[recipe.serve]
+engine = "llamacpp"
+image = "ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:da5e0495c64d7cf7c6ddded775d7c69c68c48c0ae1b2f6ced6235aa3446ad85e"
+entrypoint = ["/app/llama-server"]
+model_flag = "-m"
+model_path = "/models/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-UD-Q4_K_XL.gguf"
+quantization = "UD-Q4_K_XL (14.609 GiB, V3 weights) + Unsloth mmproj Q8_0 (1.914 GiB) + Unsloth DFlash2 draft Q4_K_M (1.755 GiB); unified Q8_0 KV"
+context_tokens = 131072
+port = 8080
+health = "/health"
+startup_timeout_seconds = 600
+served_model_name = "muse-glimmer-1.5-30b-abliterated-ud-q4kxl-dflash2"
+env = [
+  "CUDA_DEVICE_ORDER=PCI_BUS_ID",
+  "GGML_CUDA_GRAPH_OPT=1",
+]
+flags = [
+  "--alias muse-glimmer-1.5-30b-abliterated-ud-q4kxl-dflash2",
+  "--mmproj /models/mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf",
+  "--spec-draft-model /models/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf",
+  "--spec-type draft-dflash2",
+  "--spec-draft-n-max 15",
+  "--fit off",
+  "--ctx-size 131072",
+  "--parallel 2",
+  "--kv-unified",
+  "--batch-size 2048",
+  "--ubatch-size 1024",
+  "--threads 12",
+  "--threads-batch 16",
+  "--flash-attn on",
+  "--cache-type-k q8_0",
+  "--cache-type-v q8_0",
+  "--n-gpu-layers 999",
+  "--jinja",
+  "--temp 1.0",
+  "--top-p 0.95",
+  "--top-k 64",
+  "--metrics",
+  "--host 0.0.0.0",
+  "--port 8080",
+]
+note = "Selected optimized co-resident RTX 5090 secondary profile. Hybrid 52-layer architecture (39 SWA-2048 + 13 full-attention layers, 2 KV heads, head_dim 128) keeps 131K Q8_0 KV cache to ~0.85 GiB. A follow-up 3-arm tuning sweep showed --ubatch-size 1024 --threads-batch 16 lifts 32K/64K prefill +4.0% (4,021/3,740 tok/s) and mmproj-Q8_0 adds full 8-bit vision fidelity for +364 MiB VRAM while keeping 11,059 MiB solo free. Auxiliary projector and DFlash2 draft come from unsloth/Muse-Glimmer-1.5-30B-GGUF@3fd47b689ebdc2e160b537717cae869a85e1811a. Requires llama.cpp server-cuda build 13849 (commit 43f93ee8f) or newer for native --spec-type draft-dflash2."
+
+[recipe.fit]
+suited = ["single-gpu", "co-resident-media", "long-context", "vision", "tools", "speculative-decoding"]
+not_suited = ["automatic-promotion", "multi-gpu-tp"]
+rationale = "Delivered 9/9 eval preflight, 123/123 frozen coding behavioral checks (21/21 whole solutions), 115,185-token needle retrieval, +80.7% prose speedup and 4x-6x tool/needle/OCR speedup over no-spec control, +4.0% prefill from ubatch 1024, and zero-error simultaneous overlap with FLUX.2 Klein 4B FP8 on one RTX 5090."
+
+[recipe.sources]
+official = [
+  "https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/tree/3fd47b689ebdc2e160b537717cae869a85e1811a",
+  "https://github.com/ggml-org/llama.cpp/commit/43f93ee8f",
+]
+community = [
+  "https://huggingface.co/Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF/tree/9c0bbd09f5a4d2d5baca2af7220283a78ba0f01f",
+]
+
+[[recipe]]
+model = "Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-UD-Q4_K_XL-Vision-NoSpec-131K"
+status = "candidate"
+source = "2026-12-31 matched no-speculation control for Muse-Glimmer-1.5-30B UD-Q4_K_XL on RTX 5090"
+family = "muse-glimmer-1.5-moe-vl"
+total_params_b = 30
+
+[recipe.download]
+repo = "Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF"
+revision = "9c0bbd09f5a4d2d5baca2af7220283a78ba0f01f"
+volume = "llamacpp-models"
+cache_mount = "/models"
+require_complete_cache = true
+
+[recipe.hardware]
+gpu = "NVIDIA GeForce RTX 5090"
+arch = "sm_120"
+vram_total_gb = 32
+vram_note = "Measured steady 18,413 MiB and peak 18,593 MiB solo (13,595 MiB free), 2.22 GiB below the DFlash2 arm."
+
+[recipe.serve]
+engine = "llamacpp"
+image = "ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:da5e0495c64d7cf7c6ddded775d7c69c68c48c0ae1b2f6ced6235aa3446ad85e"
+entrypoint = ["/app/llama-server"]
+model_flag = "-m"
+model_path = "/models/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-UD-Q4_K_XL.gguf"
+quantization = "UD-Q4_K_XL (14.609 GiB, V3 weights) + Unsloth mmproj Q4_K_M (1.550 GiB); no draft; Q8_0 unified KV"
+context_tokens = 131072
+port = 8080
+health = "/health"
+startup_timeout_seconds = 600
+served_model_name = "muse-glimmer-1.5-30b-abliterated-ud-q4kxl-nospec"
+env = [
+  "CUDA_DEVICE_ORDER=PCI_BUS_ID",
+  "GGML_CUDA_GRAPH_OPT=1",
+]
+flags = [
+  "--alias muse-glimmer-1.5-30b-abliterated-ud-q4kxl-nospec",
+  "--mmproj /models/mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf",
+  "--fit off",
+  "--ctx-size 131072",
+  "--parallel 2",
+  "--kv-unified",
+  "--batch-size 2048",
+  "--ubatch-size 512",
+  "--threads 12",
+  "--threads-batch 12",
+  "--flash-attn on",
+  "--cache-type-k q8_0",
+  "--cache-type-v q8_0",
+  "--n-gpu-layers 999",
+  "--jinja",
+  "--temp 1.0",
+  "--top-p 0.95",
+  "--top-k 64",
+  "--metrics",
+  "--host 0.0.0.0",
+  "--port 8080",
+]
+note = "Matched no-speculation control holding checkpoint, vision projector, runtime image, KV dtype, context, and concurrency identical to the baseline DFlash2 arm."
+
+[recipe.fit]
+suited = ["single-gpu", "matched-control", "long-context", "vision", "tools"]
+not_suited = ["automatic-promotion", "multi-gpu-tp"]
+rationale = "Isolates the +2.22 GiB VRAM cost vs +80.7% prose and 4x-6x structured-decode speed gain of DFlash2 on identical weights and runtime."
+
+[recipe.sources]
+official = [
+  "https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/tree/3fd47b689ebdc2e160b537717cae869a85e1811a",
+  "https://github.com/ggml-org/llama.cpp/commit/43f93ee8f",
+]
+community = [
+  "https://huggingface.co/Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF/tree/9c0bbd09f5a4d2d5baca2af7220283a78ba0f01f",
+]
+
+[[recipe]]
+model = "Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-UD-Q3_K_XL-Vision-DFlash2-131K"
+status = "candidate"
+source = "2026-12-31 smaller-quant RTX 5090 co-resident challenger (UD-Q3_K_XL + vision + DFlash2)"
+family = "muse-glimmer-1.5-moe-vl"
+total_params_b = 30
+
+[recipe.download]
+repo = "Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF"
+revision = "9c0bbd09f5a4d2d5baca2af7220283a78ba0f01f"
+volume = "llamacpp-models"
+cache_mount = "/models"
+require_complete_cache = true
+
+[recipe.hardware]
+gpu = "NVIDIA GeForce RTX 5090"
+arch = "sm_120"
+vram_total_gb = 32
+vram_note = "Measured steady 19,053 MiB and peak 19,323 MiB solo (12,865 MiB free), freeing ~1.5 GiB additional VRAM vs UD-Q4_K_XL (24,738 MiB combined peak with CPU-encoder Klein 4B, 7,450 MiB free)."
+
+[recipe.serve]
+engine = "llamacpp"
+image = "ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:da5e0495c64d7cf7c6ddded775d7c69c68c48c0ae1b2f6ced6235aa3446ad85e"
+entrypoint = ["/app/llama-server"]
+model_flag = "-m"
+model_path = "/models/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-UD-Q3_K_XL.gguf"
+quantization = "UD-Q3_K_XL (13.146 GiB, V3 weights) + Unsloth mmproj Q4_K_M (1.550 GiB) + Unsloth DFlash2 draft Q4_K_M (1.755 GiB); Q8_0 unified KV"
+context_tokens = 131072
+port = 8080
+health = "/health"
+startup_timeout_seconds = 600
+served_model_name = "muse-glimmer-1.5-30b-abliterated-ud-q3kxl-dflash2"
+env = [
+  "CUDA_DEVICE_ORDER=PCI_BUS_ID",
+  "GGML_CUDA_GRAPH_OPT=1",
+]
+flags = [
+  "--alias muse-glimmer-1.5-30b-abliterated-ud-q3kxl-dflash2",
+  "--mmproj /models/mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf",
+  "--spec-draft-model /models/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf",
+  "--spec-type draft-dflash2",
+  "--spec-draft-n-max 15",
+  "--fit off",
+  "--ctx-size 131072",
+  "--parallel 2",
+  "--kv-unified",
+  "--batch-size 2048",
+  "--ubatch-size 512",
+  "--threads 12",
+  "--threads-batch 12",
+  "--flash-attn on",
+  "--cache-type-k q8_0",
+  "--cache-type-v q8_0",
+  "--n-gpu-layers 999",
+  "--jinja",
+  "--temp 1.0",
+  "--top-p 0.95",
+  "--top-k 64",
+  "--metrics",
+  "--host 0.0.0.0",
+  "--port 8080",
+]
+note = "Passed 9/9 preflight, 123/123 coding, and simultaneous Klein 4B overlap (including 0.98s/1.29s warm FP4-GPU encoder overlap at 29,430 MiB peak), but exhibited 3-bit reasoning-token inflation on short 4K prose (hitting the 512-token cap with finish_reason=length while UD-Q4_K_XL finished cleanly in 218 tokens). Retained as a VRAM-tight fallback challenger."
+
+[recipe.fit]
+suited = ["single-gpu", "co-resident-media", "vram-constrained", "vision", "tools"]
+not_suited = ["automatic-promotion", "multi-gpu-tp"]
+rationale = "Saves 1.50 GiB VRAM vs UD-Q4_K_XL for tighter co-residency envelopes, at the cost of reasoning verbosity on short prompts."
+
+[recipe.sources]
+official = [
+  "https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/tree/3fd47b689ebdc2e160b537717cae869a85e1811a",
+  "https://github.com/ggml-org/llama.cpp/commit/43f93ee8f",
+]
+community = [
+  "https://huggingface.co/Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF/tree/9c0bbd09f5a4d2d5baca2af7220283a78ba0f01f",
+]

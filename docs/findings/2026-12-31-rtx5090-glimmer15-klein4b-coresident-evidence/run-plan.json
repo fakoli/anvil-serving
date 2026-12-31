@@ -1,0 +1,39 @@
+{
+  "schema": "anvil-serving.benchmark-run-plan/v1",
+  "campaign_id": "2026-12-31-rtx5090-glimmer15-klein4b-coresident",
+  "objective": "Qualify an abliterated Muse-Glimmer-1.5-30B GGUF vision+tool secondary LLM and a co-resident FLUX.2 Klein 4B FP8 image worker running simultaneously on one 32 GiB RTX 5090 without mode switches or OOM.",
+  "arms": [
+    {
+      "id": "arm1b-q4kxl-dflash2",
+      "label": "UD-Q4_K_XL + mmproj-Q4_K_M + DFlash2 (n_max=15)",
+      "role": "selected-candidate"
+    },
+    {
+      "id": "arm2-q4kxl-nospec",
+      "label": "UD-Q4_K_XL + mmproj-Q4_K_M (no speculation)",
+      "role": "matched-nospec-control"
+    },
+    {
+      "id": "arm3-q3kxl-dflash2",
+      "label": "UD-Q3_K_XL + mmproj-Q4_K_M + DFlash2 (n_max=15)",
+      "role": "smaller-quant-challenger"
+    },
+    {
+      "id": "klein4b-cpuenc",
+      "label": "FLUX.2 Klein 4B FP8 + Qwen3-4B CPU text encoder (--cache-lru 1)",
+      "role": "selected-coresident-media"
+    },
+    {
+      "id": "klein4b-fp4gpu",
+      "label": "FLUX.2 Klein 4B FP8 + Qwen3-4B FP4 GPU text encoder",
+      "role": "diagnostic-media-arm"
+    }
+  ],
+  "hard_gates": [
+    "9/9 official anvil-serving eval preflight including long-tools (>100K measured tokens), image, and OCR",
+    "123/123 frozen coding behavioral checks and 21/21 whole solutions",
+    "Exact needle retrieval through 115K+ actual prompt tokens within 131,072 context",
+    "4/4 required llamacpp:* Prometheus metrics exposed on /metrics",
+    "Zero-error simultaneous overlap between LLM (tools + 4K prose + OCR) and FLUX.2 Klein 4B FP8 (512/768/1024) on one RTX 5090 with >= 3 GiB free VRAM margin"
+  ]
+}
