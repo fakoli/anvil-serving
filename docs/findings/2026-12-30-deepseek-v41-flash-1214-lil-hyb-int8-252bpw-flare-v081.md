@@ -45,7 +45,7 @@ Both arms ran on `Primary Node` (`2× RTX PRO 6000 Blackwell Max-Q`, 325 W enfor
 | Decode, C32 @ 64K | 1,613.5 | 1,559.5 (`467 ms` / `20 ms`) | −3.35% |
 | Decode, C32 @ 128K | 1,600.1 | 1,527.5 (`518 ms` / `20 ms`) | −4.54% |
 
-All `11/11` `standard/1` cells and `3/3` `C=32` cells completed with `0` errors, `0` loops, and `0` PCIe replays/AER errors.
+All `11/11` `standard/1` cells and `3/3` `C=32` cells completed with `0` errors and `0` loops.
 
 ## Prefix-cache, NVMe Engram, and use-case results
 
