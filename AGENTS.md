@@ -109,14 +109,17 @@ examples, tests, tickets, and raw evidence under `docs/findings/`.
   engine-specific flags, lifecycle, health/metrics parsing, and tuning in serve
   manifests, recipes, or bounded adapters; metadata may inform observability
   but never hidden selection, fallback, or substitution.
-- **Operate model candidates through recipes and Anvil Serving, not raw Docker.**
-  Record every reproducible candidate in a serve-recipe registry; start it with
-  `models recipes load`, then use `models recipes status`, `models recipes logs`,
-  and `models recipes unload` for its lifecycle. Use `serves` verbs for
-  manifest-owned deployments. Raw Docker is limited to the narrowest read-only
-  diagnosis when the product surface itself is broken; treat that as an
-  immediate product gap, create or update a `.tickets/` record, fix the Anvil
-  surface, and return to the managed command before continuing.
+- **Operate model candidates through recipes and Anvil Serving, not raw Docker or raw `hf download`.**
+  Record every reproducible candidate in a serve-recipe registry; download and
+  verify artifacts with `anvil-serving models recipes prepare` (or
+  `anvil-serving models pull`), never raw `hf download` or `huggingface-cli`.
+  Start candidates with `models recipes load`, then use `models recipes status`,
+  `models recipes logs`, and `models recipes unload` for their lifecycle. Use
+  `serves` verbs for manifest-owned deployments. Raw Docker is limited to the
+  narrowest read-only diagnosis when the product surface itself is broken; treat
+  any missing download or lifecycle support as an immediate product gap, create
+  or update a `.tickets/` record, fix the Anvil surface, and return to the
+  managed command before continuing.
 - **Prune infeasible recipes before expensive qualification.** Use
   `skills/anvil-serving-recipe-feasibility/SKILL.md` when model, draft, KV,
   context, concurrency, VRAM/RAM, quality-loss, or speed constraints can rule
