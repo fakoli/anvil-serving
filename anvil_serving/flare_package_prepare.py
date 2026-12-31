@@ -1,4 +1,4 @@
-"""Guarded, non-serving preparation for the pinned Flare qualification package."""
+"""Guarded, non-serving preparation for pinned Flare serve-recipe packages."""
 from __future__ import annotations
 
 import argparse
@@ -41,6 +41,13 @@ _STEP_LABEL = "anvil-serving.flare-package-preparation-step"
 _DOWNLOAD_TIMEOUT_SECONDS = 6 * 60 * 60
 _INSPECT_TIMEOUT_SECONDS = 180
 _CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{64}$")
+_REPO_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+_DIGEST_IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$")
+_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.safetensors$")
+_NAMESPACE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$")
+_FINGERPRINT_RE = re.compile(r"^[0-9a-f]{64}$")
+_VOLUME_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 _PATH_RE = re.compile(
     r"^/home/flare/\.cache/huggingface/hub/"
     + re.escape(REPO_FOLDER)
@@ -58,17 +65,65 @@ _PATH_RE = re.compile(
 )
 
 
+def _package_path_re(repo: str, revision: str, filename: str) -> re.Pattern[str]:
+    if repo == MODEL and revision == REVISION and filename == FILENAME:
+        return _PATH_RE
+    repo_folder = "models--" + repo.replace("/", "--")
+    return re.compile(
+        r"^/home/flare/\.cache/huggingface/hub/"
+        + re.escape(repo_folder)
+        + r"/(?:snapshots/"
+        + re.escape(revision)
+        + r"/"
+        + re.escape(filename)
+        + r"|flare-packages/"
+        + re.escape(revision)
+        + r"/"
+        + re.escape(filename)
+        + r"/"
+        + re.escape(filename)
+        + r")$"
+    )
+
+
+def _default_spec() -> dict:
+    return {
+        "model": MODEL,
+        "revision": REVISION,
+        "filename": FILENAME,
+        "image": IMAGE,
+        "persistent_home_volume": HOME_VOLUME,
+        "publisher_namespace": PUBLISHER_NAMESPACE,
+        "publisher_fingerprint": PUBLISHER_FINGERPRINT,
+    }
+
+
+def _spec_from_identity(identity: dict | None) -> dict:
+    if identity is None:
+        return _default_spec()
+    return {
+        "model": identity["model"],
+        "revision": identity["revision"],
+        "filename": identity["filename"],
+        "image": identity["image"],
+        "persistent_home_volume": identity["persistent_home_volume"],
+        "publisher_namespace": identity["publisher_namespace"],
+        "publisher_fingerprint": identity["publisher_fingerprint"],
+    }
+
+
 class PreparationError(ValueError):
     """A bounded preparation refusal or execution failure."""
 
 
-def _recipe_from_registry(path: str):
+def _recipe_from_registry(path: str, model: str | None = None):
+    selected_model = MODEL if model is None else model
     try:
         payload = tomllib.loads(Path(path).read_text(encoding="utf-8"))
-        recipe = serve_recipes.find_recipe(payload, MODEL)
+        recipe = serve_recipes.find_recipe(payload, selected_model)
     except (OSError, tomllib.TOMLDecodeError, serve_recipes.RecipeError) as exc:
         raise PreparationError("cannot read the selected serve-recipe registry") from exc
-    if recipe is None:
+    if recipe is None or recipe.get("model") != selected_model:
         raise PreparationError("the pinned Flare candidate is absent from the selected registry")
     try:
         serve_recipes.validate_recipe(recipe, require_loadable=True)
@@ -77,28 +132,39 @@ def _recipe_from_registry(path: str):
     return recipe
 
 
-def _publisher_pin(recipe: dict) -> tuple[str, str]:
+def _publisher_pin(recipe: dict, *, revision: str | None = None,
+                   strict_default: bool = True) -> tuple[str, str]:
     tokens = _recipe_flag_tokens(recipe)
     revisions = []
-    publisher = fingerprint = None
+    publishers = []
+    fingerprints = []
     for index, token in enumerate(tokens):
         if token == "--revision":
             revisions.append(tokens[index + 1] if index + 1 < len(tokens) else None)
         elif token.startswith("--revision="):
             revisions.append(token.partition("=")[2])
         elif token == "--dangerously-approve-key":
-            fingerprint = tokens[index + 1] if index + 1 < len(tokens) else None
+            fingerprints.append(tokens[index + 1] if index + 1 < len(tokens) else None)
         elif token.startswith("--dangerously-approve-key="):
-            fingerprint = token.partition("=")[2]
+            fingerprints.append(token.partition("=")[2])
         elif token == "--dangerously-accept-publisher":
-            publisher = tokens[index + 1] if index + 1 < len(tokens) else None
+            publishers.append(tokens[index + 1] if index + 1 < len(tokens) else None)
         elif token.startswith("--dangerously-accept-publisher="):
-            publisher = token.partition("=")[2]
-    if revisions != [REVISION]:
-        raise PreparationError("recipe must select the pinned Flare revision exactly once")
-    if publisher != PUBLISHER_NAMESPACE or fingerprint != PUBLISHER_FINGERPRINT:
-        raise PreparationError("recipe publisher approval pins do not match the qualification identity")
-    return publisher, fingerprint
+            publishers.append(token.partition("=")[2])
+    if strict_default:
+        if revisions != [REVISION]:
+            raise PreparationError("recipe must select the pinned Flare revision exactly once")
+        if (publishers != [PUBLISHER_NAMESPACE]
+                or fingerprints != [PUBLISHER_FINGERPRINT]):
+            raise PreparationError("recipe publisher approval pins do not match the qualification identity")
+        return PUBLISHER_NAMESPACE, PUBLISHER_FINGERPRINT
+    if revisions and revisions != [revision]:
+        raise PreparationError("recipe --revision flag must match download.revision when supplied")
+    if len(publishers) != 1 or not isinstance(publishers[0], str) or not _NAMESPACE_RE.fullmatch(publishers[0]):
+        raise PreparationError("recipe must declare one valid --dangerously-accept-publisher namespace")
+    if len(fingerprints) != 1 or not isinstance(fingerprints[0], str) or not _FINGERPRINT_RE.fullmatch(fingerprints[0]):
+        raise PreparationError("recipe must declare one valid 64-hex --dangerously-approve-key fingerprint")
+    return publishers[0], fingerprints[0]
 
 
 def _recipe_flag_tokens(recipe: dict) -> list[str]:
@@ -106,7 +172,9 @@ def _recipe_flag_tokens(recipe: dict) -> list[str]:
     if not isinstance(flags, list) or any(not isinstance(flag, str) for flag in flags):
         raise PreparationError("recipe serving flags are invalid")
     tokens = []
-    for flag in flags:
+    index = 0
+    while index < len(flags):
+        flag = flags[index]
         try:
             row = shlex.split(flag)
         except ValueError as exc:
@@ -119,7 +187,22 @@ def _recipe_flag_tokens(recipe: dict) -> list[str]:
         if name in {"--model", "--model-path", "--model-env", "--filename", "--package",
                     "--repository", "--repo", "--cache-dir", "--cache-path"}:
             raise PreparationError("recipe serving flags override the pinned Flare package selection")
+        if len(row) == 1 and "=" not in row[0] and index + 1 < len(flags):
+            nxt = flags[index + 1]
+            if not nxt.startswith("-"):
+                if not nxt or any(ord(ch) < 32 or ord(ch) == 127 for ch in nxt):
+                    raise PreparationError("recipe serving flags contain an invalid value")
+                try:
+                    nxt_row = shlex.split(nxt)
+                except ValueError as exc:
+                    raise PreparationError("recipe serving flags cannot be parsed safely") from exc
+                if len(nxt_row) != 1 or nxt_row[0].startswith("-"):
+                    raise PreparationError("recipe serving flags cannot add positional loader arguments")
+                tokens.extend([row[0], nxt_row[0]])
+                index += 2
+                continue
         tokens.extend(row)
+        index += 1
     return tokens
 
 
@@ -130,20 +213,78 @@ def _paths_overlap(first: str, second: str) -> bool:
         return False
 
 
-def validate_recipe_identity(recipe: dict) -> dict:
+def validate_recipe_identity(recipe: dict, *, filename: str | None = None) -> dict:
     """Refuse recipe drift before any Docker interaction."""
     download = recipe.get("download") or {}
     serve = recipe.get("serve") or {}
-    if recipe.get("model") != MODEL:
-        raise PreparationError("recipe model does not match the pinned Flare repository")
-    if download.get("repo") != MODEL or download.get("revision") != REVISION:
-        raise PreparationError("recipe repository and revision must match the immutable qualification pin")
-    if serve.get("engine") != "flare-2193455651794642" or serve.get("image") != IMAGE:
-        raise PreparationError("recipe engine and image must match the immutable Flare pins")
+    model = recipe.get("model")
+    if model == MODEL:
+        if filename is not None and filename != FILENAME:
+            raise PreparationError("filename does not match the pinned Flare qualification package")
+        if download.get("repo") != MODEL or download.get("revision") != REVISION:
+            raise PreparationError("recipe repository and revision must match the immutable qualification pin")
+        if serve.get("engine") != "flare-2193455651794642" or serve.get("image") != IMAGE:
+            raise PreparationError("recipe engine and image must match the immutable Flare pins")
+        if serve.get("entrypoint") != ["/usr/local/bin/flare", "run"]:
+            raise PreparationError("recipe loader must use the pinned native Flare run entrypoint")
+        if any(serve.get(key) is not None for key in ("model_path", "model_flag", "model_env")):
+            raise PreparationError("recipe must use its default model selection without loader overrides")
+        cache_mount = download.get("cache_mount", "/root/.cache/huggingface")
+        if not isinstance(cache_mount, str) or _paths_overlap(cache_mount, HOME_TARGET):
+            raise PreparationError("recipe download cache path overlaps the persistent Flare home")
+        volumes = serve.get("named_volumes")
+        if not isinstance(volumes, list):
+            raise PreparationError("recipe has no persistent Flare home volume")
+        home_mounts = []
+        for spec in volumes:
+            try:
+                volume_name, target, read_only = serve_recipes._parse_named_volume(spec)
+            except (serve_recipes.RecipeError, TypeError) as exc:
+                raise PreparationError("recipe contains an invalid named volume") from exc
+            if _paths_overlap(target, HOME_TARGET):
+                if target != HOME_TARGET or read_only:
+                    raise PreparationError("recipe has an overlapping or read-only Flare home mount")
+                home_mounts.append(volume_name)
+        if home_mounts != [HOME_VOLUME]:
+            raise PreparationError("recipe must mount the exact persistent Flare home volume")
+        tokens = _recipe_flag_tokens(recipe)
+        publisher_namespace, publisher_fingerprint = _publisher_pin(recipe, strict_default=True)
+        # Ensure the same managed loader builder sees the candidate repository as its sole default model.
+        try:
+            load_argv = serve_recipes.docker_run_argv(recipe)
+        except serve_recipes.RecipeError as exc:
+            raise PreparationError("recipe does not produce a valid managed Flare loader command") from exc
+        image_index = load_argv.index(IMAGE)
+        if load_argv[image_index + 1:image_index + 3] != ["run", MODEL]:
+            raise PreparationError("managed loader does not select the pinned repository by default")
+        if load_argv[image_index + 3:] != tokens:
+            raise PreparationError("managed loader flags differ from the pinned recipe flags")
+        return {
+            "model": MODEL,
+            "revision": REVISION,
+            "filename": FILENAME,
+            "image": IMAGE,
+            "persistent_home_volume": HOME_VOLUME,
+            "publisher_namespace": publisher_namespace,
+            "publisher_fingerprint": publisher_fingerprint,
+            "recipe_digest": serve_recipes.recipe_digest(recipe),
+        }
+
+    # Generalized path for any other immutable digest-pinned Flare recipe in --registry.
+    if not isinstance(model, str) or not _REPO_ID_RE.fullmatch(model):
+        raise PreparationError("recipe model must be an exact org/repo Hugging Face repository ID")
+    repo = download.get("repo")
+    revision = download.get("revision")
+    if repo != model or not isinstance(revision, str) or not _COMMIT_RE.fullmatch(revision):
+        raise PreparationError("recipe download.repo must match model and download.revision must be a 40-hex commit")
+    engine = serve.get("engine")
+    if not isinstance(engine, str) or not (engine == "flare" or engine.startswith("flare-")):
+        raise PreparationError("recipe engine must be a Flare runtime")
+    image = serve.get("image")
+    if not isinstance(image, str) or not _DIGEST_IMAGE_RE.fullmatch(image):
+        raise PreparationError("recipe serve.image must be pinned by an immutable @sha256 digest")
     if serve.get("entrypoint") != ["/usr/local/bin/flare", "run"]:
-        raise PreparationError("recipe loader must use the pinned native Flare run entrypoint")
-    if any(serve.get(key) is not None for key in ("model_path", "model_flag", "model_env")):
-        raise PreparationError("recipe must use its default model selection without loader overrides")
+        raise PreparationError("recipe loader must use the native Flare run entrypoint")
     cache_mount = download.get("cache_mount", "/root/.cache/huggingface")
     if not isinstance(cache_mount, str) or _paths_overlap(cache_mount, HOME_TARGET):
         raise PreparationError("recipe download cache path overlaps the persistent Flare home")
@@ -157,31 +298,47 @@ def validate_recipe_identity(recipe: dict) -> dict:
         except (serve_recipes.RecipeError, TypeError) as exc:
             raise PreparationError("recipe contains an invalid named volume") from exc
         if _paths_overlap(target, HOME_TARGET):
-            if target != HOME_TARGET or read_only:
-                raise PreparationError("recipe has an overlapping or read-only Flare home mount")
+            if target != HOME_TARGET or read_only or not _VOLUME_NAME_RE.fullmatch(volume_name):
+                raise PreparationError("recipe has an overlapping, invalid, or read-only Flare home mount")
             home_mounts.append(volume_name)
-    if home_mounts != [HOME_VOLUME]:
-        raise PreparationError("recipe must mount the exact persistent Flare home volume")
+    if len(home_mounts) != 1:
+        raise PreparationError("recipe must mount exactly one persistent Flare home volume at /home/flare")
+    home_volume = home_mounts[0]
     tokens = _recipe_flag_tokens(recipe)
-    _publisher_pin(recipe)
-    # Ensure the same managed loader builder sees the candidate repository as its sole default model.
+    publisher_namespace, publisher_fingerprint = _publisher_pin(
+        recipe, revision=revision, strict_default=False,
+    )
     try:
         load_argv = serve_recipes.docker_run_argv(recipe)
     except serve_recipes.RecipeError as exc:
         raise PreparationError("recipe does not produce a valid managed Flare loader command") from exc
-    image_index = load_argv.index(IMAGE)
-    if load_argv[image_index + 1:image_index + 3] != ["run", MODEL]:
-        raise PreparationError("managed loader does not select the pinned repository by default")
-    if load_argv[image_index + 3:] != tokens:
+    image_index = load_argv.index(image)
+    expected_prefix = ["run"]
+    if serve.get("model_flag"):
+        expected_prefix.append(serve["model_flag"])
+    if not serve.get("model_env"):
+        expected_prefix.append(serve.get("model_path", model))
+    if load_argv[image_index + 1:image_index + 1 + len(expected_prefix)] != expected_prefix:
+        raise PreparationError("managed loader arguments differ from the pinned recipe")
+    if load_argv[image_index + 1 + len(expected_prefix):] != tokens:
         raise PreparationError("managed loader flags differ from the pinned recipe flags")
+    selected_filename = filename
+    if selected_filename is None:
+        model_path = serve.get("model_path")
+        if isinstance(model_path, str) and model_path.strip():
+            selected_filename = Path(model_path).name
+        else:
+            selected_filename = "model.safetensors"
+    if not isinstance(selected_filename, str) or not _FILENAME_RE.fullmatch(selected_filename):
+        raise PreparationError("selected Flare package filename must be a safe .safetensors basename")
     return {
-        "model": MODEL,
-        "revision": REVISION,
-        "filename": FILENAME,
-        "image": IMAGE,
-        "persistent_home_volume": HOME_VOLUME,
-        "publisher_namespace": PUBLISHER_NAMESPACE,
-        "publisher_fingerprint": PUBLISHER_FINGERPRINT,
+        "model": model,
+        "revision": revision,
+        "filename": selected_filename,
+        "image": image,
+        "persistent_home_volume": home_volume,
+        "publisher_namespace": publisher_namespace,
+        "publisher_fingerprint": publisher_fingerprint,
         "recipe_digest": serve_recipes.recipe_digest(recipe),
     }
 
@@ -194,22 +351,26 @@ def build_container_argv(
     cidfile: str,
     package_path: str | None = None,
     publisher_profile_path: str | None = None,
+    spec: dict | None = None,
 ) -> list[str]:
     """Build a create argv; all Docker options precede the immutable image reference."""
+    pin = _spec_from_identity(spec)
     if action not in {"download", "inspect"} or step not in {"download", "inspect"}:
         raise PreparationError("unsupported Flare preparation action")
     if not re.fullmatch(r"[0-9a-f]{32}", operation_id):
         raise PreparationError("managed preparation operation identity is invalid")
     if not os.path.isabs(cidfile) or "," in cidfile:
         raise PreparationError("managed container ID file path is invalid")
-    if action == "inspect" and (not isinstance(package_path, str) or not _safe_package_path(package_path)):
+    if action == "inspect" and (
+        not isinstance(package_path, str) or not _safe_package_path(package_path, spec=pin)
+    ):
         raise PreparationError("download returned a package path outside the pinned Flare cache")
     if publisher_profile_path is not None and (
         not os.path.isabs(publisher_profile_path) or "," in publisher_profile_path
     ):
         raise PreparationError("public publisher profile mount path is invalid")
     network = "bridge" if action == "download" else "none"
-    home_mount = f"type=volume,source={HOME_VOLUME},target={HOME_TARGET}"
+    home_mount = f"type=volume,source={pin['persistent_home_volume']},target={HOME_TARGET}"
     if action == "inspect":
         home_mount += ",readonly"
     argv = [
@@ -227,9 +388,9 @@ def build_container_argv(
             "--mount",
             f"type=bind,source={publisher_profile_path},target=/run/anvil-flare-publishers.json,readonly",
         ])
-    argv.extend(["--entrypoint", "/usr/local/bin/flare", IMAGE])
+    argv.extend(["--entrypoint", "/usr/local/bin/flare", pin["image"]])
     if action == "download":
-        argv.extend(["download", MODEL, "--revision", REVISION, "--filename", FILENAME])
+        argv.extend(["download", pin["model"], "--revision", pin["revision"], "--filename", pin["filename"]])
     else:
         argv.extend(["inspect", "--json"])
         if publisher_profile_path is not None:
@@ -238,13 +399,16 @@ def build_container_argv(
     return argv
 
 
-def _safe_package_path(value: str) -> bool:
-    return len(value) <= 4096 and bool(_PATH_RE.fullmatch(value))
+def _safe_package_path(value: str, *, spec: dict | None = None) -> bool:
+    pin = _spec_from_identity(spec)
+    pattern = _package_path_re(pin["model"], pin["revision"], pin["filename"])
+    return len(value) <= 4096 and bool(pattern.fullmatch(value))
 
 
-def _validated_publisher_profile(path: str | None) -> bytes | None:
+def _validated_publisher_profile(path: str | None, *, spec: dict | None = None) -> bytes | None:
     if path is None:
         return None
+    pin = _spec_from_identity(spec)
     try:
         profile_path = Path(path).expanduser().resolve(strict=True)
         if not profile_path.is_file() or profile_path.stat().st_size > 65536:
@@ -268,13 +432,14 @@ def _validated_publisher_profile(path: str | None) -> bytes | None:
         development = profile.get("development", False)
         if (not isinstance(name, str) or not name or len(name) > 256
                 or any(ord(character) < 32 or ord(character) == 127 for character in name)
-                or not isinstance(namespace, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}", namespace)
+                or not isinstance(namespace, str) or not _NAMESPACE_RE.fullmatch(namespace)
                 or not isinstance(key, list) or len(key) != 32
                 or any(type(byte) is not int or not 0 <= byte <= 255 for byte in key)
                 or type(development) is not bool):
             raise PreparationError("public publisher profile contains an invalid identity")
         fingerprint = hashlib.sha256(bytes(key)).hexdigest()
-        if namespace == PUBLISHER_NAMESPACE and fingerprint == PUBLISHER_FINGERPRINT and not development:
+        if (namespace == pin["publisher_namespace"]
+                and fingerprint == pin["publisher_fingerprint"] and not development):
             matched = True
     if not matched:
         raise PreparationError("public publisher profile does not contain the exact pinned namespace and fingerprint")
@@ -316,7 +481,9 @@ def _read_cidfile(path: Path) -> str | None:
 def _inspect_projection(
     container_id: str, operation_id: str, step: str, *,
     publisher_profile_source: str | None = None, runner=subprocess.run,
+    spec: dict | None = None,
 ) -> dict:
+    pin = _spec_from_identity(spec)
     code, output, _stderr = _run_bounded(
         ["docker", "inspect", "--type", "container", "--format", "{{json .}}", container_id],
         timeout=30, runner=runner,
@@ -341,7 +508,7 @@ def _inspect_projection(
             or labels.get(_OPERATION_LABEL) != operation_id
             or labels.get(_STEP_LABEL) != step):
         raise PreparationError("Docker helper container labels do not prove operation ownership")
-    if config.get("Image") != IMAGE:
+    if config.get("Image") != pin["image"]:
         raise PreparationError("Docker helper container image reference differs from the pinned digest")
     image_id = row.get("Image")
     if not isinstance(image_id, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
@@ -360,7 +527,7 @@ def _inspect_projection(
         mount for mount in mounts
         if isinstance(mount, dict) and mount.get("Destination") == HOME_TARGET
     ]
-    if (len(home_mounts) != 1 or home_mounts[0].get("Name") != HOME_VOLUME
+    if (len(home_mounts) != 1 or home_mounts[0].get("Name") != pin["persistent_home_volume"]
             or home_mounts[0].get("RW") is not (step == "download")):
         raise PreparationError("Docker helper Flare home mount does not match the cache preservation plan")
     other_mounts = [mount for mount in mounts if mount not in home_mounts]
@@ -452,10 +619,11 @@ def _wait_for_owned_container(operation_id: str, step: str, *, runner=subprocess
 def _remove_owned_container(
     container_id: str, operation_id: str, step: str, *,
     publisher_profile_source: str | None = None, runner=subprocess.run,
+    spec: dict | None = None,
 ) -> None:
     _inspect_projection(
         container_id, operation_id, step,
-        publisher_profile_source=publisher_profile_source, runner=runner,
+        publisher_profile_source=publisher_profile_source, runner=runner, spec=spec,
     )
     code, _stdout, stderr = _run_bounded(
         ["docker", "rm", "--force", container_id], timeout=30, runner=runner
@@ -465,8 +633,8 @@ def _remove_owned_container(
 
 
 @contextmanager
-def _preparation_lock(lock_path: Path | None = None):
-    path = lock_path or Path(paths.config_path("locks", "flare-package-prepare-" + HOME_VOLUME))
+def _preparation_lock(lock_path: Path | None = None, *, home_volume: str = HOME_VOLUME):
+    path = lock_path or Path(paths.config_path("locks", "flare-package-prepare-" + home_volume))
     try:
         with _service_lock(path):
             yield
@@ -483,7 +651,9 @@ def _execute_container(
     runner=subprocess.run,
     clock=time.monotonic,
     sleep=time.sleep,
+    spec: dict | None = None,
 ) -> tuple[bytes, dict]:
+    pin = _spec_from_identity(spec)
     step = action
     cid = None
     with tempfile.TemporaryDirectory(prefix="anvil-flare-prepare-") as temporary_directory:
@@ -499,6 +669,7 @@ def _execute_container(
             action, operation_id=operation_id, step=step, cidfile=str(cidfile),
             package_path=package_path,
             publisher_profile_path=str(profile_path) if profile_path is not None else None,
+            spec=pin,
         )
         try:
             code, create_output, _create_error = _run_bounded(argv, timeout=180, runner=runner)
@@ -512,7 +683,7 @@ def _execute_container(
                 raise PreparationError("Docker did not create one ID-matched Flare preparation container")
             initial = _inspect_projection(
                 cid, operation_id, step,
-                publisher_profile_source=profile_source, runner=runner,
+                publisher_profile_source=profile_source, runner=runner, spec=pin,
             )
             start_code, _started, _start_error = _run_bounded(
                 ["docker", "start", cid], timeout=30, runner=runner
@@ -525,7 +696,7 @@ def _execute_container(
             while clock() < deadline:
                 projection = _inspect_projection(
                     cid, operation_id, step,
-                    publisher_profile_source=profile_source, runner=runner,
+                    publisher_profile_source=profile_source, runner=runner, spec=pin,
                 )
                 observed_running = observed_running or projection["observed_running"]
                 if projection["container_state"] in {"exited", "dead"}:
@@ -547,10 +718,10 @@ def _execute_container(
                         for stream in (logs, _log_error)
                     )
                     publisher_source = re.compile(
-                        r"cannot verify signing key " + re.escape(PUBLISHER_FINGERPRINT)
+                        r"cannot verify signing key " + re.escape(pin["publisher_fingerprint"])
                         + r": no embedded, remembered, or --publisher-keys profile names it \(publisher "
-                        + re.escape(PUBLISHER_NAMESPACE) + r" at "
-                        + re.escape(f"https://huggingface.co/{MODEL}") + r"\)"
+                        + re.escape(pin["publisher_namespace"]) + r" at "
+                        + re.escape(f"https://huggingface.co/{pin['model']}") + r"\)"
                     )
                     if any(publisher_source.fullmatch(line) for line in detail.splitlines()):
                         raise PreparationError(
@@ -570,6 +741,7 @@ def _execute_container(
                     cid, operation_id, step,
                     publisher_profile_source=profile_source,
                     runner=runner,
+                    spec=pin,
                 )
 
 
@@ -579,9 +751,12 @@ def _docker_pull(image: str, *, runner=subprocess.run):
         raise PreparationError("pinned Flare image acquisition failed")
 
 
-def _package_path(output: bytes) -> str:
+def _package_path(output: bytes, *, spec: dict | None = None) -> str:
     try:
-        candidates = [line.strip() for line in output.decode("utf-8").splitlines() if _safe_package_path(line.strip())]
+        candidates = [
+            line.strip() for line in output.decode("utf-8").splitlines()
+            if _safe_package_path(line.strip(), spec=spec)
+        ]
     except UnicodeDecodeError as exc:
         raise PreparationError("Flare download returned invalid bounded output") from exc
     if len(candidates) != 1:
@@ -613,7 +788,7 @@ def _inspect_receipt(output: bytes, *, package_path: str, identity: dict, helper
     if (publisher.get("namespace") != identity["publisher_namespace"]
             or publisher.get("fingerprint") != identity["publisher_fingerprint"]):
         raise PreparationError("verified package identity does not match the pinned publisher")
-    if package.get("official_source") != f"https://huggingface.co/{MODEL}":
+    if package.get("official_source") != f"https://huggingface.co/{identity['model']}":
         raise PreparationError("verified package source does not match the pinned repository")
     bytes_count = package.get("bytes")
     if type(bytes_count) is not int or bytes_count <= 0:
@@ -639,10 +814,11 @@ def _inspect_receipt(output: bytes, *, package_path: str, identity: dict, helper
 
 
 def prepare(recipe: dict, *, dry_run: bool, confirm: bool, publisher_profile: str | None = None,
-            runner=subprocess.run, memory_check=recipe_memory.check_host,
+            filename: str | None = None, runner=subprocess.run,
+            memory_check=recipe_memory.check_host,
             lock_path: Path | None = None, clock=time.monotonic, sleep=time.sleep) -> dict:
-    identity = validate_recipe_identity(recipe)
-    profile_data = _validated_publisher_profile(publisher_profile)
+    identity = validate_recipe_identity(recipe, filename=filename)
+    profile_data = _validated_publisher_profile(publisher_profile, spec=identity)
     if profile_data is not None and "," in tempfile.gettempdir():
         raise PreparationError("temporary profile mount path cannot be represented safely by Docker")
     admission_plan = {
@@ -663,10 +839,11 @@ def prepare(recipe: dict, *, dry_run: bool, confirm: bool, publisher_profile: st
         },
         "host_admission": admission_plan,
         "steps": [
-            ["docker", "pull", IMAGE],
-            ["docker", "create", "<bounded-no-GPU-download-container>", IMAGE,
-             "download", MODEL, "--revision", REVISION, "--filename", FILENAME],
-            ["docker", "create", "<read-only-network-none-inspect-container>", IMAGE,
+            ["docker", "pull", identity["image"]],
+            ["docker", "create", "<bounded-no-GPU-download-container>", identity["image"],
+             "download", identity["model"], "--revision", identity["revision"],
+             "--filename", identity["filename"]],
+            ["docker", "create", "<read-only-network-none-inspect-container>", identity["image"],
              "inspect", "--json", "<exact-revision-package-path>"],
         ],
         "publisher_profile": (
@@ -679,7 +856,7 @@ def prepare(recipe: dict, *, dry_run: bool, confirm: bool, publisher_profile: st
         return plan
     if not confirm:
         raise PreparationError("preparation changes the persistent package cache; pass --confirm or --dry-run")
-    with _preparation_lock(lock_path):
+    with _preparation_lock(lock_path, home_volume=identity["persistent_home_volume"]):
         _refuse_preexisting_helpers(runner=runner)
         try:
             memory_check({
@@ -690,15 +867,15 @@ def prepare(recipe: dict, *, dry_run: bool, confirm: bool, publisher_profile: st
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             raise PreparationError("host memory admission refused bounded Flare preparation") from exc
         host_admission = {**admission_plan, "decision": "passed", "check": "recipe_memory.check_host"}
-        _docker_pull(IMAGE, runner=runner)
+        _docker_pull(identity["image"], runner=runner)
         operation_id = uuid.uuid4().hex
         download_output, download_binding = _execute_container(
-            "download", operation_id, runner=runner, clock=clock, sleep=sleep,
+            "download", operation_id, runner=runner, clock=clock, sleep=sleep, spec=identity,
         )
-        path = _package_path(download_output)
+        path = _package_path(download_output, spec=identity)
         inspect_output, inspect_binding = _execute_container(
             "inspect", operation_id, package_path=path, publisher_data=profile_data,
-            runner=runner, clock=clock, sleep=sleep,
+            runner=runner, clock=clock, sleep=sleep, spec=identity,
         )
         return _inspect_receipt(
             inspect_output, package_path=path, identity=identity,
@@ -710,10 +887,14 @@ def prepare(recipe: dict, *, dry_run: bool, confirm: bool, publisher_profile: st
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="anvil-serving models recipes prepare",
-        description="Download and verify the pinned Flare package without starting a serving process.",
+        description="Download and verify a digest-pinned Flare serve-recipe package without starting a serving process.",
     )
-    parser.add_argument("model", help="exact qualification recipe model ID")
+    parser.add_argument("model", help="exact recipe model ID present in --registry")
     parser.add_argument("--registry", required=True, help="serve-recipe registry containing the pinned candidate")
+    parser.add_argument(
+        "--filename",
+        help="primary .safetensors filename inside the repository (defaults to serve.model_path basename or model.safetensors)",
+    )
     parser.add_argument(
         "--publisher-keys",
         help=("optional public Flare publisher.json profile; must contain the recipe's exact "
@@ -723,13 +904,12 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--dry-run", action="store_true", help="validate identity and print the offline plan")
     mode.add_argument("--confirm", action="store_true", help="download into the persistent Flare package cache")
     args = parser.parse_args(argv)
-    if args.model != MODEL:
-        parser.error("prepare is limited to the exact pinned Flare qualification recipe")
     try:
-        recipe = _recipe_from_registry(args.registry)
+        recipe = _recipe_from_registry(args.registry, model=args.model)
         receipt = prepare(
             recipe, dry_run=args.dry_run, confirm=args.confirm,
             publisher_profile=args.publisher_keys,
+            filename=args.filename,
         )
     except (PreparationError, serve_recipes.RecipeError) as exc:
         print(f"Flare package preparation failed: {exc}", file=sys.stderr)
