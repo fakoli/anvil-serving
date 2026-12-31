@@ -3721,8 +3721,8 @@
       }
     },
     "bench_command": [
-      "/data/apps/lil-bench-13ffdf58/llm-inference-bench/.venv/bin/python3",
-      "/data/apps/lil-bench-13ffdf58/llm-inference-bench/llm_decode_bench.py",
+      "<lil-bench-venv>/bin/python3",
+      "<lil-bench>/llm_decode_bench.py",
       "--host",
       "http://127.0.0.1:39362",
       "--model",

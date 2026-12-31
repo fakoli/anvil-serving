@@ -93,8 +93,8 @@
       "files": [
         {
           "path": "raw/lil-hyb-int8-252bpw-standard.json",
-          "sha256": "d466920f52a1623852917fd76c31087d033639333ec5f6bd7cb7c35a584a87c2",
-          "bytes": 160035
+          "sha256": "daf056e86c70bfe973e49914665ee7fff17e295d52c46e6221683243834673b7",
+          "bytes": 159958
         },
         {
           "path": "raw/lil-hyb-int8-252bpw-c32-probe.json",
