@@ -227,6 +227,45 @@ def test_orphan_ownership_requires_zone_membership(tmp_path: Path) -> None:
     assert report["orphans"]["ingress_hosts"] == []  # outside the zone: never ours
 
 
+def _tunnel_cname(name: str) -> dict:
+    return {"id": f"rec-{name}", "name": name, "content": f"{TUNNEL_ID}.cfargotunnel.com", "proxied": True}
+
+
+def test_core_connect_hosts_are_never_orphans(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    manifest = _manifest(tmp_path, ("a.example.test",))
+    core = ("auth.example.test", "control.example.test", "tunnel.example.test")
+    api = ScriptedCloudflare(
+        ingress=[{"hostname": host, "service": config.origin_service} for host in core],
+        dns={host: _tunnel_cname(host) for host in core},
+    )
+    report = edge.plan(config, manifest, fetch=api)
+    assert report["orphans"]["ingress_hosts"] == []
+    assert report["orphans"]["dns_hosts"] == []
+    edge.apply(config, manifest, confirm=True, retire_orphans=True, fetch=api)
+    routes = [rule.get("hostname") for rule in api.ingress if isinstance(rule, dict)]
+    for host in core:
+        assert host in routes
+        assert host in api.dns
+
+
+def test_shared_tunnel_foreign_service_host_keeps_its_dns(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    manifest = _manifest(tmp_path, ("a.example.test",))
+    foreign_name = "widget.example.test"
+    foreign = {"hostname": foreign_name, "service": "http://127.0.0.1:8446"}
+    api = ScriptedCloudflare(
+        ingress=[foreign],
+        dns={foreign_name: _tunnel_cname(foreign_name)},
+    )
+    report = edge.plan(config, manifest, fetch=api)
+    assert report["orphans"]["ingress_hosts"] == []
+    assert report["orphans"]["dns_hosts"] == []
+    edge.apply(config, manifest, confirm=True, retire_orphans=True, fetch=api)
+    assert foreign in api.ingress
+    assert foreign_name in api.dns
+
+
 # --- Greptile finding 2: partial mutations must be reported on failure -------
 
 

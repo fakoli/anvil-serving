@@ -159,6 +159,26 @@ def published_hosts(data: Mapping[str, object]) -> tuple[str, ...]:
     return tuple(sorted(hosts))
 
 
+def _reserved_hosts(data: Mapping[str, object]) -> frozenset[str]:
+    """Core Connect hosts that are preserved rather than edge-managed.
+
+    Their routes are derived by the deployment template, not by the published
+    connector resource list, so orphan inference from the shared origin service
+    must never classify them as withdrawn.
+    """
+    hosts: set[str] = set()
+    authelia = data.get("authelia")
+    if isinstance(authelia, Mapping) and isinstance(authelia.get("host"), str):
+        hosts.add(authelia["host"].lower())
+    gateway = data.get("gateway")
+    if isinstance(gateway, Mapping):
+        for key in ("control_host", "tunnel_host"):
+            value = gateway.get(key)
+            if isinstance(value, str):
+                hosts.add(value.lower())
+    return frozenset(hosts)
+
+
 def _token(config: EdgeConfig) -> str:
     token = os.environ.get(config.api_token_env, "")
     if not token:
@@ -259,12 +279,16 @@ def _managed_ingress(
 
 
 def _ingress_orphans(
-    config: EdgeConfig, hosts: tuple[str, ...], current: Mapping[str, object]
+    config: EdgeConfig,
+    hosts: tuple[str, ...],
+    current: Mapping[str, object],
+    reserved: frozenset[str] = frozenset(),
 ) -> tuple[str, ...]:
     """Hosts this tunnel still routes that the closed declaration withdrew.
 
     Ownership requires the configured zone AND this family's origin service, so
-    routes owned by other systems are never reported or retired.
+    routes owned by other systems are never reported or retired. Core Connect
+    hosts are preserved even though they use the same origin service.
     """
     managed = set(hosts)
     rules = current.get("ingress")
@@ -277,7 +301,7 @@ def _ingress_orphans(
             if not isinstance(hostname, str) or not hostname:
                 continue
             lowered = hostname.lower()
-            if lowered in managed or not _owned_zone_host(lowered, config.zone_name):
+            if lowered in managed or lowered in reserved or not _owned_zone_host(lowered, config.zone_name):
                 continue
             if rule.get("service") != config.origin_service:
                 continue
@@ -290,8 +314,23 @@ def _dns_orphans(
     config: EdgeConfig,
     zone_id: str,
     hosts: tuple[str, ...],
+    *,
+    ingress_rules: tuple[Mapping[str, object], ...] | list[object] = (),
+    reserved: frozenset[str] = frozenset(),
 ) -> tuple[tuple[str, ...], list[dict[str, object]]]:
-    """CNAME records still pointing at this tunnel for withdrawn hosts."""
+    """CNAME records still pointing at this tunnel for withdrawn hosts.
+
+    A hostname with a surviving ingress rule for another origin service is
+    preserved because the tunnel is shared with other systems. Core Connect
+    hosts are preserved for the same reason.
+    """
+    protected = set(reserved)
+    for rule in ingress_rules:
+        if not isinstance(rule, Mapping):
+            continue
+        hostname = rule.get("hostname")
+        if isinstance(hostname, str) and hostname and rule.get("service") != config.origin_service:
+            protected.add(hostname.lower())
     target = f"{config.tunnel_id}.cfargotunnel.com"
     records = _fetch_json(
         opener, config, "GET",
@@ -303,7 +342,7 @@ def _dns_orphans(
         if not isinstance(record, Mapping):
             continue
         name = str(record.get("name", "")).lower()
-        if not name or name in managed or not _owned_zone_host(name, config.zone_name):
+        if not name or name in managed or name in protected or not _owned_zone_host(name, config.zone_name):
             continue
         orphans.append({
             "id": str(record.get("id", "")),
@@ -353,6 +392,7 @@ def plan(
 
     data = manage.read_manifest(manifest_path)
     hosts = published_hosts(data)
+    reserved = _reserved_hosts(data)
     outside = [host for host in hosts if not _owned_zone_host(host, config.zone_name)]
     if outside:
         raise EdgeError(f"declared hosts outside the configured zone {config.zone_name}: {outside}")
@@ -367,8 +407,11 @@ def plan(
     )
     current_mapping = _tunnel_configuration(current_config)
     desired, preserved = _managed_ingress(config, hosts, current_mapping)
-    ingress_orphans = _ingress_orphans(config, hosts, current_mapping)
-    dns_orphan_hosts, _dns_orphan_records = _dns_orphans(fetch, config, zone_id, hosts)
+    ingress_orphans = _ingress_orphans(config, hosts, current_mapping, reserved)
+    dns_orphan_hosts, _dns_orphan_records = _dns_orphans(
+        fetch, config, zone_id, hosts,
+        ingress_rules=current_mapping.get("ingress") or (), reserved=reserved,
+    )
     dns_state = _dns_state(fetch, config, zone_id, hosts)
     ingress_changed = desired != current_mapping["ingress"]
     return {
@@ -427,11 +470,14 @@ def apply(
         ingress_change_needed = bool(report["ingress"]["changed"]) or (
             retire_orphans and bool(report["orphans"]["ingress_hosts"])
         )
-        if ingress_change_needed:  # type: ignore[index]
+        current_mapping: dict[str, object] | None = None
+        if ingress_change_needed or retire_orphans:
             current_config = _fetch_json(
                 fetch, config, "GET", f"/accounts/{config.account_id}/cfd_tunnel/{config.tunnel_id}/configurations"
             )
             current_mapping = _tunnel_configuration(current_config)
+        if ingress_change_needed:  # type: ignore[index]
+            assert current_mapping is not None
             desired, _ = _managed_ingress(config, hosts, current_mapping)
             if retire_orphans:
                 orphan_rules = set(report["orphans"]["ingress_hosts"])  # type: ignore[index]
@@ -483,7 +529,14 @@ def apply(
                 })
             applied.append(f"dns:{host}")
         if retire_orphans:
-            _, orphan_records = _dns_orphans(fetch, config, zone_id, hosts)
+            assert current_mapping is not None
+            from . import manage
+
+            reserved = _reserved_hosts(manage.read_manifest(manifest_path))
+            _, orphan_records = _dns_orphans(
+                fetch, config, zone_id, hosts,
+                ingress_rules=current_mapping.get("ingress") or (), reserved=reserved,
+            )
             for record in orphan_records:
                 _fetch_json(fetch, config, "DELETE", f"/zones/{zone_id}/dns_records/{record['id']}")
                 applied.append(f"dns_orphan_deleted:{record['name']}")
