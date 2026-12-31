@@ -380,15 +380,19 @@ packaged registry implicitly.
 
 ### Prepare a Flare package
 
-The pinned Flare qualification candidate has a guarded, non-serving preparation
-path. It downloads the exact model revision and primary package into the recipe's
-persistent Flare home volume under an 8 GiB RAM and 8 GiB RAM-plus-swap ceiling.
-It does not request GPU devices or start a serving process.
+Any digest-pinned Flare recipe in `--registry` has a guarded, non-serving
+preparation path. It derives the immutable repository, 40-hex commit revision,
+`@sha256`-pinned image, persistent `/home/flare` volume, publisher namespace,
+and 64-hex key fingerprint directly from the recipe, then downloads the primary
+package (defaulting to the basename of `serve.model_path`, `model.safetensors`,
+or `--filename`) into the recipe's persistent Flare home volume under an
+8 GiB RAM and 8 GiB RAM-plus-swap ceiling. It does not request GPU devices or
+start a serving process.
 
 ```bash
-anvil-serving models recipes prepare local-inference-lab/Qwen3.8-Flash-Next-FLARE \
+anvil-serving models recipes prepare OWNER/REPO \
   --registry "$FLARE_RECIPE_REGISTRY" --dry-run
-anvil-serving models recipes prepare local-inference-lab/Qwen3.8-Flash-Next-FLARE \
+anvil-serving models recipes prepare OWNER/REPO \
   --registry "$FLARE_RECIPE_REGISTRY" --confirm
 ```
 

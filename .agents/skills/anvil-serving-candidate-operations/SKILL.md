@@ -109,6 +109,12 @@ and [containment ticket](../../../.tickets/2026-09-17-recipe-host-memory-contain
 
 ## Select one lifecycle path
 
+Download and verify model artifacts through `anvil-serving models recipes prepare`
+(for digest-pinned Flare recipes) or `anvil-serving models pull`; never invoke
+raw `hf download` or `huggingface-cli` directly. If a managed download verb
+lacks support for a new recipe layout, record a product gap in `.tickets/` and
+fix the Anvil surface rather than falling back to raw HF CLI calls.
+
 Use recipe lifecycle for an isolated candidate:
 
 ```text

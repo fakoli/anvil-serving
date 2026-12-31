@@ -270,3 +270,64 @@ def test_accepted_public_profile_is_copied_mounted_read_only_and_cleaned(tmp_pat
 
 def self_action(fake, container_id):
     return fake.containers[container_id]["action"]
+
+
+def test_generalized_recipe_dry_run_and_validation_fail_closed():
+    alt_model = "example-org/Example-Flash-FLARE"
+    alt_rev = "1" * 40
+    alt_image = "example.test/flare@sha256:" + "c" * 64
+    alt_fp = "d" * 64
+    alt_recipe = {
+        "model": alt_model,
+        "download": {
+            "repo": alt_model,
+            "revision": alt_rev,
+            "volume": "/data/models/example-flash",
+            "cache_mount": "/models",
+        },
+        "serve": {
+            "engine": "flare",
+            "image": alt_image,
+            "entrypoint": ["/usr/local/bin/flare", "run"],
+            "model_path": "/models/model.safetensors",
+            "named_volumes": ["example-flare-home:/home/flare"],
+            "flags": [
+                "--dangerously-accept-publisher", "example-org",
+                "--dangerously-approve-key", alt_fp,
+            ],
+        },
+    }
+    plan = prepare.prepare(alt_recipe, dry_run=True, confirm=False)
+    assert plan["model"] == alt_model
+    assert plan["revision"] == alt_rev
+    assert plan["filename"] == "model.safetensors"
+    assert plan["image"] == alt_image
+    assert plan["persistent_home_volume"] == "example-flare-home"
+    assert plan["publisher_namespace"] == "example-org"
+    assert plan["publisher_fingerprint"] == alt_fp
+
+    # Override filename works when valid
+    plan_custom = prepare.prepare(alt_recipe, dry_run=True, confirm=False, filename="custom-tp2.safetensors")
+    assert plan_custom["filename"] == "custom-tp2.safetensors"
+
+    # Floating image tag refused
+    bad_image = json.loads(json.dumps(alt_recipe))
+    bad_image["serve"]["image"] = "example.test/flare:latest"
+    with pytest.raises(prepare.PreparationError, match="@sha256"):
+        prepare.validate_recipe_identity(bad_image)
+
+    # Non-40-hex revision refused
+    bad_rev = json.loads(json.dumps(alt_recipe))
+    bad_rev["download"]["revision"] = "main"
+    with pytest.raises(prepare.PreparationError, match="40-hex"):
+        prepare.validate_recipe_identity(bad_rev)
+
+    # Unsafe filename refused
+    with pytest.raises(prepare.PreparationError, match="filename"):
+        prepare.validate_recipe_identity(alt_recipe, filename="../evil.safetensors")
+
+    # Missing publisher key refused
+    bad_pub = json.loads(json.dumps(alt_recipe))
+    bad_pub["serve"]["flags"] = ["--dangerously-accept-publisher", "example-org"]
+    with pytest.raises(prepare.PreparationError, match="64-hex"):
+        prepare.validate_recipe_identity(bad_pub)
