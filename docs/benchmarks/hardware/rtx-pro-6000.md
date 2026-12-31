@@ -9,6 +9,10 @@ GPUs are unchanged. Every entry below dated before 2026-12-13 was measured with
 margins, including the 2026-12-05 `keep 128 GB` result, describe that earlier
 configuration and are not current limits. The following campaign used the larger memory.
 
+## 2026-12-30 — Flash 1214 LIL BVT-HYB-INT8 (2.52 bpw) on stock Flare v0.8.1
+
+Measured on the same two 96 GB Max-Q GPUs at `325 W` enforced each with `256 GB` host RAM (`246.6 GiB` usable). The [Flare v0.8.1 LIL 2.52 bpw finding](../../findings/2026-12-30-deepseek-v41-flash-1214-lil-hyb-int8-252bpw-flare-v081.md) promoted `local-inference-lab/DeepSeek-V4.1-Flash-1214-BVT-HYB-INT8-PoC-2.52bpw-FLARE@9d915a3a` (`DCP=2`, `C=32`, `9,291,520` pure-VRAM KV) with `112G` hybrid Engram (`2/4` shards / Table 0 `97.3 GiB` in RAM + `20,936 MiB` row cache, **`~80%` NVMe read cut**, `91.86%` Table 1 hit rate, `0` evictions) and `24G` host prefix cache (`21.0 GiB` / `83,409` slots; `100.0%` warm `32K C12` hit, `0.05 s` TTFT p50, `1,816` agg tok/s). Prefill `24,314 / 25,136` (`+3.3% / +5.9%`), `C8 @ 128K` `979.4` (`+21.9%`), `C1` `205.5–209.4`, `C16` `1,053.6–1,066.9`, `C32` `1,527.5–1,562.9` tok/s. Cgroup steady `147.7 GiB` (`168.0 GiB` cap, `0` swap), `63.9 GiB` `MemAvailable`. [Model dossier](../models/deepseek-v41-flash.md).
+
 ## 2026-12-23 — Flash 1214 BVT v3.1 (2.42 bpw) on patched Flare v0.7.10
 
 Measured on the same two 96 GB Max-Q GPUs at 300 W each with 256 GB host RAM.

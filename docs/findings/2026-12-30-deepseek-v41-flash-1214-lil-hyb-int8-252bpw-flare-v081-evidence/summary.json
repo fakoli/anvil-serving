@@ -1,0 +1,20 @@
+{
+  "schema": "anvil-serving.benchmark-decision-summary/v1",
+  "campaign_id": "2026-12-30-deepseek-v41-flash-1214-lil-hyb-int8-252bpw-flare-v081",
+  "date": "2026-12-30",
+  "decision": "current",
+  "promotion_state": "promoted",
+  "closure_status": "promoted_publication_pending",
+  "harness_convergence": "harness_convergence_pending",
+  "headline": "Stock HyperFlare v0.8.1 (#1594 closed) + LIL BVT-HYB-INT8 PoC 2.52 bpw promoted with 112G hybrid Engram (~80% NVMe read cut, 91.9% Table 1 row-cache hit, 0 evictions) and 24G host prefix cache (100% warm hit at 32K C12, 0.05s TTFT p50, 1,816 agg tok/s).",
+  "tradeoffs": [
+    "Prefill gained +3.3% (32K) and +5.9% (128K); C8 @ 128K gained +21.9%.",
+    "Pure-VRAM KV is 9.29M vs 19.11M on eidonix 2.42 bpw, offset by 21.0 GiB (83,409 slots) host prefix cache on v0.8.1.",
+    "Single-stream C1 decode was -8.6% to -11.0%, C16 -7.1% to -9.0%, and C32 -3.3% to -4.5% vs eidonix v0.8.0."
+  ],
+  "caveats": [
+    "Single LIL standard/1 run per arm.",
+    "Controlled-output strict policy failed word-count validation on 129-139 completion tokens; observe cells retain full latency/throughput.",
+    "Fleet harness convergence and cosmetic router metadata refresh remain pending recovery of an unrelated router container custody restart at 2026-12-31T11:58:43Z."
+  ]
+}

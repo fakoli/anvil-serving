@@ -1,0 +1,74 @@
+{
+  "schema": "anvil-serving.local-coding-agentic-eval/v1",
+  "model": "DeepSeek-V4.1-Flash",
+  "endpoint": "http://127.0.0.1:39362",
+  "passed": 4,
+  "total": 4,
+  "tasks": [
+    {
+      "task": "python_merge_intervals_fix",
+      "passed": true,
+      "elapsed_s": 0.49,
+      "finish_reason": "stop",
+      "usage": {
+        "prompt_tokens": 164,
+        "completion_tokens": 117,
+        "total_tokens": 281,
+        "prompt_tokens_details": {
+          "cached_tokens": 1
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 39
+        }
+      },
+      "error": null
+    },
+    {
+      "task": "anvil_review_timing_attack_json",
+      "passed": true,
+      "elapsed_s": 0.56,
+      "finish_reason": "stop",
+      "parsed": {
+        "severity": "high",
+        "bug_type": "timing_attack_non_constant_time_comparison",
+        "line": 3
+      },
+      "usage": {
+        "prompt_tokens": 114,
+        "completion_tokens": 101,
+        "total_tokens": 215,
+        "prompt_tokens_details": {
+          "cached_tokens": 1
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 74
+        }
+      },
+      "error": null
+    },
+    {
+      "task": "unified_diff_minimal_edit",
+      "passed": true,
+      "elapsed_s": 0.85,
+      "finish_reason": "stop",
+      "usage": {
+        "prompt_tokens": 82,
+        "completion_tokens": 201,
+        "total_tokens": 283,
+        "prompt_tokens_details": {
+          "cached_tokens": 1
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 152
+        }
+      }
+    },
+    {
+      "task": "multiturn_agentic_tools",
+      "passed": true,
+      "elapsed_s": 2.83,
+      "turns": 3,
+      "answer_preview": "**Failure count: 3** (17 passed, 3 failed).\n\nA couple of caveats worth flagging, since the outputs were inconsistent:\n\n1. **The first tool round returned no test output at all** \u2014 not even a summary l"
+    }
+  ]
+}

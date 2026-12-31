@@ -1,0 +1,58 @@
+{
+  "schema": "anvil-serving.benchmark-configuration/v1",
+  "date": "2026-12-30",
+  "updated_at": "2026-12-31",
+  "hardware": {
+    "role": "Primary Node",
+    "gpus": "2x NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (96 GiB each, sm_120, 325 W enforced)",
+    "host_ram": "256 GB ECC DDR5 (~246.6 GiB usable)"
+  },
+  "runtime": {
+    "engine": "HyperFlare v0.8.1 (stock official release)",
+    "image_digest": "sha256:edfc8d1440161b2794f7eec74f01ba6c2d54f7eba1fdca72067ec09aaad696dd",
+    "release_tarball_sha256": "a3b1895e2afe9a2a175982d11e4497de206c20569bd903d031473a90111bb44a",
+    "binary_sha256": "615a9deb3883c88387cca5b5e3cf5cf49f1f9b14f1c4e70df337b22fe85d2489",
+    "upstream_fix": "NVIDIA/hyperflare-inference#1594 closed"
+  },
+  "model": {
+    "repo": "local-inference-lab/DeepSeek-V4.1-Flash-1214-BVT-HYB-INT8-PoC-2.52bpw-FLARE",
+    "revision": "9d915a3a414eb0442c8fb33ed3d26b74ca0e65ce",
+    "deployment": "gb202-tp2-dcp2",
+    "publisher_namespace": "local-inference-lab",
+    "publisher_fingerprint": "937c0143f6856d3ee8ad164f62e3d804bd825d7a8750d0accb9a5849f703a8c1",
+    "quantization": "BVT-HYB-INT8 PoC 2.52 bpw (1,024-step QAD v2.1, INT8 fused-norm dense + BVT experts)",
+    "served_model_name": "DeepSeek-V4.1-Flash",
+    "context_tokens": 1048576,
+    "max_concurrency": 32,
+    "engram_dedup_note": "All 8 Engram shards (188.8 GiB) byte-for-byte SHA-256 identical to eidonix/BVT3 and hardlinked"
+  },
+  "flags": [
+    "--deployment gb202-tp2-dcp2",
+    "--gpus 0,1",
+    "--max-concurrency 32",
+    "--mtp-draft-tokens 7",
+    "--mtp-adaptive-verification",
+    "--scheduler-policy balanced",
+    "--embedding-table-storage disk",
+    "--embedding-table-cache-size 112G",
+    "--embedding-table-resident-scales",
+    "--embedding-table-workers 4",
+    "--prefix-cache-memory 24G",
+    "--kv-cache-limit memory",
+    "--kv-cache-extend off"
+  ],
+  "memory_containment": {
+    "cgroup_limit_gib": 168.0,
+    "cgroup_swap_gib": 0.0,
+    "host_memory_reserve_gib": 24.0,
+    "observed_cgroup_steady_gib": 147.7,
+    "observed_host_mem_available_gib": 63.9,
+    "oom_events": 0
+  },
+  "rollback": {
+    "model": "eidonix/DeepSeek-V4.1-Flash-1214-BVT3-2.42bpw-TP2-FLARE",
+    "revision": "0964e5b4d8fcbe3d648a5b34a80aaf27cc3e2fdb",
+    "runtime": "HyperFlare v0.8.0 (stock)",
+    "image_digest": "sha256:c76729b2108211fc3786da81e237e75a699d1fc04159cc78eb1a5553e98d98d5"
+  }
+}

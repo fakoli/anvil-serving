@@ -1,0 +1,115 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set-source/v1",
+  "output": "artifact-manifest.json",
+  "closed_inventory": true,
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 1 MiB",
+  "campaign": {
+    "id": "2026-12-30-deepseek-v41-flash-1214-lil-hyb-int8-252bpw-flare-v081",
+    "date": "2026-12-30",
+    "evidence_labels": [
+      "functional",
+      "capacity",
+      "quality"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "lil-bench-result/1",
+    "anvil-serving.c32-decode-probe/v1",
+    "anvil-serving.prefix-cache-capacity-extract/v1",
+    "anvil-serving.local-coding-agentic-eval/v1",
+    "anvil-serving.benchmark-decision-summary/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        "README.md"
+      ],
+      "reason": "Human index for the sanitized bundle."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        "source-registry.json"
+      ],
+      "reason": "Pinned model, runtime, issue, and local finding sources."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        "workloads.json"
+      ],
+      "reason": "Declared benchmark and use-case workloads."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        "run-plan.json",
+        "coverage-and-gaps.md"
+      ],
+      "reason": "Qualification gates, coverage, and gaps."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        "configuration.json"
+      ],
+      "reason": "Exact revisions, digests, flags, RAM bounds, and rollback pins."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        "raw/lil-hyb-int8-252bpw-standard.json",
+        "raw/lil-hyb-int8-252bpw-c32-probe.json",
+        "raw/capacity-prefix-cache.json",
+        "raw/v081-feature-probes.json",
+        "raw/thinking-budget-matrix.json",
+        "raw/coding-agentic-eval.json"
+      ],
+      "reason": "Sanitized native extracts for all benchmark and use-case runs."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        "friction-log.md"
+      ],
+      "reason": "Recorded tooling, tokenizer, and router-custody friction."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        "restoration.json"
+      ],
+      "reason": "Promoted state, rollback pin, and overnight router status."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        "summary.json",
+        "measurements.json"
+      ],
+      "reason": "Structured decision summary and matched comparison table."
+    },
+    {
+      "role": "publication-summary",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No separate social/compact copy requested."
+    }
+  ]
+}
