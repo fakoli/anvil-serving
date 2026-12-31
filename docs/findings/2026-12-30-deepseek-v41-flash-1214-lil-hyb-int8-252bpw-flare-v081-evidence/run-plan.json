@@ -1,0 +1,15 @@
+{
+  "schema": "anvil-serving.benchmark-run-plan/v1",
+  "gates": [
+    "direct_core_preflight",
+    "direct_vision_ocr",
+    "quality_3x_32k_effort_low",
+    "lil_standard_1_no_upload",
+    "c32_sustained_decode_probe",
+    "feature_and_prefix_cache_probes",
+    "long_context_112k_tools_streaming_responses",
+    "capacity_unique_and_shared_32k",
+    "thinking_budget_loop_resistance_matrix",
+    "coding_agentic_eval"
+  ]
+}

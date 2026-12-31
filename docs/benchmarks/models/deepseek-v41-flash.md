@@ -4,16 +4,16 @@
 
 ## Current status and review date
 
-!!! info "Decision snapshot · 2026-12-23"
+!!! info "Decision snapshot · 2026-12-30"
 
-    - **Product role** — `eidonix` Flash 1214 `BVT v3.1` (`2.42 bpw`) on patched Flare `v0.7.10` replaced `TrellisMX 2.35 bpw` QAD on Flare `v0.7.7` for the primary deployment.
-    - **Selected configuration** — Patched Flare `v0.7.10` (`94820e10a3` + `22ca7b2d8b` `cache_gpu_n`/`cache_host_n` timing patch), `eidonix` BVT3 (`0964e5b4`, `DCP=2` TP2), `C=32`, `--kv-cache-limit memory --kv-cache-extend off`, disk Engram `64G` (`4` workers, resident scales), host prefix cache `64G`, balanced scheduler, and adaptive MTP-7 on two RTX PRO 6000 Max-Q GPUs with 256 GB host RAM.
-    - **Evidence and bounded result** — Matched LIL `standard/1` (`C=1` `+9.0%` to `+12.3%`, `C=8`/`C=16` `+34.7%` to `+40.1%` vs Dec 20 `v0.7.7`, `11/11`, `0` errors), `C=32` sustained decode (`1,525.3 / 1,502.0 / 1,500.2 tok/s` at `0K/64K/128K`), `+84.9%` pure-VRAM KV (`18,961,664` tokens), `9/9` repeated `32K` quality, vision/OCR, and `cache_salt` + `cache_gpu_n`/`cache_host_n` isolation smoke. Closes upstream `#1277`.
-    - **Decision** — `eidonix` BVT3 on patched Flare `v0.7.10` `current`, `promoted` with owner approval; Dec 20 `v0.7.7` QAD retained as `rollback`; `WARMIND` BVT3.1 DUO v3.5 retained as `challenger`, `no-promotion`.
-    - **Important limitation** — Single `standard/1` run per arm; LIL `standard/1`, `C=32`, and `3× 32K` quality ran on stock `v0.7.10` before rebasing the 14-line timing patch (validated via unit tests and live smoke); broad coding/SWE benchmarks were not re-run in this window; fleet provisioning remains `harness_convergence_pending`.
-    - **Evidence cutoff and review date** — 2026-12-23.
+    - **Product role** — `local-inference-lab/DeepSeek-V4.1-Flash-1214-BVT-HYB-INT8-PoC-2.52bpw-FLARE@9d915a3a` (`gb202-tp2-dcp2`, `C=32`, 1,024-step QAD v2.1) on stock HyperFlare `v0.8.1` (`#1594` closed) replaced `eidonix` BVT3 `2.42 bpw` on `v0.8.0` for the primary deployment.
+    - **Selected configuration** — Stock HyperFlare `v0.8.1` (`sha256:edfc8d14...`), `112G` hybrid Engram (`2/4` shards / Table 0 `97.3 GiB` in RAM + `20,936 MiB` row cache for Table 1, RAM scales, `4` workers), **`24G` host prefix cache** (`21.0 GiB` / `83,409` slots + `3.0 GiB` CPU inputs), `--kv-cache-limit memory --kv-cache-extend off` (`9,291,520` pure-VRAM KV), `168 GiB` zero-swap cgroup cap (`63.9 GiB` `MemAvailable`), adaptive MTP-7, balanced scheduler, `325 W/GPU`.
+    - **Evidence and bounded result** — `~80%` NVMe Engram read reduction (`74.2 GiB/7h` ≈ `~254.6 GiB/day` vs `~1.26 TB/day`, `91.86%` Table 1 row-cache hit rate, `0` evictions); `100.0%` warm `32K C12` hit (`0.05 s` TTFT p50, `1,816` agg tok/s, `0` drops/holds); prefill `+3.3% / +5.9%`, `C8 @ 128K` `+21.9%`, `C1` `−8.6%..−11.0%`, `C16` `−7.1%..−9.0%`, `C32` `1,527.5–1,562.9 tok/s` (`−3.3%..−4.5%`); `112,802`-tok tool call, `9/9` `32K` quality, vision/OCR, `4/4` coding/agentic eval, `thinking_token_budget` matrix, and `+0` sampling clamp fix.
+    - **Decision** — `current`, `promoted`; Dec 29 `v0.8.0` `eidonix` BVT3 `2.42 bpw` retained as `rollback`.
+    - **Important limitation** — Single `standard/1` run per arm; `strict` controlled-output policy failed word-count validation on `129–139` tokens (`observe` cells retained); fleet convergence and cosmetic router metadata refresh pending recovery of an unrelated router custody loop at `2026-12-31T11:58:43Z`.
+    - **Evidence cutoff and review date** — 2026-12-31.
 
-[Flare v0.7.10 BVT3 comparison](../../findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710.md) · [Flare v0.7.7 upgrade](../../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077.md) · [QAD comparison](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md) · [Earlier 1214 campaign](../../findings/2026-12-15-deepseek-v41-flash-1214.md)
+[Flare v0.8.1 LIL 2.52 bpw comparison](../../findings/2026-12-30-deepseek-v41-flash-1214-lil-hyb-int8-252bpw-flare-v081.md) · [Flare v0.7.10 BVT3 comparison](../../findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710.md) · [Flare v0.7.7 upgrade](../../findings/2026-12-20-deepseek-v41-flash-1214-qad-flare-v077.md) · [QAD comparison](../../findings/2026-12-17-deepseek-v41-flash-1214-qad.md) · [Earlier 1214 campaign](../../findings/2026-12-15-deepseek-v41-flash-1214.md)
 
 <!-- benchmark-records:metrics:2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710 -->
 

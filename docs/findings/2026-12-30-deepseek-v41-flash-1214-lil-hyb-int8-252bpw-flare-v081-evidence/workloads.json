@@ -1,0 +1,12 @@
+{
+  "schema": "anvil-serving.benchmark-workloads/v1",
+  "workloads": [
+    "lil-bench 1.7.1 standard/1 (--no-upload)",
+    "llm_decode_bench C=32 @ 0K/64K/128K (30s each)",
+    "capacity unique 4K C16 (40 req, observe, canaries)",
+    "capacity shared 32K C12 cold + warm (24 req each, observe)",
+    "eval preflight needle 128K + long-tools 112K + streaming-tools + tool-result + responses",
+    "thinking_token_budget matrix (low, medium, medium+4096, high+8192)",
+    "bounded coding, cold review JSON, unified diff, and 3-turn agentic tool eval (4/4)"
+  ]
+}

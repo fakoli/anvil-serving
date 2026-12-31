@@ -1,0 +1,84 @@
+{
+  "cache_salt_and_host_tier": {
+    "ok": true,
+    "cold": {
+      "status": 200,
+      "elapsed_s": 0.3062,
+      "cache_n": 0,
+      "prompt_n": 6254,
+      "prompt_tokens": 6254,
+      "cached_tokens": 0,
+      "reply": "READY"
+    },
+    "warm": {
+      "status": 200,
+      "elapsed_s": 0.0273,
+      "cache_n": 6254,
+      "prompt_n": 0,
+      "prompt_tokens": 6254,
+      "cached_tokens": 6254,
+      "reply": "READY"
+    },
+    "isolated": {
+      "status": 200,
+      "elapsed_s": 0.3017,
+      "cache_n": 0,
+      "prompt_n": 6254,
+      "prompt_tokens": 6254,
+      "cached_tokens": 0,
+      "reply": "READY"
+    },
+    "host_cache_slots_total": 83409.0,
+    "host_cache_memory_bytes": 183287808.0,
+    "host_cache_dropped_delta": 0.0,
+    "host_cache_held_delta": 0.0,
+    "clamp_temp_delta": 0.0,
+    "clamp_top_p_delta": 0.0
+  },
+  "remote_compaction_v2": {
+    "ok": true,
+    "step1_status": 200,
+    "encrypted_content_prefix": "flare-compaction-v1:eyJ2",
+    "encrypted_content_len": 660,
+    "step2_status": 200,
+    "step2_answer": "Project Zephyr uses port **44123** and code word **MAPLE-77**."
+  },
+  "dsml_tool_choice": {
+    "ok": true,
+    "required": {
+      "status": 200,
+      "tool_calls_count": 1,
+      "error": null
+    },
+    "named": {
+      "status": 200,
+      "expected_name": "get_time",
+      "actual_name": "get_time",
+      "error": null
+    }
+  },
+  "thinking_token_budget": {
+    "ok": true,
+    "status": 200,
+    "finish_reason": "stop",
+    "content_len": 1451,
+    "content_preview": "We need find all positive integer pairs \\((x,y)\\) with  \n\\[\n1\\le x\\le y\\le 15\n\\]\nsuch that \\(x^2+y^2\\) is a perfect square.\n\nA systematic way is to test by hypotenuse \\(c=\\sqrt{x^2+y^2}\\). Since \\(y\\l",
+    "reasoning_len": 778,
+    "usage": {
+      "prompt_tokens": 82,
+      "completion_tokens": 862,
+      "total_tokens": 944,
+      "prompt_tokens_details": {
+        "cached_tokens": 1
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 256
+      }
+    },
+    "cuts_before": 0.0,
+    "cuts_after": 1.0,
+    "cuts_delta": 1.0,
+    "error": null
+  },
+  "all_ok": true
+}

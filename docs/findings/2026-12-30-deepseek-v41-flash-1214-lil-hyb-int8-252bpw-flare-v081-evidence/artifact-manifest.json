@@ -1,0 +1,178 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set/v1",
+  "campaign": {
+    "id": "2026-12-30-deepseek-v41-flash-1214-lil-hyb-int8-252bpw-flare-v081",
+    "date": "2026-12-30",
+    "evidence_labels": [
+      "functional",
+      "capacity",
+      "quality"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "lil-bench-result/1",
+    "anvil-serving.c32-decode-probe/v1",
+    "anvil-serving.prefix-cache-capacity-extract/v1",
+    "anvil-serving.local-coding-agentic-eval/v1",
+    "anvil-serving.benchmark-decision-summary/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "49d362577793cc116be5041b8ee7f598a388e9d8825cff8d50f1a798a357c106",
+          "bytes": 1326
+        }
+      ],
+      "reason": "Human index for the sanitized bundle."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        {
+          "path": "source-registry.json",
+          "sha256": "708b56b018d2f299c9df94bc29affcad0a12e63746e12bfc85cbadd6b02be637",
+          "bytes": 775
+        }
+      ],
+      "reason": "Pinned model, runtime, issue, and local finding sources."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        {
+          "path": "workloads.json",
+          "sha256": "c2f81065fc971b978ce289b7bc7ed21228e39bb783ae45b6361e014b3d589330",
+          "bytes": 562
+        }
+      ],
+      "reason": "Declared benchmark and use-case workloads."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        {
+          "path": "run-plan.json",
+          "sha256": "a3ea6a97a43df10fbd6118fa2625c10d564b7fd0733e0be7dc14e00a8efd61ef",
+          "bytes": 425
+        },
+        {
+          "path": "coverage-and-gaps.md",
+          "sha256": "9744b19651e13a9befc7b56cc6fbd5fec3f93aa9d117cdf1357214a374f1788d",
+          "bytes": 1091
+        }
+      ],
+      "reason": "Qualification gates, coverage, and gaps."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        {
+          "path": "configuration.json",
+          "sha256": "92224fc5d1baa02522ad50d0b785d7214df190691a7b23e7b38c096990a94a10",
+          "bytes": 2408
+        }
+      ],
+      "reason": "Exact revisions, digests, flags, RAM bounds, and rollback pins."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        {
+          "path": "raw/lil-hyb-int8-252bpw-standard.json",
+          "sha256": "d466920f52a1623852917fd76c31087d033639333ec5f6bd7cb7c35a584a87c2",
+          "bytes": 160035
+        },
+        {
+          "path": "raw/lil-hyb-int8-252bpw-c32-probe.json",
+          "sha256": "804521435881df7cf7528bbdb4162f4c7da1b1cd11321d65f399a51885bb0778",
+          "bytes": 1189
+        },
+        {
+          "path": "raw/capacity-prefix-cache.json",
+          "sha256": "b324bcffa5e79653aab8bd29bf263603aecdc435204d6abf23e456e6f263dc8d",
+          "bytes": 1343
+        },
+        {
+          "path": "raw/v081-feature-probes.json",
+          "sha256": "8b28142262be5100340c50d3908276d3ce205f8165dc33799b035d4c758467b1",
+          "bytes": 2152
+        },
+        {
+          "path": "raw/thinking-budget-matrix.json",
+          "sha256": "ed06ebbd09654024b7ae31079070bcb97aac9cf72339fe1b1d5c7c6ed843699f",
+          "bytes": 1201
+        },
+        {
+          "path": "raw/coding-agentic-eval.json",
+          "sha256": "39848335679e52c0fd01b86a268495058a47057c45752d34dda925726ee95b53",
+          "bytes": 1951
+        }
+      ],
+      "reason": "Sanitized native extracts for all benchmark and use-case runs."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        {
+          "path": "friction-log.md",
+          "sha256": "95c6afeb4a8e34dad3cab6c22698d9d59ae7b7a166cad7ddc26ddf6a4d282f44",
+          "bytes": 994
+        }
+      ],
+      "reason": "Recorded tooling, tokenizer, and router-custody friction."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        {
+          "path": "restoration.json",
+          "sha256": "dd3779778b5c142479d819268796792183bcf86c900b5e720e149609beebe874",
+          "bytes": 807
+        }
+      ],
+      "reason": "Promoted state, rollback pin, and overnight router status."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        {
+          "path": "summary.json",
+          "sha256": "7924d3cd9d449584a69266c3e8e2d2f5cd12f65d240d1b4b61ac2075fc6879c4",
+          "bytes": 1317
+        },
+        {
+          "path": "measurements.json",
+          "sha256": "cc5a5859613649e8ee6260675805144381d346962290e1d236ce0b9947552c54",
+          "bytes": 3799
+        }
+      ],
+      "reason": "Structured decision summary and matched comparison table."
+    },
+    {
+      "role": "publication-summary",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No separate social/compact copy requested."
+    }
+  ],
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 1 MiB",
+  "generated_from": "artifact-manifest-source.json"
+}

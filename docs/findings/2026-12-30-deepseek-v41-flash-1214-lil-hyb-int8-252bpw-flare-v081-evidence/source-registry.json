@@ -1,0 +1,25 @@
+{
+  "schema": "anvil-serving.benchmark-source-registry/v1",
+  "sources": [
+    {
+      "id": "lil-252bpw-core",
+      "type": "official-model",
+      "url": "https://huggingface.co/local-inference-lab/DeepSeek-V4.1-Flash-1214-BVT-HYB-INT8-PoC-2.52bpw-FLARE/tree/9d915a3a414eb0442c8fb33ed3d26b74ca0e65ce"
+    },
+    {
+      "id": "hyperflare-v081",
+      "type": "official-runtime",
+      "url": "https://github.com/NVIDIA/hyperflare-inference/releases/tag/v0.8.1"
+    },
+    {
+      "id": "hyperflare-1594",
+      "type": "upstream-issue",
+      "url": "https://github.com/NVIDIA/hyperflare-inference/issues/1594"
+    },
+    {
+      "id": "prior-bvt3-v0710",
+      "type": "local-finding",
+      "url": "../2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710.md"
+    }
+  ]
+}
