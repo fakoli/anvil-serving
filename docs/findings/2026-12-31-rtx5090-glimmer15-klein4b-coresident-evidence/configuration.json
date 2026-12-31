@@ -1,0 +1,82 @@
+{
+  "schema": "anvil-serving.benchmark-configuration/v1",
+  "campaign_id": "2026-12-31-rtx5090-glimmer15-klein4b-coresident",
+  "hardware": {
+    "node": "Secondary Node",
+    "os": "Windows 11 + Docker Desktop WSL2 (72 GiB WSL2 cap)",
+    "cpu": "AMD Ryzen 9 9950X3D2 (16C/32T)",
+    "ram_gib": 93.675,
+    "gpu": "1x NVIDIA GeForce RTX 5090",
+    "arch": "sm_120",
+    "vram_total_mib": 32607,
+    "driver_version": "621.47"
+  },
+  "llm": {
+    "engine": "llamacpp",
+    "engine_version": "1.2.0-dev-b13849-43f93ee8f",
+    "image": "ghcr.io/ggml-org/llama.cpp@sha256:da5e0495c64d7cf7c6ddded775d7c69c68c48c0ae1b2f6ced6235aa3446ad85e",
+    "architecture_kv_geometry": {
+      "total_layers": 52,
+      "swa_2048_layers": 39,
+      "full_attention_layers": 13,
+      "num_key_value_heads": 2,
+      "head_dim": 128,
+      "kv_131k_q8_0_gib_est": 0.85
+    },
+    "checkpoints": {
+      "ud_q4_k_xl": {
+        "repo": "Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF",
+        "revision": "9c0bbd09f5a4d2d5baca2af7220283a78ba0f01f",
+        "file": "Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-UD-Q4_K_XL.gguf",
+        "size_gib": 14.609,
+        "sha256": "4dedf13368f3486c4d59d6130f627ed265e86f38dc4c468618f63f823d239ce9"
+      },
+      "ud_q3_k_xl": {
+        "repo": "Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF",
+        "revision": "9c0bbd09f5a4d2d5baca2af7220283a78ba0f01f",
+        "file": "Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-UD-Q3_K_XL.gguf",
+        "size_gib": 13.146,
+        "sha256": "3fb62f5ffdc41bafa5a6674fc6ff3825f44f005dc46c89fc859dc7e58e83914c"
+      },
+      "mmproj_q4_k_m": {
+        "repo": "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+        "revision": "3fd47b689ebdc2e160b537717cae869a85e1811a",
+        "file": "mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf",
+        "size_gib": 1.55
+      },
+      "dflash_q4_k_m": {
+        "repo": "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+        "revision": "3fd47b689ebdc2e160b537717cae869a85e1811a",
+        "file": "dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf",
+        "size_gib": 1.755
+      }
+    },
+    "selected_contract": {
+      "served_model_name": "muse-glimmer-1.5-30b-abliterated-ud-q4kxl-dflash2",
+      "context_limit": 131072,
+      "max_output_tokens": 16384,
+      "max_concurrency": 2,
+      "kv_cache_dtype": "q8_0",
+      "kv_unified": true,
+      "speculation": "draft-dflash2 (--spec-draft-n-max 15)",
+      "modalities": ["text", "image"],
+      "images_per_request": 4,
+      "video_per_request": 0,
+      "metrics_enabled": true
+    }
+  },
+  "media": {
+    "engine": "ComfyUI",
+    "release": "v0.35.2",
+    "revision": "85eecc613aac153c2a3dfd6322434597c048ea05",
+    "base_image_digest": "sha256:c7bef1de5e5a611a446a2b7f8a3483cf8e870cfbb4ec38cdfa6de2b9b5c14da0",
+    "workflow_id": "image.flux2-klein-4b-fp8-v1",
+    "text_encoder_default": "qwen_3_4b.safetensors (CPU device)",
+    "text_encoder_diagnostic": "qwen_3_4b_fp4_flux2.safetensors (GPU device)",
+    "diffusion_model": "flux-2-klein-4b-fp8.safetensors (3.791 GiB)",
+    "vae": "flux2-vae.safetensors (0.313 GiB)",
+    "cache_policy": "--cache-lru 1 --disable-pinned-memory --reserve-vram 1",
+    "container_mem_limit": "24g",
+    "vram_reservation_mib": 8192
+  }
+}

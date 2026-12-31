@@ -1,0 +1,59 @@
+{
+  "schema": "anvil-serving.benchmark-source-registry/v1",
+  "campaign_id": "2026-12-31-rtx5090-glimmer15-klein4b-coresident",
+  "observed_date": "2026-12-31",
+  "sources": [
+    {
+      "id": "kujirachan-glimmer15-abliterated-v2-gguf",
+      "kind": "model-weights",
+      "evidence_type": "local-verified",
+      "url": "https://huggingface.co/Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF/tree/9c0bbd09f5a4d2d5baca2af7220283a78ba0f01f",
+      "revision": "9c0bbd09f5a4d2d5baca2af7220283a78ba0f01f",
+      "published_or_updated": "2026-12-29",
+      "notes": "V3 abliterated GGUF weights (UD-Q4_K_XL 14.609 GiB and UD-Q3_K_XL 13.146 GiB); SHA-256 verified against upstream SHA256SUMS.txt."
+    },
+    {
+      "id": "unsloth-glimmer15-gguf",
+      "kind": "auxiliary-weights",
+      "evidence_type": "local-verified",
+      "url": "https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/tree/3fd47b689ebdc2e160b537717cae869a85e1811a",
+      "revision": "3fd47b689ebdc2e160b537717cae869a85e1811a",
+      "published_or_updated": "2026-12-28",
+      "notes": "Vision projector (mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf, 1.550 GiB) and DFlash2 speculative draft (dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf, 1.755 GiB)."
+    },
+    {
+      "id": "llamacpp-server-cuda-b13849",
+      "kind": "runtime-image",
+      "evidence_type": "local-verified",
+      "url": "https://github.com/ggml-org/llama.cpp/commit/43f93ee8f",
+      "revision": "43f93ee8f",
+      "digest": "sha256:da5e0495c64d7cf7c6ddded775d7c69c68c48c0ae1b2f6ced6235aa3446ad85e",
+      "notes": "ghcr.io/ggml-org/llama.cpp:server-cuda build 13849 (version 1.2.0-dev) with native --spec-type draft-dflash2, --mmproj, --kv-unified, and Prometheus /metrics."
+    },
+    {
+      "id": "bfl-flux2-klein-4b-fp8",
+      "kind": "media-diffusion-weights",
+      "evidence_type": "local-verified",
+      "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4b-fp8/tree/5b4408e59397a4a37ccb46afe426d8ed86379441",
+      "revision": "5b4408e59397a4a37ccb46afe426d8ed86379441",
+      "notes": "flux-2-klein-4b-fp8.safetensors (3.791 GiB, SHA-256 97ed34fe0567e436200f2faee3939b88f2b5d99f8af2a4dc16532c4245c0ccb6)."
+    },
+    {
+      "id": "comfy-org-flux2-klein-4b-encoders",
+      "kind": "media-encoder-vae-weights",
+      "evidence_type": "local-verified",
+      "url": "https://huggingface.co/Comfy-Org/vae-text-encorder-for-flux-klein-4b/tree/5b3abca5c0dc1ecd4eaf3340868d09063fc1c965",
+      "revision": "5b3abca5c0dc1ecd4eaf3340868d09063fc1c965",
+      "notes": "qwen_3_4b.safetensors (7.492 GiB, CPU text encoder default), qwen_3_4b_fp4_flux2.safetensors (3.584 GiB, GPU diagnostic), and flux2-vae.safetensors (0.313 GiB)."
+    },
+    {
+      "id": "comfyui-v0352-base",
+      "kind": "media-runtime-image",
+      "evidence_type": "local-verified",
+      "url": "https://github.com/Comfy-Org/ComfyUI/commit/85eecc613aac153c2a3dfd6322434597c048ea05",
+      "revision": "85eecc613aac153c2a3dfd6322434597c048ea05",
+      "digest": "sha256:c7bef1de5e5a611a446a2b7f8a3483cf8e870cfbb4ec38cdfa6de2b9b5c14da0",
+      "notes": "Pinned ComfyUI v0.35.2 base image wrapped locally with anvil_serving 3.8.1 memory-guard supervisor and gcc/libc6-dev."
+    }
+  ]
+}

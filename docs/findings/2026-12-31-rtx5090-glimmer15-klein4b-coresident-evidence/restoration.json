@@ -1,0 +1,18 @@
+{
+  "schema": "anvil-serving.benchmark-restoration/v1",
+  "campaign_id": "2026-12-31-rtx5090-glimmer15-klein4b-coresident",
+  "starting_baseline": {
+    "secondary_llm": "qwen38-swift15-ninfer-dflash2-c4-262k (NInfer, 262K, C2 router cap)",
+    "media_worker": "Legacy video/image ComfyUI H3 studio bundle (exclusive mode)",
+    "rollback_preserved": true
+  },
+  "resulting_state": {
+    "secondary_llm": "muse-glimmer-1.5-30b-abliterated-ud-q4kxl-dflash2 (optimized Arm 1B: UD-Q4_K_XL + mmproj-Q8_0 + DFlash2 n_max=15 + unified Q8_0 KV + ubatch 1024, llama.cpp b13849, 131K, C2, /metrics enabled, 21,129 MiB steady / 11,059 MiB free)",
+    "media_worker": "image.flux2-klein-4b-fp8-v1 (ComfyUI v0.35.2, CPU qwen_3_4b encoder, --cache-lru 1, co-resident split mode; live MCP verified at 44.56s cold / 6.77s warm 768x768 at 26,146 MiB combined / 6,042 MiB free)",
+    "router_cutover": "Zero-restart live route update (route_revision=2, RestartCount=0); routed smoke, strict tool call, and unknown-alias 404 passed",
+    "observability": "Live Prometheus and Grafana datasource queries verified for llamacpp:* and fakoli:inference_* series with exact model label",
+    "primary_node_untouched": true,
+    "fleet_propagation_state": "primary-and-laptop-converged; companion-node-pending-while-unreachable"
+  },
+  "rollback_note": "Prior H3 studio manifests, desktop-mode state, and Tailscale serve rules are backed up outside Git before cutover."
+}

@@ -1,0 +1,220 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set/v1",
+  "campaign": {
+    "id": "2026-12-31-rtx5090-glimmer15-klein4b-coresident",
+    "date": "2026-12-31",
+    "evidence_labels": [
+      "functional",
+      "quality"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "anvil-serving.preflight/v1",
+    "anvil-serving.benchmark-decision-summary/v1",
+    "anvil-serving.coresident-eval/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "7399c87d7392345dd2cb154835ade2fb60badb88eee1f61f7ddc1c21a1f55c3c",
+          "bytes": 4665
+        }
+      ],
+      "reason": "Human index for the sanitized RTX 5090 co-resident evidence bundle."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        {
+          "path": "source-registry.json",
+          "sha256": "b9f4fb1b8917701a92867207c7513b29b90a3f7a9ad4dbb7281036f07882f5f1",
+          "bytes": 3222
+        }
+      ],
+      "reason": "Pinned model revisions, GGUF SHA-256 sums, runtime digests, and media checkpoints."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        {
+          "path": "workloads.json",
+          "sha256": "ebaac2c51660ae2d838b8a024b968c5d86d937b1d31d8b40c719b6d62add4966",
+          "bytes": 1746
+        }
+      ],
+      "reason": "Declares preflight, frozen coding, needle/OCR/prose, standalone Klein 4B, and simultaneous overlap workloads."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        {
+          "path": "run-plan.json",
+          "sha256": "b24ee8aa341d497cd0cfe70745c98f7c48ad307ee0ca568c22f424d44eb858d3",
+          "bytes": 1650
+        },
+        {
+          "path": "coverage-and-gaps.md",
+          "sha256": "c318fd8dfac712b92785ff8c172a00231382516570379a345324a5a9edd07261",
+          "bytes": 2871
+        }
+      ],
+      "reason": "Three-arm LLM + two-encoder media run plan, hard gates, and coverage/exclusion record."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        {
+          "path": "configuration.json",
+          "sha256": "598eb21c4d4b022912c7a349bb88bcfabf5de6098bb22c022cb03aa173aa0ca4",
+          "bytes": 3228
+        }
+      ],
+      "reason": "Exact model revisions, file hashes, image digests, KV geometry, and memory containment parameters."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        {
+          "path": "raw/arm1b-q4kxl-dflash2-llm.json",
+          "sha256": "53a373e206005f13f2353937f350d18c9a43841cea5898c86592db2e6c257300",
+          "bytes": 2828
+        },
+        {
+          "path": "raw/arm1b-q4kxl-dflash2-preflight-9of9.json",
+          "sha256": "aa1f98a2f3b55c2eb61b7abe4ad898750d78afbbbb622477ece73b0304a1a8cc",
+          "bytes": 27886
+        },
+        {
+          "path": "raw/arm1b-q4kxl-dflash2-coding-summary.json",
+          "sha256": "f2335a9bc95e170c9288bcb8c877e43a59a338973cd0707aa4ab04c74b3546ce",
+          "bytes": 1107
+        },
+        {
+          "path": "raw/arm2-q4kxl-nospec-llm.json",
+          "sha256": "280716b8974c9ae59366dce8a39c2e64b91b96ca7a7992a0f2ab000fbdc960da",
+          "bytes": 2768
+        },
+        {
+          "path": "raw/arm3-q3kxl-dflash2-llm.json",
+          "sha256": "f9d624133b402c37ae0f43820793857adb42fc8352d407d3fb9abc27fbda3c0c",
+          "bytes": 3506
+        },
+        {
+          "path": "raw/arm3-q3kxl-dflash2-preflight-9of9.json",
+          "sha256": "2de249f16d87586db411e59f9020a5b26b18107f5f6e2dcdae57ce31ced5f09d",
+          "bytes": 27467
+        },
+        {
+          "path": "raw/klein4b-standalone-cpu.json",
+          "sha256": "8ede51041e49c912d82df4edc9ee0d2b142bf87cdd5b1973297707afedd48c3a",
+          "bytes": 1399
+        },
+        {
+          "path": "raw/overlap-arm1b-cpuenc-clean.json",
+          "sha256": "07c3c5e71e1e501623ab94b243ec5d3f8ee2c6f4e31d3f457bb6f74113a36d00",
+          "bytes": 3611
+        },
+        {
+          "path": "raw/overlap-arm1b-cpuenc-lru1.json",
+          "sha256": "2c58efa93a1dc6e3325b2ae5c9e641d57192c345f40e0558aa53e19b57c6f6f4",
+          "bytes": 3645
+        },
+        {
+          "path": "raw/overlap-arm1b-fp4gpu.json",
+          "sha256": "188f042c7f7527f72a1049d1b18e85409d8abcec7802147da6db349c545b7cf0",
+          "bytes": 3626
+        },
+        {
+          "path": "raw/overlap-arm3-cpuenc-lru1.json",
+          "sha256": "771bf4fbd8925ae51146f1b800b210ae80eb868bdac90485f0b744556918002b",
+          "bytes": 3622
+        },
+        {
+          "path": "raw/overlap-arm3-fp4gpu-lru1.json",
+          "sha256": "b6e214d47d90fdffb91e53fd0b1738f80f568f1308c363a19d07579f35717b32",
+          "bytes": 3632
+        },
+        {
+          "path": "raw/opt1-dflash-n8-f16kv.json",
+          "sha256": "db14cf4e2f138f8d228019385ee1938e05fdaca6d47222a7c66522a13063e8ca",
+          "bytes": 2783
+        },
+        {
+          "path": "raw/opt2-dflash-n6-q8kv-mmq8.json",
+          "sha256": "3e9a4b4355be03b5835de7a60b86d670ad58722b33613b76ee7d1838b6ba7032",
+          "bytes": 2780
+        },
+        {
+          "path": "raw/opt5-dflash-n15-f16kv-mmq8-ub1024.json",
+          "sha256": "b0aa09f3e3fd3df55f3bc81e13d0908aec75a31ef6c59c0abc1e1ba25f344f38",
+          "bytes": 2779
+        }
+      ],
+      "reason": "Sanitized native preflight, coding grade summary, LLM suite, standalone media, and simultaneous overlap JSON artifacts."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        {
+          "path": "friction-log.md",
+          "sha256": "8b1a4294005aab36016707fa97f2076617d1d8927b744b5ef62ded82862564fe",
+          "bytes": 2421
+        }
+      ],
+      "reason": "Recorded runtime, CLI, tokenizer, and memory-guard friction items with fix-forward dispositions."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        {
+          "path": "restoration.json",
+          "sha256": "508c74ef24d33c5f7bec69a28197eef0ba9fc7e70f851138d16ee515c69c11c3",
+          "bytes": 1447
+        }
+      ],
+      "reason": "Resulting co-resident host state, rollback retention, and fleet boundary."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        {
+          "path": "summary.json",
+          "sha256": "d2b2c5750257b852732b5d61b166ea4aa0229418ad5b63962c9ef98515d9633d",
+          "bytes": 4886
+        },
+        {
+          "path": "measurements.json",
+          "sha256": "db1f9b744f743b10cfd7becc9a13529e45795402a47e1fe1bcdf69ba5593c47d",
+          "bytes": 4766
+        }
+      ],
+      "reason": "Structured decision summary and consolidated measurement tables."
+    },
+    {
+      "role": "publication-summary",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No separate social or compact publication copy was requested; the dated finding is the public report."
+    }
+  ],
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 1 MiB",
+  "generated_from": "artifact-manifest-source.json"
+}

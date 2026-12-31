@@ -1,0 +1,147 @@
+{
+  "mode": "llm",
+  "model": "muse-glimmer-1.5-30b-abliterated-ud-q3kxl-dflash2",
+  "ram_before": {
+    "total_gib": 93.675,
+    "free_gib": 46.823
+  },
+  "zip_tools": {
+    "passed": 3,
+    "total": 3,
+    "results": [
+      {
+        "run": 1,
+        "ok": true,
+        "parsed_args": {
+          "zip": "02139",
+          "units": "metric"
+        },
+        "finish_reason": "tool_calls",
+        "ttft_s": 6.4637,
+        "e2e_s": 6.6657,
+        "engine_decode_tps": 24.2
+      },
+      {
+        "run": 2,
+        "ok": true,
+        "parsed_args": {
+          "zip": "02139",
+          "units": "metric"
+        },
+        "finish_reason": "tool_calls",
+        "ttft_s": 0.2089,
+        "e2e_s": 0.4276,
+        "engine_decode_tps": 414.05
+      },
+      {
+        "run": 3,
+        "ok": true,
+        "parsed_args": {
+          "zip": "02139",
+          "units": "metric"
+        },
+        "finish_reason": "tool_calls",
+        "ttft_s": 0.0762,
+        "e2e_s": 0.6431,
+        "engine_decode_tps": 446.05
+      }
+    ]
+  },
+  "speed_4k": {
+    "runs": 5,
+    "prompt_tokens_median": 3045,
+    "completion_tokens_median": 512,
+    "ttft_p50_s": 0.2825,
+    "e2e_p50_s": 2.3378,
+    "engine_decode_tps_p50": 234.53,
+    "client_decode_tps_p50": 237.89,
+    "draft_acceptance_rate": 0.198,
+    "draft_n": 8439,
+    "draft_n_accepted": 1671
+  },
+  "vision_ocr": {
+    "ok": true,
+    "hits": {
+      "ANVIL-5090-OCR": true,
+      "GLIMMER-1.5": true,
+      "VERIFY-9042": true
+    },
+    "ttft_s": 4.6152,
+    "e2e_s": 4.8779,
+    "engine_decode_tps": 279.76,
+    "content": "ANVIL-5090-OCR\nGLIMMER-1.5\nVERIFY-9042"
+  },
+  "needles": [
+    {
+      "target_tokens": 32000,
+      "actual_prompt_tokens": 32193,
+      "completion_tokens": 45,
+      "ok": true,
+      "ttft_s": 8.612,
+      "e2e_s": 8.6729,
+      "engine_prefill_tps": 3778.65,
+      "engine_decode_tps": 501.02,
+      "content_excerpt": "NEEDLE-TOKEN-7491-32000"
+    },
+    {
+      "target_tokens": 64000,
+      "actual_prompt_tokens": 64193,
+      "completion_tokens": 45,
+      "ok": true,
+      "ttft_s": 18.5071,
+      "e2e_s": 18.6143,
+      "engine_prefill_tps": 3522.85,
+      "engine_decode_tps": 325.21,
+      "content_excerpt": "NEEDLE-TOKEN-7491-64000"
+    },
+    {
+      "target_tokens": 115000,
+      "actual_prompt_tokens": 115185,
+      "completion_tokens": 45,
+      "ok": true,
+      "ttft_s": 36.5277,
+      "e2e_s": 36.6222,
+      "engine_prefill_tps": 3195.49,
+      "engine_decode_tps": 356.17,
+      "content_excerpt": "NEEDLE-TOKEN-7491-115000"
+    }
+  ],
+  "coding": {
+    "returncode": 0,
+    "raw_path": "evidence/arm3-q3-vis-dflash15-full/coding-raw.json",
+    "grade_path": "evidence/arm3-q3-vis-dflash15-full/coding-grade.txt",
+    "artifact_valid": true,
+    "error": null,
+    "score": {
+      "pass_rate": 1.0,
+      "passed": 123,
+      "total": 123,
+      "whole_solution_pass_rate": 1.0,
+      "whole_solutions_passed": 21,
+      "whole_solutions_total": 21
+    }
+  },
+  "metrics": {
+    "ok": true,
+    "bytes": 6352,
+    "found": {
+      "llamacpp:prompt_tokens_total": true,
+      "llamacpp:tokens_predicted_total": true,
+      "llamacpp:requests_processing": true,
+      "llamacpp:requests_deferred": true
+    }
+  },
+  "gpu_telemetry": {
+    "count": 730,
+    "peak_used_mib": 19323,
+    "min_free_mib": 12865,
+    "min_used_mib": 19053,
+    "total_mib": 32607,
+    "peak_power_w": 504.5,
+    "peak_temp_c": 59
+  },
+  "ram_after": {
+    "total_gib": 93.675,
+    "free_gib": 41.035
+  }
+}

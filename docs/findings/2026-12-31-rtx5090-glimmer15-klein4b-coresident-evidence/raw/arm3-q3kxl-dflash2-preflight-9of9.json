@@ -1,0 +1,857 @@
+{
+  "base_url": "http://127.0.0.1:39127/v1",
+  "budget": {
+    "max_completion_tokens": 2304,
+    "reasoning_headroom_tokens": 2048,
+    "visible_answer_tokens": 256
+  },
+  "checks": [
+    "smoke",
+    "json",
+    "needle",
+    "tools",
+    "long-tools",
+    "streaming-tools",
+    "tool-result",
+    "image",
+    "ocr"
+  ],
+  "evidence_policy": {
+    "allowed_finish_reasons": [
+      "stop",
+      "tool_calls"
+    ],
+    "errors": [],
+    "reasoning": "any"
+  },
+  "image_expect": [
+    "GLIMMER-1.5"
+  ],
+  "model": "muse-glimmer-1.5-30b-abliterated-ud-q3kxl-dflash2",
+  "multimodal_input": {
+    "bytes": 9810,
+    "mime": "image/png",
+    "sha256": "9477d202724742391470c0cab40e43f97be26b90bdcf593d6d1b8a2c0ff703ed"
+  },
+  "observations": [
+    {
+      "content": "```python\nsum(xs)\n```",
+      "content_chars": 21,
+      "content_excerpt": "```python\nsum(xs)\n```",
+      "finish_reason": "stop",
+      "passed": true,
+      "reasoning_chars": 260,
+      "reasoning_excerpt": "Write Python one-liner that returns sum of list xs.\n\nProbably trivial: sum(xs)\n\nBut maybe trick? One-liner: sum(xs)\n\nProbably they want? Could be ???\n\nMaybe need handle? Just answer: sum(xs)\n\nProvide ",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "seconds": 0.408,
+      "test": "smoke",
+      "usage": {
+        "completion_tokens": 78,
+        "prompt_tokens": 168,
+        "prompt_tokens_details": {
+          "cached_tokens": 145
+        },
+        "total_tokens": 246
+      },
+      "validation_detail": "contains sum("
+    },
+    {
+      "content": "{\"language\":\"python\",\"ok\":true}",
+      "content_chars": 31,
+      "content_excerpt": "{\"language\":\"python\",\"ok\":true}",
+      "finish_reason": "stop",
+      "passed": true,
+      "reasoning_chars": 131,
+      "reasoning_excerpt": "Return ONLY JSON object: {\"language\":\"python\",\"ok\":true}. No prose.\n\nWe must output exactly that.\n\nProbably need ensure formatting.",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "seconds": 0.207,
+      "test": "json",
+      "usage": {
+        "completion_tokens": 47,
+        "prompt_tokens": 170,
+        "prompt_tokens_details": {
+          "cached_tokens": 145
+        },
+        "total_tokens": 217
+      },
+      "validation_detail": "parsed keys=['language', 'ok']"
+    },
+    {
+      "content": "ZEBRA-42917-QUARTZ",
+      "content_chars": 18,
+      "content_excerpt": "ZEBRA-42917-QUARTZ",
+      "finish_reason": "stop",
+      "passed": true,
+      "reasoning_chars": 101,
+      "reasoning_excerpt": "Find launch code in text. It says IMPORTANT: The launch code is ZEBRA-42917-QUARTZ.\n\nReply ONLY code.",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "seconds": 15.601,
+      "test": "needle",
+      "usage": {
+        "completion_tokens": 49,
+        "prompt_tokens": 54252,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "total_tokens": 54301
+      },
+      "validation_detail": "needle present"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 2,
+      "seconds": 4.542,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 0,
+      "seconds": 4.76,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 4,
+      "seconds": 5.108,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 5,
+      "seconds": 5.293,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 3,
+      "seconds": 5.603,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 6,
+      "seconds": 5.783,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 1,
+      "seconds": 6.094,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 7,
+      "seconds": 6.273,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 9,
+      "seconds": 6.58,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 8,
+      "seconds": 6.761,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 10,
+      "seconds": 7.07,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 12,
+      "seconds": 7.25,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 17,
+      "seconds": 7.557,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 11,
+      "seconds": 7.74,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 15,
+      "seconds": 8.054,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 13,
+      "seconds": 8.235,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 16,
+      "seconds": 8.551,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 14,
+      "seconds": 8.733,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 19,
+      "seconds": 9.04,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland's weather now.",
+      "content_chars": 31,
+      "content_excerpt": "Checking Oakland's weather now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "request_index": 18,
+      "seconds": 9.108,
+      "test": "tools",
+      "usage": {
+        "completion_tokens": 70,
+        "prompt_tokens": 5470,
+        "prompt_tokens_details": {
+          "cached_tokens": 5465
+        },
+        "total_tokens": 5540
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking Oakland weather now.",
+      "content_chars": 29,
+      "content_excerpt": "Checking Oakland weather now.",
+      "finish_reason": "tool_calls",
+      "measured_prompt_tokens": 101922,
+      "minimum_prompt_tokens": 100000,
+      "passed": true,
+      "reasoning_chars": 33,
+      "reasoning_excerpt": "Need use tool get_weather Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "requested_context_tokens": 120000,
+      "seconds": 31.853,
+      "test": "long-tools",
+      "usage": {
+        "completion_tokens": 69,
+        "prompt_tokens": 101922,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "total_tokens": 101991
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content_chars": 36,
+      "content_excerpt": "Checking the weather in Oakland now.",
+      "content_truncated": false,
+      "event_count": 31,
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 69,
+      "reasoning_excerpt": "We need to use tool get_weather city Oakland.\n\nWe must invoke tool.\n\n",
+      "reasoning_field": "stream_delta",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "seconds": 1.182,
+      "sse_done": true,
+      "test": "streaming-tools",
+      "usage": {
+        "completion_tokens": 80,
+        "prompt_tokens": 670,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "total_tokens": 750
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "Checking the weather in Oakland now.",
+      "content_chars": 36,
+      "content_excerpt": "Checking the weather in Oakland now.",
+      "finish_reason": "tool_calls",
+      "passed": true,
+      "reasoning_chars": 72,
+      "reasoning_excerpt": "What's weather in Oakland? Use tool.\n\nNeed call get_weather city Oakland",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": "auto"
+      },
+      "seconds": 0.388,
+      "test": "tool-result-initial",
+      "usage": {
+        "completion_tokens": 79,
+        "prompt_tokens": 670,
+        "prompt_tokens_details": {
+          "cached_tokens": 153
+        },
+        "total_tokens": 749
+      },
+      "validation_detail": "valid tool_call get_weather(city='Oakland')"
+    },
+    {
+      "content": "OAKLAND 72F",
+      "content_chars": 11,
+      "content_excerpt": "OAKLAND 72F",
+      "finish_reason": "stop",
+      "passed": true,
+      "reasoning_chars": 79,
+      "reasoning_excerpt": "We need reply exactly OAKLAND 72F using tool result. Probably just output that.",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "request_controls": {
+        "tool_choice": null
+      },
+      "seconds": 0.225,
+      "test": "tool-result-continuation",
+      "usage": {
+        "completion_tokens": 35,
+        "prompt_tokens": 274,
+        "prompt_tokens_details": {
+          "cached_tokens": 145
+        },
+        "total_tokens": 309
+      },
+      "validation_detail": "tool result retained"
+    },
+    {
+      "content": "The image is a plain, high-contrast text graphic on a white background.\n\nIt shows three lines of black, monospace, uppercase text, left-aligned, with no other graphics, icons, logos, charts, or status indicators.\n\n### Transcription - exactly as shown:\n\n**Line 1:**\n```\nANVIL-5090-OCR\n```\n\n**Line 2:**\n```\nGLIMMER-1.5\n```\n\n**Line 3:**\n```\nVERIFY-9042\n```\n\n### Key labels / values\n\n* **ANVIL** \u2014 identifier `5090` \u2014 suffix `OCR`\n* **GLIMMER** \u2014 version/value `1.5`\n* **VERIFY** \u2014 identifier `9042`\n\nNo additional status, color coding, pass/fail, or other data is present in the image.",
+      "content_chars": 582,
+      "content_excerpt": "The image is a plain, high-contrast text graphic on a white background.\n\nIt shows three lines of black, monospace, uppercase text, left-aligned, with no other graphics, icons, logos, charts, or status",
+      "expected": [
+        "GLIMMER-1.5"
+      ],
+      "finish_reason": "stop",
+      "image": {
+        "bytes": 9810,
+        "mime": "image/png",
+        "sha256": "9477d202724742391470c0cab40e43f97be26b90bdcf593d6d1b8a2c0ff703ed"
+      },
+      "passed": true,
+      "reasoning_chars": 369,
+      "reasoning_excerpt": "Inspect image. Describe what it shows and report most important labels, values, status.\n\nImage shows three lines text monospace black on white.\n\nANVIL-5090-OCR\nGLIMMER-1.5\nVERIFY-9042\n\nProbably OCR te",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "seconds": 1.287,
+      "test": "image",
+      "usage": {
+        "completion_tokens": 259,
+        "prompt_tokens": 482,
+        "prompt_tokens_details": {
+          "cached_tokens": 144
+        },
+        "total_tokens": 741
+      },
+      "validation_detail": "all expected text present"
+    },
+    {
+      "content": "ANVIL-5090-OCR\nGLIMMER-1.5\nVERIFY-9042",
+      "content_chars": 38,
+      "content_excerpt": "ANVIL-5090-OCR\nGLIMMER-1.5\nVERIFY-9042",
+      "expected": [
+        "ANVIL-5090-OCR"
+      ],
+      "finish_reason": "stop",
+      "image": {
+        "bytes": 9810,
+        "mime": "image/png",
+        "sha256": "9477d202724742391470c0cab40e43f97be26b90bdcf593d6d1b8a2c0ff703ed"
+      },
+      "passed": true,
+      "reasoning_chars": 205,
+      "reasoning_excerpt": "Transcribe all visible text exactly. Preserve numbers and short labels. Return only transcription.\n\nImage shows:\n\nANVIL-5090-OCR\n\nGLIMMER-1.5\n\nVERIFY-9042\n\nProbably line breaks.\n\nReturn only transcrip",
+      "reasoning_field": "reasoning_content",
+      "reasoning_tokens": null,
+      "seconds": 0.457,
+      "test": "ocr",
+      "usage": {
+        "completion_tokens": 81,
+        "prompt_tokens": 483,
+        "prompt_tokens_details": {
+          "cached_tokens": 145
+        },
+        "total_tokens": 564
+      },
+      "validation_detail": "all expected text present"
+    }
+  ],
+  "ocr_expect": [
+    "ANVIL-5090-OCR"
+  ],
+  "passed": true,
+  "results": [
+    {
+      "detail": "0.4s got='```python/nsum(xs)/n```' finish='stop' visible=21 reasoning_chars=260 reasoning_tokens=None",
+      "name": "smoke (short coding)",
+      "passed": true
+    },
+    {
+      "detail": "parsed keys=['language', 'ok'] finish='stop' visible=31 reasoning_chars=131 reasoning_tokens=None",
+      "name": "structured JSON",
+      "passed": true
+    },
+    {
+      "detail": "15.6s ctx~65536 got='ZEBRA-42917-QUARTZ' finish='stop' visible=18 reasoning_chars=101 reasoning_tokens=None",
+      "name": "needle @ ~65536 ctx",
+      "passed": true
+    },
+    {
+      "detail": "20/20 clean (sample: 4.5s valid tool_call get_weather(city='Oakland') finish='tool_calls' visible=31 reasoning_chars=33 reasoning_tokens=None)",
+      "name": "shared-prefix tool batch x20",
+      "passed": true
+    },
+    {
+      "detail": "31.9s measured_prompt=101922 valid tool_call get_weather(city='Oakland') finish='tool_calls' visible=29 reasoning_chars=33 reasoning_tokens=None",
+      "name": "tool call after >=100K prompt (target 120000)",
+      "passed": true
+    },
+    {
+      "detail": "1.2s done=True events=31 valid tool_call get_weather(city='Oakland') finish='tool_calls'",
+      "name": "streaming tool call",
+      "passed": true
+    },
+    {
+      "detail": "0.6s tool result retained finish='stop' visible=11 reasoning_chars=79 reasoning_tokens=None",
+      "name": "tool-result continuation",
+      "passed": true
+    },
+    {
+      "detail": "1.3s all expected text present finish='stop' visible=582 reasoning_chars=369 reasoning_tokens=None",
+      "name": "general image understanding",
+      "passed": true
+    },
+    {
+      "detail": "0.5s all expected text present finish='stop' visible=38 reasoning_chars=205 reasoning_tokens=None",
+      "name": "verbatim image OCR",
+      "passed": true
+    }
+  ],
+  "sampling": {
+    "temperature": 0.0
+  },
+  "schema_version": "preflight/v2",
+  "thinking": {
+    "chat_template_kwargs": null,
+    "mode": "default",
+    "reasoning_effort": "low"
+  },
+  "tool_choice": {
+    "mode": "auto",
+    "oracle_revision": "tool-call/v2-exact-weather",
+    "raw_sse_capture": "unsupported",
+    "transport_capture": "disabled"
+  },
+  "video_expect": [],
+  "video_input": null
+}

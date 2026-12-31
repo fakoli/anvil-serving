@@ -1,0 +1,59 @@
+{
+  "mode": "media",
+  "model": "muse-glimmer-1.5-30b",
+  "ram_before": {
+    "total_gib": 93.675,
+    "free_gib": 24.39
+  },
+  "renders": [
+    {
+      "prompt_id": "a729a6ab-45ce-4f74-b4e1-4f9a5cdf9218",
+      "width": 512,
+      "height": 512,
+      "steps": 4,
+      "clip_device": "cpu",
+      "e2e_s": 32.426,
+      "bytes": 339462,
+      "valid_png": true,
+      "out_png": "evidence/klein4b-standalone-cpu-v2/klein-draft.png",
+      "profile": "draft"
+    },
+    {
+      "prompt_id": "a271f5c0-3f9a-4f86-b6fb-d580b2cb5d60",
+      "width": 768,
+      "height": 768,
+      "steps": 4,
+      "clip_device": "cpu",
+      "e2e_s": 29.194,
+      "bytes": 673664,
+      "valid_png": true,
+      "out_png": "evidence/klein4b-standalone-cpu-v2/klein-standard.png",
+      "profile": "standard"
+    },
+    {
+      "prompt_id": "b682d1c2-eaac-4a19-83e4-212cbffaaa7a",
+      "width": 1024,
+      "height": 1024,
+      "steps": 4,
+      "clip_device": "cpu",
+      "e2e_s": 29.261,
+      "bytes": 1749849,
+      "valid_png": true,
+      "out_png": "evidence/klein4b-standalone-cpu-v2/klein-high.png",
+      "profile": "high"
+    }
+  ],
+  "gpu_telemetry": {
+    "count": 302,
+    "peak_used_mib": 5737,
+    "min_free_mib": 26451,
+    "min_used_mib": 1161,
+    "total_mib": 32607,
+    "peak_power_w": 248.46,
+    "peak_temp_c": 51
+  },
+  "ram_after": {
+    "total_gib": 93.675,
+    "free_gib": 25.027
+  }
+}

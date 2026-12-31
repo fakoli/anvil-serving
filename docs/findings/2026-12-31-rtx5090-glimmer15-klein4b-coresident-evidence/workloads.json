@@ -1,0 +1,31 @@
+{
+  "schema": "anvil-serving.benchmark-workloads/v1",
+  "campaign_id": "2026-12-31-rtx5090-glimmer15-klein4b-coresident",
+  "workloads": [
+    {
+      "id": "eval-preflight-9",
+      "kind": "functional",
+      "description": "Official anvil-serving eval preflight across 9 checks: smoke, json, needle (65K), tools (20-tool batch), long-tools (120K nominal / 101,922 measured tokens), streaming-tools, tool-result, image, and ocr."
+    },
+    {
+      "id": "frozen-coding-suite",
+      "kind": "quality",
+      "description": "Frozen 7-task, 3-repetition coding suite graded independently via grade.py --reviewed --expected-repetitions 3 (123 behavioral test cases across 21 whole solutions)."
+    },
+    {
+      "id": "llm-coresident-suite",
+      "kind": "functional-and-speed",
+      "description": "Direct local suite: 3x strict ZIP-string tool schema checks, 5x warm 4K prose turns (3,045 prompt tokens, max_tokens=512), synthetic PNG OCR verification (3/3 verbatim tokens), and long-context needle retrieval at 32K, 64K, and 115,185 actual prompt tokens, plus Prometheus /metrics check and continuous 0.25s nvidia-smi telemetry."
+    },
+    {
+      "id": "flux2-klein-4b-media",
+      "kind": "media-generation",
+      "description": "FLUX.2 Klein 4B FP8 4-step image renders across draft (512x512), standard (768x768), and high (1024x1024) profiles with PNG validity and visual inspection."
+    },
+    {
+      "id": "simultaneous-llm-media-overlap",
+      "kind": "co-residency",
+      "description": "Concurrent execution of the LLM tools + 4K prose + vision OCR workload on llama-server simultaneously with draft/standard/high FLUX.2 Klein 4B FP8 image renders on the same RTX 5090 under continuous VRAM and power sampling."
+    }
+  ]
+}
