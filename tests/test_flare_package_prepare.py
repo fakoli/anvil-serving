@@ -331,3 +331,55 @@ def test_generalized_recipe_dry_run_and_validation_fail_closed():
     bad_pub["serve"]["flags"] = ["--dangerously-accept-publisher", "example-org"]
     with pytest.raises(prepare.PreparationError, match="64-hex"):
         prepare.validate_recipe_identity(bad_pub)
+
+    # Leading '-' or control characters in serve.image refused
+    for bad_ref in (
+        f"--entrypoint=/bin/sh@sha256:{'c' * 64}",
+        f"example.test/flare\n@sha256:{'c' * 64}",
+        f"example.test/flare\x7f@sha256:{'c' * 64}",
+    ):
+        bad_img = json.loads(json.dumps(alt_recipe))
+        bad_img["serve"]["image"] = bad_ref
+        with pytest.raises(prepare.PreparationError, match="@sha256"):
+            prepare.validate_recipe_identity(bad_img)
+
+    # Separate-element flag values cannot smuggle extra flags or control chars
+    for bad_val in (
+        "example-org --model /evil",
+        "example-org\n--model=/evil",
+        "example-org\x00evil",
+    ):
+        bad_flag = json.loads(json.dumps(alt_recipe))
+        bad_flag["serve"]["flags"] = [
+            "--dangerously-accept-publisher", bad_val,
+            "--dangerously-approve-key", alt_fp,
+        ]
+        with pytest.raises(prepare.PreparationError, match="invalid value|positional loader"):
+            prepare.validate_recipe_identity(bad_flag)
+
+    # Registry lookup requires exact org/repo match (no basename fallback)
+    with tempfile.NamedTemporaryFile("w", suffix=".toml", encoding="utf-8", delete=False) as tf:
+        tf.write(
+            '[[recipe]]\n'
+            f'model = "{alt_model}"\n'
+            '[recipe.download]\n'
+            f'repo = "{alt_model}"\n'
+            f'revision = "{alt_rev}"\n'
+            'volume = "/data/models/example-flash"\n'
+            'cache_mount = "/models"\n'
+            '[recipe.serve]\n'
+            'engine = "flare"\n'
+            f'image = "{alt_image}"\n'
+            'entrypoint = ["/usr/local/bin/flare", "run"]\n'
+            'model_path = "/models/model.safetensors"\n'
+            'named_volumes = ["example-flare-home:/home/flare"]\n'
+            f'flags = ["--dangerously-accept-publisher", "example-org", "--dangerously-approve-key", "{alt_fp}"]\n'
+        )
+        reg_path = tf.name
+    try:
+        loaded = prepare._recipe_from_registry(reg_path, model=alt_model)
+        assert loaded["model"] == alt_model
+        with pytest.raises(prepare.PreparationError, match="absent from the selected registry"):
+            prepare._recipe_from_registry(reg_path, model="other-org/Example-Flash-FLARE")
+    finally:
+        Path(reg_path).unlink(missing_ok=True)

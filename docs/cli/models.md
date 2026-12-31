@@ -382,10 +382,10 @@ packaged registry implicitly.
 
 Any digest-pinned Flare recipe in `--registry` has a guarded, non-serving
 preparation path. It derives the immutable repository, 40-hex commit revision,
-`@sha256`-pinned image, persistent `/home/flare` volume, publisher namespace,
+`@sha256`-pinned image, persistent Flare home volume, publisher namespace,
 and 64-hex key fingerprint directly from the recipe, then downloads the primary
 package (defaulting to the basename of `serve.model_path`, `model.safetensors`,
-or `--filename`) into the recipe's persistent Flare home volume under an
+or `--filename`) into that volume under an
 8 GiB RAM and 8 GiB RAM-plus-swap ceiling. It does not request GPU devices or
 start a serving process.
 

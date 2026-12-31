@@ -43,7 +43,7 @@ _INSPECT_TIMEOUT_SECONDS = 180
 _CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{64}$")
 _REPO_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
-_DIGEST_IMAGE_RE = re.compile(r"^[^\s@]+@sha256:[0-9a-f]{64}$")
+_DIGEST_IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$")
 _FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.safetensors$")
 _NAMESPACE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$")
 _FINGERPRINT_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -123,7 +123,7 @@ def _recipe_from_registry(path: str, model: str | None = None):
         recipe = serve_recipes.find_recipe(payload, selected_model)
     except (OSError, tomllib.TOMLDecodeError, serve_recipes.RecipeError) as exc:
         raise PreparationError("cannot read the selected serve-recipe registry") from exc
-    if recipe is None:
+    if recipe is None or recipe.get("model") != selected_model:
         raise PreparationError("the pinned Flare candidate is absent from the selected registry")
     try:
         serve_recipes.validate_recipe(recipe, require_loadable=True)
@@ -189,8 +189,16 @@ def _recipe_flag_tokens(recipe: dict) -> list[str]:
             raise PreparationError("recipe serving flags override the pinned Flare package selection")
         if len(row) == 1 and "=" not in row[0] and index + 1 < len(flags):
             nxt = flags[index + 1]
-            if nxt and not nxt.startswith("-") and "\x00" not in nxt:
-                tokens.extend([row[0], nxt])
+            if not nxt.startswith("-"):
+                if not nxt or any(ord(ch) < 32 or ord(ch) == 127 for ch in nxt):
+                    raise PreparationError("recipe serving flags contain an invalid value")
+                try:
+                    nxt_row = shlex.split(nxt)
+                except ValueError as exc:
+                    raise PreparationError("recipe serving flags cannot be parsed safely") from exc
+                if len(nxt_row) != 1 or nxt_row[0].startswith("-"):
+                    raise PreparationError("recipe serving flags cannot add positional loader arguments")
+                tokens.extend([row[0], nxt_row[0]])
                 index += 2
                 continue
         tokens.extend(row)
@@ -296,10 +304,24 @@ def validate_recipe_identity(recipe: dict, *, filename: str | None = None) -> di
     if len(home_mounts) != 1:
         raise PreparationError("recipe must mount exactly one persistent Flare home volume at /home/flare")
     home_volume = home_mounts[0]
-    _recipe_flag_tokens(recipe)
+    tokens = _recipe_flag_tokens(recipe)
     publisher_namespace, publisher_fingerprint = _publisher_pin(
         recipe, revision=revision, strict_default=False,
     )
+    try:
+        load_argv = serve_recipes.docker_run_argv(recipe)
+    except serve_recipes.RecipeError as exc:
+        raise PreparationError("recipe does not produce a valid managed Flare loader command") from exc
+    image_index = load_argv.index(image)
+    expected_prefix = ["run"]
+    if serve.get("model_flag"):
+        expected_prefix.append(serve["model_flag"])
+    if not serve.get("model_env"):
+        expected_prefix.append(serve.get("model_path", model))
+    if load_argv[image_index + 1:image_index + 1 + len(expected_prefix)] != expected_prefix:
+        raise PreparationError("managed loader arguments differ from the pinned recipe")
+    if load_argv[image_index + 1 + len(expected_prefix):] != tokens:
+        raise PreparationError("managed loader flags differ from the pinned recipe flags")
     selected_filename = filename
     if selected_filename is None:
         model_path = serve.get("model_path")
