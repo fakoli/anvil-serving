@@ -11,6 +11,7 @@ total_params_b = 30
 repo = "Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF"
 revision = "9c0bbd09f5a4d2d5baca2af7220283a78ba0f01f"
 volume = "llamacpp-models"
+cache_mount = "/models"
 require_complete_cache = true
 
 [recipe.hardware]
@@ -88,6 +89,7 @@ total_params_b = 30
 repo = "Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF"
 revision = "9c0bbd09f5a4d2d5baca2af7220283a78ba0f01f"
 volume = "llamacpp-models"
+cache_mount = "/models"
 require_complete_cache = true
 
 [recipe.hardware]
@@ -162,6 +164,7 @@ total_params_b = 30
 repo = "Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF"
 revision = "9c0bbd09f5a4d2d5baca2af7220283a78ba0f01f"
 volume = "llamacpp-models"
+cache_mount = "/models"
 require_complete_cache = true
 
 [recipe.hardware]

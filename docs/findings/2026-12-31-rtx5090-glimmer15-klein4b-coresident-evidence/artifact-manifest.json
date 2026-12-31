@@ -37,8 +37,8 @@
       "files": [
         {
           "path": "source-registry.json",
-          "sha256": "b9f4fb1b8917701a92867207c7513b29b90a3f7a9ad4dbb7281036f07882f5f1",
-          "bytes": 3222
+          "sha256": "91f1b7f107d3375844b057bb7e6e1703686a0fcf8296c6c982b01c34dde4da75",
+          "bytes": 3340
         }
       ],
       "reason": "Pinned model revisions, GGUF SHA-256 sums, runtime digests, and media checkpoints."
@@ -78,8 +78,8 @@
       "files": [
         {
           "path": "configuration.json",
-          "sha256": "598eb21c4d4b022912c7a349bb88bcfabf5de6098bb22c022cb03aa173aa0ca4",
-          "bytes": 3228
+          "sha256": "92e9f055658cd05500057cd7ff7ac3cc68c8aa6f564c47afaad53a1ed3d0bb0e",
+          "bytes": 4073
         }
       ],
       "reason": "Exact model revisions, file hashes, image digests, KV geometry, and memory containment parameters."
@@ -196,13 +196,13 @@
       "files": [
         {
           "path": "summary.json",
-          "sha256": "d2b2c5750257b852732b5d61b166ea4aa0229418ad5b63962c9ef98515d9633d",
-          "bytes": 4886
+          "sha256": "6abd6b84b7522d50c94cd9f1d55181129045be44d76d8f1f5a64b51d91e5e4a5",
+          "bytes": 5384
         },
         {
           "path": "measurements.json",
-          "sha256": "db1f9b744f743b10cfd7becc9a13529e45795402a47e1fe1bcdf69ba5593c47d",
-          "bytes": 4766
+          "sha256": "ea0c5a47a7822c16db6ab7c091af7690e316bb6e660041bd7b97cdcc6e42b40e",
+          "bytes": 6397
         }
       ],
       "reason": "Structured decision summary and consolidated measurement tables."

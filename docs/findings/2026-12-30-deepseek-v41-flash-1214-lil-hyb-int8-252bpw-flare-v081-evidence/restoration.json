@@ -1,0 +1,9 @@
+{
+  "schema": "anvil-serving.benchmark-restoration/v1",
+  "decision": "promoted",
+  "active_model": "local-inference-lab/DeepSeek-V4.1-Flash-1214-BVT-HYB-INT8-PoC-2.52bpw-FLARE@9d915a3a414eb0442c8fb33ed3d26b74ca0e65ce",
+  "active_runtime": "stock HyperFlare v0.8.1 (sha256:edfc8d1440161b2794f7eec74f01ba6c2d54f7eba1fdca72067ec09aaad696dd)",
+  "routed_acceptance_2026_12_30": "pass (llm.primary, vision.general, HTTP 404 unknown alias, clamping delta +0, Hindsight healthy)",
+  "router_status_2026_12_31_overnight": "blocked_external_custody_restart (shutdown drain timeout at 2026-12-31T11:58:43Z -> KeyStoreError: router container custody unavailable; Flare backend remained healthy)",
+  "rollback_preserved": "eidonix/DeepSeek-V4.1-Flash-1214-BVT3-2.42bpw-TP2-FLARE@0964e5b4 on stock HyperFlare v0.8.0"
+}

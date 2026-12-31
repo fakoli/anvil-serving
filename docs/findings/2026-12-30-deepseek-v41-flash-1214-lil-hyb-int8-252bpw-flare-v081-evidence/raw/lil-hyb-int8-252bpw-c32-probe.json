@@ -1,0 +1,56 @@
+{
+  "schema": "anvil-serving.c32-decode-probe/v1",
+  "hardware_role": "Primary Node (2x RTX PRO 6000 Blackwell Max-Q, 325 W/GPU, 256 GB RAM)",
+  "model": "DeepSeek-V4.1-Flash",
+  "endpoint": "http://127.0.0.1:39362",
+  "kv_cache_tokens": 9291520,
+  "results": [
+    {
+      "concurrency": 32,
+      "context": 0,
+      "aggregate_tok_s": 1562.9,
+      "per_request_tok_s": 48.8,
+      "ttft_ms": 353,
+      "itl_ms": 20,
+      "errors": 0,
+      "exact_loops": 0
+    },
+    {
+      "concurrency": 32,
+      "context": 65536,
+      "aggregate_tok_s": 1559.5,
+      "per_request_tok_s": 48.7,
+      "ttft_ms": 467,
+      "itl_ms": 20,
+      "errors": 0,
+      "exact_loops": 0
+    },
+    {
+      "concurrency": 32,
+      "context": 131072,
+      "aggregate_tok_s": 1527.5,
+      "per_request_tok_s": 47.7,
+      "ttft_ms": 518,
+      "itl_ms": 20,
+      "errors": 0,
+      "exact_loops": 0
+    }
+  ],
+  "gpu_power_summary": {
+    "avg_w": 592,
+    "max_w": 651,
+    "limit_w": 650,
+    "samples": 64
+  },
+  "raw_summary_table": {
+    "0": {
+      "32": 1562.8702724886225
+    },
+    "65536": {
+      "32": 1559.5325453871337
+    },
+    "131072": {
+      "32": 1527.5156530538763
+    }
+  }
+}

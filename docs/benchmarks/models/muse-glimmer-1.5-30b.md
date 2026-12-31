@@ -7,9 +7,9 @@
 !!! info "Decision snapshot"
 
     - **Product role:** Selected co-resident `llm.secondary` model on `Secondary Node` alongside image-only `FLUX.2 Klein 4B FP8`.
-    - **Selected or best-qualified configuration:** `Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF` (`UD-Q4_K_XL`, V3 weights) + Unsloth `mmproj-Q4_K_M` + Unsloth `dflash-Q4_K_M` (`--spec-type draft-dflash2 --spec-draft-n-max 15`), `llama.cpp` `1.2.0-dev` build `13849` (`43f93ee8f`), `131,072` unified `Q8_0` KV, `C=2`, single RTX 5090.
+    - **Selected or best-qualified configuration:** `Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF` (`UD-Q4_K_XL`, V3 weights) + Unsloth `mmproj-Q8_0` (`1.914 GiB`, promoted after follow-up tuning; Arm 1B qualification baseline used `mmproj-Q4_K_M`, `1.550 GiB`) + Unsloth `dflash-Q4_K_M` (`--spec-type draft-dflash2 --spec-draft-n-max 15`), `llama.cpp` `1.2.0-dev` build `13849` (`43f93ee8f`), `131,072` unified `Q8_0` KV, `C=2`, `--ubatch-size 1024 --threads 12 --threads-batch 16`, single RTX 5090.
     - **Measured hardware:** `1× NVIDIA GeForce RTX 5090` (`32,607 MiB`, `sm_120`, Windows 11 / Docker Desktop WSL2, `93.67 GiB` RAM / `72 GiB` WSL2 cap). No other GPU was measured.
-    - **Evidence:** `functional`, `quality` — `9/9` official `eval preflight` (`101,922`-token `long-tools`, `image`, `ocr`), `123/123` frozen coding (`21/21` whole solutions), `150.93 tok/s` warm 4K prose (`+80.7%` vs `83.51 tok/s` no-spec control), and zero-error simultaneous `FLUX.2 Klein 4B FP8` overlap at `26,762 MiB` clean peak (`5,426 MiB` free VRAM).
+    - **Evidence:** `functional`, `quality` — Arm 1B (`mmproj-Q4_K_M`, `ubatch 512`) passed `9/9` official `eval preflight` (`101,922`-token `long-tools`, `image`, `ocr`), `123/123` frozen coding (`21/21` whole solutions), `150.93 tok/s` warm 4K prose (`+80.7%` vs `83.51 tok/s` no-spec control), and zero-error simultaneous `FLUX.2 Klein 4B FP8` overlap at `26,762 MiB` clean peak (`5,426 MiB` free VRAM). Follow-up 3-arm tuning (`opt1`/`opt2`/`opt5`) verified `+4.0%` 32K/64K prefill (`4,021`/`3,740 tok/s`) from `--ubatch-size 1024 --threads-batch 16` and `21,129 MiB` solo steady VRAM (`11,059 MiB` free) with `mmproj-Q8_0` + `Q8_0` KV; final live co-resident MCP acceptance completed `768×768` in `6.77s` warm at `26,146 MiB` combined (`6,042 MiB` free).
     - **Decision:** `current`, `promoted` on `Secondary Node` (human-authorized co-resident secondary profile); Arm 2 (`no-spec`) retained as matched control, Arm 3 (`UD-Q3_K_XL`) retained as VRAM-tight challenger, and prior `Swift-1.5` manifests retained for rollback.
     - **Important limitation:** Warm 4K speed cells are small natural-output runs (`n=5` solo, `n=3` overlap) rather than a `capacity-v3` `n=100` p99 study, and simultaneous two-slot 131K saturation was not run.
     - **Review dates:** evidence included through 2026-12-31; dossier reviewed 2026-12-31.
@@ -22,7 +22,7 @@ Portable recipes live in `configs/muse-glimmer-1.5-30b-abliterated-llamacpp-rtx5
 
 #### 2026-12-31 — Co-resident RTX 5090 qualification and selection
 
-Evaluated three matched `llama.cpp` build `13849` configurations of `Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2` (V3 weights) with native vision (`mmproj-Q4_K_M`) on one RTX 5090, both solo and running concurrently with `FLUX.2 Klein 4B FP8` image generation. Because 39 of the model's 52 layers are `SWA-2048` and only 13 are full-attention with 2 KV heads, a 131K unified `Q8_0` KV pool consumes only `~0.85 GiB`, leaving `11,325 MiB` free solo on Arm 1B (`UD-Q4_K_XL` + `DFlash2 n_max=15`) and `5,426 MiB` free at combined clean peak during simultaneous `512`/`768`/`1024` `FLUX.2 Klein 4B FP8` renders. **Outcome:** Arm 1B (`UD-Q4_K_XL` + `mmproj-Q4_K_M` + `DFlash2`) was selected over Arm 2 (no-spec) for its `+80.7%` prose and `4×–6×` structured-decode speedup at `+2.22 GiB` VRAM, and over Arm 3 (`UD-Q3_K_XL`) because 3-bit quantization inflated short-prompt reasoning past `max_tokens=512`.
+Evaluated three matched `llama.cpp` build `13849` configurations of `Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2` (V3 weights) with native vision (`mmproj-Q4_K_M`) on one RTX 5090, both solo and running concurrently with `FLUX.2 Klein 4B FP8` image generation, followed by a 3-arm recipe tuning sweep (`opt1`/`opt2`/`opt5`) testing `--ubatch-size 1024 --threads-batch 16`, `DFlash2 n_max` (`6`/`8`/`15`), KV precision (`F16` vs `Q8_0`), and 8-bit vision (`mmproj-Q8_0`, `1.914 GiB`). Because 39 of the model's 52 layers are `SWA-2048` and only 13 are full-attention with 2 KV heads, a 131K unified `Q8_0` KV pool consumes only `~0.85 GiB`, leaving `11,325 MiB` free solo on Arm 1B (`mmproj-Q4_K_M`), `11,059 MiB` free solo on the promoted `mmproj-Q8_0` + `ubatch 1024` profile (`21,129 MiB` steady), and `5,426–6,042 MiB` free during simultaneous `FLUX.2 Klein 4B FP8` renders. **Outcome:** Arm 1B (`UD-Q4_K_XL` + `DFlash2 n_max=15`) tuned with `--ubatch-size 1024 --threads-batch 16` and `mmproj-Q8_0` was selected over Arm 2 (no-spec) for its `+80.7%` prose and `4×–6×` structured-decode speedup at `+2.22 GiB` VRAM, and over Arm 3 (`UD-Q3_K_XL`) because 3-bit quantization inflated short-prompt reasoning past `max_tokens=512`.
 
 ## Immutable identity
 
@@ -30,7 +30,7 @@ Evaluated three matched `llama.cpp` build `13849` configurations of `Muse-Glimme
 
 - **Model:** `Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF@9c0bbd09f5a4d2d5baca2af7220283a78ba0f01f` — `UD-Q4_K_XL` (`14.609 GiB`, SHA-256 `4dedf13368f3486c4d59d6130f627ed265e86f38dc4c468618f63f823d239ce9`), served as `muse-glimmer-1.5-30b-abliterated-ud-q4kxl-dflash2`; `UD-Q3_K_XL` (`13.146 GiB`, SHA-256 `3fb62f5ffdc41bafa5a6674fc6ff3825f44f005dc46c89fc859dc7e58e83914c`), served as `muse-glimmer-1.5-30b-abliterated-ud-q3kxl-dflash2`.
 - **Runtime:** `llama.cpp` `1.2.0-dev` build `13849` (commit `43f93ee8f`), immutable image `ghcr.io/ggml-org/llama.cpp@sha256:da5e0495c64d7cf7c6ddded775d7c69c68c48c0ae1b2f6ced6235aa3446ad85e`.
-- **Artifacts:** `unsloth/Muse-Glimmer-1.5-30B-GGUF@3fd47b689ebdc2e160b537717cae869a85e1811a` — `mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf` (`1.550 GiB`) and `dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf` (`1.755 GiB`).
+- **Artifacts:** `unsloth/Muse-Glimmer-1.5-30B-GGUF@3fd47b689ebdc2e160b537717cae869a85e1811a` — `mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf` (`1.550 GiB`, Arm 1B/2/3 qualification baseline), `mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf` (`1.914 GiB`, follow-up sweep and promoted live recipe), and `dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf` (`1.755 GiB`).
 - **License:** Upstream community GGUF derivative; verify upstream base license before redistribution.
 
 ## Tested hardware and topology
@@ -44,19 +44,19 @@ Evaluated three matched `llama.cpp` build `13849` configurations of `Muse-Glimme
 
 Portable recipes: `configs/muse-glimmer-1.5-30b-abliterated-llamacpp-rtx5090-recipes.toml` ([recipes index](../../recipes/index.md)).
 
-### Arm 1B — Selected co-resident profile (`UD-Q4_K_XL` + vision + `DFlash2`)
+### Arm 1B (promoted tuning) — Selected co-resident profile (`UD-Q4_K_XL` + vision + `DFlash2`)
 
 - **Engine and image:** `llamacpp` `1.2.0-dev` b13849 (`43f93ee8f`), `sha256:da5e0495c64d7cf7c6ddded775d7c69c68c48c0ae1b2f6ced6235aa3446ad85e`.
-- **Weights and KV:** `UD-Q4_K_XL` (`14.609 GiB`) + `mmproj-Q4_K_M` (`1.550 GiB`) + `dflash-Q4_K_M` (`1.755 GiB`), unified `Q8_0` KV (`--kv-unified --cache-type-k q8_0 --cache-type-v q8_0`).
+- **Weights and KV:** `UD-Q4_K_XL` (`14.609 GiB`) + `mmproj-Q8_0` (`1.914 GiB`, promoted live recipe; Arm 1B qualification baseline used `mmproj-Q4_K_M`, `1.550 GiB`) + `dflash-Q4_K_M` (`1.755 GiB`), unified `Q8_0` KV (`--kv-unified --cache-type-k q8_0 --cache-type-v q8_0`).
 - **Topology:** Single GPU (`--n-gpu-layers 999`), co-resident with `FLUX.2 Klein 4B FP8` (`CPU` `qwen_3_4b.safetensors` encoder, `--cache-lru 1`).
 - **Contract:** `131,072` context, `16,384` max output, `max_concurrency = 2` (`--parallel 2`), `["text", "image"]` (`images_per_request = 4`), thinking enabled (`low`/`medium`/`high`/`xhigh`).
-- **Runtime controls:** `--spec-type draft-dflash2 --spec-draft-n-max 15 --flash-attn on --jinja --metrics`.
-- **Recipe:** `configs/muse-glimmer-1.5-30b-abliterated-llamacpp-rtx5090-recipes.toml` (Arm 1B).
+- **Runtime controls:** `--spec-draft-model /models/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf --spec-type draft-dflash2 --spec-draft-n-max 15 --batch-size 2048 --ubatch-size 1024 --threads 12 --threads-batch 16 --flash-attn on --jinja --metrics` (Arm 1B baseline used `--ubatch-size 512 --threads-batch 12`).
+- **Recipe:** `configs/muse-glimmer-1.5-30b-abliterated-llamacpp-rtx5090-recipes.toml` (Arm 1B, promoted tuning).
 
 ### Arm 2 — Matched no-speculation control (`UD-Q4_K_XL` + vision)
 
 - **Engine and image:** Identical to Arm 1B.
-- **Weights and KV:** Identical target and `mmproj`, omitting `--model-draft` and `--spec-type`.
+- **Weights and KV:** Identical target and `mmproj-Q4_K_M`, omitting `--spec-draft-model`, `--spec-type`, and `--spec-draft-n-max`.
 - **Topology:** Single GPU solo (`18,413 / 18,593 MiB` steady/peak, `13,595 MiB` free).
 - **Contract:** `131,072` context, `C=2`, `["text", "image"]`.
 - **Runtime controls:** Identical to Arm 1B minus speculative flags.
@@ -90,9 +90,9 @@ Portable recipes: `configs/muse-glimmer-1.5-30b-abliterated-llamacpp-rtx5090-rec
 ### Speed and simultaneous media co-residency (Arm 1B vs Arm 2 vs Arm 3)
 
 - **Status:** `functional` (matched scout and overlap telemetry; not a `capacity-v3` `n=100` population).
-- **Measured:** Warm 4K prose (`n=5`): Arm 1B `150.93 tok/s` (`1.583s` E2E) vs Arm 2 no-spec `83.51 tok/s` (`2.761s` E2E, `+80.7%`). Simultaneous overlap with `FLUX.2 Klein 4B FP8` (`512`/`768`/`1024`): `0` errors across all runs; Arm 1B + CPU-encoder Klein 4B peaked at `26,762 MiB` (`5,426 MiB` free) on clean start and rendered warm `768`/`1024` images in `6.98s`/`7.68s` under `--cache-lru 1` while sustaining `149.63 tok/s` concurrent LLM decode.
+- **Measured:** Warm 4K prose (`n=5`, Arm 1B `mmproj-Q4_K_M` + `ubatch 512`): Arm 1B `150.93 tok/s` (`1.583s` E2E) vs Arm 2 no-spec `83.51 tok/s` (`2.761s` E2E, `+80.7%`). Simultaneous overlap with `FLUX.2 Klein 4B FP8` (`512`/`768`/`1024`): `0` errors across all runs; Arm 1B + CPU-encoder Klein 4B peaked at `26,762 MiB` (`5,426 MiB` free) on clean start and rendered warm `768`/`1024` images in `6.98s`/`7.68s` under `--cache-lru 1` while sustaining `149.63 tok/s` concurrent LLM decode. Follow-up 3-arm tuning (`opt1`/`opt2`/`opt5`) showed `--ubatch-size 1024 --threads-batch 16` boosted 32K/64K prefill `+4.0%` (`4,021`/`3,740 tok/s`), `n_max=15` led tools (`458.7–546.4 tok/s`), OCR (`448.5 tok/s`), and 64K needles (`470.1 tok/s`), and `mmproj-Q8_0` + `Q8_0` KV held `21,129 MiB` solo steady (`11,059 MiB` free), passing final live MCP co-resident acceptance (`6.77s` warm `768×768` at `26,146 MiB` combined / `6,042 MiB` free).
 - **Limits:** Small `n=3..5` natural-output populations; no p99 claim.
-- **Evidence:** [Arm 2 control](../../findings/2026-12-31-rtx5090-glimmer15-klein4b-coresident-evidence/raw/arm2-q4kxl-nospec-llm.json) · [Clean CPU-enc overlap](../../findings/2026-12-31-rtx5090-glimmer15-klein4b-coresident-evidence/raw/overlap-arm1b-cpuenc-clean.json) · [LRU-1 CPU-enc overlap](../../findings/2026-12-31-rtx5090-glimmer15-klein4b-coresident-evidence/raw/overlap-arm1b-cpuenc-lru1.json).
+- **Evidence:** [Arm 2 control](../../findings/2026-12-31-rtx5090-glimmer15-klein4b-coresident-evidence/raw/arm2-q4kxl-nospec-llm.json) · [Clean CPU-enc overlap](../../findings/2026-12-31-rtx5090-glimmer15-klein4b-coresident-evidence/raw/overlap-arm1b-cpuenc-clean.json) · [LRU-1 CPU-enc overlap](../../findings/2026-12-31-rtx5090-glimmer15-klein4b-coresident-evidence/raw/overlap-arm1b-cpuenc-lru1.json) · [opt1](../../findings/2026-12-31-rtx5090-glimmer15-klein4b-coresident-evidence/raw/opt1-dflash-n8-f16kv.json) · [opt2](../../findings/2026-12-31-rtx5090-glimmer15-klein4b-coresident-evidence/raw/opt2-dflash-n6-q8kv-mmq8.json) · [opt5](../../findings/2026-12-31-rtx5090-glimmer15-klein4b-coresident-evidence/raw/opt5-dflash-n15-f16kv-mmq8-ub1024.json).
 
 ## Decision and promotion state
 
@@ -104,7 +104,7 @@ Portable recipes: `configs/muse-glimmer-1.5-30b-abliterated-llamacpp-rtx5090-rec
 
 ### Retained or selected
 
-- **Arm 1B (`UD-Q4_K_XL` + `mmproj-Q4_K_M` + `DFlash2 n_max=15`):** `current`, `promoted` (owner-authorized co-resident RTX 5090 secondary profile paired with image-only `FLUX.2 Klein 4B FP8`).
+- **Arm 1B promoted tuning (`UD-Q4_K_XL` + `mmproj-Q8_0` + `DFlash2 n_max=15` + `--ubatch-size 1024 --threads-batch 16` + `Q8_0` KV):** `current`, `promoted` (owner-authorized co-resident RTX 5090 secondary profile paired with image-only `FLUX.2 Klein 4B FP8`; full qualification baseline used `mmproj-Q4_K_M` + `--ubatch-size 512`).
 - **Arm 2 (`UD-Q4_K_XL` + `mmproj-Q4_K_M`, no-spec):** Matched speed/VRAM control (`no-promotion`).
 - **Arm 3 (`UD-Q3_K_XL` + `mmproj-Q4_K_M` + `DFlash2 n_max=15`):** `challenger`, `no-promotion` — retained for VRAM-tighter fallback envelopes (`+1.50 GiB` additional free VRAM).
 

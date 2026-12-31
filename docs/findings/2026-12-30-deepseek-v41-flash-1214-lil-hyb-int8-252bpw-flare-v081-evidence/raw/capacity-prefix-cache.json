@@ -1,0 +1,40 @@
+{
+  "schema": "anvil-serving.prefix-cache-capacity-extract/v1",
+  "hardware_role": "Primary Node (2x RTX PRO 6000 Blackwell Max-Q, 325 W/GPU, 256 GB RAM)",
+  "host_prefix_cache_gib": 21.0,
+  "host_prefix_cache_slots": 83409,
+  "cpu_input_limit_gib": 3.0,
+  "cells": {
+    "unique_4k_c16_observe": {
+      "completed": 40,
+      "requested": 40,
+      "elapsed_s": 3.2,
+      "aggregate_output_tok_s": 1784.0,
+      "decode_mean_tok_s_per_req": 240.8,
+      "ttft_p50_s": 0.22,
+      "ttft_p95_s": 1.4,
+      "avg_cached_prompt_pct": 85.0
+    },
+    "shared_32k_c12_cold_observe": {
+      "completed": 24,
+      "requested": 24,
+      "elapsed_s": 27.3,
+      "aggregate_output_tok_s": 122.0,
+      "decode_mean_tok_s_per_req": 116.0,
+      "ttft_p50_s": 5.37,
+      "ttft_p95_s": 26.88,
+      "avg_cached_prompt_pct": 33.3
+    },
+    "shared_32k_c12_warm_observe": {
+      "completed": 24,
+      "requested": 24,
+      "elapsed_s": 1.8,
+      "aggregate_output_tok_s": 1816.0,
+      "decode_mean_tok_s_per_req": 255.2,
+      "ttft_p50_s": 0.05,
+      "ttft_p95_s": 0.58,
+      "avg_cached_prompt_pct": 100.0
+    }
+  },
+  "strict_policy_note": "Initial strict runs with --response-words 128 rejected 35/40 (unique) and 37/40 (shared) for exact word-count mismatch (129-139 completion tokens); observe cells preserve full latency/throughput."
+}

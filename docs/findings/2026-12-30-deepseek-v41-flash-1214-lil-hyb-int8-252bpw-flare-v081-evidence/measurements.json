@@ -1,0 +1,136 @@
+{
+  "schema": "anvil-serving.benchmark-measurements/v1",
+  "comparison": "LIL BVT-HYB-INT8 PoC 2.52 bpw (DCP=2, C=32, hybrid Engram 112G, 24G host prefix cache) on stock HyperFlare v0.8.1 vs Dec 29 eidonix BVT3 2.42 bpw on stock HyperFlare v0.8.0 (both at 325 W/GPU)",
+  "capacity": {
+    "cold_boot_seconds": 34.4,
+    "kv_cache_tokens_pure_vram": 9291520,
+    "kv_cache_gib_pure_vram": 7.9,
+    "shared_snapshot_slots": 1098,
+    "engram_ram_tables": "2/4 (Table 0, 97.3 GiB incl. RAM scales)",
+    "engram_row_cache_mib": 20936,
+    "engram_row_cache_capacity_rows": 78167560,
+    "engram_row_cache_evictions": 0,
+    "engram_disk_bytes_7h_production": 79714402304,
+    "engram_estimated_daily_gib": 254.6,
+    "engram_overnight_table1_hit_rate_pct": 91.86,
+    "host_prefix_cache_gib": 21.0,
+    "host_prefix_cache_slots": 83409,
+    "host_prefix_cache_cpu_input_gib": 3.0,
+    "host_prefix_cache_dropped": 0,
+    "host_prefix_cache_held": 0
+  },
+  "prefill": [
+    {
+      "context": 32768,
+      "eidonix_v080_tok_s": 23542.0,
+      "lil_v081_tok_s": 24314.0,
+      "delta_pct": 3.28,
+      "ttft_s": 1.348
+    },
+    {
+      "context": 131072,
+      "eidonix_v080_tok_s": 23729.0,
+      "lil_v081_tok_s": 25136.0,
+      "delta_pct": 5.93,
+      "ttft_s": 5.214
+    }
+  ],
+  "decode": [
+    {
+      "concurrency": 1,
+      "context": 0,
+      "eidonix_v080_tok_s": 234.1,
+      "lil_v081_tok_s": 209.4,
+      "delta_pct": -10.55
+    },
+    {
+      "concurrency": 1,
+      "context": 65536,
+      "eidonix_v080_tok_s": 230.8,
+      "lil_v081_tok_s": 205.5,
+      "delta_pct": -10.96
+    },
+    {
+      "concurrency": 1,
+      "context": 131072,
+      "eidonix_v080_tok_s": 227.2,
+      "lil_v081_tok_s": 207.7,
+      "delta_pct": -8.58
+    },
+    {
+      "concurrency": 8,
+      "context": 0,
+      "eidonix_v080_tok_s": 829.1,
+      "lil_v081_tok_s": 752.1,
+      "delta_pct": -9.29
+    },
+    {
+      "concurrency": 8,
+      "context": 65536,
+      "eidonix_v080_tok_s": 814.9,
+      "lil_v081_tok_s": 765.5,
+      "delta_pct": -6.06
+    },
+    {
+      "concurrency": 8,
+      "context": 131072,
+      "eidonix_v080_tok_s": 803.6,
+      "lil_v081_tok_s": 979.4,
+      "delta_pct": 21.88
+    },
+    {
+      "concurrency": 16,
+      "context": 0,
+      "eidonix_v080_tok_s": 1160.0,
+      "lil_v081_tok_s": 1063.0,
+      "delta_pct": -8.36
+    },
+    {
+      "concurrency": 16,
+      "context": 65536,
+      "eidonix_v080_tok_s": 1157.5,
+      "lil_v081_tok_s": 1053.6,
+      "delta_pct": -8.98
+    },
+    {
+      "concurrency": 16,
+      "context": 131072,
+      "eidonix_v080_tok_s": 1148.7,
+      "lil_v081_tok_s": 1066.9,
+      "delta_pct": -7.12
+    },
+    {
+      "concurrency": 32,
+      "context": 0,
+      "eidonix_v080_tok_s": 1616.5,
+      "lil_v081_tok_s": 1562.9,
+      "delta_pct": -3.32
+    },
+    {
+      "concurrency": 32,
+      "context": 65536,
+      "eidonix_v080_tok_s": 1613.5,
+      "lil_v081_tok_s": 1559.5,
+      "delta_pct": -3.35
+    },
+    {
+      "concurrency": 32,
+      "context": 131072,
+      "eidonix_v080_tok_s": 1600.1,
+      "lil_v081_tok_s": 1527.5,
+      "delta_pct": -4.54
+    }
+  ],
+  "use_case_gates": {
+    "direct_core_preflight": "pass (smoke 0.9s, JSON, 128K needle 0.2s, 20/20 tools 0.7s)",
+    "direct_vision_ocr": "pass (image 3.0s, ocr 1.1s)",
+    "quality_3x_32k_effort_low": "9/9 pass (0 truncations, 0 loops)",
+    "long_context_112k_tools_streaming_responses": "pass (112,802-tok tool call 4.4s, streaming 0.2s, tool-result 0.4s, Responses 0.2s)",
+    "coding_agentic_eval": "4/4 pass (Python fix, cold review JSON, unified diff, 3-turn agentic tools)",
+    "thinking_budget_matrix": "4/4 stop (budget 4096 cut 24.1% latency with +55% richer content)",
+    "sampling_clamp_fix_delta": {
+      "temperature": 0,
+      "top_p": 0
+    }
+  }
+}
