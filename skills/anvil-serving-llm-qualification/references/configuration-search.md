@@ -23,11 +23,24 @@ intermittency, but must retain all outcomes and cannot erase a failed gate.
 
 ## Shared research method and Anvil bindings
 
-Use `session-improvement-loop:research-synthesis` from the installed `session-improvement-loop`
-plugin for economical independent research and evidence-based synthesis.
-Resolve the skill through the host's available-skill catalog, not a hardcoded
-cache path or assumed checkout. Installation and discovery are documented in
-`docs/OPERATOR-SKILLS-AND-SUBAGENTS.md` in the product checkout.
+Use `session-improvement-loop:local-inference-research` for pre-campaign
+candidate shortlisting and quant/runtime source checks, and
+`session-improvement-loop:research-synthesis` from the installed
+`session-improvement-loop` plugin for economical independent research and
+evidence-based synthesis. Resolve the skills through the host's available-skill
+catalog, not a hardcoded cache path or assumed checkout. Installation and
+discovery are documented in `docs/OPERATOR-SKILLS-AND-SUBAGENTS.md` in the
+product checkout.
+
+For quant-level quality priors alongside `docs/EXTERNAL-BENCHMARKS.md`, pair
+Artificial Analysis (hosted base capability and reasoning budgets) with
+**OpenEvals Local LLM Leaderboard** (`OpenEvals/local-llm-leaderboard`, exact
+local quant and fine-tune agent retention across `DeepSWE-113`, `Terminal-Bench
+2.1`/`4.1`, `AutomationBench`, and `PLE`, checking `ties.json` paired-bootstrap
+intervals and `official` versus `provisional` effort labels) and hardware-matched
+throughput portals. Keep every external leaderboard classified as
+`external-prior` and note engine coverage gaps (for example, custom `FLARE`
+cores not yet represented on OpenEvals).
 
 Supply the shared skill with the campaign's ranked objectives, stop limit,
 qualification/restoration reserve, exact model/quant/runtime revisions,

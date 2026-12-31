@@ -21,11 +21,15 @@ For runtime crashes, configuration improvement, or hardware-limit exploration,
 read [runtime-investigation.md](references/runtime-investigation.md) before live
 requests. Validate its incident scenario offline first; finish the incident
 branch separately from a replacement-model comparison.
-Apply the shared `session-improvement-loop:research-synthesis` policy through its Anvil
+Apply the shared `session-improvement-loop:local-inference-research` and
+`session-improvement-loop:research-synthesis` policies through their Anvil
 bindings without requiring the
-user to ask for fusion: use one initial researcher and shared source registry,
-then independent answers only for a named unresolved material decision.
-Budget one synthesis and keep local-only questions on retained local evidence.
+user to ask for fusion: use one initial researcher and shared source registry
+(pairing Artificial Analysis for hosted model capability, OpenEvals Local LLM
+Leaderboard for exact local quant/fine-tune agent retention, and hardware-matched
+speed portals), then independent answers only for a named unresolved material
+decision. Budget one synthesis and keep local-only questions on retained local
+evidence.
 
 ## Workflow
 
@@ -47,8 +51,12 @@ Budget one synthesis and keep local-only questions on retained local evidence.
    revision dry-run and explicit confirmation. Never broad-prune Docker or
    delete volumes.
 4. Record every source with observed date, evidence class, hardware/runtime
-   relevance, and decision impact. Treat model cards and discussions as priors,
-   not local proof.
+   relevance, and decision impact. For candidate shortlists and quant-loss
+   priors, consult `docs/EXTERNAL-BENCHMARKS.md` alongside
+   `session-improvement-loop:local-inference-research` (including OpenEvals
+   Local LLM Leaderboard `ties.json` confidence intervals and Artificial
+   Analysis). Treat model cards, external leaderboards, and discussions as
+   `external-prior`, never local proof.
 5. Pull exact revisions with `models pull`; a shell/client timeout does not
    prove failure. Before retrying, inspect whether the one downloader container
    remains active. Never start competing writers against the same cache.

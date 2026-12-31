@@ -148,7 +148,9 @@ serve or alias authority.
 
 ## Shared research and skill improvement
 
-The qualification skill uses the `session-improvement-loop` plugin's `research-synthesis`
+The qualification skill uses the `session-improvement-loop` plugin's
+`local-inference-research` (covering Artificial Analysis, OpenEvals Local LLM
+Leaderboard, Local Inference Lab, and LocalMaxxing), `research-synthesis`,
 and `skill-improvement` skills. Install from the configured Fakoli marketplace:
 
 ```bash
