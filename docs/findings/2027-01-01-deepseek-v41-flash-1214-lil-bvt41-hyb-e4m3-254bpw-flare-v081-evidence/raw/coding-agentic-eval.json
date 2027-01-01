@@ -1,0 +1,74 @@
+{
+  "schema": "anvil-serving.local-coding-agentic-eval/v1",
+  "model": "DeepSeek-V4.1-Flash",
+  "endpoint": "http://127.0.0.1:39362",
+  "passed": 3,
+  "total": 4,
+  "tasks": [
+    {
+      "task": "python_merge_intervals_fix",
+      "passed": true,
+      "elapsed_s": 0.76,
+      "finish_reason": "stop",
+      "usage": {
+        "prompt_tokens": 164,
+        "completion_tokens": 231,
+        "total_tokens": 395,
+        "prompt_tokens_details": {
+          "cached_tokens": 1
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 150
+        }
+      },
+      "error": null
+    },
+    {
+      "task": "anvil_review_timing_attack_json",
+      "passed": true,
+      "elapsed_s": 0.81,
+      "finish_reason": "stop",
+      "parsed": {
+        "severity": "medium",
+        "bug_type": "timing_attack_insecure_comparison",
+        "line": 4
+      },
+      "usage": {
+        "prompt_tokens": 114,
+        "completion_tokens": 188,
+        "total_tokens": 302,
+        "prompt_tokens_details": {
+          "cached_tokens": 1
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 163
+        }
+      },
+      "error": null
+    },
+    {
+      "task": "unified_diff_minimal_edit",
+      "passed": true,
+      "elapsed_s": 0.43,
+      "finish_reason": "stop",
+      "usage": {
+        "prompt_tokens": 82,
+        "completion_tokens": 122,
+        "total_tokens": 204,
+        "prompt_tokens_details": {
+          "cached_tokens": 1
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 73
+        }
+      }
+    },
+    {
+      "task": "multiturn_agentic_tools",
+      "passed": false,
+      "elapsed_s": 1.56,
+      "turns": 3,
+      "answer_preview": ""
+    }
+  ]
+}

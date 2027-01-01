@@ -1,0 +1,8 @@
+{
+  "elapsed_s": 29.49,
+  "finish_reason": "stop",
+  "reasoning_tokens": 4096,
+  "completion_tokens": 8575,
+  "content_chars": 16959,
+  "cuts_delta": 1.0
+}

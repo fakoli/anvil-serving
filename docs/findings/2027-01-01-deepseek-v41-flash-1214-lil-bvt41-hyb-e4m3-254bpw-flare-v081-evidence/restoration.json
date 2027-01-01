@@ -1,0 +1,11 @@
+{
+  "schema": "anvil-serving.benchmark-restoration/v1",
+  "promoted": true,
+  "active_model": "local-inference-lab/DeepSeek-V4.1-Flash-1214-BVT4.1-HYB-E4M3-2.54bpw-QAD-FLARE@6b8ee21736",
+  "restart_policy": "unless-stopped",
+  "routed_llm_primary": "pass (20/20 cold & 20/20 warm)",
+  "routed_vision_general": "pass (image 2.0s, ocr 0.3s)",
+  "unknown_alias_http": 404,
+  "hindsight_health": "healthy (database: connected, 0.9ms)",
+  "router_metadata_note": "Live route_revision=2 kept untouched to preserve co-resident secondary tier; update primary-local kv_cache_capacity_tokens to 8432128 during next router maintenance."
+}

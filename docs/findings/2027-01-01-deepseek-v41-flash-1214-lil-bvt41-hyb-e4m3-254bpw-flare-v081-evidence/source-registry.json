@@ -1,0 +1,8 @@
+{
+  "schema": "anvil-serving.benchmark-source-registry/v1",
+  "model": "local-inference-lab/DeepSeek-V4.1-Flash-1214-BVT4.1-HYB-E4M3-2.54bpw-QAD-FLARE",
+  "revision": "6b8ee21736275e42badd2aea2ebcc44b4e261ea8",
+  "runtime": "NVIDIA/hyperflare-inference@v0.8.1",
+  "image": "anvil-flare@sha256:edfc8d1440161b2794f7eec74f01ba6c2d54f7eba1fdca72067ec09aaad696dd",
+  "prior_finding": "docs/findings/2026-12-30-deepseek-v41-flash-1214-lil-hyb-int8-252bpw-flare-v081.md"
+}

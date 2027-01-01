@@ -1,0 +1,12 @@
+{
+  "schema": "anvil-serving.benchmark-workloads/v1",
+  "workloads": [
+    "flag_isolation_shared_prefix_tools_x20_cold_and_warm",
+    "lil_bench_standard_1_no_upload",
+    "decode_c32_probe_0k_64k_128k",
+    "capacity_shared_32k_c12_cold_warm_observe",
+    "preflight_core_needle_128k_vision_ocr_long_tools_120k",
+    "thinking_token_budget_4096",
+    "coding_agentic_eval_4_task"
+  ]
+}
