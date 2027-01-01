@@ -1,0 +1,83 @@
+{
+  "schema": "anvil-serving.flag-isolation-summary/v1",
+  "baseline_failure_with_max_conn_32_and_adaptive_mtp": {
+    "run1_headroom_0": {
+      "tools_passed": 19,
+      "tools_total": 20,
+      "cached_tokens_values": [
+        1
+      ],
+      "all_passed": false,
+      "host_cache_dram_restores": 0
+    },
+    "run2_headroom_2048_warm": {
+      "tools_passed": 0,
+      "tools_total": 20,
+      "cached_tokens_values": [
+        5098
+      ],
+      "all_passed": false,
+      "host_cache_dram_restores": 0,
+      "engram_evictions": 0,
+      "engram_prefetch_errors": 0
+    }
+  },
+  "fixed_a1_no_max_conn_32_no_adaptive_mtp": {
+    "direct_run1_cold": {
+      "tools_passed": 20,
+      "tools_total": 20,
+      "cached_tokens_values": [
+        0
+      ],
+      "all_passed": true
+    },
+    "direct_run2_warm": {
+      "tools_passed": 20,
+      "tools_total": 20,
+      "cached_tokens_values": [
+        5098
+      ],
+      "all_passed": true
+    },
+    "direct_run3_warm": {
+      "tools_passed": 20,
+      "tools_total": 20,
+      "cached_tokens_values": [
+        5098
+      ],
+      "all_passed": true
+    },
+    "direct_with_128k_needle_run1": {
+      "tools_passed": 20,
+      "tools_total": 20,
+      "cached_tokens_values": [
+        5098
+      ],
+      "all_passed": true
+    },
+    "direct_with_128k_needle_run2_warm": {
+      "tools_passed": 20,
+      "tools_total": 20,
+      "cached_tokens_values": [
+        5098
+      ],
+      "all_passed": true
+    },
+    "routed_primary_run1": {
+      "tools_passed": 20,
+      "tools_total": 20,
+      "cached_tokens_values": [
+        5098
+      ],
+      "all_passed": true
+    },
+    "routed_primary_run2_warm": {
+      "tools_passed": 20,
+      "tools_total": 20,
+      "cached_tokens_values": [
+        5098
+      ],
+      "all_passed": true
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "schema": "anvil-serving.benchmark-run-plan/v1",
+  "campaign_id": "2027-01-01-deepseek-v41-flash-1214-lil-bvt41-hyb-e4m3-254bpw-flare-v081",
+  "hardware": "Primary Node (2x RTX PRO 6000 Blackwell Max-Q, 325 W enforced each, 256 GB DDR5)",
+  "power_limit_w_per_gpu": 325,
+  "gates": [
+    "flag_isolation_a1",
+    "direct_core_needle_tools",
+    "vision_ocr",
+    "long_tools_120k",
+    "thinking_budget_4096",
+    "coding_agentic_4_task",
+    "shared_32k_c12",
+    "lil_bench_standard_1",
+    "decode_c32",
+    "routed_acceptance"
+  ]
+}

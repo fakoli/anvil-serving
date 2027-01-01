@@ -1,0 +1,179 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set/v1",
+  "campaign": {
+    "id": "2027-01-01-deepseek-v41-flash-1214-lil-bvt41-hyb-e4m3-254bpw-flare-v081",
+    "date": "2027-01-01",
+    "evidence_labels": [
+      "functional",
+      "capacity",
+      "quality"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "lil-bench-result/1",
+    "anvil-serving.c32-decode-probe/v1",
+    "anvil-serving.prefix-cache-capacity-extract/v1",
+    "anvil-serving.flag-isolation-summary/v1",
+    "anvil-serving.local-coding-agentic-eval/v1",
+    "anvil-serving.benchmark-decision-summary/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "9fa78ae60b664d5cf47a21e1ece8b300ad2ce3e329a3bdc444bfcce0ff95a449",
+          "bytes": 679
+        }
+      ],
+      "reason": "Human index for the sanitized bundle."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        {
+          "path": "source-registry.json",
+          "sha256": "7be6f422fa68b78dfa700e3e55e22cc7b67e1d31afaaa2635e9f3f8bad641b15",
+          "bytes": 466
+        }
+      ],
+      "reason": "Pinned model, runtime, and prior finding sources."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        {
+          "path": "workloads.json",
+          "sha256": "73c3bdacdc05a1229ce15887c72d07d09d2baf4048c35f1cd49214eb5ebf38aa",
+          "bytes": 388
+        }
+      ],
+      "reason": "Declared benchmark and isolation workloads."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        {
+          "path": "run-plan.json",
+          "sha256": "049f1b564b1aaaf8a5c952ecec2c3c60e969a213f62639e26c7c9568e0859713",
+          "bytes": 541
+        },
+        {
+          "path": "coverage-and-gaps.md",
+          "sha256": "86fc4ca79d5df97edd035890bf3e18f499c8d4666e10c3cd94d677638455d352",
+          "bytes": 918
+        }
+      ],
+      "reason": "Qualification gates, coverage, and gaps."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        {
+          "path": "configuration.json",
+          "sha256": "a1ef2eb1fd11da9b6e7406511d3fc0e4cf6a8b6773bc81a3a4018f564b54dbb8",
+          "bytes": 1183
+        }
+      ],
+      "reason": "Exact revisions, flags, RAM bounds, and rollback pins."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        {
+          "path": "raw/lil-bvt41-254bpw-standard.json",
+          "sha256": "4f92b65e32138a85c3c0f1dfc26ea8b23f8fed374086f1574eb2ef0aa9b969f0",
+          "bytes": 814928
+        },
+        {
+          "path": "raw/lil-bvt41-254bpw-c32-probe.json",
+          "sha256": "9eca62673334cb3ff9dc2704b748ee7c70c070551e0f5ed65b0dfec381c1bce6",
+          "bytes": 1067
+        },
+        {
+          "path": "raw/capacity-prefix-cache.json",
+          "sha256": "ebfe8f3a88f523ad44f38a25a750ee32d4121bfa7251bcfca58f04442f44fc96",
+          "bytes": 829
+        },
+        {
+          "path": "raw/flag-isolation-matrix.json",
+          "sha256": "6e8edc629713176aef41ba6a57cf702582b8eed7d948d2f129261eeec05d87c3",
+          "bytes": 1817
+        },
+        {
+          "path": "raw/thinking-budget-4096.json",
+          "sha256": "eb365b31ebbebc80e638cd4840f5f0601fce9c471dd68144ae1b7afc8d3dd4c4",
+          "bytes": 156
+        },
+        {
+          "path": "raw/coding-agentic-eval.json",
+          "sha256": "00d79ebaee09cb7074d1ef173469a488a20949372feb441ed42fddf208ead633",
+          "bytes": 1737
+        }
+      ],
+      "reason": "Sanitized native extracts for all benchmark and isolation runs."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        {
+          "path": "friction-log.md",
+          "sha256": "02fcac50a3260c6aa6ffbd4e83acf58ec534a8a41982490e28e42a8788e990b8",
+          "bytes": 998
+        }
+      ],
+      "reason": "Flag-isolation root cause and RAM-cap adjustment."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        {
+          "path": "restoration.json",
+          "sha256": "6907adf52bba40b4846f9c7211c1dee6e7aeae2dbebf66068ea27016c39b8576",
+          "bytes": 628
+        }
+      ],
+      "reason": "Promoted live state and routed acceptance receipt."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        {
+          "path": "summary.json",
+          "sha256": "7801471e8bd1d1fe876464a3fafeca18a23ad636c6f2b337ae7cf8862b44e0b7",
+          "bytes": 1454
+        },
+        {
+          "path": "measurements.json",
+          "sha256": "0c039c3c98ed69aeda4ab45912122e92cf07ebc5aa5c642ae828a6d7c4133e93",
+          "bytes": 804
+        }
+      ],
+      "reason": "Structured decision summary and headline metrics."
+    },
+    {
+      "role": "publication-summary",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No separate compact copy requested."
+    }
+  ],
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 1 MiB",
+  "generated_from": "artifact-manifest-source.json"
+}

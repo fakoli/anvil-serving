@@ -1,0 +1,46 @@
+{
+  "schema": "anvil-serving.c32-decode-probe/v1",
+  "model": "DeepSeek-V4.1-Flash",
+  "concurrency": 32,
+  "contexts": [
+    0,
+    65536,
+    131072
+  ],
+  "summary_table": {
+    "0": {
+      "32": 1535.1787400395494
+    },
+    "65536": {
+      "32": 1552.739457457753
+    },
+    "131072": {
+      "32": 1534.565296673739
+    }
+  },
+  "hardware_run_summary": {
+    "samples": 64,
+    "duration_seconds": 137.776,
+    "gpu_count": 2,
+    "cpu_util_avg_pct": 26.07,
+    "cpu_temp_max_c": 69.0,
+    "gpu_util_avg_pct": 85.88,
+    "gpu_util_max_pct": 100.0,
+    "mem_util_avg_pct": 58.66,
+    "mem_util_max_pct": 75.0,
+    "temp_avg_c": 74.45,
+    "temp_max_c": 77.11,
+    "power_total_avg_w": 592.67,
+    "power_total_max_w": 650.68,
+    "power_limit_total_w": 650.0,
+    "vram_used_avg_mb": 194492.0,
+    "vram_used_max_mb": 194492.0,
+    "vram_total_mb": 195774.0,
+    "vram_used_avg_pct": 99.35,
+    "vram_used_max_pct": 99.35,
+    "pcie_rx_avg_mb_s": 8981.08,
+    "pcie_rx_max_mb_s": 29762.0,
+    "pcie_tx_avg_mb_s": 7547.16,
+    "pcie_tx_max_mb_s": 22615.0
+  }
+}

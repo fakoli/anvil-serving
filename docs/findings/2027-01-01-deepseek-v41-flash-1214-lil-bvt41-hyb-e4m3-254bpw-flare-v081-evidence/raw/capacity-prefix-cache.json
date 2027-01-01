@@ -1,0 +1,31 @@
+{
+  "schema": "anvil-serving.prefix-cache-capacity-extract/v1",
+  "cells": {
+    "shared_32k_c12_cold": {
+      "completed": 24,
+      "requests": 24,
+      "concurrency": 12,
+      "context_tokens": 32768,
+      "controlled_output_policy": "observe",
+      "response_words": 128,
+      "throughput_tok_s": 129.25,
+      "decode_tok_s_p50": 95.82,
+      "ttft_p50_ms": 9884.45,
+      "ttft_p95_ms": 11779.29,
+      "prefix_cache_hit_avg": 4.3e-05
+    },
+    "shared_32k_c12_warm": {
+      "completed": 24,
+      "requests": 24,
+      "concurrency": 12,
+      "context_tokens": 32768,
+      "controlled_output_policy": "observe",
+      "response_words": 128,
+      "throughput_tok_s": 2941.95,
+      "decode_tok_s_p50": 273.59,
+      "ttft_p50_ms": 30.06,
+      "ttft_p95_ms": 64.52,
+      "prefix_cache_hit_avg": 1.0
+    }
+  }
+}
