@@ -67,7 +67,7 @@
       "--dangerously-accept-publisher",
       "local-inference-lab",
       "--dangerously-approve-key",
-      "937c0143f6856d3ee8ad164f62e3d804bd825d7a8750d0accb9a5849f703a8c1",
+      "<redacted-publisher-key>",
       "--bypass-performance-check",
       "--deployment",
       "gb202-tp2",
@@ -108,7 +108,7 @@
     "options": {
       "publisher-keys": "/models/publisher.json",
       "dangerously-accept-publisher": "local-inference-lab",
-      "dangerously-approve-key": "937c0143f6856d3ee8ad164f62e3d804bd825d7a8750d0accb9a5849f703a8c1",
+      "dangerously-approve-key": "<redacted-publisher-key>",
       "bypass-performance-check": true,
       "deployment": "gb202-tp2",
       "gpus": "0,1",
@@ -238,7 +238,7 @@
       "publisher": {
         "namespace": "local-inference-lab",
         "name": "Local Inference Lab, Inc.",
-        "fingerprint": "937c0143f6856d3ee8ad164f62e3d804bd825d7a8750d0accb9a5849f703a8c1",
+        "fingerprint": "<redacted-publisher-key>",
         "development": false,
         "identity": "declared with --publisher-keys; the startup log does not show the acceptance",
         "verified": null

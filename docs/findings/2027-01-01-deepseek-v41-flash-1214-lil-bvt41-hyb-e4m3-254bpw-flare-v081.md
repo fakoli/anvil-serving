@@ -72,3 +72,4 @@ Across `lil-bench` (`11/11` complete, `0` errors), PCIe links recorded no replay
 - **Deferred router metadata refresh:** Live `anvil-router` `route_revision=2` was left untouched to preserve concurrent secondary-tier routing; updating `primary-local.kv_cache_capacity_tokens` to `8,432,128` stays queued for the next router maintenance.
 - **`p2pmark` skipped:** `lil-bench` reported `64 MiB` free VRAM (`< 864 MiB` required after server start).
 - **Rollbacks preserved:** `LIL 2.52 bpw@9d915a3a` and `eidonix BVT3 2.42 bpw@0964e5b4`.
+- **Public-boundary redactions:** Operator GPU UUIDs (`<redacted-gpu-0>`, `<redacted-gpu-1>`), `server.container.user`, and the `dangerously-approve-key` public publisher key fingerprint (`<redacted-publisher-key>`) were redacted from `raw/lil-bvt41-254bpw-standard.json`.

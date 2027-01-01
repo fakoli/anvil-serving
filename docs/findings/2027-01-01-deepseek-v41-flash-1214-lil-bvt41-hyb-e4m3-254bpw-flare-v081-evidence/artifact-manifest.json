@@ -94,8 +94,8 @@
       "files": [
         {
           "path": "raw/lil-bvt41-254bpw-standard.json",
-          "sha256": "4f92b65e32138a85c3c0f1dfc26ea8b23f8fed374086f1574eb2ef0aa9b969f0",
-          "bytes": 814928
+          "sha256": "ec6a0b2f48f06c7efc26de39dd7c36059b4a4ef5aebbd4aabeeb0ed977e6ae05",
+          "bytes": 814808
         },
         {
           "path": "raw/lil-bvt41-254bpw-c32-probe.json",
