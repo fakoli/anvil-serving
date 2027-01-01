@@ -4,7 +4,7 @@
   "date": "2027-01-01",
   "decision": "current",
   "promotion_state": "promoted",
-  "headline": "Promoted non-PoC LIL BVT4.1 HYB-E4M3 2.54 bpw QAD (Bvt33DecodeLayerKernel megakernel, 6b8ee21736) on stock HyperFlare v0.8.1 after removing CUDA_DEVICE_MAX_CONNECTIONS=32 and --mtp-adaptive-verification eliminated 0/20 warm shared-prefix corruption (120/120 clean). C1 gained +9.7% to +14.8%, C16 +2.4% to +5.3%, shared 32K C12 warm +62.0% (2,942 tok/s, 0.03 s p50), and thinking_budget=4096 -34.2% (29.49 s) vs 2.52 bpw.",
+  "headline": "Promoted non-PoC LIL BVT4.1 HYB-E4M3 2.54 bpw QAD (Bvt33DecodeLayerKernel megakernel, 6b8ee21736) on stock HyperFlare v0.8.1 after removing CUDA_DEVICE_MAX_CONNECTIONS=32 and --mtp-adaptive-verification eliminated 0/20 warm shared-prefix corruption (140/140 clean). C1 gained +9.7% to +14.8%, C16 +2.4% to +5.3%, shared 32K C12 warm +62.0% (2,942 tok/s, 0.03 s p50), and thinking_budget=4096 -34.2% (29.49 s) vs 2.52 bpw.",
   "tradeoffs": [
     "Pure-VRAM KV is 8.43M vs 9.29M on 2.52 bpw (-9.2%), and 14.0 GiB (55,606 slots) host prefix cache fits cleanly under the 156 GiB cgroup cap with 24 GiB host reserve.",
     "C8 @ 128K was 791.2 vs 979.4 spike on 2.52 bpw; C32 was 1,535.2 / 1,552.7 / 1,534.6 tok/s (-1.8% / -0.4% / +0.5%)."
