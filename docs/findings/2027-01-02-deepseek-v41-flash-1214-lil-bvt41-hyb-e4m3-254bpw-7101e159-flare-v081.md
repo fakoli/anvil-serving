@@ -48,7 +48,7 @@ Both revisions ran on `Primary Node` (`2× RTX PRO 6000 Blackwell Max-Q`, 325 W 
 - **Gate 1A & 1B (direct core preflight × 2):** `ALL PASS` (`smoke` `0.9 s` / `0.8 s`, JSON, `128K` needle `4.5 s` / `0.2 s`, **`20/20` clean tools** on both runs).
 - **Gate 2 (long-tools, streaming, tool-result, Responses API):** `ALL PASS` (`112,802`-tok tool call `4.5 s`, streaming `0.3 s`, continuation `0.4 s`, Responses API `0.1 s`).
 - **Gate 3 (direct Vision/OCR):** `ALL PASS` (`image 2.6 s`, `ocr 0.4 s`).
-- **Gate 4 (HyperFlare `v0.8.1` feature probes):** `all_ok: true` (`cache_salt` cold `0/6254 0.314 s` → warm `6254/0 0.022 s` → isolated `0/6254 0.309 s`, `0` clamps/dropped/held; Compaction V2; DSML `tool_choice` required + named `get_time`; `thinking_token_budget: 256` → exact `256` reasoning tokens, `cuts_delta=1.0`).
+- **Gate 4 (HyperFlare `v0.8.1` feature probes):** `all_ok: true` (`cache_salt` cold `0/6254 0.314 s` → warm `6254/0 0.022 s` → isolated `0/6254 0.309 s`, `0` clamps/dropped/held; Compaction V2; DSML `tool_choice` required + named `get_time`; `thinking_token_budget: 256` → exact `256` reasoning tokens, `cuts_delta` of `1.0`).
 - **Gate 6 hardware checks:** `0` PCIe replays/errors/retraining, `0` Engram row-cache evictions, `0` prefetch errors, `0` OOM/swap.
 - **Routed acceptance:** `llm.primary` `ALL PASS` (`smoke 0.9 s`, JSON, `20/20` clean tools), `vision.general` `ALL PASS` (`image 2.4 s`, `ocr 0.4 s`), unknown alias HTTP `404`, router `RestartCount = 0`.
 - **Decision:** **`current`, `promoted`**. Superseded `6b8ee21736` staging files and `17` unreferenced blobs (`354.1 MB`) were removed after promotion while keeping `LIL 2.52 bpw@9d915a3a` and `eidonix 2.42 bpw@0964e5b4` retained for rollback.
