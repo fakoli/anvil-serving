@@ -48,4 +48,4 @@ We ran a bounded 6-way matched `325 W/GPU` qualification campaign on `Primary No
 
 ## Redactions and provenance
 
-All five `raw/*-standard.json` files redact publisher signing key fingerprints to `<redacted-publisher-key>`, normalize local host/path strings, and remove container IDs. Exact byte counts and SHA-256 digests are sealed in [artifact-manifest.json](2026-12-26-deepseek-v41-flash-1214-top5-flare-v0710-evidence/artifact-manifest.json).
+All five `raw/*-standard.json` files redact publisher signing key fingerprints to `<redacted-publisher-key>`, replace physical GPU UUIDs with `<redacted-gpu-0>` and `<redacted-gpu-1>`, remove `server.container.user`, normalize local host/path strings, and remove container IDs. Exact byte counts and SHA-256 digests are sealed in [artifact-manifest.json](2026-12-26-deepseek-v41-flash-1214-top5-flare-v0710-evidence/artifact-manifest.json).

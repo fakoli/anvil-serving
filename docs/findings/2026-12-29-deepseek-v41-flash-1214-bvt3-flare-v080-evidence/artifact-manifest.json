@@ -92,8 +92,8 @@
       "files": [
         {
           "path": "raw/lil-v080-bvt3-standard.json",
-          "sha256": "6add6ec4e1af6f38dc1e5f8a1531a164c61103cedb2fa42410e0fee4f7d2f6b8",
-          "bytes": 826802
+          "sha256": "ab99f5e9b1983dfaab407a6647e17ad65e04c033f5e6cedffcc0437008d936b6",
+          "bytes": 826683
         },
         {
           "path": "raw/v080-c32-probe.json",
@@ -119,8 +119,8 @@
       "files": [
         {
           "path": "friction-log.md",
-          "sha256": "224743bb69004729151cb2c83f75f93c4a748f7e962100ff432672cf3cb25265",
-          "bytes": 482
+          "sha256": "4363266ad13931d829e5f432a26e09cb419118a272c97a449ee48fd3239392b2",
+          "bytes": 593
         }
       ],
       "reason": "Patch retirement, #1594 mitigation, and redactions."

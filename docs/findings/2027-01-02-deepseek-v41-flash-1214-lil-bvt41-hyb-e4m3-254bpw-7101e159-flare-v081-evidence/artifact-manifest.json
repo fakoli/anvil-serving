@@ -91,8 +91,8 @@
       "files": [
         {
           "path": "raw/lil-bvt41-254bpw-7101e159-standard.json",
-          "sha256": "769cc7e3f97e892905e8623bf7dad18c9fcde586a0a57ac4730069f605ef9dfc",
-          "bytes": 834941
+          "sha256": "a981e1ce2281254337e55b85f1cdeb08a5851e67b1711d725c8fecf06cfe54fb",
+          "bytes": 834822
         },
         {
           "path": "raw/lil-bvt41-254bpw-7101e159-c32-probe.json",
@@ -118,8 +118,8 @@
       "files": [
         {
           "path": "friction-log.md",
-          "sha256": "3f15117efcea2e0919b6e75e28450dd9c9ac161967a9895ce58ba0322e79b70b",
-          "bytes": 564
+          "sha256": "82aef6cdaa4c48f065d89101762d021b321484c6514024685e9ae4d9d357f923",
+          "bytes": 675
         }
       ],
       "reason": "CLI invocation adjustments and redactions."

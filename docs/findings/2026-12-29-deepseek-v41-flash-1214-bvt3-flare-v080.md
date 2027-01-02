@@ -39,4 +39,4 @@ We upgraded `Primary Node` (`2× RTX PRO 6000 Blackwell Max-Q`, 325 W enforced e
 
 ## Redactions and provenance
 
-`raw/lil-v080-bvt3-standard.json` replaces the publisher signing key fingerprint with `<redacted-publisher-key>` and normalizes local host/path strings. Exact byte counts and SHA-256 digests are sealed in [artifact-manifest.json](2026-12-29-deepseek-v41-flash-1214-bvt3-flare-v080-evidence/artifact-manifest.json).
+`raw/lil-v080-bvt3-standard.json` replaces the publisher signing key fingerprint with `<redacted-publisher-key>`, replaces physical GPU UUIDs with `<redacted-gpu-0>` and `<redacted-gpu-1>`, removes `server.container.user`, and normalizes local host/path strings. Exact byte counts and SHA-256 digests are sealed in [artifact-manifest.json](2026-12-29-deepseek-v41-flash-1214-bvt3-flare-v080-evidence/artifact-manifest.json).

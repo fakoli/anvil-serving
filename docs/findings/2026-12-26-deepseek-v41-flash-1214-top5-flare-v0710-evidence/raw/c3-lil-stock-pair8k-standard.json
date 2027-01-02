@@ -105,7 +105,7 @@
     ],
     "environment": {
       "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
-      "CUDA_VISIBLE_DEVICES": "GPU-d0f446cf-1771-414c-e116-a39138798a8c,GPU-f0c3bae2-f800-2c37-5bef-a6166b44c490",
+      "CUDA_VISIBLE_DEVICES": "<redacted-gpu-0>,<redacted-gpu-1>",
       "NVIDIA_DRIVER_CAPABILITIES": "compute,utility"
     },
     "model": "/models/model.safetensors",
@@ -224,8 +224,7 @@
       "network_mode": "bridge",
       "tty": false,
       "started": "2026-12-26T20:32:04.196050995Z",
-      "restarts": 0,
-      "user": "flare"
+      "restarts": 0
     },
     "package": {
       "argument": "/models/model.safetensors",
@@ -659,7 +658,7 @@
       "nvidia_smi_topo": "\tGPU0\tGPU1\tCPU Affinity\tNUMA Affinity\tGPU NUMA ID\nGPU0\t X \tNODE\t0-35\t0\t\tN/A\nGPU1\tNODE\t X \t0-35\t0\t\tN/A\n\nLegend:\n\n  X    = Self\n  SYS  = Connection traversing PCIe as well as the SMP interconnect between NUMA nodes (e.g., QPI/UPI)\n  NODE = Connection traversing PCIe as well as the interconnect between PCIe Host Bridges within a NUMA node\n  PHB  = Connection traversing PCIe as well as a PCIe Host Bridge (typically the CPU)\n  PXB  = Connection traversing multiple PCIe bridges (without traversing the PCIe Host Bridge)\n  PIX  = Connection traversing at most a single PCIe bridge\n  NV#  = Connection traversing a bonded set of # NVLinks\n",
       "nvidia_smi_p2p_read": " \tGPU0\tGPU1\t\n GPU0\tX\tOK\t\n GPU1\tOK\tX\t\n\nLegend:\n\n  X    = Self\n  OK   = Status Ok\n  CNS  = Chipset not supported\n  GNS  = GPU not supported\n  TNS  = Topology not supported\n  NS   = Not supported\n  DR   = Disabled by regkey\n  U    = Unknown\n",
       "nvidia_smi_p2p_write": " \tGPU0\tGPU1\t\n GPU0\tX\tOK\t\n GPU1\tOK\tX\t\n\nLegend:\n\n  X    = Self\n  OK   = Status Ok\n  CNS  = Chipset not supported\n  GNS  = GPU not supported\n  TNS  = Topology not supported\n  NS   = Not supported\n  DR   = Disabled by regkey\n  U    = Unknown\n",
-      "nvidia_smi_nvlink": "GPU 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (UUID: GPU-d0f446cf-1771-414c-e116-a39138798a8c)\nDevice does not have or support Nvlink\nGPU 1: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (UUID: GPU-f0c3bae2-f800-2c37-5bef-a6166b44c490)\nDevice does not have or support Nvlink\n"
+      "nvidia_smi_nvlink": "GPU 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (UUID: <redacted-gpu-0>)\nDevice does not have or support Nvlink\nGPU 1: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (UUID: <redacted-gpu-1>)\nDevice does not have or support Nvlink\n"
     },
     "cpu": {
       "lscpu": {
