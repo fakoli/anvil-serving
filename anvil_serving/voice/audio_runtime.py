@@ -70,7 +70,7 @@ class UnknownVoiceError(ValueError):
 class VoiceEntry:
     """One validated, operator-approved voice in a local voice catalog."""
 
-    __slots__ = ("id", "backend_value", "name", "locale", "gender", "source_id", "aliases")
+    __slots__ = ("id", "backend_value", "name", "locale", "gender", "source_id", "aliases", "generation_options")
 
     def __init__(
         self,
@@ -82,6 +82,7 @@ class VoiceEntry:
         gender: str | None = None,
         source_id: str | None = None,
         aliases: tuple[str, ...] = (),
+        generation_options: dict[str, str] | None = None,
     ):
         self.id = id
         self.backend_value = backend_value
@@ -90,6 +91,7 @@ class VoiceEntry:
         self.gender = gender
         self.source_id = source_id
         self.aliases = aliases
+        self.generation_options = dict(generation_options or {})
 
     def public_dict(self) -> dict[str, object]:
         payload: dict[str, object] = {"id": self.id, "name": self.name}
@@ -120,6 +122,7 @@ class VoiceCatalog:
         self._cursor = 0
         self._lookup: dict[str, VoiceEntry] = {}
         self._backend_values: dict[str, VoiceEntry] = {}
+        targets = set()
         for entry in voices:
             keys = [entry.id.lower()]
             if entry.source_id:
@@ -132,12 +135,16 @@ class VoiceCatalog:
                 if existing is not None and existing is not entry:
                     raise AudioRuntimeError(f"voice catalog contains duplicate voice identifier or alias {key!r}")
                 self._lookup[key] = entry
-            existing_backend = self._backend_values.get(entry.backend_value)
-            if existing_backend is not None and existing_backend is not entry:
+            target = (entry.backend_value, tuple(sorted(entry.generation_options.items())))
+            if target in targets:
                 raise AudioRuntimeError(
                     f"voice catalog contains duplicate voice target for {entry.id!r}"
                 )
-            self._backend_values[entry.backend_value] = entry
+            targets.add(target)
+            # Profiles can share a backend speaker. Keep their public id through
+            # the broker so their private conditioning cannot be confused.
+            if not entry.generation_options:
+                self._backend_values[entry.backend_value] = entry
         default_key = default_voice.strip().lower()
         if default_key not in {"cycle", "random"} and default_key not in self._lookup:
             raise AudioRuntimeError(
@@ -320,6 +327,27 @@ def load_voice_catalog(catalog_path: str, *, chooser=None) -> VoiceCatalog:
                 raise AudioRuntimeError(f"voice {vid!r} alias {alias!r} is invalid")
             aliases.append(alias)
 
+        options: dict[str, str] = {}
+        for field in ("instruct", "ref_text"):
+            value = item.get(field)
+            if value is not None:
+                if not isinstance(value, str) or not value.strip() or len(value) > 8192 or "\x00" in value:
+                    raise AudioRuntimeError(f"voice {vid!r} {field} must be a nonempty bounded string")
+                options[field] = value.strip()
+        reference = item.get("ref_audio")
+        if (reference is None) != ("ref_text" not in options):
+            raise AudioRuntimeError(f"voice {vid!r} requires ref_audio and ref_text together")
+        if reference is not None:
+            if not isinstance(reference, str) or not os.path.isabs(reference) or any(
+                character in reference for character in "\x00\r\n"
+            ):
+                raise AudioRuntimeError(f"voice {vid!r} ref_audio must be an absolute path")
+            reference_path = Path(os.path.abspath(reference))
+            _, reference_info = _regular_file(reference_path, label=f"voice {vid!r} ref_audio")
+            if reference_path.suffix.lower() != ".wav" or reference_info.st_size <= 0:
+                raise AudioRuntimeError(f"voice {vid!r} ref_audio must be a nonempty .wav file")
+            options["ref_audio"] = str(reference_path)
+
         entries.append(VoiceEntry(
             id=vid,
             backend_value=backend_value,
@@ -328,6 +356,7 @@ def load_voice_catalog(catalog_path: str, *, chooser=None) -> VoiceCatalog:
             gender=_optional_meta("gender"),
             source_id=source_id,
             aliases=tuple(aliases),
+            generation_options=options,
         ))
 
     default_voice = payload.get("default_voice", entries[0].id)
@@ -628,25 +657,31 @@ def _voice_routed_generate(generate, catalog: VoiceCatalog):
     except (TypeError, ValueError):
         accepts_voice_kw = True
         voice_pos_idx = None
+        positional_names = []
 
     @wraps(generate)
     def routed(*args, **kwargs):
+        updated = dict(kwargs)
+        updated_args = list(args)
         if "voice" in kwargs:
             entry = catalog.resolve_for_generate(kwargs.get("voice"))
-            updated = dict(kwargs)
             updated["voice"] = entry.backend_value
-            return generate(*args, **updated)
-        if voice_pos_idx is not None and len(args) > voice_pos_idx:
+        elif voice_pos_idx is not None and len(args) > voice_pos_idx:
             entry = catalog.resolve_for_generate(args[voice_pos_idx])
-            updated_args = list(args)
             updated_args[voice_pos_idx] = entry.backend_value
-            return generate(*updated_args, **kwargs)
-        if accepts_voice_kw:
+        elif accepts_voice_kw:
             entry = catalog.resolve_for_generate(None)
-            updated = dict(kwargs)
             updated["voice"] = entry.backend_value
-            return generate(*args, **updated)
-        return generate(*args, **kwargs)
+        else:
+            return generate(*args, **kwargs)
+        for name, value in entry.generation_options.items():
+            position = positional_names.index(name) if name in positional_names else None
+            if position is not None and position < len(updated_args):
+                updated_args[position] = value
+                updated.pop(name, None)
+            else:
+                updated[name] = value
+        return generate(*updated_args, **updated)
     return routed
 
 
@@ -765,7 +800,9 @@ class _VoiceCatalogASGI:
                         return
                     if rewritten is None:
                         rewritten = dict(parsed)
-                    rewritten["voice"] = resolved_entry.backend_value
+                    rewritten["voice"] = (
+                        resolved_entry.id if resolved_entry.generation_options else resolved_entry.backend_value
+                    )
                 if rewritten is not None:
                     forward_body = json.dumps(rewritten).encode("utf-8")
                     updated_headers = [
