@@ -316,6 +316,7 @@ def test_voice_catalog_fixed_cycle_random_and_validation(tmp_path):
     pub = catalog.public_payload("/synthetic/model")
     assert pub["default_voice"] == "cycle"
     assert pub["modes"] == ["fixed", "cycle", "random"]
+    assert pub["voices"] == pub["data"]  # custom OpenAI-compatible WebUI discovery
     assert "file" not in json.dumps(pub) and str(v1) not in json.dumps(pub)
 
     # Validation refuses symlinks, reserved ids, and invalid defaults
@@ -393,6 +394,7 @@ def test_voice_catalog_asgi_lists_voices_routes_speech_and_rejects_unknown(tmp_p
             listing = json.loads(raw)
             assert [v["id"] for v in listing["data"]] == ["alpha", "beta"]
             assert listing["default_voice"] == "cycle"
+            assert listing["voices"] == listing["data"]
             assert str(v1) not in raw.decode()
 
             # Omitted voice uses catalog default (cycle): alpha then beta without double-cycling

@@ -197,12 +197,14 @@ class VoiceCatalog:
         return self.resolve(requested)
 
     def public_payload(self, model: str) -> dict[str, object]:
+        voices = [entry.public_dict() for entry in self.voices]
         return {
             "object": "list",
             "model": _public_model_label(model),
             "default_voice": self.default_voice,
             "modes": list(_SUPPORTED_VOICE_MODES),
-            "data": [entry.public_dict() for entry in self.voices],
+            "data": voices,
+            "voices": voices,
         }
 
 

@@ -166,6 +166,8 @@ JSON document:
 - `GET /v1/audio/voices` returns the sanitized voice catalog offline (IDs,
   display names, optional `locale`/`gender`/`source_id`, `default_voice`, and
   supported `modes`: `fixed`, `cycle`, `random`) without exposing local paths.
+  The entries appear in both `data` and `voices`, supporting OpenAI-style
+  list consumers and Open WebUI's custom-endpoint voice discovery.
 - `POST /v1/audio/speech` accepts `"voice": "<id>"` (or a declared `source_id`
   / alias), `"cycle"` (thread-safe round-robin), `"random"`, or omitted/`"default"`
   (delegates to `default_voice`), and returns `X-Anvil-Voice-Id` with the
