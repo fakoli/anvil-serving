@@ -166,7 +166,7 @@ JSON document:
 - `GET /v1/audio/voices` returns the sanitized voice catalog offline (IDs,
   display names, optional `locale`/`gender`/`source_id`, `default_voice`, and
   supported `modes`: `fixed`, `cycle`, `random`) without exposing local paths.
-  The entries appear in both `data` and `voices`, supporting OpenAI-style
+  The direct runtime returns entries in both `data` and `voices`, supporting OpenAI-style
   list consumers and Open WebUI's custom-endpoint voice discovery.
 - `POST /v1/audio/speech` accepts `"voice": "<id>"` (or a declared `source_id`
   / alias), `"cycle"` (thread-safe round-robin), `"random"`, or omitted/`"default"`
@@ -188,8 +188,8 @@ JSON document:
   selection happens once per request; repeated selections are valid.
   A raw backend speaker name cannot match another entry's ID or alias; ambiguous
   catalogs are rejected at startup.
-- The Capability Gateway router mirrors this contract: `GET /v1/audio/voices`
-  lists the active TTS route's voices under the same bearer/device-key grant as
+- Through the Capability Gateway, `GET /v1/audio/voices` lists the active TTS
+  route's voices in `data` only. It uses the same bearer/device-key grant as
   `POST /v1/audio/speech`, and `POST /v1/audio/speech` forwards optional `voice`
   and surfaces the resolved voice ID in its JSON response. For realtime voice
   sessions, `[voice.tts]` also supports `voice_pool = [...]` and
