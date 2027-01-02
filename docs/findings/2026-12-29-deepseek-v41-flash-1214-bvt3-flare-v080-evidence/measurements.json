@@ -1,0 +1,58 @@
+{
+  "schema": "anvil-serving.benchmark-measurements/v1",
+  "power_limit_watts_per_gpu": 325,
+  "baseline_v0710_patched_325w": {
+    "startup_s": 23.5,
+    "kv_cache_tokens": 19048960,
+    "prefill_32k_tps": 23497,
+    "prefill_128k_tps": 23876,
+    "c1_tps": {
+      "0": 228.7,
+      "64k": 226.9,
+      "128k": 232.2
+    },
+    "c8_tps": {
+      "0": 722.1,
+      "64k": 743.8,
+      "128k": 818.5
+    },
+    "c16_tps": {
+      "0": 1063.3,
+      "64k": 1094.6,
+      "128k": 1074.9
+    },
+    "c32_tps": {
+      "0": 1622.3,
+      "64k": 1560.5,
+      "128k": 1534.2
+    }
+  },
+  "promoted_v080_stock_325w": {
+    "startup_s": 21.8,
+    "startup_s_prefix0": 21.2,
+    "kv_cache_tokens_16g": 19048960,
+    "kv_cache_tokens_prefix0": 19107328,
+    "prefill_32k_tps": 23542,
+    "prefill_128k_tps": 23729,
+    "c1_tps": {
+      "0": 234.1,
+      "64k": 230.8,
+      "128k": 227.2
+    },
+    "c8_tps": {
+      "0": 829.1,
+      "64k": 814.9,
+      "128k": 803.6
+    },
+    "c16_tps": {
+      "0": 1160.0,
+      "64k": 1157.5,
+      "128k": 1148.7
+    },
+    "c32_tps": {
+      "0": 1616.5,
+      "64k": 1613.5,
+      "128k": 1600.1
+    }
+  }
+}

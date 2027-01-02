@@ -1,0 +1,6 @@
+{
+  "schema": "anvil-serving.benchmark-run-plan/v1",
+  "campaign_id": "2026-12-26-deepseek-v41-flash-1214-top5-flare-v0710",
+  "hardware": "2x NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (325 W enforced each, 256 GB DDR5)",
+  "decision_policy": "Bounded evaluation only (no auto-promotion); mandatory restore of incumbent Eidonix BVT3 2.42 bpw."
+}

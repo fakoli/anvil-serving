@@ -1,0 +1,46 @@
+{
+  "schema": "anvil-serving.prefix0-hardening/v1",
+  "reason": "Eliminate upstream #1594 deferred_stores trigger under multi-agent load until HyperFlare v0.8.1.",
+  "prefix_cache_flag": "0",
+  "startup_seconds": 21.2,
+  "kv_cache_tokens": 19107328,
+  "snapshot_slots": 2259,
+  "host_mem_freed_gib": 14.88,
+  "host_mem_available_gib_after": 138.6,
+  "cache_salt_smoke": {
+    "ok": true,
+    "cold": {
+      "status": 200,
+      "elapsed_s": 0.3235,
+      "cache_n": 0,
+      "prompt_n": 6254,
+      "has_cache_gpu_n": false,
+      "has_cache_host_n": false,
+      "prompt_tokens": 6254,
+      "cached_tokens": 0,
+      "reply": "READY"
+    },
+    "warm": {
+      "status": 200,
+      "elapsed_s": 0.0182,
+      "cache_n": 6254,
+      "prompt_n": 0,
+      "has_cache_gpu_n": false,
+      "has_cache_host_n": false,
+      "prompt_tokens": 6254,
+      "cached_tokens": 6254,
+      "reply": "READY"
+    },
+    "isolated": {
+      "status": 200,
+      "elapsed_s": 0.3151,
+      "cache_n": 0,
+      "prompt_n": 6254,
+      "has_cache_gpu_n": false,
+      "has_cache_host_n": false,
+      "prompt_tokens": 6254,
+      "cached_tokens": 0,
+      "reply": "READY"
+    }
+  }
+}

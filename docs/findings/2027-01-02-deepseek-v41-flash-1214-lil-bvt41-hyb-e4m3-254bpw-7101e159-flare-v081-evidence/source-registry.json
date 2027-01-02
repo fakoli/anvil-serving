@@ -1,0 +1,15 @@
+{
+  "schema": "anvil-serving.benchmark-source-registry/v1",
+  "model": "local-inference-lab/DeepSeek-V4.1-Flash-1214-BVT4.1-HYB-E4M3-2.54bpw-QAD-FLARE",
+  "revision": "7101e1599a3fcf79fecd4937279029969d0b24b8",
+  "core_build_id": "gb202-tp1+tp2-202701020447",
+  "core_id": "b42a54fb55c76301e48d16b3338e3b176027a7e8d631a959be3c33636e3ed808",
+  "runtime": "NVIDIA/hyperflare-inference@v0.8.1",
+  "image": "anvil-flare@sha256:edfc8d1440161b2794f7eec74f01ba6c2d54f7eba1fdca72067ec09aaad696dd",
+  "prior_finding": "docs/findings/2027-01-01-deepseek-v41-flash-1214-lil-bvt41-hyb-e4m3-254bpw-flare-v081.md",
+  "upstream_refs": [
+    "flashinfer#1006",
+    "flashinfer#1014",
+    "hyperflare-blackwell-recipes#959"
+  ]
+}

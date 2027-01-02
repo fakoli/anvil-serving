@@ -1,0 +1,15 @@
+{
+  "schema": "anvil-serving.benchmark-decision-summary/v1",
+  "campaign_id": "2027-01-02-deepseek-v41-flash-1214-lil-bvt41-hyb-e4m3-254bpw-7101e159-flare-v081",
+  "date": "2027-01-02",
+  "evidence_labels": [
+    "functional",
+    "capacity"
+  ],
+  "decision_labels": [
+    "current",
+    "promoted"
+  ],
+  "promotion_authorized": true,
+  "summary": "Promoted kernel/graph stability refresh 7101e1599a (0 weight changes vs 6b8ee21736) on stock HyperFlare v0.8.1 after passing all direct gates, feature probes, prefix-cache capacity, matched 325 W throughput (-3.2% to +1.2% vs 6b8ee21736, +43,776 KV tokens), and routed acceptance with zero router restarts."
+}

@@ -1,0 +1,182 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set/v1",
+  "campaign": {
+    "id": "2026-12-26-deepseek-v41-flash-1214-top5-flare-v0710",
+    "date": "2026-12-26",
+    "evidence_labels": [
+      "functional",
+      "capacity",
+      "quality"
+    ],
+    "decision_labels": [
+      "no-promotion",
+      "challenger"
+    ],
+    "promotion_authorized": false
+  },
+  "native_evidence_schemas": [
+    "lil-bench-result/1",
+    "anvil-serving.gate6-coding-reasoning-summary/v1",
+    "anvil-serving.cutover-receipt/v1",
+    "anvil-serving.benchmark-decision-summary/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "18ae57934eea824f5a1c3f7896b03cc690b65b1bb41f6b1a11eec9fb40031d1c",
+          "bytes": 983
+        }
+      ],
+      "reason": "Human index for the sanitized bundle."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        {
+          "path": "source-registry.json",
+          "sha256": "7f495e6900b7ea321b80c363b95eb2efcb46f123b22fda258642ec54daec14c0",
+          "bytes": 1234
+        }
+      ],
+      "reason": "Pinned model revisions and runtime image."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        {
+          "path": "workloads.json",
+          "sha256": "7094ec9b994e95d161ee3e9f0eaedbb4efa331e2268768d3c7fedc8584b16c63",
+          "bytes": 913
+        }
+      ],
+      "reason": "Declared campaign workloads."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        {
+          "path": "run-plan.json",
+          "sha256": "f8c9aa38728a2bc4d16b784a7a379eadce8f85989b8565e288e403084126347d",
+          "bytes": 360
+        },
+        {
+          "path": "coverage-and-gaps.md",
+          "sha256": "b00a8bfc8506382b807a7b71df7af8f6c6898576874e7d863fb9ec3f839e5b52",
+          "bytes": 677
+        }
+      ],
+      "reason": "Campaign plan, coverage, and gaps."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        {
+          "path": "configuration.json",
+          "sha256": "0490f1300be0bfee86410f233b03112187c75d6c1fc0035622a522747af56312",
+          "bytes": 455
+        }
+      ],
+      "reason": "Matched 325 W lock and cache/cgroup settings."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        {
+          "path": "raw/incumbent-eidonix-bvt3-325w-standard.json",
+          "sha256": "cd1bc76cba4fe25151afe0b2616bfb22b8ffe89218fa12e466ee699e12d8726d",
+          "bytes": 838981
+        },
+        {
+          "path": "raw/c1-trellismx-v2-standard.json",
+          "sha256": "99ef8f16eb953178f0b49ffbfbaed0d6e1b105410dd1911f359d0a341f5f02eb",
+          "bytes": 825420
+        },
+        {
+          "path": "raw/c2-warmind-v40-pair8k-standard.json",
+          "sha256": "af38304fd62f178602e9b0f8d426ee53acdd71da9cca1d14d4d094357c27291a",
+          "bytes": 831017
+        },
+        {
+          "path": "raw/c3-lil-stock-pair8k-standard.json",
+          "sha256": "02a2ecc3357cd5e9ccb4392323a4ea6aa4be01e1265ab0241f78dd79c15b78b9",
+          "bytes": 831744
+        },
+        {
+          "path": "raw/c5-warmind-nemochonk-95b-standard.json",
+          "sha256": "a5ce779f78998765781fc942c4e9c522c75301c807ff23364c188c3adb4d3c07",
+          "bytes": 880638
+        },
+        {
+          "path": "raw/gate6-coding-reasoning.json",
+          "sha256": "e734db9ceb89dbf5c2dce37370b2997e766211411cadb0251455355ca89c98e2",
+          "bytes": 55715
+        },
+        {
+          "path": "raw/nemochonk-tp1-cutover-summary.json",
+          "sha256": "487f983267f41537577843a2ee74f4b85c189104a763ec5ca41790ee4d7a33fd",
+          "bytes": 1822
+        }
+      ],
+      "reason": "All 5 lil-bench runs, Gate 6 summary, and TP1 cutover note."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        {
+          "path": "friction-log.md",
+          "sha256": "8a884d244f826d3f6b13705c62deaab70e3ad49b846e0c7b67d9c5a1a2801c06",
+          "bytes": 654
+        }
+      ],
+      "reason": "C4 blocker, C1 adaptive warning, and redactions."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        {
+          "path": "restoration.json",
+          "sha256": "20e99a08954d4b7eae2e94c3b384394c55c8dae36326de31e94e1f6ead2abb91",
+          "bytes": 385
+        }
+      ],
+      "reason": "Mandatory incumbent restoration receipt."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        {
+          "path": "summary.json",
+          "sha256": "e6b854570491440dc5240184900793e796897dd233569a433293fdfb18864915",
+          "bytes": 880
+        },
+        {
+          "path": "measurements.json",
+          "sha256": "399d946df509781360d0eb0964e4e7662cb3008f0933eb57d16e804cad6765b6",
+          "bytes": 2191
+        }
+      ],
+      "reason": "Decision summary and comparative metrics."
+    },
+    {
+      "role": "publication-summary",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No separate compact copy requested."
+    }
+  ],
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 1 MiB",
+  "generated_from": "artifact-manifest-source.json"
+}

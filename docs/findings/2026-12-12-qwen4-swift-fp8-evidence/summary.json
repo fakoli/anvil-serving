@@ -1,0 +1,274 @@
+{
+  "schema": "anvil-serving.benchmark-decision-summary/v1",
+  "campaign_id": "2026-12-12-qwen4-swift-fp8",
+  "complete": false,
+  "identity": {
+    "model": "ukisai/Swift-Qwen4-35B-A3B-FP8@c9ab7645f3b6189146df38466aa398f662292976",
+    "engine": "vLLM f247de72ba79b767ef778ec3b8ae042f77f56c13",
+    "hardware": "1x NVIDIA RTX PRO 6000 Blackwell Max-Q",
+    "quantization": "FP8 weights, NVFP4 KV",
+    "control": "Qwen/Qwen4-35B-A3B-FP8@96ea0a8503cae69ab63ba4710bce595e50d2998e"
+  },
+  "decision": {
+    "evidence_labels": [
+      "functional",
+      "capacity",
+      "quality"
+    ],
+    "decision_labels": [
+      "no-promotion"
+    ],
+    "promotion_authorized": false,
+    "next_gate": "Keep stock. Reconsider Swift only with matched evidence of preserved quality and no performance regression. No Diffbot trial planned."
+  },
+  "workload": {
+    "scope": "Sequential direct FP8 comparison on one GPU",
+    "context_tokens": 1048576,
+    "concurrency": [
+      1,
+      4
+    ]
+  },
+  "measurement": {
+    "path": "direct online endpoints",
+    "cache_states": {
+      "capacity": "unique",
+      "context": "reused prefix"
+    },
+    "sample_counts": {
+      "per_arm_agent_attempts": 20,
+      "per_arm_edits": 12,
+      "per_arm_mcq": 128,
+      "per_arm_vision_attempts": 4,
+      "per_arm_nominal_4k_c1": 6,
+      "per_arm_nominal_4k_c4": 8,
+      "per_arm_nominal_32k_c1": 4,
+      "per_arm_nominal_32k_c4": 8
+    },
+    "statistics": [
+      "capacity nearest-rank p50",
+      "descriptive p95 only",
+      "summed agent call durations"
+    ]
+  },
+  "headline_results": [
+    {
+      "name": "Short agent tasks",
+      "value": "20/20 each, 3,572 stock vs 3,108 Swift reasoning tokens"
+    },
+    {
+      "name": "Exact code repairs",
+      "value": "12/12 stock vs 11/12 Swift"
+    },
+    {
+      "name": "Constrained choices",
+      "value": "107/128 stock vs 105/128 Swift"
+    }
+  ],
+  "measurements_by_arm": {
+    "stock": {
+      "agentic_checks": {
+        "attempted": 20,
+        "passed": 20,
+        "pass_rate": 1.0,
+        "required_pass_rate": 1.0
+      },
+      "agentic_diagnostic": {
+        "calls": 54,
+        "completion": 5212,
+        "reasoning": 3572,
+        "seconds": 23.014
+      },
+      "edits": {
+        "high": {
+          "calls": 6,
+          "completion": 557,
+          "reasoning": 472,
+          "seconds": 4.169,
+          "passed": 6
+        },
+        "xhigh": {
+          "calls": 6,
+          "completion": 917,
+          "reasoning": 832,
+          "seconds": 4.076,
+          "passed": 6
+        }
+      },
+      "mcq": 107
+    },
+    "swift": {
+      "agentic_checks": {
+        "attempted": 20,
+        "passed": 20,
+        "pass_rate": 1.0,
+        "required_pass_rate": 1.0
+      },
+      "agentic_diagnostic": {
+        "calls": 54,
+        "completion": 4616,
+        "reasoning": 3108,
+        "seconds": 21.187
+      },
+      "edits": {
+        "high": {
+          "calls": 6,
+          "completion": 486,
+          "reasoning": 400,
+          "seconds": 2.387,
+          "passed": 5
+        },
+        "xhigh": {
+          "calls": 6,
+          "completion": 704,
+          "reasoning": 619,
+          "seconds": 3.252,
+          "passed": 6
+        }
+      },
+      "mcq": 105
+    }
+  },
+  "mcq_paired": {
+    "stock_only": 3,
+    "swift_only": 1,
+    "both": 104,
+    "neither": 20
+  },
+  "gates": [
+    {
+      "name": "direct preflight and tools",
+      "status": "passed"
+    },
+    {
+      "name": "context and images",
+      "status": "passed"
+    },
+    {
+      "name": "agent scenarios",
+      "status": "passed"
+    },
+    {
+      "name": "preserve stock solves",
+      "status": "failed"
+    },
+    {
+      "name": "stock restoration",
+      "status": "passed"
+    },
+    {
+      "name": "performance non-regression",
+      "status": "not demonstrated"
+    }
+  ],
+  "failures": [
+    "Swift missed three stock-correct choices and one exact edit.",
+    "Initial stock boundary harness undercounted by one token. Corrected run retained."
+  ],
+  "limitations": [
+    "Controlled fixed-output timing and request canaries",
+    "Sustained load and repeated crossover",
+    "Broad software engineering evaluation",
+    "Candidate routed and client acceptance"
+  ],
+  "evidence": [
+    "raw/agentic.json",
+    "raw/boundary.json",
+    "raw/capacity.json",
+    "raw/choices.json",
+    "raw/controls.json",
+    "raw/edits.json"
+  ],
+  "metrics_coverage": {
+    "profile": "bounded direct benchmark",
+    "status": "partial",
+    "frozen_plan": null,
+    "required_cells": [],
+    "cells": {},
+    "missing_required_metrics": [
+      "Controlled fixed-output timing and request canaries",
+      "Sustained load and repeated crossover",
+      "Broad software engineering evaluation",
+      "Candidate routed and client acceptance"
+    ]
+  },
+  "comparison_evidence": null,
+  "descriptive_performance_check": [
+    {
+      "nominal_context": 32768,
+      "concurrency": 1,
+      "requests_per_arm": 4,
+      "context_seed": 39869,
+      "workload": {
+        "prompt_contract_revision": "capacity-prompt-v1",
+        "workload_kind": "synthetic-summary"
+      },
+      "same_request_index_and_prompt_length": true,
+      "swift_change_percent": {
+        "e2e_p50_ms": 2.4,
+        "decode_tok_s_p50": -9.5,
+        "time_to_first_output_p50_ms": 5.0,
+        "ttft_p50_ms": 8.7,
+        "wall_ms": -1.4
+      },
+      "serial_swift_lower_decode_count": 4
+    },
+    {
+      "nominal_context": 32768,
+      "concurrency": 4,
+      "requests_per_arm": 8,
+      "context_seed": 39872,
+      "workload": {
+        "prompt_contract_revision": "capacity-prompt-v1",
+        "workload_kind": "synthetic-summary"
+      },
+      "same_request_index_and_prompt_length": true,
+      "swift_change_percent": {
+        "e2e_p50_ms": 6.9,
+        "decode_tok_s_p50": 47.6,
+        "time_to_first_output_p50_ms": 34.9,
+        "ttft_p50_ms": 2.3,
+        "wall_ms": 2.5
+      },
+      "serial_swift_lower_decode_count": null
+    },
+    {
+      "nominal_context": 4096,
+      "concurrency": 1,
+      "requests_per_arm": 6,
+      "context_seed": 11197,
+      "workload": {
+        "prompt_contract_revision": "capacity-prompt-v1",
+        "workload_kind": "synthetic-summary"
+      },
+      "same_request_index_and_prompt_length": true,
+      "swift_change_percent": {
+        "e2e_p50_ms": -22.7,
+        "decode_tok_s_p50": -4.3,
+        "time_to_first_output_p50_ms": 11.6,
+        "ttft_p50_ms": -25.6,
+        "wall_ms": -14.0
+      },
+      "serial_swift_lower_decode_count": 6
+    },
+    {
+      "nominal_context": 4096,
+      "concurrency": 4,
+      "requests_per_arm": 8,
+      "context_seed": 11200,
+      "workload": {
+        "prompt_contract_revision": "capacity-prompt-v1",
+        "workload_kind": "synthetic-summary"
+      },
+      "same_request_index_and_prompt_length": true,
+      "swift_change_percent": {
+        "e2e_p50_ms": 9.2,
+        "decode_tok_s_p50": 3.4,
+        "time_to_first_output_p50_ms": 5.3,
+        "ttft_p50_ms": -0.7,
+        "wall_ms": -1.3
+      },
+      "serial_swift_lower_decode_count": null
+    }
+  ]
+}

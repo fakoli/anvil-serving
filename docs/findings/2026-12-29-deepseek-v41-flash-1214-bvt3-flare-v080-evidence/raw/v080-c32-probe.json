@@ -1,0 +1,83 @@
+{
+  "schema": "anvil-serving.c32-decode-probe/v1",
+  "version": "0.9.2",
+  "engine": "flare",
+  "model": "DeepSeek-V4.1-Flash",
+  "timestamp": "2026-12-29T03:13:25.373156",
+  "duration_per_test": 30.0,
+  "max_total_tokens": 19048960,
+  "concurrency_levels": [
+    32
+  ],
+  "context_lengths": [
+    0,
+    65536,
+    131072
+  ],
+  "prefill": {},
+  "summary_table": {
+    "0": {
+      "32": 1616.5491998467032
+    },
+    "65536": {
+      "32": 1613.4604478564306
+    },
+    "131072": {
+      "32": 1600.106514739397
+    }
+  },
+  "results_summary": [
+    {
+      "context": null,
+      "concurrency": 32,
+      "aggregate_tps": 1616.5491998467032,
+      "per_request_tps": null,
+      "ttft_ms": null,
+      "itl_ms": null,
+      "error_count": 0
+    },
+    {
+      "context": null,
+      "concurrency": 32,
+      "aggregate_tps": 1613.4604478564306,
+      "per_request_tps": null,
+      "ttft_ms": null,
+      "itl_ms": null,
+      "error_count": 0
+    },
+    {
+      "context": null,
+      "concurrency": 32,
+      "aggregate_tps": 1600.106514739397,
+      "per_request_tps": null,
+      "ttft_ms": null,
+      "itl_ms": null,
+      "error_count": 0
+    }
+  ],
+  "hardware_run_summary": {
+    "samples": 64,
+    "duration_seconds": 138.003,
+    "gpu_count": 2,
+    "cpu_util_avg_pct": 42.45,
+    "cpu_temp_max_c": 71.0,
+    "gpu_util_avg_pct": 88.4,
+    "gpu_util_max_pct": 100.0,
+    "mem_util_avg_pct": 50.64,
+    "mem_util_max_pct": 69.0,
+    "temp_avg_c": 74.74,
+    "temp_max_c": 76.99,
+    "power_total_avg_w": 600.67,
+    "power_total_max_w": 651.95,
+    "power_limit_total_w": 650.0,
+    "vram_used_avg_mb": 194470.0,
+    "vram_used_max_mb": 194470.0,
+    "vram_total_mb": 195774.0,
+    "vram_used_avg_pct": 99.33,
+    "vram_used_max_pct": 99.33,
+    "pcie_rx_avg_mb_s": 9119.06,
+    "pcie_rx_max_mb_s": 27307.0,
+    "pcie_tx_avg_mb_s": 7911.14,
+    "pcie_tx_max_mb_s": 22503.0
+  }
+}

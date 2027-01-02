@@ -1,0 +1,44 @@
+{
+  "schema": "anvil-serving.cutover-receipt/v1",
+  "cutover_at_utc": "2026-12-27T01:20:47Z",
+  "status": "promoted",
+  "closure_status": "promoted_publication_pending",
+  "purpose": "Move primary-local to 1x RTX PRO 6000 (gpu0) so gpu1 (96 GB) is free for live GPU anvil-quant testing.",
+  "tier": "primary-local",
+  "container": "dsv41-flash-1214-tp2-primary",
+  "endpoint": "http://127.0.0.1:39362",
+  "served_model_name": "NemoChonk-Nano-95B-A7B-Preview",
+  "model": "jcartu/WARMIND-NemoChonk-Nano-95B-DUO-FLARE-gb202",
+  "model_revision": "7d8a4d3aa4ff3d6cbc8b3ccbb74e3aa0ef7dc4b5",
+  "deployment": "gb202-tp1",
+  "image": "anvil-flare-lab@sha256:449388c69037f4673e18af0ba6d7b8fed07d02aa9fe35acc01c221cd88d579e1",
+  "route_revision": 10,
+  "previous_route_revision": 9,
+  "router_restart_count": 0,
+  "capacity": {
+    "startup_seconds": 17.5,
+    "loaded_vram_gib": 59.81,
+    "kv_cache_gib": 34.5,
+    "kv_cache_tokens": 6922240,
+    "shared_snapshot_slots": 878,
+    "prefix_cache_host_gib": 14.0,
+    "max_concurrency": 16,
+    "context_tokens": 1048576,
+    "steering_scale_default": 0.0
+  },
+  "checks": {
+    "sha256sums_tp1": "48/48 OK",
+    "direct_core_preflight": "ALL PASS (smoke 0.5s, json, 128K needle 5.0s, 20/20 tools 3.9s)",
+    "direct_vision_ocr": "ALL PASS (image 2.1s, ocr 0.9s)",
+    "direct_cache_salt_smoke": "passed=True (6/6)",
+    "reasoning_effort_compat": "none,minimal,low,medium,high,xhigh,max; chat_tool=True; resp_tool=True",
+    "routed_llm_primary": "ALL PASS (smoke 2.2s, json, 20/20 tools 0.7s)",
+    "routed_vision_general": "ALL PASS (image 2.6s, ocr 0.7s)",
+    "unknown_alias_http": 404
+  },
+  "rollback": {
+    "route_revision": 9,
+    "model": "eidonix/DeepSeek-V4.1-Flash-1214-BVT3-2.42bpw-TP2-FLARE",
+    "model_revision": "0964e5b4d8fcbe3d648a5b34a80aaf27cc3e2fdb"
+  }
+}

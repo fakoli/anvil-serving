@@ -1,0 +1,48 @@
+{
+  "model": "ukisai/Swift-Qwen4-35B-A3B-FP8@c9ab7645f3b6189146df38466aa398f662292976",
+  "control": "Qwen/Qwen4-35B-A3B-FP8@96ea0a8503cae69ab63ba4710bce595e50d2998e",
+  "engine": "vLLM f247de72ba79b767ef778ec3b8ae042f77f56c13",
+  "quantization": "FP8 weights, NVFP4 KV",
+  "hardware": "1x NVIDIA RTX PRO 6000 Blackwell Max-Q",
+  "image": "vllm/vllm-openai@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286",
+  "served_names": [
+    "qwen4-35b-a3b-fp8",
+    "swift-qwen4-35b-a3b-fp8"
+  ],
+  "source_revision": "461e053cee78527253fe57eb17f18555c2916bf2",
+  "device_mib": 97887,
+  "fp8_tensor_bytes_each": 60156564986,
+  "bf16_tensor_bytes": 113646523896,
+  "changed_weight_files": [
+    "model-00019-of-00033.safetensors",
+    "model-00027-of-00033.safetensors",
+    "model-00031-of-00033.safetensors",
+    "model-00032-of-00033.safetensors",
+    "model-00033-of-00033.safetensors"
+  ],
+  "tensor_parallel_size": 1,
+  "context_tokens": 1048576,
+  "max_num_seqs": 4,
+  "kv_indexer": "fp8",
+  "prefix_cache": true,
+  "frontend": "rust",
+  "speculative": {
+    "method": "mtp",
+    "num_speculative_tokens": 3,
+    "index_share_for_mtp_iteration": true
+  },
+  "parser": "qwen4",
+  "engram_cpu_offload": false,
+  "native_kv_offload": false,
+  "flashinfer_autotune": false,
+  "long_prefill_token_threshold": 2048,
+  "adaptive_long_prefill": true,
+  "host_memory_limit_mib": 49152,
+  "host_reserve_mib": 12288,
+  "swift_startup": {
+    "ple_device": "CUDA",
+    "loader_gib": 56.57,
+    "available_kv_gib": 36.23,
+    "kv_tokens": 4935782
+  }
+}

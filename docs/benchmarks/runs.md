@@ -1,11 +1,29 @@
 # Benchmark run catalog
 
+## 2027-01-02 DeepSeek V4.1 Flash LIL BVT4.1 HYB-E4M3 (2.54 bpw, `7101e1599a`) — Stock Flare v0.8.1
+
+| Capability | Measured configuration | Evidence | Decision | Reports |
+| --- | --- | --- | --- | --- |
+| Text, tools, vision, prefix cache | Flash 1214 `LIL BVT4.1` `2.54 bpw` (`7101e1599a`, `gb202-tp1+tp2-202701020447`) · stock Flare `v0.8.1` · `gb202-tp2` · `C=32` · 2× RTX PRO 6000 Max-Q · 325 W | `functional`, `capacity` · LIL `standard/1` (`11/11`), `C=32` (`1,541–1,548 tok/s`), `shared 32K C12` warm (`2,452 tok/s`, `0.03 s` p50), `2× 20/20` direct + `20/20` routed tools, `v0.8.1` feature probes | `current`, `promoted` · `LIL 2.52 bpw` & `eidonix 2.42 bpw` `rollback` | [Dossier](models/deepseek-v41-flash.md) · [Finding](../findings/2027-01-02-deepseek-v41-flash-1214-lil-bvt41-hyb-e4m3-254bpw-7101e159-flare-v081.md) |
+
 ## 2026-12-31 Muse-Glimmer-1.5-30B (Abliterated GGUF + Vision + DFlash2) + FLUX.2 Klein 4B FP8 co-resident on RTX 5090
 
 | Capability | Measured configuration | Evidence | Decision | Reports |
 | --- | --- | --- | --- | --- |
 | Text, tools, vision, co-resident image | `Kujirachan` V3 `UD-Q4_K_XL` + `mmproj-Q4_K_M` (baseline) / `mmproj-Q8_0` + `ubatch 1024` (promoted tuning) + `DFlash2 n_max=15` (`llama.cpp` b13849, `131K` Q8_0 KV, `C=2`) + `FLUX.2 Klein 4B FP8` (`ComfyUI v0.35.2`, CPU enc, `--cache-lru 1`) · `1× RTX 5090` | `functional`, `quality` · `9/9` preflight (`101,922`-tok `long-tools`), `123/123` coding (`21/21`), `150.93 tok/s` 4K prose (`+80.7%` vs `83.51` no-spec), `0`-error overlap at `26,762 MiB` clean peak (`5,426 MiB` free), `6.98s`/`7.68s` warm `768`/`1024`; promoted tuning `+4.0%` prefill, `21,129 MiB` solo / `26,146 MiB` live MCP combined (`6.77s` warm `768`) | `current`, `promoted` · `Swift-1.5`/legacy H3 `rollback` | [Dossier](models/muse-glimmer-1.5-30b.md) · [Finding](../findings/2026-12-31-rtx5090-glimmer15-klein4b-coresident.md) |
 | Text, tools, vision, co-resident image | `Kujirachan` V3 `UD-Q3_K_XL` + `mmproj-Q4_K_M` + `DFlash2 n_max=15` (`llama.cpp` b13849, `131K` Q8_0 KV, `C=2`) · `1× RTX 5090` | `functional`, `quality` · `9/9` preflight, `123/123` coding, `24,738 MiB` CPU-enc overlap peak (`7,450 MiB` free), `0.98s`/`1.29s` warm FP4-GPU overlap; hit `max_tokens=512` on short 4K prose | `challenger`, `no-promotion` | [Dossier](models/muse-glimmer-1.5-30b.md) · [Finding](../findings/2026-12-31-rtx5090-glimmer15-klein4b-coresident.md) |
+
+## 2026-12-29 DeepSeek V4.1 Flash BVT v3.1 (2.42 bpw) — Stock Flare v0.8.0
+
+| Capability | Measured configuration | Evidence | Decision | Reports |
+| --- | --- | --- | --- | --- |
+| Text, tools, vision, cache-salt | Flash 1214 `eidonix` BVT3 (`0964e5b4`) · stock Flare `v0.8.0` · `DCP=2` TP2 · `C=32` · 2× RTX PRO 6000 Max-Q · 325 W | `functional`, `capacity`, `quality` · LIL `standard/1` (`11/11`), `C=32` (`1,600–1,617 tok/s`), `9/9` `32K` quality, `v0.8.0` feature probes, `--prefix-cache-memory 0` hardening | `rollback` (superseded by `v0.8.1`) | [Dossier](models/deepseek-v41-flash.md) · [Finding](../findings/2026-12-29-deepseek-v41-flash-1214-bvt3-flare-v080.md) |
+
+## 2026-12-26 DeepSeek V4.1 Flash & NemoChonk-Nano-95B — 6-way Flare v0.7.10 qualification
+
+| Capability | Measured configuration | Evidence | Decision | Reports |
+| --- | --- | --- | --- | --- |
+| Text, tools, vision, DUO, coding | `eidonix` BVT3 vs `TrellisMX v2`, `WARMIND v4.0` PAIR8K, `LIL Stock` PAIR8K, `NemoChonk LocalSpark` (blocked), `WARMIND NemoChonk-Nano-95B` · patched Flare `v0.7.10` · 2× RTX PRO 6000 Max-Q · 325 W | `functional`, `capacity`, `quality` · 5× LIL `standard/1` (`11/11`), Gate 6 mini-suite, `C1` adaptive A/B, temporary TP1 cutover receipt | `no-promotion` · `eidonix` restored | [Dossier](models/deepseek-v41-flash.md) · [Finding](../findings/2026-12-26-deepseek-v41-flash-1214-top5-flare-v0710.md) |
 
 ## 2026-12-23 DeepSeek V4.1 Flash BVT v3.1 (2.42 bpw) — Patched Flare v0.7.10
 
@@ -33,6 +51,14 @@
 | Capability | Measured configuration | Evidence | Decision | Reports |
 | --- | --- | --- | --- | --- |
 | Text, tools and vision | Flash 1214 · Flare TP2 · 2× RTX PRO 6000 Max-Q · 256 GB host | `functional`, `capacity` · [standard run](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance) | `current`, `promoted` · 1017 `rollback` | [Dossier](models/deepseek-v41-flash.md) · [Finding](../findings/2026-12-15-deepseek-v41-flash-1214.md) |
+
+## 2026-12-12 Swift Qwen4 FP8 versus stock FP8
+
+[Finding](../findings/2026-12-12-qwen4-swift-fp8.md) · [Evidence](../findings/2026-12-12-qwen4-swift-fp8-evidence/README.md) · [Decision data](../findings/2026-12-12-qwen4-swift-fp8-evidence/summary.json)
+
+| Stack | Scope | Outcome | Limits |
+| --- | --- | --- | --- |
+| [Qwen4-35B-A3B](models/qwen4-35b-a3b.md) FP8, [Swift versus stock](../findings/2026-12-12-qwen4-swift-fp8.md) | One [RTX PRO 6000 Max-Q](hardware/rtx-pro-6000.md), vLLM TP1, direct tools, images, context, quality and C1/C4 | Both passed 20 agent attempts; Swift used 13% fewer reasoning tokens, missed 1 exact repair and lost 3 stock-correct choices | `no-promotion`; descriptive natural-length timing; Diffbot remains separate publisher result |
 
 ## 2026-12-09 Apple M4 Max voice comparison
 

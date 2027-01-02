@@ -1,0 +1,9 @@
+# Measurement issues
+
+- The initial stock boundary harness assumed an extra token. Actual tokenizer counts were one short on all three targets, so the last error was a full prompt with no output space. The [invalid rows](raw/boundary.json) remain separate. The corrected harness iterated using the endpoint tokenizer on the exact chat template. Both endpoints then reported matching usage at both valid lengths and rejected 1,048,577 input tokens explicitly.
+- The generic benchmark inspector returned “JSON file is not recognized benchmark evidence” on the first multimodal report. The eight native capacity records were recognized. Both image reports were checked directly against their multimodal schema label, case IDs, repetition counts, stop reasons and individual pass results. Generic inspector support for this separate schema remains unverified.
+- The capacity command did not accept explicit Qwen effort selection. Both capacity arms used thinking enabled. Only the agent suite and dedicated effort diagnostics support the stated effort comparisons.
+- Natural output lengths varied, no per-request answer canaries were required and no MTP-off control ran. Preserve the observations for capacity, withhold a speed ranking and add fixed-output controls in a future crossover.
+- One Swift high-effort repair changed the reference comparison. Three constrained answers correct on stock were missed by Swift. The paired diagnostics and restored control are retained. No rerun was used to erase these outcomes.
+
+The boundary issue was in the measurement harness. Its three invalid control requests consumed about 60 seconds. Counting with the exact template resolved the discrepancy for both pinned revisions. Recheck that assumption on tokenizer or template changes. This evidence supports a fixture correction only. No shared instruction change was evaluated or adopted.

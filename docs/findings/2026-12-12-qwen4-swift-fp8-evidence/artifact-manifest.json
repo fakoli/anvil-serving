@@ -1,0 +1,161 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set/v1",
+  "campaign": {
+    "id": "2026-12-12-qwen4-swift-fp8",
+    "date": "2026-12-12",
+    "evidence_labels": [
+      "functional",
+      "capacity",
+      "quality"
+    ],
+    "decision_labels": [
+      "no-promotion"
+    ],
+    "promotion_authorized": false
+  },
+  "native_evidence_schemas": [],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "2f03425c7ace1594427ea908eb5817d125a636386824a38125f344cb3c8aea72",
+          "bytes": 1003
+        }
+      ],
+      "reason": "Human-readable sanitized bundle index."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        {
+          "path": "source-registry.json",
+          "sha256": "47e773808c3df8e59996c3e64d832c467fdf4c08ea5d92c304cfdb8836ddb287",
+          "bytes": 2539
+        }
+      ],
+      "reason": "Pinned model cards and publisher launcher."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        {
+          "path": "coverage-and-gaps.md",
+          "sha256": "066b5b5b8052e88c0e03fecbf58d8c053a0b7b3435e27b9a99ea33acaf2f8a67",
+          "bytes": 3035
+        }
+      ],
+      "reason": "Bounded workload descriptions and gaps."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        {
+          "path": "coverage-and-gaps.md",
+          "sha256": "066b5b5b8052e88c0e03fecbf58d8c053a0b7b3435e27b9a99ea33acaf2f8a67",
+          "bytes": 3035
+        }
+      ],
+      "reason": "Limited benchmark scope and missing cells."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        {
+          "path": "configuration-reconstruction.json",
+          "sha256": "0d278d3ef095b4cdff45d7235819a4c14119d57034436988f8a8e4511e1b120f",
+          "bytes": 1560
+        }
+      ],
+      "reason": "Sanitized model, runtime, and one-GPU identity."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        {
+          "path": "raw/agentic.json",
+          "sha256": "4730a69fa7422ebfc9e91ed3ce09e7de4f3fa67b32b23e44865f466c156d3805",
+          "bytes": 17409
+        },
+        {
+          "path": "raw/boundary.json",
+          "sha256": "c12e1170c7ddc1dbb9d4451e734aef7349d01111394053fb3f16ccd021e99298",
+          "bytes": 1498
+        },
+        {
+          "path": "raw/capacity.json",
+          "sha256": "05bbe94832544bb2a0b179f91d9a2caf7c894f5bdfb48310701a56da95fade6f",
+          "bytes": 28532
+        },
+        {
+          "path": "raw/choices.json",
+          "sha256": "b5150db393b17376dbb22722cfa56aa4c0707d2f6ec361727f145b3041a7954c",
+          "bytes": 21763
+        },
+        {
+          "path": "raw/controls.json",
+          "sha256": "2991cd08047d74298e48e8015cca254abfe969e1e42e8d4f025f4a671c2b8bb2",
+          "bytes": 3175
+        },
+        {
+          "path": "raw/edits.json",
+          "sha256": "2b6c7c8c975f85b1ffe98e4378be41572ac4e3f0ecb7d45db1d6f04363fc9c39",
+          "bytes": 4114
+        }
+      ],
+      "reason": "Sanitized request-level extracts. Native records and sensitive telemetry remain private."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        {
+          "path": "friction-log.md",
+          "sha256": "6d44a01f575e715d3f32fe29ded32d882615f2db94292b0e79f16ee6ecdec7d4",
+          "bytes": 1882
+        }
+      ],
+      "reason": "Measurement and privacy boundaries."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        {
+          "path": "restoration.json",
+          "sha256": "64bd80635e7286a408a04d521a62c87950ba8b9b83fd518cca95b616759f0211",
+          "bytes": 426
+        }
+      ],
+      "reason": "Verified original recipe and post-restoration direct and routed checks."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        {
+          "path": "summary.json",
+          "sha256": "373a4341eb74cfe2af80a3dadf0324f95666b43589c0284d403fbc3a22fab0ad",
+          "bytes": 7104
+        }
+      ],
+      "reason": "Bounded decision and limitations."
+    },
+    {
+      "role": "publication-summary",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No external short-form publication was requested."
+    }
+  ],
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 10 MiB",
+  "generated_from": "artifact-manifest-source.json"
+}

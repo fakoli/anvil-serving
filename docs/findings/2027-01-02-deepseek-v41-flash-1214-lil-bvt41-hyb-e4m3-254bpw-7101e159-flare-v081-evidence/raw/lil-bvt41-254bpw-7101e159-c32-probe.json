@@ -1,0 +1,162 @@
+{
+  "schema": "anvil-serving.c32-decode-probe/v1",
+  "version": "0.9.2",
+  "engine": "flare",
+  "model": "DeepSeek-V4.1-Flash",
+  "timestamp": "2027-01-01T22:09:35.080171",
+  "duration_per_test": 30.0,
+  "max_total_tokens": 8475904,
+  "concurrency_levels": [
+    32
+  ],
+  "context_lengths": [
+    0,
+    65536,
+    131072
+  ],
+  "prefill": {
+    "8192": {
+      "ttft_seconds": 0.382,
+      "prefill_seconds": 0.382,
+      "tok_per_sec": 21417.0,
+      "client_ttft_seconds": 0.382,
+      "client_tok_per_sec": 21417.0,
+      "prompt_tokens": 8190,
+      "samples": 1,
+      "method": "scout_only",
+      "server_validation": {
+        "method": "prometheus:flare_gpu_prefill",
+        "tok_per_sec": 22431.0,
+        "prefill_seconds": 0.365,
+        "prompt_tokens": 8189,
+        "request_prompt_tokens": 8190,
+        "cached_tokens": 1,
+        "token_source": "flare_gpu_prefill",
+        "samples": 1,
+        "invalid_reason": "",
+        "prefill_chunks": 2,
+        "snapshot_launches": 1,
+        "message_checkpoints": 1,
+        "readiness_wait_ms": 0.013
+      },
+      "hardware_summary": {}
+    },
+    "65536": {
+      "ttft_seconds": 2.689,
+      "prefill_seconds": 2.689,
+      "tok_per_sec": 24367.0,
+      "client_ttft_seconds": 2.689,
+      "client_tok_per_sec": 24367.0,
+      "prompt_tokens": 65531,
+      "samples": 1,
+      "method": "integrated_scout",
+      "server_validation": {
+        "method": "prometheus:flare_gpu_prefill",
+        "tok_per_sec": 24603.0,
+        "prefill_seconds": 2.663,
+        "prompt_tokens": 65530,
+        "request_prompt_tokens": 65531,
+        "cached_tokens": 1,
+        "token_source": "flare_gpu_prefill",
+        "samples": 1,
+        "invalid_reason": "",
+        "prefill_chunks": 9,
+        "snapshot_launches": 1,
+        "message_checkpoints": 1,
+        "readiness_wait_ms": 0.051
+      },
+      "hardware_summary": {}
+    },
+    "131072": {
+      "ttft_seconds": 5.414,
+      "prefill_seconds": 5.414,
+      "tok_per_sec": 24211.0,
+      "client_ttft_seconds": 5.414,
+      "client_tok_per_sec": 24211.0,
+      "prompt_tokens": 131066,
+      "samples": 1,
+      "method": "integrated_scout",
+      "server_validation": {
+        "method": "prometheus:flare_gpu_prefill",
+        "tok_per_sec": 24389.0,
+        "prefill_seconds": 5.374,
+        "prompt_tokens": 131065,
+        "request_prompt_tokens": 131066,
+        "cached_tokens": 1,
+        "token_source": "flare_gpu_prefill",
+        "samples": 1,
+        "invalid_reason": "",
+        "prefill_chunks": 17,
+        "snapshot_launches": 1,
+        "message_checkpoints": 1,
+        "readiness_wait_ms": 0.096
+      },
+      "hardware_summary": {}
+    }
+  },
+  "summary_table": {
+    "0": {
+      "32": 1541.003711115891
+    },
+    "65536": {
+      "32": 1547.6836161908109
+    },
+    "131072": {
+      "32": 1543.373568029125
+    }
+  },
+  "results_summary": [
+    {
+      "context": null,
+      "concurrency": 32,
+      "aggregate_tps": 1541.003711115891,
+      "per_request_tps": null,
+      "ttft_ms": null,
+      "itl_ms": null,
+      "error_count": 0
+    },
+    {
+      "context": null,
+      "concurrency": 32,
+      "aggregate_tps": 1547.6836161908109,
+      "per_request_tps": null,
+      "ttft_ms": null,
+      "itl_ms": null,
+      "error_count": 0
+    },
+    {
+      "context": null,
+      "concurrency": 32,
+      "aggregate_tps": 1543.373568029125,
+      "per_request_tps": null,
+      "ttft_ms": null,
+      "itl_ms": null,
+      "error_count": 0
+    }
+  ],
+  "hardware_run_summary": {
+    "samples": 64,
+    "duration_seconds": 138.403,
+    "gpu_count": 2,
+    "cpu_util_avg_pct": 19.73,
+    "cpu_temp_max_c": 63.0,
+    "gpu_util_avg_pct": 88.13,
+    "gpu_util_max_pct": 100.0,
+    "mem_util_avg_pct": 43.15,
+    "mem_util_max_pct": 58.0,
+    "temp_avg_c": 75.43,
+    "temp_max_c": 78.09,
+    "power_total_avg_w": 590.0,
+    "power_total_max_w": 658.58,
+    "power_limit_total_w": 650.0,
+    "vram_used_avg_mb": 194492.0,
+    "vram_used_max_mb": 194492.0,
+    "vram_total_mb": 195774.0,
+    "vram_used_avg_pct": 99.35,
+    "vram_used_max_pct": 99.35,
+    "pcie_rx_avg_mb_s": 8956.08,
+    "pcie_rx_max_mb_s": 26838.0,
+    "pcie_tx_avg_mb_s": 7558.75,
+    "pcie_tx_max_mb_s": 23669.0
+  }
+}

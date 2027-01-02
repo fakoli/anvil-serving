@@ -1,0 +1,898 @@
+[
+  {
+    "item_sha256": "efc3c8429b7ef39b1016d626cd5047791de3863f78fa5d0636e57dab77939b5d",
+    "tokens": 40,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "8663410452c50617b06077647a18130f74a2b3ec99f4cd2492406b564987d4bf",
+    "tokens": 39,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "25aafb697cf444ec7bf3635c1f08ba2f8b312b51ce5700262887dad659165add",
+    "tokens": 38,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "977ba55303295e1d9fefd0ae3265dc1f0295e5ccd0c0fc6bae6b63da29f77575",
+    "tokens": 52,
+    "expected": "C",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "52da8b1f4f76fbc46f53e1400c0a827bf979efe114416e032e67d7657cdef540",
+    "tokens": 68,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "9bf6195f40750d7e2f0d950dc9c0fe3d7aeba11566cb28b9e16577bcd04363f1",
+    "tokens": 50,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "0f1cd81755a1a8a790bad9a9105b865b6dba4c29fcafaa2195279e4dfce42354",
+    "tokens": 58,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "4cbfa3402eb6876ab7caa7be06a3ccdb2d55409e0fbf25039ea0bb1c17c9bd2f",
+    "tokens": 47,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "cab451839a46fdfd07d6dd29375f45dc49f1746172da1e71413d0b8222cbc270",
+    "tokens": 34,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "13eded2e21bceb8f512a68c7aee8adb978872728bb5129355b7c11cf4533d438",
+    "tokens": 42,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "538a3065a33639b7d74f3fce1c5aa483e1420ede4b5bf9f08e80f1a2687da1b9",
+    "tokens": 41,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "341fc3b01390bb87de096f38abb2ac906afdcc457d4800507c3fe1a3c4cc01cb",
+    "tokens": 47,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "425d78e28d42c1b4189cd0fd137acd7f889820c47b44a4ed40d3a6ed934cc81f",
+    "tokens": 35,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "0d1cf7c35d7d3355b977f8d36930d9205d6dcdb0a91dbb84740543ea17e9cd4f",
+    "tokens": 37,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "1e36d811bf70be150b8262feae745ef089a400f1287b8817157d288e1f307c3b",
+    "tokens": 36,
+    "expected": "B",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "c41071c7e2e852def8e9a1e5130f98a0dd80ac70b083a108307a1119645afd0c",
+    "tokens": 41,
+    "expected": "C",
+    "stock": "E",
+    "swift": "E"
+  },
+  {
+    "item_sha256": "e219303648f7b5cd11d4d093db860ab86a8c02f064dd1bd9dabf1a61ec067a34",
+    "tokens": 42,
+    "expected": "E",
+    "stock": "E",
+    "swift": "E"
+  },
+  {
+    "item_sha256": "840677335f6ff55bf10f0bd69e2d412df32bed0f6dc276f0358ef817c2bc01fb",
+    "tokens": 32,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "2828c824a6475f301031879edfa413cf95a698a126a4d3ced8a25c1e1fa9c97b",
+    "tokens": 34,
+    "expected": "E",
+    "stock": "E",
+    "swift": "E"
+  },
+  {
+    "item_sha256": "ebcfe8f28c78cd66dafaddc5794c9ba30bd7ae2db55fe5f93aa3634a2338ecf3",
+    "tokens": 35,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "8799449b1772861ba819d3452f35ef0a14a5c13ccc367869bb292a30f0b00f17",
+    "tokens": 36,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "b77bb6b45c56998dfb2c5fa7663438b9f7cbc1cfca0bdd1509e256b97737b37c",
+    "tokens": 36,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "7ec98dfd72f6c86d6c8eda1d3e0d9354fa0a9af1b4fcf6d0ad9a425919be5b95",
+    "tokens": 36,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "df430edbbdcdffb96ad239670798a73fd625f3f1e981ba4d8881b2dcfd20d59a",
+    "tokens": 58,
+    "expected": "D",
+    "stock": "A",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "51eccba3556cd969cad3d17953d237018dac863af7c2ff3f77e71948946617e7",
+    "tokens": 36,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "2ea9d71c2dee18a10c26ecf25111b1e200a8fa06035819470091d41870c810af",
+    "tokens": 39,
+    "expected": "E",
+    "stock": "E",
+    "swift": "E"
+  },
+  {
+    "item_sha256": "a86713e3cefbbbaf9e29f9f869a467cd111f291f303959373e388a7499d4e4d4",
+    "tokens": 44,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "787636462f1642dfca6e8059bb044ce45a1980c4cf17286e86ef7897ed0e6d16",
+    "tokens": 39,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "1d501d329876edb8524599426778e749f7f91d754b274462ac9c2ead707e1398",
+    "tokens": 38,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "eac4e147c4e03121e3b554e922e5933d16569fe77be726460324280a7c05ec8a",
+    "tokens": 39,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "258b01343f82b0355143c97e6d89adce33d83c286bda498be2fa82ac852c6134",
+    "tokens": 38,
+    "expected": "B",
+    "stock": "E",
+    "swift": "E"
+  },
+  {
+    "item_sha256": "0c9b15ffe7ae45019daae97ba06f7e93ee320ca18f719af3f2dbdc0de687e867",
+    "tokens": 44,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "77d053fd36f2ab697696b040411f42afdb8ad139df16e0f079cf014b76d6d984",
+    "tokens": 38,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "5f78fa5f66e61f699d0f28ca1fbc2d323ef09727f2278a38a005de6925deed52",
+    "tokens": 47,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "517600ca4b0e5a1e1d0f6e6ca911cb2be5e3732967f69f246392f2565c215d11",
+    "tokens": 42,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "54406ed9c9b5f3e48b057b3607e01975b6c19c203ec491b29a6d37c30821d10a",
+    "tokens": 46,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "12f20137ea959d08b0d2363c2f9653d68c301d1ac336121376f0f4aa8b1a540c",
+    "tokens": 47,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "5e8fdc00552f9207a1597b0b689a51376a80b423af1721f96d4361d5157e9150",
+    "tokens": 39,
+    "expected": "E",
+    "stock": "E",
+    "swift": "E"
+  },
+  {
+    "item_sha256": "90ea2c58c25aa43b90b79a7c73c447d0edcd9187c9c26a3c093bef594c29e1c3",
+    "tokens": 41,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "f31625941da881c2214896e6272e6c6568c07fd59ffd9e218e316f4dfa1d2632",
+    "tokens": 33,
+    "expected": "B",
+    "stock": "E",
+    "swift": "E"
+  },
+  {
+    "item_sha256": "0f36365bda5c7113e70e3ecb5935d195c42a5de716c4f58a5a53d50539288489",
+    "tokens": 35,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "c086ad9ca3b4037830a5cf5a1d538ca678defcb822378174275b619a993aea2b",
+    "tokens": 45,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "ee66f12c66d854adb45322eeb6adac613fba8c570edf28b63e7938de2fd8f12d",
+    "tokens": 40,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "fb63aa4614dd24c69f09d601f415024c0f2de51bc7f2c6cbb49b6fb0d9a761c6",
+    "tokens": 37,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "89fb3fb95c9949e4b3306114457d304a5a2067ec6cb85ee8dfe61ff9562bdb7a",
+    "tokens": 47,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "787823ef8c8c5d568bbb92f494b8e1c18494cfeb664a659a13696efabd631e0f",
+    "tokens": 39,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "cf91cb76d44aacedeb3776690bf839dfddbbbf0a924924abc3a65525c1a19b95",
+    "tokens": 38,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "c2ea4e2b94009ec7199daee7c39fa7b27354f147fdc787122ba5cb02056c8d8f",
+    "tokens": 45,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "d804d61c5eba7eda8a9fa43868d833efeca78856c6b0a31b12d24a021e6a5124",
+    "tokens": 40,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "655560422952183bb94959c0383e80f86e530bf9d41db7071b642c700dbc7baa",
+    "tokens": 50,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "78f419f849d288a90f17a6cb78422ba9f67d5c96cc043cbe13c053f516f5f328",
+    "tokens": 41,
+    "expected": "A",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "4c29c45a7541adc2b1cf889cd6aca7693af5b662557c5d3ced58b3775ffc574c",
+    "tokens": 35,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "c0bd8ed9e3141185334dc8d0f69e696122e069ad748803b26c2977b25da4e807",
+    "tokens": 46,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "850f1a11f63abd7d2382e785b9d8191bd2890abd1e993c45a9dbb6fa7c6f4e71",
+    "tokens": 38,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "d9856cc9f60f996059bf05a0cb34be4b4c6e3bdd3b3fea27f9f2b0b55078c995",
+    "tokens": 38,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "43f7026bf5f0411a757d0df790f7dd7a475af3965dcbc724c055d5d9ab090383",
+    "tokens": 40,
+    "expected": "B",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "4ef5e53106f23c2991eb1f1b99d909755914419e7407fc7d1d110f512cfa4a2b",
+    "tokens": 38,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "05624d8c44d64df2fc555c22e2d9c95de9fe201f4911304e8f187406e8303a09",
+    "tokens": 43,
+    "expected": "C",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "c22b993f39806cb5787e8ccc4e016ca05d35283479009b30b87417ec2dfd61e1",
+    "tokens": 51,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "c1673c2ef56eabe9e5b71234d510807eeee13fa5aa9ef99cb463654037b9d090",
+    "tokens": 43,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "e80d25a329d43f00b0a138125c51494b40cd1bcb648ab98470dca1f1ba64d3d3",
+    "tokens": 42,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "6fba2dfef303c87c78a651f41d4b98e761f80efa7fb9772c3aa1b57cbceeaba5",
+    "tokens": 39,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "56eb41386d93f0959098be99da2889cf69b03a81c1d6875bf19f0acdef4d5b26",
+    "tokens": 38,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "557de0187d2d792bb2329177a50e4f86dda868bf5ef9a7d894ae3a61e88a64bb",
+    "tokens": 40,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "c95fdeeca2a4015378a12ee89e166292a0e6e93d995fc644a9e561a7cf32be52",
+    "tokens": 40,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "a8108d98b508e586776001db1fe21b4843807f4dc7b2c959b27b158f0e1aafab",
+    "tokens": 50,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "db37725938a270548da468d61760f6f9a8114e841e251a9ff27301cc3e59cc7a",
+    "tokens": 35,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "b8cf0739439d504da2568a906275415d031c10909ac181169246c80b0dc82620",
+    "tokens": 53,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "5924320b61425d40fb5f1e44fab0577a1892677ecbb9a2741aa98f862d2cd693",
+    "tokens": 40,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "e4ecab871e8a740490cfa80eebbf870f0f623ddbfcc75eecc2859df10f901a99",
+    "tokens": 45,
+    "expected": "E",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "43d2c22b8cc3333680dc48ace00979176f1103e4aca7681347b80d50316adf54",
+    "tokens": 31,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "d61e6fd53a6cc65f2bff338999f63832e0c1f3548f692b578c5538c99caa7be2",
+    "tokens": 36,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "a6a3989bae9991942a9f71a821c2a6ca17ca0a67f1e06593c971b11ed930b857",
+    "tokens": 37,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "27bdf159ddf32a3f70679c539529a82fa0f336bcc463c47a29a845e85938567e",
+    "tokens": 49,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "945b32cc4c1f178ac42cd3d389c7acc8126b75065b437498670c325be79b78f7",
+    "tokens": 43,
+    "expected": "E",
+    "stock": "E",
+    "swift": "E"
+  },
+  {
+    "item_sha256": "eec87569c3a3d0eba47091c3aae77a65750020db32c3ca2dbe0add75cca28325",
+    "tokens": 33,
+    "expected": "C",
+    "stock": "C",
+    "swift": "E"
+  },
+  {
+    "item_sha256": "2d9b92580a6b81c97a543e161fdcbcca9c327aac98a104b070e53a922a1f00d9",
+    "tokens": 41,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "6e48041bb89c49ed7ecfd10772638f3e52f7ae87fa7701d130eba0c142f8e3d2",
+    "tokens": 32,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "239c7efa5e9e92e5af1e74315912024a40b7ab719ad4358e1696c1d7f56e32b9",
+    "tokens": 40,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "39fd8927587ae5bbc79a468a40627ae45318c332f532e6b1ce779616fec5a11b",
+    "tokens": 50,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "a88613bd5e52c03c0a3f66a540242898a239e790a91af54fe1c968de5a18d96d",
+    "tokens": 43,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "0548f04270215f19aa1e43afe068eaf9767ee188f50594d8cd5c25c7c1b354de",
+    "tokens": 46,
+    "expected": "E",
+    "stock": "E",
+    "swift": "E"
+  },
+  {
+    "item_sha256": "ce857edb8def7bb1ed8050ba4a6564f77a5007a71031cd97311de3c1ba78a328",
+    "tokens": 38,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "ad9cbec50af74c05240257eda63d5918e172657e2ae233106aa00b7254564b0d",
+    "tokens": 44,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "7c6c04d3cae7060148fd4c4a175704ea59edb783631bfefdee3a2c23bf05a664",
+    "tokens": 38,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "6a17133b1486af101d117a3ff94896aa1d744d72f1c874e93deba2b4b52eb9a9",
+    "tokens": 40,
+    "expected": "E",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "b3904f3d330a604d645fcb2c01000f9aa05984641a63604a571f0e12fd23a6bb",
+    "tokens": 46,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "d3d65b38ac78541da4cc3d1ebf2b1c4daaed0a9b5e7fa1cc70e8c887362421bc",
+    "tokens": 42,
+    "expected": "C",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "bc630e74a80b52a3a645ba458cea366eb010198737c3102d40bc0a2db7c9c13a",
+    "tokens": 38,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "c24c738761bc2b48579916d73eb9a9bb3e8a404b431562593e75317d447f5182",
+    "tokens": 39,
+    "expected": "D",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "5879c1eb8137e77fa131833a66851d7c55ab4ec6c0113fa3499aa433a24318e0",
+    "tokens": 40,
+    "expected": "B",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "fe8454ff11c49bc8c689e79939c3422fec8b5421211ad2deef1fb7bdecf4d8e7",
+    "tokens": 45,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "7f1544cc805a11e7f0abaf9a2af7f42820a651c5285857706b207eb6e8bf7091",
+    "tokens": 42,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "282fda42ad9244a739816251fa1f1253bb6bc2a30e71387c213882889a4b1441",
+    "tokens": 42,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "08b60cc8c1a8a8999ffa19dea8d317caaf2aeae22385af580ae9a58161741e36",
+    "tokens": 34,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "1cc311d99ebf8f664e00c6aea7563feaf2b1e9876ed48b2115ac6ac1d04179f0",
+    "tokens": 40,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "76c9d6b6ff6c9cdfbc8f8ff33f663775b246144fcf99b2f65caaac2b5995ac5d",
+    "tokens": 53,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "23a471950d40f8d9d13d390710601abc771edcd183a738f79388eb765ffcd18b",
+    "tokens": 51,
+    "expected": "D",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "3a8e4abd9fdbc46fb50f133a1ecdd917490fc1e278f6ef10a178832f75ebdbde",
+    "tokens": 45,
+    "expected": "C",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "297eeeb39e742bcc9e32731ecaba5f7c37ca5977c4547a0ac1670dbc27c0d247",
+    "tokens": 37,
+    "expected": "C",
+    "stock": "C",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "856263bb4b0167c278ce7d54ac9d882f0f529eba4e6d64d808d064716fa25e4f",
+    "tokens": 32,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "2102066e71b8c7d317e65296a9a7a7d3be1830ff39a695566875e25c1f49c70b",
+    "tokens": 37,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "eef5f50387f073959aeabcbf928cb9630c3e70adaecac81c7d5602e66ad8c8e7",
+    "tokens": 51,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "6e4f7c40824120ed195c792e7d8eb3988050b9e40f4dd3d6df78617cc90b925b",
+    "tokens": 36,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "b2b25b40127efec7a352fdffefa6e1cea784b5011695784aa2630a722335ff29",
+    "tokens": 35,
+    "expected": "E",
+    "stock": "E",
+    "swift": "E"
+  },
+  {
+    "item_sha256": "eaca5c5c8446345bf195ddd33117e8c07c555bd52723f66eaecb6731d43ded89",
+    "tokens": 34,
+    "expected": "C",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "f484450c4d22ce3dd86e1d227adc262387dc3d51bb243822fbd1c7d56f64fd54",
+    "tokens": 43,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "b06f1cf317846c5a454c89fcda72e440cae34054d23aaad2342417ab1beaccb5",
+    "tokens": 39,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "646e58a0e602fb16ad05ebe7f89ee5105ffd621669dc58e68ef3d2da0f41d422",
+    "tokens": 35,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "c931c8362635a474a8a19c245d3e12ba6a775c1238cfb25921ca2e3f8f11c399",
+    "tokens": 39,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "1e09c1a9feeb27fd864997aa955e520968287939ee95795bc864d58a0c8039fb",
+    "tokens": 44,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "bec56b19e64634226bfaee8498c432c1c0046289feca4d75452325fc8c272fd9",
+    "tokens": 37,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "c33316159fb057c40943712dfe04fd83184d1ff168404f29a9d87f009d0d3275",
+    "tokens": 34,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "2f219937e13086b7e9394a89ad16d8fdb02f7d111607c648816eb4604999b82c",
+    "tokens": 36,
+    "expected": "E",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "cdcad85d7a47ddc2c6b3ea039e290d474f50d7ca87fc0b3255d120c19dfbec30",
+    "tokens": 38,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "fffda4677a9639eaf81e308a7f9c399aadf2fc76996ba56de2eb4241ed64e3db",
+    "tokens": 41,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "a5b27b58a2dc3ee714f4d4bc45102440438370b21eb55f08a650c1db88dec18d",
+    "tokens": 36,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "fa5006598115336f33b28c244322c26f3d1ade6811bdb4298a78f1adbbd2d313",
+    "tokens": 31,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "c844855883e9c29b8facd8742112bc7a3151d5aa3b24f46f953beee1bfe55987",
+    "tokens": 34,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "80208bb3c564be543c8ff3a42fba78adc1081b2555a9f9193ded2cbb7e1a80ab",
+    "tokens": 55,
+    "expected": "B",
+    "stock": "E",
+    "swift": "E"
+  },
+  {
+    "item_sha256": "ed10b8557873833aa4d5d7333a7351d047f762babca60062825c1155d4fe4519",
+    "tokens": 35,
+    "expected": "D",
+    "stock": "D",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "519fd7d23677ab9d92b3f433d0704f057f264eeaf452dd8d0f27f50724456f15",
+    "tokens": 54,
+    "expected": "B",
+    "stock": "B",
+    "swift": "B"
+  },
+  {
+    "item_sha256": "5dc051f51cf59dabd61d6aafd62fccfa88fdbf7d48e6fe47992f3d7ca14e73f6",
+    "tokens": 36,
+    "expected": "D",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "565d072f28fc92a490d82496bac2b05c6469b6b5dd3ed407e2ec14a1299472f1",
+    "tokens": 39,
+    "expected": "A",
+    "stock": "A",
+    "swift": "A"
+  },
+  {
+    "item_sha256": "eb2b3aad835b6e0e6750bac9bbefbdd68c1f2b2cd6fc9a41163200579d48811f",
+    "tokens": 34,
+    "expected": "C",
+    "stock": "C",
+    "swift": "C"
+  },
+  {
+    "item_sha256": "54cd9c86fba16964741bbd487ad15b38935eea590ac60985089992833586068c",
+    "tokens": 44,
+    "expected": "C",
+    "stock": "C",
+    "swift": "D"
+  },
+  {
+    "item_sha256": "e5b09b9ea552a302eeb46a3c224815246f303a4adff37afa6dfb95a4494eabd5",
+    "tokens": 39,
+    "expected": "E",
+    "stock": "E",
+    "swift": "E"
+  },
+  {
+    "item_sha256": "b24eca618659abeb63b775ac09cedadca0a19cd7c52296bc5962dc8770487a40",
+    "tokens": 40,
+    "expected": "B",
+    "stock": "A",
+    "swift": "B"
+  }
+]

@@ -1,0 +1,22 @@
+{
+  "same_recipe_revision_gpu_image_and_served_identity": true,
+  "new_instance": true,
+  "service_enabled": true,
+  "ready": true,
+  "admitting": true,
+  "runtime_route_projection_unchanged": true,
+  "direct": [
+    "smoke",
+    "json"
+  ],
+  "routed": [
+    "smoke",
+    "json",
+    "tools",
+    "streaming-tools",
+    "tool-result"
+  ],
+  "routed_strict_schema": true,
+  "candidate_routed": false,
+  "boot_tested": false
+}

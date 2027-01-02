@@ -1,0 +1,84 @@
+{
+  "cache_salt_and_host_tier": {
+    "ok": true,
+    "cold": {
+      "status": 200,
+      "elapsed_s": 0.3137,
+      "cache_n": 0,
+      "prompt_n": 6254,
+      "prompt_tokens": 6254,
+      "cached_tokens": 0,
+      "reply": "READY"
+    },
+    "warm": {
+      "status": 200,
+      "elapsed_s": 0.0215,
+      "cache_n": 6254,
+      "prompt_n": 0,
+      "prompt_tokens": 6254,
+      "cached_tokens": 6254,
+      "reply": "READY"
+    },
+    "isolated": {
+      "status": 200,
+      "elapsed_s": 0.3086,
+      "cache_n": 0,
+      "prompt_n": 6254,
+      "prompt_tokens": 6254,
+      "cached_tokens": 0,
+      "reply": "READY"
+    },
+    "host_cache_slots_total": 55606.0,
+    "host_cache_memory_bytes": 340893696.0,
+    "host_cache_dropped_delta": 0.0,
+    "host_cache_held_delta": 0.0,
+    "clamp_temp_delta": 0.0,
+    "clamp_top_p_delta": 0.0
+  },
+  "remote_compaction_v2": {
+    "ok": true,
+    "step1_status": 200,
+    "encrypted_content_prefix": "flare-compaction-v1:eyJ2",
+    "encrypted_content_len": 964,
+    "step2_status": 200,
+    "step2_answer": "Project Zephyr uses port **44123** and code word **MAPLE-77**."
+  },
+  "dsml_tool_choice": {
+    "ok": true,
+    "required": {
+      "status": 200,
+      "tool_calls_count": 2,
+      "error": null
+    },
+    "named": {
+      "status": 200,
+      "expected_name": "get_time",
+      "actual_name": "get_time",
+      "error": null
+    }
+  },
+  "thinking_token_budget": {
+    "ok": true,
+    "status": 200,
+    "finish_reason": "stop",
+    "content_len": 804,
+    "content_preview": "We need solve\n\\[\n1\\le x\\le y\\le 15,\\qquad x^2+y^2=z^2\n\\]\nfor an integer \\(z\\).\n\nSince \\(x\\le y\\le 15\\), it is enough to check all \\(x\\le y\\) and see whether \\(x^2+y^2\\) is a square. The valid pairs ar",
+    "reasoning_len": 755,
+    "usage": {
+      "prompt_tokens": 82,
+      "completion_tokens": 580,
+      "total_tokens": 662,
+      "prompt_tokens_details": {
+        "cached_tokens": 1
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 256
+      }
+    },
+    "cuts_before": 0.0,
+    "cuts_after": 1.0,
+    "cuts_delta": 1.0,
+    "error": null
+  },
+  "all_ok": true
+}

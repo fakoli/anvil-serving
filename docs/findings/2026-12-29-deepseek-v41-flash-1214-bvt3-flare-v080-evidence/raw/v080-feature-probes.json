@@ -1,0 +1,105 @@
+{
+  "cache_salt": {
+    "ok": true,
+    "cold": {
+      "status": 200,
+      "elapsed_s": 0.3241,
+      "cache_n": 0,
+      "prompt_n": 6254,
+      "has_cache_gpu_n": false,
+      "has_cache_host_n": false,
+      "prompt_tokens": 6254,
+      "cached_tokens": 0,
+      "reply": "READY"
+    },
+    "warm": {
+      "status": 200,
+      "elapsed_s": 0.0159,
+      "cache_n": 6254,
+      "prompt_n": 0,
+      "has_cache_gpu_n": false,
+      "has_cache_host_n": false,
+      "prompt_tokens": 6254,
+      "cached_tokens": 6254,
+      "reply": "READY"
+    },
+    "isolated": {
+      "status": 200,
+      "elapsed_s": 0.3232,
+      "cache_n": 0,
+      "prompt_n": 6254,
+      "has_cache_gpu_n": false,
+      "has_cache_host_n": false,
+      "prompt_tokens": 6254,
+      "cached_tokens": 0,
+      "reply": "READY"
+    }
+  },
+  "remote_compaction_v2": {
+    "ok": true,
+    "step1_status": 200,
+    "step1_usage": {
+      "input_tokens": 188,
+      "output_tokens": 274,
+      "total_tokens": 462,
+      "input_tokens_details": {
+        "cached_tokens": 1
+      },
+      "output_tokens_details": {
+        "reasoning_tokens": 115
+      }
+    },
+    "compaction_id": "cmp_cc769c14d32c60fb48f86835d5b4b54d",
+    "encrypted_content_prefix": "flare-compaction-v1:eyJ2",
+    "encrypted_content_len": 1015,
+    "step2_status": 200,
+    "step2_usage": {
+      "input_tokens": 219,
+      "output_tokens": 40,
+      "total_tokens": 259,
+      "input_tokens_details": {
+        "cached_tokens": 1
+      },
+      "output_tokens_details": {
+        "reasoning_tokens": 19
+      }
+    },
+    "step2_answer": "Project Zephyr uses port **44123** and code word **MAPLE-77**."
+  },
+  "dsml_tool_choice": {
+    "ok": true,
+    "required": {
+      "status": 200,
+      "tool_calls": [
+        {
+          "id": "call_1dd1e29f86128e074e462c196f0e3866",
+          "type": "function",
+          "function": {
+            "name": "get_time",
+            "arguments": "{\"city\": \"Paris\"}"
+          }
+        }
+      ],
+      "finish_reason": "tool_calls",
+      "error": null
+    },
+    "named": {
+      "status": 200,
+      "expected_name": "get_time",
+      "actual_name": "get_time",
+      "tool_calls": [
+        {
+          "id": "call_3e9219a561ae968addc0539e796496a6",
+          "type": "function",
+          "function": {
+            "name": "get_time",
+            "arguments": "{\"city\": \"Seattle\"}"
+          }
+        }
+      ],
+      "finish_reason": "tool_calls",
+      "error": null
+    }
+  },
+  "all_ok": true
+}

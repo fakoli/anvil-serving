@@ -1,0 +1,80 @@
+{
+  "stock": [
+    {
+      "target": 983040,
+      "input_tokens": 983040,
+      "reserved": 65536,
+      "completion": 11,
+      "error": null,
+      "passed": true
+    },
+    {
+      "target": 1048448,
+      "input_tokens": 1048448,
+      "reserved": 128,
+      "completion": 11,
+      "error": null,
+      "passed": true
+    },
+    {
+      "target": 1048577,
+      "input_tokens": 1048577,
+      "reserved": 128,
+      "completion": null,
+      "error": 400,
+      "passed": true
+    }
+  ],
+  "initial_stock_invalid": [
+    {
+      "target": 983040,
+      "input_tokens": 983039,
+      "reserved": 65536,
+      "completion": 11,
+      "error": null,
+      "passed": false
+    },
+    {
+      "target": 1048448,
+      "input_tokens": 1048447,
+      "reserved": 128,
+      "completion": 11,
+      "error": null,
+      "passed": false
+    },
+    {
+      "target": 1048577,
+      "input_tokens": 1048576,
+      "reserved": 128,
+      "completion": null,
+      "error": 400,
+      "passed": false
+    }
+  ],
+  "swift": [
+    {
+      "target": 983040,
+      "input_tokens": 983040,
+      "reserved": 65536,
+      "completion": 11,
+      "error": null,
+      "passed": true
+    },
+    {
+      "target": 1048448,
+      "input_tokens": 1048448,
+      "reserved": 128,
+      "completion": 11,
+      "error": null,
+      "passed": true
+    },
+    {
+      "target": 1048577,
+      "input_tokens": 1048577,
+      "reserved": 128,
+      "completion": null,
+      "error": 400,
+      "passed": true
+    }
+  ]
+}

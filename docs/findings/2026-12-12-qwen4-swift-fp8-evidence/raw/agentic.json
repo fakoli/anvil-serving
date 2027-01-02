@@ -1,0 +1,826 @@
+{
+  "stock": [
+    {
+      "case": "context-recovery",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 121,
+          "reasoning_tokens": 113,
+          "seconds": 0.51223
+        }
+      ]
+    },
+    {
+      "case": "context-recovery",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 121,
+          "reasoning_tokens": 113,
+          "seconds": 0.518533
+        }
+      ]
+    },
+    {
+      "case": "debug-loop-v2",
+      "oracle_revision": "9",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 120,
+          "reasoning_tokens": 92,
+          "seconds": 0.473946
+        },
+        {
+          "output_tokens": 59,
+          "reasoning_tokens": 17,
+          "seconds": 0.262626
+        },
+        {
+          "output_tokens": 140,
+          "reasoning_tokens": 70,
+          "seconds": 0.558677
+        },
+        {
+          "output_tokens": 63,
+          "reasoning_tokens": 23,
+          "seconds": 0.282451
+        },
+        {
+          "output_tokens": 222,
+          "reasoning_tokens": 92,
+          "seconds": 0.832943
+        }
+      ]
+    },
+    {
+      "case": "debug-loop-v2",
+      "oracle_revision": "9",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 120,
+          "reasoning_tokens": 92,
+          "seconds": 0.47625
+        },
+        {
+          "output_tokens": 59,
+          "reasoning_tokens": 17,
+          "seconds": 0.260389
+        },
+        {
+          "output_tokens": 140,
+          "reasoning_tokens": 70,
+          "seconds": 0.562368
+        },
+        {
+          "output_tokens": 63,
+          "reasoning_tokens": 23,
+          "seconds": 0.283052
+        },
+        {
+          "output_tokens": 222,
+          "reasoning_tokens": 92,
+          "seconds": 0.828315
+        }
+      ]
+    },
+    {
+      "case": "dependent-result",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 57,
+          "reasoning_tokens": 30,
+          "seconds": 0.259654
+        },
+        {
+          "output_tokens": 60,
+          "reasoning_tokens": 18,
+          "seconds": 0.262175
+        },
+        {
+          "output_tokens": 62,
+          "reasoning_tokens": 16,
+          "seconds": 0.281976
+        }
+      ]
+    },
+    {
+      "case": "dependent-result",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 57,
+          "reasoning_tokens": 30,
+          "seconds": 0.257284
+        },
+        {
+          "output_tokens": 60,
+          "reasoning_tokens": 18,
+          "seconds": 0.260278
+        },
+        {
+          "output_tokens": 62,
+          "reasoning_tokens": 16,
+          "seconds": 0.291957
+        }
+      ]
+    },
+    {
+      "case": "long-session",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 322,
+          "reasoning_tokens": 319,
+          "seconds": 1.399476
+        },
+        {
+          "output_tokens": 49,
+          "reasoning_tokens": 46,
+          "seconds": 0.289955
+        },
+        {
+          "output_tokens": 21,
+          "reasoning_tokens": 18,
+          "seconds": 0.190519
+        },
+        {
+          "output_tokens": 38,
+          "reasoning_tokens": 35,
+          "seconds": 0.21326
+        },
+        {
+          "output_tokens": 24,
+          "reasoning_tokens": 21,
+          "seconds": 0.179305
+        },
+        {
+          "output_tokens": 24,
+          "reasoning_tokens": 21,
+          "seconds": 0.156799
+        },
+        {
+          "output_tokens": 44,
+          "reasoning_tokens": 36,
+          "seconds": 0.224495
+        }
+      ]
+    },
+    {
+      "case": "long-session",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 322,
+          "reasoning_tokens": 319,
+          "seconds": 1.400132
+        },
+        {
+          "output_tokens": 49,
+          "reasoning_tokens": 46,
+          "seconds": 0.28944
+        },
+        {
+          "output_tokens": 21,
+          "reasoning_tokens": 18,
+          "seconds": 0.189415
+        },
+        {
+          "output_tokens": 38,
+          "reasoning_tokens": 35,
+          "seconds": 0.211556
+        },
+        {
+          "output_tokens": 24,
+          "reasoning_tokens": 21,
+          "seconds": 0.179676
+        },
+        {
+          "output_tokens": 24,
+          "reasoning_tokens": 21,
+          "seconds": 0.155494
+        },
+        {
+          "output_tokens": 44,
+          "reasoning_tokens": 36,
+          "seconds": 0.228462
+        }
+      ]
+    },
+    {
+      "case": "parallel-tools",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 91,
+          "reasoning_tokens": 39,
+          "seconds": 0.389504
+        },
+        {
+          "output_tokens": 62,
+          "reasoning_tokens": 27,
+          "seconds": 0.268201
+        }
+      ]
+    },
+    {
+      "case": "parallel-tools",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 91,
+          "reasoning_tokens": 39,
+          "seconds": 0.388172
+        },
+        {
+          "output_tokens": 62,
+          "reasoning_tokens": 27,
+          "seconds": 0.262367
+        }
+      ]
+    },
+    {
+      "case": "planning",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 33,
+          "reasoning_tokens": 26,
+          "seconds": 0.198137
+        }
+      ]
+    },
+    {
+      "case": "planning",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 33,
+          "reasoning_tokens": 26,
+          "seconds": 0.179877
+        }
+      ]
+    },
+    {
+      "case": "reasoning",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 13,
+          "reasoning_tokens": 9,
+          "seconds": 0.125828
+        }
+      ]
+    },
+    {
+      "case": "reasoning",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 13,
+          "reasoning_tokens": 9,
+          "seconds": 0.135009
+        }
+      ]
+    },
+    {
+      "case": "structured-edit",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 513,
+          "reasoning_tokens": 495,
+          "seconds": 2.067922
+        }
+      ]
+    },
+    {
+      "case": "structured-edit",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 513,
+          "reasoning_tokens": 495,
+          "seconds": 2.066759
+        }
+      ]
+    },
+    {
+      "case": "tool-recovery-error",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 105,
+          "reasoning_tokens": 64,
+          "seconds": 0.433325
+        },
+        {
+          "output_tokens": 92,
+          "reasoning_tokens": 31,
+          "seconds": 0.388337
+        },
+        {
+          "output_tokens": 64,
+          "reasoning_tokens": 33,
+          "seconds": 0.340464
+        }
+      ]
+    },
+    {
+      "case": "tool-recovery-error",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 105,
+          "reasoning_tokens": 64,
+          "seconds": 0.421574
+        },
+        {
+          "output_tokens": 92,
+          "reasoning_tokens": 31,
+          "seconds": 0.386637
+        },
+        {
+          "output_tokens": 64,
+          "reasoning_tokens": 33,
+          "seconds": 0.338544
+        }
+      ]
+    },
+    {
+      "case": "tool-sequence",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 61,
+          "reasoning_tokens": 32,
+          "seconds": 0.280902
+        },
+        {
+          "output_tokens": 44,
+          "reasoning_tokens": 16,
+          "seconds": 0.213714
+        },
+        {
+          "output_tokens": 102,
+          "reasoning_tokens": 47,
+          "seconds": 0.431229
+        }
+      ]
+    },
+    {
+      "case": "tool-sequence",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 61,
+          "reasoning_tokens": 32,
+          "seconds": 0.281371
+        },
+        {
+          "output_tokens": 44,
+          "reasoning_tokens": 16,
+          "seconds": 0.214727
+        },
+        {
+          "output_tokens": 102,
+          "reasoning_tokens": 47,
+          "seconds": 0.428348
+        }
+      ]
+    }
+  ],
+  "swift": [
+    {
+      "case": "context-recovery",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 69,
+          "reasoning_tokens": 61,
+          "seconds": 0.35143
+        }
+      ]
+    },
+    {
+      "case": "context-recovery",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 69,
+          "reasoning_tokens": 61,
+          "seconds": 0.353856
+        }
+      ]
+    },
+    {
+      "case": "debug-loop-v2",
+      "oracle_revision": "9",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 119,
+          "reasoning_tokens": 91,
+          "seconds": 0.489727
+        },
+        {
+          "output_tokens": 44,
+          "reasoning_tokens": 17,
+          "seconds": 0.228105
+        },
+        {
+          "output_tokens": 71,
+          "reasoning_tokens": 28,
+          "seconds": 0.296371
+        },
+        {
+          "output_tokens": 41,
+          "reasoning_tokens": 13,
+          "seconds": 0.213967
+        },
+        {
+          "output_tokens": 203,
+          "reasoning_tokens": 91,
+          "seconds": 0.853344
+        }
+      ]
+    },
+    {
+      "case": "debug-loop-v2",
+      "oracle_revision": "9",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 119,
+          "reasoning_tokens": 91,
+          "seconds": 0.492099
+        },
+        {
+          "output_tokens": 44,
+          "reasoning_tokens": 17,
+          "seconds": 0.219477
+        },
+        {
+          "output_tokens": 71,
+          "reasoning_tokens": 28,
+          "seconds": 0.30643
+        },
+        {
+          "output_tokens": 41,
+          "reasoning_tokens": 13,
+          "seconds": 0.205916
+        },
+        {
+          "output_tokens": 203,
+          "reasoning_tokens": 91,
+          "seconds": 0.85824
+        }
+      ]
+    },
+    {
+      "case": "dependent-result",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 57,
+          "reasoning_tokens": 30,
+          "seconds": 0.265562
+        },
+        {
+          "output_tokens": 60,
+          "reasoning_tokens": 18,
+          "seconds": 0.278098
+        },
+        {
+          "output_tokens": 65,
+          "reasoning_tokens": 25,
+          "seconds": 0.316986
+        }
+      ]
+    },
+    {
+      "case": "dependent-result",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 57,
+          "reasoning_tokens": 30,
+          "seconds": 0.265724
+        },
+        {
+          "output_tokens": 60,
+          "reasoning_tokens": 18,
+          "seconds": 0.266537
+        },
+        {
+          "output_tokens": 65,
+          "reasoning_tokens": 25,
+          "seconds": 0.321478
+        }
+      ]
+    },
+    {
+      "case": "long-session",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 234,
+          "reasoning_tokens": 231,
+          "seconds": 1.124863
+        },
+        {
+          "output_tokens": 27,
+          "reasoning_tokens": 24,
+          "seconds": 0.177751
+        },
+        {
+          "output_tokens": 25,
+          "reasoning_tokens": 22,
+          "seconds": 0.181425
+        },
+        {
+          "output_tokens": 25,
+          "reasoning_tokens": 22,
+          "seconds": 0.170097
+        },
+        {
+          "output_tokens": 25,
+          "reasoning_tokens": 22,
+          "seconds": 0.150986
+        },
+        {
+          "output_tokens": 25,
+          "reasoning_tokens": 22,
+          "seconds": 0.157183
+        },
+        {
+          "output_tokens": 48,
+          "reasoning_tokens": 40,
+          "seconds": 0.229173
+        }
+      ]
+    },
+    {
+      "case": "long-session",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 234,
+          "reasoning_tokens": 231,
+          "seconds": 1.121248
+        },
+        {
+          "output_tokens": 27,
+          "reasoning_tokens": 24,
+          "seconds": 0.168495
+        },
+        {
+          "output_tokens": 25,
+          "reasoning_tokens": 22,
+          "seconds": 0.18348
+        },
+        {
+          "output_tokens": 25,
+          "reasoning_tokens": 22,
+          "seconds": 0.15836
+        },
+        {
+          "output_tokens": 25,
+          "reasoning_tokens": 22,
+          "seconds": 0.146681
+        },
+        {
+          "output_tokens": 25,
+          "reasoning_tokens": 22,
+          "seconds": 0.147262
+        },
+        {
+          "output_tokens": 48,
+          "reasoning_tokens": 40,
+          "seconds": 0.229139
+        }
+      ]
+    },
+    {
+      "case": "parallel-tools",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 91,
+          "reasoning_tokens": 39,
+          "seconds": 0.390906
+        },
+        {
+          "output_tokens": 139,
+          "reasoning_tokens": 76,
+          "seconds": 0.548435
+        }
+      ]
+    },
+    {
+      "case": "parallel-tools",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 91,
+          "reasoning_tokens": 39,
+          "seconds": 0.389663
+        },
+        {
+          "output_tokens": 139,
+          "reasoning_tokens": 76,
+          "seconds": 0.540876
+        }
+      ]
+    },
+    {
+      "case": "planning",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 43,
+          "reasoning_tokens": 36,
+          "seconds": 0.231275
+        }
+      ]
+    },
+    {
+      "case": "planning",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 43,
+          "reasoning_tokens": 36,
+          "seconds": 0.231181
+        }
+      ]
+    },
+    {
+      "case": "reasoning",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 15,
+          "reasoning_tokens": 11,
+          "seconds": 0.135044
+        }
+      ]
+    },
+    {
+      "case": "reasoning",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 15,
+          "reasoning_tokens": 11,
+          "seconds": 0.135825
+        }
+      ]
+    },
+    {
+      "case": "structured-edit",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 430,
+          "reasoning_tokens": 412,
+          "seconds": 1.756684
+        }
+      ]
+    },
+    {
+      "case": "structured-edit",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 430,
+          "reasoning_tokens": 412,
+          "seconds": 1.751684
+        }
+      ]
+    },
+    {
+      "case": "tool-recovery-error",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 110,
+          "reasoning_tokens": 60,
+          "seconds": 0.469235
+        },
+        {
+          "output_tokens": 93,
+          "reasoning_tokens": 31,
+          "seconds": 0.403212
+        },
+        {
+          "output_tokens": 64,
+          "reasoning_tokens": 37,
+          "seconds": 0.333235
+        }
+      ]
+    },
+    {
+      "case": "tool-recovery-error",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 110,
+          "reasoning_tokens": 60,
+          "seconds": 0.4574
+        },
+        {
+          "output_tokens": 93,
+          "reasoning_tokens": 31,
+          "seconds": 0.402727
+        },
+        {
+          "output_tokens": 64,
+          "reasoning_tokens": 37,
+          "seconds": 0.331483
+        }
+      ]
+    },
+    {
+      "case": "tool-sequence",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 61,
+          "reasoning_tokens": 32,
+          "seconds": 0.281553
+        },
+        {
+          "output_tokens": 44,
+          "reasoning_tokens": 16,
+          "seconds": 0.217591
+        },
+        {
+          "output_tokens": 80,
+          "reasoning_tokens": 47,
+          "seconds": 0.377494
+        }
+      ]
+    },
+    {
+      "case": "tool-sequence",
+      "oracle_revision": "8",
+      "passed": true,
+      "turns": [
+        {
+          "output_tokens": 61,
+          "reasoning_tokens": 32,
+          "seconds": 0.28203
+        },
+        {
+          "output_tokens": 44,
+          "reasoning_tokens": 16,
+          "seconds": 0.216362
+        },
+        {
+          "output_tokens": 80,
+          "reasoning_tokens": 47,
+          "seconds": 0.373521
+        }
+      ]
+    }
+  ]
+}
