@@ -184,6 +184,8 @@ JSON document:
   The selected profile overrides the corresponding request conditioning fields
   inside the inference worker, including when callers omit the voice. Random
   selection happens once per request; repeated selections are valid.
+  A raw backend speaker name cannot match another entry's ID or alias; ambiguous
+  catalogs are rejected at startup.
 - The Capability Gateway router mirrors this contract: `GET /v1/audio/voices`
   lists the active TTS route's voices under the same bearer/device-key grant as
   `POST /v1/audio/speech`, and `POST /v1/audio/speech` forwards optional `voice`

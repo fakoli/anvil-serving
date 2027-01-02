@@ -487,6 +487,14 @@ def test_reference_profiles_preserve_random_choice_and_named_voice_through_broke
     public = json.dumps(catalog.public_payload("org/model"))
     assert str(reference) not in public and "Reference for" not in public and "instruct" not in public
 
+    # A raw backend must not shadow a conditioned profile during broker dispatch.
+    for raw_target in ("beta", "BETA"):
+        path.write_text(json.dumps({"schema_version": "voice-catalog/v1", "voices": [
+            {"id": "raw", "backend_voice": raw_target}, *entries,
+        ]}))
+        with pytest.raises(runtime().AudioRuntimeError, match="conflicts with another catalog identifier"):
+            runtime().load_voice_catalog(str(path))
+
     for changes, error in [
         ({"ref_text": None}, "requires ref_audio and ref_text together"),
         ({"ref_audio": "https://example.test/audio.wav"}, "absolute path"),

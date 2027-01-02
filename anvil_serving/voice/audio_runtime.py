@@ -145,6 +145,10 @@ class VoiceCatalog:
             # the broker so their private conditioning cannot be confused.
             if not entry.generation_options:
                 self._backend_values[entry.backend_value] = entry
+        for backend, entry in self._backend_values.items():
+            named = self._lookup.get(backend.lower())
+            if named is not None and named is not entry:
+                raise AudioRuntimeError("voice backend target conflicts with another catalog identifier or alias")
         default_key = default_voice.strip().lower()
         if default_key not in {"cycle", "random"} and default_key not in self._lookup:
             raise AudioRuntimeError(
