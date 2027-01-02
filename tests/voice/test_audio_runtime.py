@@ -316,6 +316,7 @@ def test_voice_catalog_fixed_cycle_random_and_validation(tmp_path):
     pub = catalog.public_payload("/synthetic/model")
     assert pub["default_voice"] == "cycle"
     assert pub["modes"] == ["fixed", "cycle", "random"]
+    assert pub["voices"] == pub["data"]  # custom OpenAI-compatible WebUI discovery
     assert "file" not in json.dumps(pub) and str(v1) not in json.dumps(pub)
 
     # Validation refuses symlinks, reserved ids, and invalid defaults
@@ -393,6 +394,7 @@ def test_voice_catalog_asgi_lists_voices_routes_speech_and_rejects_unknown(tmp_p
             listing = json.loads(raw)
             assert [v["id"] for v in listing["data"]] == ["alpha", "beta"]
             assert listing["default_voice"] == "cycle"
+            assert listing["voices"] == listing["data"]
             assert str(v1) not in raw.decode()
 
             # Omitted voice uses catalog default (cycle): alpha then beta without double-cycling
@@ -436,6 +438,74 @@ def test_voice_catalog_cli_flag_reaches_run(monkeypatch, capsys):
     with pytest.raises(SystemExit):
         runtime().main(["--help"])
     assert "--voice-catalog" in capsys.readouterr().out
+
+
+def test_reference_profiles_preserve_random_choice_and_named_voice_through_broker(tmp_path):
+    reference = tmp_path / "reference.wav"
+    reference.write_bytes(b"synthetic-reference")
+    path = tmp_path / "catalog.json"
+    entries = [
+        {"id": name, "backend_voice": "S0", "instruct": f"The {name} voice",
+         "ref_audio": str(reference), "ref_text": f"Reference for {name}"}
+        for name in ("alpha", "beta")
+    ]
+    path.write_text(json.dumps({"schema_version": "voice-catalog/v1", "default_voice": "random", "voices": entries}))
+    choices = []
+    catalog = runtime().load_voice_catalog(str(path), chooser=lambda items: choices.append("beta") or items[1])
+    generated = []
+
+    def generate(text, voice=None, instruct=None, ref_audio=None, ref_text=None):
+        generated.append((text, voice, instruct, ref_audio, ref_text))
+        yield b"audio"
+
+    routed = runtime()._voice_routed_generate(generate, catalog)
+    async def upstream_app(scope, receive, send):
+        payload = json.loads((await receive())["body"])
+        list(routed(payload["input"], voice=payload["voice"], instruct="caller override", ref_audio=None))
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"audio"})
+
+    app = runtime()._VoiceCatalogASGI(upstream_app, catalog, "org/model")
+    async def request(voice):
+        payload = {"model": "org/model", "input": "hello"}
+        if voice is not None:
+            payload["voice"] = voice
+        async def receive():
+            return {"type": "http.request", "body": json.dumps(payload).encode()}
+        sent = []
+        async def send(event):
+            sent.append(event)
+        await app({"type": "http", "method": "POST", "path": "/v1/audio/speech"}, receive, send)
+        return dict(sent[0]["headers"])[b"x-anvil-voice-id"]
+
+    assert asyncio.run(request(None)) == b"beta"
+    assert choices == ["beta"]  # one draw per request, no second draw in the broker
+    assert generated[-1] == ("hello", "S0", "The beta voice", str(reference), "Reference for beta")
+    assert asyncio.run(request("alpha")) == b"alpha"
+    assert choices == ["beta"]
+    assert generated[-1][2:] == ("The alpha voice", str(reference), "Reference for alpha")
+    list(routed("positional", "alpha", "ignored", "ignored", "ignored"))
+    assert generated[-1][2:] == ("The alpha voice", str(reference), "Reference for alpha")
+    public = json.dumps(catalog.public_payload("org/model"))
+    assert str(reference) not in public and "Reference for" not in public and "instruct" not in public
+
+    # A raw backend must not shadow a conditioned profile during broker dispatch.
+    for raw_target in ("beta", "BETA"):
+        path.write_text(json.dumps({"schema_version": "voice-catalog/v1", "voices": [
+            {"id": "raw", "backend_voice": raw_target}, *entries,
+        ]}))
+        with pytest.raises(runtime().AudioRuntimeError, match="conflicts with another catalog identifier"):
+            runtime().load_voice_catalog(str(path))
+
+    for changes, error in [
+        ({"ref_text": None}, "requires ref_audio and ref_text together"),
+        ({"ref_audio": "https://example.test/audio.wav"}, "absolute path"),
+        ({"instruct": "x" * 8193}, "bounded string"),
+    ]:
+        invalid = dict(entries[0], **changes)
+        path.write_text(json.dumps({"schema_version": "voice-catalog/v1", "voices": [invalid]}))
+        with pytest.raises(runtime().AudioRuntimeError, match=error):
+            runtime().load_voice_catalog(str(path))
 
 
 def test_0613_reviewed_pin_and_health_and_public_model_alias(tmp_path, monkeypatch):

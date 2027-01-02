@@ -150,7 +150,7 @@ JSON document:
 ```json
 {
   "schema_version": "voice-catalog/v1",
-  "default_voice": "cycle",
+  "default_voice": "random",
   "voices": [
     {
       "id": "voice-a",
@@ -166,6 +166,8 @@ JSON document:
 - `GET /v1/audio/voices` returns the sanitized voice catalog offline (IDs,
   display names, optional `locale`/`gender`/`source_id`, `default_voice`, and
   supported `modes`: `fixed`, `cycle`, `random`) without exposing local paths.
+  The direct runtime returns entries in both `data` and `voices`, supporting OpenAI-style
+  list consumers and Open WebUI's custom-endpoint voice discovery.
 - `POST /v1/audio/speech` accepts `"voice": "<id>"` (or a declared `source_id`
   / alias), `"cycle"` (thread-safe round-robin), `"random"`, or omitted/`"default"`
   (delegates to `default_voice`), and returns `X-Anvil-Voice-Id` with the
@@ -174,8 +176,20 @@ JSON document:
 - Every declared `file` must be an absolute, nonempty, regular `.safetensors`
   or `.wav` file with no symlinked directories; `backend_voice` may be used
   instead for built-in named speakers.
-- The Capability Gateway router mirrors this contract: `GET /v1/audio/voices`
-  lists the active TTS route's voices under the same bearer/device-key grant as
+- Models with designed or reference-conditioned voices can declare `instruct`
+  and a paired `ref_audio` / `ref_text` on each catalog entry. `ref_audio` must
+  be an absolute, nonempty regular `.wav` file with no symlinks; the two text
+  fields are limited to 8,192 characters each. For example, two profiles may
+  share `"backend_voice": "S0"` while specifying different approved reference
+  recordings and their exact transcripts. Use recordings the operator is
+  authorized to use. These private fields are omitted from the public catalog.
+  The selected profile overrides the corresponding request conditioning fields
+  inside the inference worker, including when callers omit the voice. Random
+  selection happens once per request; repeated selections are valid.
+  A raw backend speaker name cannot match another entry's ID or alias; ambiguous
+  catalogs are rejected at startup.
+- Through the Capability Gateway, `GET /v1/audio/voices` lists the active TTS
+  route's voices in `data` only. It uses the same bearer/device-key grant as
   `POST /v1/audio/speech`, and `POST /v1/audio/speech` forwards optional `voice`
   and surfaces the resolved voice ID in its JSON response. For realtime voice
   sessions, `[voice.tts]` also supports `voice_pool = [...]` and
