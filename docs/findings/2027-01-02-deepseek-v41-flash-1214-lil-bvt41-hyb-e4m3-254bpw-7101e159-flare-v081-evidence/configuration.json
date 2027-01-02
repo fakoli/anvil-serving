@@ -1,0 +1,30 @@
+{
+  "schema": "anvil-serving.benchmark-configuration/v1",
+  "promoted_model": "local-inference-lab/DeepSeek-V4.1-Flash-1214-BVT4.1-HYB-E4M3-2.54bpw-QAD-FLARE",
+  "promoted_revision": "7101e1599a3fcf79fecd4937279029969d0b24b8",
+  "core_build_id": "gb202-tp1+tp2-202701020447",
+  "deployment": "gb202-tp2",
+  "kernel": "Bvt33DecodeLayerKernel (48 B stack, 11,698 kernels)",
+  "image": "anvil-flare@sha256:edfc8d1440161b2794f7eec74f01ba6c2d54f7eba1fdca72067ec09aaad696dd",
+  "startup_seconds": 31.2,
+  "kv_cache_tokens": 8475904,
+  "kv_cache_gib": 7.2,
+  "snapshot_slots": 1002,
+  "engram_storage": "disk",
+  "engram_cache_size": "112G",
+  "engram_ram_tables": "2/4 (97.3 GiB incl. RAM scales, 20,936 MiB row cache)",
+  "prefix_cache_flag": "16G",
+  "prefix_cache_dram_gib": 14.0,
+  "prefix_cache_slots": 55606,
+  "cgroup_memory_limit_mib": 159744,
+  "cgroup_swap_limit_mib": 159744,
+  "host_memory_reserve_mib": 24576,
+  "omitted_flags": [
+    "CUDA_DEVICE_MAX_CONNECTIONS=32",
+    "--mtp-adaptive-verification"
+  ],
+  "weight_shards_changed_vs_6b8ee21736": 0,
+  "changed_files_vs_6b8ee21736": 17,
+  "rollback_252bpw": "local-inference-lab/DeepSeek-V4.1-Flash-1214-BVT-HYB-INT8-PoC-2.52bpw-FLARE@9d915a3a",
+  "rollback_242bpw": "eidonix/DeepSeek-V4.1-Flash-1214-BVT3-2.42bpw-TP2-FLARE@0964e5b4"
+}

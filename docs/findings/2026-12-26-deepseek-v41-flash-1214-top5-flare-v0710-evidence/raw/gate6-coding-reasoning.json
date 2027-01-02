@@ -1,0 +1,1803 @@
+{
+  "schema": "anvil-serving.gate6-coding-reasoning-summary/v1",
+  "arms": {
+    "incumbent_eidonix_bvt3": {
+      "schema": "anvil-serving.gate6-mini-suite/v1",
+      "base_url": "http://127.0.0.1:39362/v1",
+      "model": "DeepSeek-V4.1-Flash",
+      "sections": {
+        "6a_algo_python": [
+          {
+            "rep": 1,
+            "seed": 101,
+            "ok": true,
+            "elapsed_s": 34.356,
+            "finish_reason": "length",
+            "prompt_tokens": 366,
+            "completion_tokens": 8192,
+            "reasoning_tokens": 8192,
+            "visible_chars": 0,
+            "reasoning_chars": 38613,
+            "predicted_per_second": 238.62,
+            "draft_n": 8165,
+            "draft_n_accepted": 4354,
+            "cache_n": 364,
+            "grade": {
+              "tests_run": 12,
+              "failures": 0,
+              "errors": 12,
+              "passed": 0,
+              "passed_all": false
+            },
+            "content_len": 0
+          },
+          {
+            "rep": 2,
+            "seed": 102,
+            "ok": true,
+            "elapsed_s": 35.867,
+            "finish_reason": "length",
+            "prompt_tokens": 366,
+            "completion_tokens": 8192,
+            "reasoning_tokens": 8192,
+            "visible_chars": 0,
+            "reasoning_chars": 38306,
+            "predicted_per_second": 228.53,
+            "draft_n": 8065,
+            "draft_n_accepted": 4378,
+            "cache_n": 364,
+            "grade": {
+              "tests_run": 12,
+              "failures": 0,
+              "errors": 12,
+              "passed": 0,
+              "passed_all": false
+            },
+            "content_len": 0
+          },
+          {
+            "rep": 3,
+            "seed": 103,
+            "ok": true,
+            "elapsed_s": 41.123,
+            "finish_reason": "length",
+            "prompt_tokens": 366,
+            "completion_tokens": 8192,
+            "reasoning_tokens": 8192,
+            "visible_chars": 0,
+            "reasoning_chars": 39308,
+            "predicted_per_second": 199.29,
+            "draft_n": 8044,
+            "draft_n_accepted": 4349,
+            "cache_n": 364,
+            "grade": {
+              "tests_run": 12,
+              "failures": 0,
+              "errors": 12,
+              "passed": 0,
+              "passed_all": false
+            },
+            "content_len": 0
+          }
+        ],
+        "6b_html_tetris": [
+          {
+            "rep": 1,
+            "seed": 201,
+            "ok": true,
+            "elapsed_s": 44.866,
+            "finish_reason": "stop",
+            "prompt_tokens": 129,
+            "completion_tokens": 14579,
+            "reasoning_tokens": 9050,
+            "visible_chars": 18653,
+            "reasoning_chars": 28343,
+            "predicted_per_second": 325.47,
+            "draft_n": 14972,
+            "draft_n_accepted": 10981,
+            "cache_n": 1,
+            "grade": {
+              "finish_stop": true,
+              "doctype_and_close": true,
+              "has_canvas": true,
+              "has_script": true,
+              "has_keydown": true,
+              "has_collision_or_clear": true,
+              "js_syntax_ok": true,
+              "complete_html": true,
+              "passed_all": true
+            },
+            "content_len": 18653
+          },
+          {
+            "rep": 2,
+            "seed": 202,
+            "ok": true,
+            "elapsed_s": 55.04,
+            "finish_reason": "length",
+            "prompt_tokens": 129,
+            "completion_tokens": 16384,
+            "reasoning_tokens": 14908,
+            "visible_chars": 4111,
+            "reasoning_chars": 46569,
+            "predicted_per_second": 297.79,
+            "draft_n": 16421,
+            "draft_n_accepted": 11854,
+            "cache_n": 127,
+            "grade": {
+              "finish_stop": false,
+              "doctype_and_close": false,
+              "has_canvas": true,
+              "has_script": false,
+              "has_keydown": false,
+              "has_collision_or_clear": false,
+              "js_syntax_ok": true,
+              "complete_html": false,
+              "passed_all": false
+            },
+            "content_len": 4111
+          },
+          {
+            "rep": 3,
+            "seed": 203,
+            "ok": true,
+            "elapsed_s": 44.063,
+            "finish_reason": "stop",
+            "prompt_tokens": 129,
+            "completion_tokens": 14726,
+            "reasoning_tokens": 9170,
+            "visible_chars": 19307,
+            "reasoning_chars": 28675,
+            "predicted_per_second": 334.38,
+            "draft_n": 15545,
+            "draft_n_accepted": 11074,
+            "cache_n": 127,
+            "grade": {
+              "finish_stop": true,
+              "doctype_and_close": true,
+              "has_canvas": true,
+              "has_script": true,
+              "has_keydown": true,
+              "has_collision_or_clear": true,
+              "js_syntax_ok": true,
+              "complete_html": true,
+              "passed_all": true
+            },
+            "content_len": 19307
+          }
+        ],
+        "6c_hard_reasoning": [
+          {
+            "id": "6c_crt",
+            "seed": 301,
+            "ok": true,
+            "elapsed_s": 2.207,
+            "finish_reason": "stop",
+            "prompt_tokens": 99,
+            "completion_tokens": 604,
+            "reasoning_tokens": 514,
+            "visible_chars": 263,
+            "reasoning_chars": 1182,
+            "predicted_per_second": 282.59,
+            "draft_n": 516,
+            "draft_n_accepted": 371,
+            "cache_n": 1,
+            "grade": {
+              "expected": "6275",
+              "got": "6275",
+              "passed_all": true
+            }
+          },
+          {
+            "id": "6c_bitstring_dp",
+            "seed": 301,
+            "ok": true,
+            "elapsed_s": 3.174,
+            "finish_reason": "stop",
+            "prompt_tokens": 77,
+            "completion_tokens": 829,
+            "reasoning_tokens": 716,
+            "visible_chars": 377,
+            "reasoning_chars": 1816,
+            "predicted_per_second": 266.95,
+            "draft_n": 901,
+            "draft_n_accepted": 539,
+            "cache_n": 1,
+            "grade": {
+              "expected": "265",
+              "got": "265",
+              "passed_all": true
+            }
+          },
+          {
+            "id": "6c_divisors_sum",
+            "seed": 301,
+            "ok": true,
+            "elapsed_s": 2.829,
+            "finish_reason": "stop",
+            "prompt_tokens": 99,
+            "completion_tokens": 595,
+            "reasoning_tokens": 496,
+            "visible_chars": 205,
+            "reasoning_chars": 1358,
+            "predicted_per_second": 216.78,
+            "draft_n": 653,
+            "draft_n_accepted": 395,
+            "cache_n": 1,
+            "grade": {
+              "expected": "56160",
+              "got": "56160",
+              "passed_all": true
+            }
+          }
+        ],
+        "6d1_32k_code_bug": [
+          {
+            "id": "6d1_32k_bug",
+            "seed": 401,
+            "ok": true,
+            "elapsed_s": 5.281,
+            "finish_reason": "stop",
+            "prompt_tokens": 97244,
+            "completion_tokens": 270,
+            "reasoning_tokens": 191,
+            "visible_chars": 307,
+            "reasoning_chars": 868,
+            "predicted_per_second": 295.43,
+            "draft_n": 276,
+            "draft_n_accepted": 182,
+            "cache_n": 1,
+            "grade": {
+              "file_ok": true,
+              "function_ok": true,
+              "fix_line_ok": true,
+              "parsed": {
+                "file": "src/scheduler/module_17.py",
+                "function": "reconcile_window",
+                "root_cause": "Stopping condition uses `<` instead of `<=`, so an exact-fit window (`active + incoming == budget`) does not break and evicts an unpinned entry.",
+                "fixed_line": "            if self.active_tokens() + incoming_tokens <= budget:"
+              },
+              "passed_all": true
+            }
+          }
+        ],
+        "6d2_multi_tool": [
+          {
+            "id": "6d2_inv_and_bench",
+            "seed": 402,
+            "ok": true,
+            "elapsed_s": 1.147,
+            "finish_reason": "tool_calls",
+            "prompt_tokens": 784,
+            "completion_tokens": 312,
+            "reasoning_tokens": 109,
+            "visible_chars": 37,
+            "reasoning_chars": 556,
+            "predicted_per_second": 311.84,
+            "draft_n": 277,
+            "draft_n_accepted": 211,
+            "cache_n": 1,
+            "grade": {
+              "names_ok": true,
+              "args_ok": true,
+              "got": {
+                "query_inventory": {
+                  "host": "dark-node-01",
+                  "include_retired": false,
+                  "tags": [
+                    "blackwell",
+                    "tp2"
+                  ]
+                },
+                "schedule_benchmark": {
+                  "host": "dark-node-01",
+                  "profile": "standard",
+                  "concurrency": [
+                    1,
+                    8,
+                    16
+                  ],
+                  "power_limit_watts": 325,
+                  "upload": false
+                }
+              },
+              "passed_all": true
+            }
+          },
+          {
+            "id": "6d2_metrics_and_receipt",
+            "seed": 403,
+            "ok": true,
+            "elapsed_s": 0.54,
+            "finish_reason": "tool_calls",
+            "prompt_tokens": 761,
+            "completion_tokens": 177,
+            "reasoning_tokens": 24,
+            "visible_chars": 37,
+            "reasoning_chars": 100,
+            "predicted_per_second": 441.33,
+            "draft_n": 196,
+            "draft_n_accepted": 149,
+            "cache_n": 1,
+            "grade": {
+              "names_ok": true,
+              "args_ok": true,
+              "got": {
+                "fetch_metrics": {
+                  "container": "eval-c1",
+                  "metric_names": [
+                    "kv_cache_usage",
+                    "tokens_per_second"
+                  ],
+                  "window_seconds": 300
+                },
+                "write_receipt": {
+                  "path": "/data/receipts/run1.json",
+                  "promoted": false
+                }
+              },
+              "passed_all": true
+            }
+          }
+        ]
+      }
+    },
+    "c1_trellismx_v2_fixed": {
+      "schema": "anvil-serving.gate6-mini-suite/v1",
+      "base_url": "http://127.0.0.1:39375/v1",
+      "model": "DeepSeek-V4.1-Flash",
+      "sections": {
+        "6a_algo_python": [
+          {
+            "rep": 1,
+            "seed": 101,
+            "ok": true,
+            "elapsed_s": 34.333,
+            "finish_reason": "length",
+            "prompt_tokens": 366,
+            "completion_tokens": 8192,
+            "reasoning_tokens": 8192,
+            "visible_chars": 0,
+            "reasoning_chars": 37490,
+            "predicted_per_second": 239.3,
+            "draft_n": 7928,
+            "draft_n_accepted": 4406,
+            "cache_n": 1,
+            "grade": {
+              "tests_run": 12,
+              "failures": 0,
+              "errors": 12,
+              "passed": 0,
+              "passed_all": false
+            },
+            "content_len": 0
+          },
+          {
+            "rep": 2,
+            "seed": 102,
+            "ok": true,
+            "elapsed_s": 33.901,
+            "finish_reason": "length",
+            "prompt_tokens": 366,
+            "completion_tokens": 8192,
+            "reasoning_tokens": 8192,
+            "visible_chars": 0,
+            "reasoning_chars": 36376,
+            "predicted_per_second": 241.77,
+            "draft_n": 8780,
+            "draft_n_accepted": 4552,
+            "cache_n": 364,
+            "grade": {
+              "tests_run": 12,
+              "failures": 0,
+              "errors": 12,
+              "passed": 0,
+              "passed_all": false
+            },
+            "content_len": 0
+          },
+          {
+            "rep": 3,
+            "seed": 103,
+            "ok": true,
+            "elapsed_s": 34.239,
+            "finish_reason": "length",
+            "prompt_tokens": 366,
+            "completion_tokens": 8192,
+            "reasoning_tokens": 8192,
+            "visible_chars": 0,
+            "reasoning_chars": 38399,
+            "predicted_per_second": 239.39,
+            "draft_n": 7782,
+            "draft_n_accepted": 4383,
+            "cache_n": 364,
+            "grade": {
+              "tests_run": 12,
+              "failures": 0,
+              "errors": 12,
+              "passed": 0,
+              "passed_all": false
+            },
+            "content_len": 0
+          }
+        ],
+        "6b_html_tetris": [
+          {
+            "rep": 1,
+            "seed": 201,
+            "ok": true,
+            "elapsed_s": 36.451,
+            "finish_reason": "stop",
+            "prompt_tokens": 129,
+            "completion_tokens": 13928,
+            "reasoning_tokens": 9046,
+            "visible_chars": 15370,
+            "reasoning_chars": 28485,
+            "predicted_per_second": 382.93,
+            "draft_n": 13620,
+            "draft_n_accepted": 10480,
+            "cache_n": 1,
+            "grade": {
+              "finish_stop": true,
+              "doctype_and_close": true,
+              "has_canvas": true,
+              "has_script": true,
+              "has_keydown": true,
+              "has_collision_or_clear": true,
+              "js_syntax_ok": true,
+              "complete_html": true,
+              "passed_all": true
+            },
+            "content_len": 15370
+          },
+          {
+            "rep": 2,
+            "seed": 202,
+            "ok": true,
+            "elapsed_s": 42.575,
+            "finish_reason": "length",
+            "prompt_tokens": 129,
+            "completion_tokens": 16384,
+            "reasoning_tokens": 13971,
+            "visible_chars": 7603,
+            "reasoning_chars": 43954,
+            "predicted_per_second": 384.98,
+            "draft_n": 15764,
+            "draft_n_accepted": 12328,
+            "cache_n": 127,
+            "grade": {
+              "finish_stop": false,
+              "doctype_and_close": false,
+              "has_canvas": true,
+              "has_script": false,
+              "has_keydown": false,
+              "has_collision_or_clear": true,
+              "js_syntax_ok": true,
+              "complete_html": false,
+              "passed_all": false
+            },
+            "content_len": 7603
+          },
+          {
+            "rep": 3,
+            "seed": 203,
+            "ok": true,
+            "elapsed_s": 43.81,
+            "finish_reason": "length",
+            "prompt_tokens": 129,
+            "completion_tokens": 16384,
+            "reasoning_tokens": 12872,
+            "visible_chars": 11076,
+            "reasoning_chars": 40763,
+            "predicted_per_second": 374.13,
+            "draft_n": 16674,
+            "draft_n_accepted": 12261,
+            "cache_n": 127,
+            "grade": {
+              "finish_stop": false,
+              "doctype_and_close": false,
+              "has_canvas": true,
+              "has_script": false,
+              "has_keydown": false,
+              "has_collision_or_clear": true,
+              "js_syntax_ok": true,
+              "complete_html": false,
+              "passed_all": false
+            },
+            "content_len": 11076
+          }
+        ],
+        "6c_hard_reasoning": [
+          {
+            "id": "6c_crt",
+            "seed": 301,
+            "ok": true,
+            "elapsed_s": 1.696,
+            "finish_reason": "stop",
+            "prompt_tokens": 99,
+            "completion_tokens": 623,
+            "reasoning_tokens": 529,
+            "visible_chars": 305,
+            "reasoning_chars": 1176,
+            "predicted_per_second": 382.03,
+            "draft_n": 840,
+            "draft_n_accepted": 481,
+            "cache_n": 1,
+            "grade": {
+              "expected": "6275",
+              "got": "6275",
+              "passed_all": true
+            }
+          },
+          {
+            "id": "6c_bitstring_dp",
+            "seed": 301,
+            "ok": true,
+            "elapsed_s": 3.224,
+            "finish_reason": "stop",
+            "prompt_tokens": 77,
+            "completion_tokens": 1168,
+            "reasoning_tokens": 1042,
+            "visible_chars": 387,
+            "reasoning_chars": 2451,
+            "predicted_per_second": 370.02,
+            "draft_n": 1374,
+            "draft_n_accepted": 892,
+            "cache_n": 1,
+            "grade": {
+              "expected": "265",
+              "got": "265",
+              "passed_all": true
+            }
+          },
+          {
+            "id": "6c_divisors_sum",
+            "seed": 301,
+            "ok": true,
+            "elapsed_s": 1.25,
+            "finish_reason": "stop",
+            "prompt_tokens": 99,
+            "completion_tokens": 508,
+            "reasoning_tokens": 413,
+            "visible_chars": 200,
+            "reasoning_chars": 853,
+            "predicted_per_second": 431.14,
+            "draft_n": 603,
+            "draft_n_accepted": 405,
+            "cache_n": 1,
+            "grade": {
+              "expected": "56160",
+              "got": "56160",
+              "passed_all": true
+            }
+          }
+        ],
+        "6d1_32k_code_bug": [
+          {
+            "id": "6d1_32k_bug",
+            "seed": 401,
+            "ok": true,
+            "elapsed_s": 5.948,
+            "finish_reason": "stop",
+            "prompt_tokens": 97244,
+            "completion_tokens": 635,
+            "reasoning_tokens": 545,
+            "visible_chars": 351,
+            "reasoning_chars": 2508,
+            "predicted_per_second": 292.49,
+            "draft_n": 850,
+            "draft_n_accepted": 442,
+            "cache_n": 1,
+            "grade": {
+              "file_ok": true,
+              "function_ok": true,
+              "fix_line_ok": true,
+              "parsed": {
+                "file": "src/scheduler/module_17.py",
+                "function": "reconcile_window",
+                "root_cause": "The stopping condition uses strict `<` against the budget, so an exact fit (`active_tokens() + incoming_tokens == budget`) does not break and evicts an unpinned entry unnecessarily.",
+                "fixed_line": "            if self.active_tokens() + incoming_tokens <= budget:"
+              },
+              "passed_all": true
+            }
+          }
+        ],
+        "6d2_multi_tool": [
+          {
+            "id": "6d2_inv_and_bench",
+            "seed": 402,
+            "ok": true,
+            "elapsed_s": 1.03,
+            "finish_reason": "tool_calls",
+            "prompt_tokens": 784,
+            "completion_tokens": 302,
+            "reasoning_tokens": 107,
+            "visible_chars": 0,
+            "reasoning_chars": 569,
+            "predicted_per_second": 350.53,
+            "draft_n": 327,
+            "draft_n_accepted": 226,
+            "cache_n": 1,
+            "grade": {
+              "names_ok": true,
+              "args_ok": true,
+              "got": {
+                "query_inventory": {
+                  "host": "dark-node-01",
+                  "include_retired": false,
+                  "tags": [
+                    "blackwell",
+                    "tp2"
+                  ]
+                },
+                "schedule_benchmark": {
+                  "host": "dark-node-01",
+                  "profile": "standard",
+                  "concurrency": [
+                    1,
+                    8,
+                    16
+                  ],
+                  "power_limit_watts": 325,
+                  "upload": false
+                }
+              },
+              "passed_all": true
+            }
+          },
+          {
+            "id": "6d2_metrics_and_receipt",
+            "seed": 403,
+            "ok": true,
+            "elapsed_s": 0.467,
+            "finish_reason": "tool_calls",
+            "prompt_tokens": 761,
+            "completion_tokens": 164,
+            "reasoning_tokens": 19,
+            "visible_chars": 0,
+            "reasoning_chars": 83,
+            "predicted_per_second": 527.2,
+            "draft_n": 150,
+            "draft_n_accepted": 138,
+            "cache_n": 1,
+            "grade": {
+              "names_ok": true,
+              "args_ok": true,
+              "got": {
+                "fetch_metrics": {
+                  "container": "eval-c1",
+                  "metric_names": [
+                    "kv_cache_usage",
+                    "tokens_per_second"
+                  ],
+                  "window_seconds": 300
+                },
+                "write_receipt": {
+                  "path": "/data/receipts/run1.json",
+                  "promoted": false
+                }
+              },
+              "passed_all": true
+            }
+          }
+        ]
+      }
+    },
+    "c1_trellismx_v2_adaptive_tetris": {
+      "schema": "anvil-serving.gate6-mini-suite/v1",
+      "base_url": "http://127.0.0.1:39375/v1",
+      "model": "DeepSeek-V4.1-Flash",
+      "sections": {
+        "6b_html_tetris": [
+          {
+            "rep": 1,
+            "seed": 201,
+            "ok": true,
+            "elapsed_s": 41.75,
+            "finish_reason": "length",
+            "prompt_tokens": 129,
+            "completion_tokens": 16384,
+            "reasoning_tokens": 15372,
+            "visible_chars": 2870,
+            "reasoning_chars": 47678,
+            "predicted_per_second": 393.2,
+            "draft_n": 19026,
+            "draft_n_accepted": 12770,
+            "cache_n": 0,
+            "grade": {
+              "finish_stop": false,
+              "doctype_and_close": false,
+              "has_canvas": false,
+              "has_script": false,
+              "has_keydown": false,
+              "has_collision_or_clear": false,
+              "js_syntax_ok": true,
+              "complete_html": false,
+              "passed_all": false
+            },
+            "content_len": 2870
+          },
+          {
+            "rep": 2,
+            "seed": 202,
+            "ok": true,
+            "elapsed_s": 40.478,
+            "finish_reason": "length",
+            "prompt_tokens": 129,
+            "completion_tokens": 16384,
+            "reasoning_tokens": 11311,
+            "visible_chars": 16785,
+            "reasoning_chars": 35775,
+            "predicted_per_second": 404.95,
+            "draft_n": 18077,
+            "draft_n_accepted": 12874,
+            "cache_n": 127,
+            "grade": {
+              "finish_stop": false,
+              "doctype_and_close": false,
+              "has_canvas": true,
+              "has_script": false,
+              "has_keydown": true,
+              "has_collision_or_clear": true,
+              "js_syntax_ok": true,
+              "complete_html": false,
+              "passed_all": false
+            },
+            "content_len": 16785
+          },
+          {
+            "rep": 3,
+            "seed": 203,
+            "ok": true,
+            "elapsed_s": 43.916,
+            "finish_reason": "length",
+            "prompt_tokens": 129,
+            "completion_tokens": 16384,
+            "reasoning_tokens": 16384,
+            "visible_chars": 0,
+            "reasoning_chars": 49454,
+            "predicted_per_second": 373.23,
+            "draft_n": 19369,
+            "draft_n_accepted": 12551,
+            "cache_n": 127,
+            "grade": {
+              "finish_stop": false,
+              "doctype_and_close": false,
+              "has_canvas": false,
+              "has_script": false,
+              "has_keydown": false,
+              "has_collision_or_clear": false,
+              "js_syntax_ok": true,
+              "complete_html": false,
+              "passed_all": false
+            },
+            "content_len": 0
+          }
+        ]
+      }
+    },
+    "c2_warmind_v40_pair8k": {
+      "schema": "anvil-serving.gate6-mini-suite/v1",
+      "base_url": "http://127.0.0.1:39375/v1",
+      "model": "DeepSeek-V4.1-Flash",
+      "sections": {
+        "6a_algo_python": [
+          {
+            "rep": 1,
+            "seed": 101,
+            "ok": true,
+            "elapsed_s": 36.854,
+            "finish_reason": "length",
+            "prompt_tokens": 366,
+            "completion_tokens": 8192,
+            "reasoning_tokens": 8192,
+            "visible_chars": 0,
+            "reasoning_chars": 37901,
+            "predicted_per_second": 222.86,
+            "draft_n": 10309,
+            "draft_n_accepted": 4753,
+            "cache_n": 1,
+            "grade": {
+              "tests_run": 12,
+              "failures": 0,
+              "errors": 12,
+              "passed": 0,
+              "passed_all": false
+            },
+            "content_len": 0
+          },
+          {
+            "rep": 2,
+            "seed": 102,
+            "ok": true,
+            "elapsed_s": 37.29,
+            "finish_reason": "length",
+            "prompt_tokens": 366,
+            "completion_tokens": 8192,
+            "reasoning_tokens": 8192,
+            "visible_chars": 0,
+            "reasoning_chars": 38454,
+            "predicted_per_second": 219.81,
+            "draft_n": 10281,
+            "draft_n_accepted": 4699,
+            "cache_n": 364,
+            "grade": {
+              "tests_run": 12,
+              "failures": 0,
+              "errors": 12,
+              "passed": 0,
+              "passed_all": false
+            },
+            "content_len": 0
+          },
+          {
+            "rep": 3,
+            "seed": 103,
+            "ok": true,
+            "elapsed_s": 38.143,
+            "finish_reason": "length",
+            "prompt_tokens": 366,
+            "completion_tokens": 8192,
+            "reasoning_tokens": 8192,
+            "visible_chars": 0,
+            "reasoning_chars": 36832,
+            "predicted_per_second": 214.89,
+            "draft_n": 10303,
+            "draft_n_accepted": 4594,
+            "cache_n": 364,
+            "grade": {
+              "tests_run": 12,
+              "failures": 0,
+              "errors": 12,
+              "passed": 0,
+              "passed_all": false
+            },
+            "content_len": 0
+          }
+        ],
+        "6b_html_tetris": [
+          {
+            "rep": 1,
+            "seed": 201,
+            "ok": true,
+            "elapsed_s": 49.672,
+            "finish_reason": "length",
+            "prompt_tokens": 129,
+            "completion_tokens": 16384,
+            "reasoning_tokens": 16384,
+            "visible_chars": 0,
+            "reasoning_chars": 50899,
+            "predicted_per_second": 330.34,
+            "draft_n": 18949,
+            "draft_n_accepted": 12350,
+            "cache_n": 1,
+            "grade": {
+              "finish_stop": false,
+              "doctype_and_close": false,
+              "has_canvas": false,
+              "has_script": false,
+              "has_keydown": false,
+              "has_collision_or_clear": false,
+              "js_syntax_ok": true,
+              "complete_html": false,
+              "passed_all": false
+            },
+            "content_len": 0
+          },
+          {
+            "rep": 2,
+            "seed": 202,
+            "ok": true,
+            "elapsed_s": 48.024,
+            "finish_reason": "length",
+            "prompt_tokens": 129,
+            "completion_tokens": 16384,
+            "reasoning_tokens": 14376,
+            "visible_chars": 5959,
+            "reasoning_chars": 46108,
+            "predicted_per_second": 341.32,
+            "draft_n": 18768,
+            "draft_n_accepted": 12480,
+            "cache_n": 127,
+            "grade": {
+              "finish_stop": false,
+              "doctype_and_close": false,
+              "has_canvas": true,
+              "has_script": false,
+              "has_keydown": false,
+              "has_collision_or_clear": false,
+              "js_syntax_ok": true,
+              "complete_html": false,
+              "passed_all": false
+            },
+            "content_len": 5959
+          },
+          {
+            "rep": 3,
+            "seed": 203,
+            "ok": true,
+            "elapsed_s": 44.909,
+            "finish_reason": "length",
+            "prompt_tokens": 129,
+            "completion_tokens": 16384,
+            "reasoning_tokens": 14979,
+            "visible_chars": 4202,
+            "reasoning_chars": 46570,
+            "predicted_per_second": 365.02,
+            "draft_n": 18288,
+            "draft_n_accepted": 12803,
+            "cache_n": 127,
+            "grade": {
+              "finish_stop": false,
+              "doctype_and_close": false,
+              "has_canvas": true,
+              "has_script": false,
+              "has_keydown": false,
+              "has_collision_or_clear": false,
+              "js_syntax_ok": true,
+              "complete_html": false,
+              "passed_all": false
+            },
+            "content_len": 4202
+          }
+        ],
+        "6c_hard_reasoning": [
+          {
+            "id": "6c_crt",
+            "seed": 301,
+            "ok": true,
+            "elapsed_s": 2.393,
+            "finish_reason": "stop",
+            "prompt_tokens": 99,
+            "completion_tokens": 710,
+            "reasoning_tokens": 581,
+            "visible_chars": 365,
+            "reasoning_chars": 1325,
+            "predicted_per_second": 307.16,
+            "draft_n": 876,
+            "draft_n_accepted": 516,
+            "cache_n": 1,
+            "grade": {
+              "expected": "6275",
+              "got": "6275",
+              "passed_all": true
+            }
+          },
+          {
+            "id": "6c_bitstring_dp",
+            "seed": 301,
+            "ok": true,
+            "elapsed_s": 4.937,
+            "finish_reason": "stop",
+            "prompt_tokens": 77,
+            "completion_tokens": 1505,
+            "reasoning_tokens": 1352,
+            "visible_chars": 375,
+            "reasoning_chars": 3435,
+            "predicted_per_second": 309.55,
+            "draft_n": 1871,
+            "draft_n_accepted": 1104,
+            "cache_n": 1,
+            "grade": {
+              "expected": "265",
+              "got": "265",
+              "passed_all": true
+            }
+          },
+          {
+            "id": "6c_divisors_sum",
+            "seed": 301,
+            "ok": true,
+            "elapsed_s": 1.395,
+            "finish_reason": "stop",
+            "prompt_tokens": 99,
+            "completion_tokens": 392,
+            "reasoning_tokens": 275,
+            "visible_chars": 251,
+            "reasoning_chars": 698,
+            "predicted_per_second": 297.49,
+            "draft_n": 483,
+            "draft_n_accepted": 278,
+            "cache_n": 1,
+            "grade": {
+              "expected": "56160",
+              "got": "56160",
+              "passed_all": true
+            }
+          }
+        ],
+        "6d1_32k_code_bug": [
+          {
+            "id": "6d1_32k_bug",
+            "seed": 401,
+            "ok": true,
+            "elapsed_s": 5.433,
+            "finish_reason": "stop",
+            "prompt_tokens": 97244,
+            "completion_tokens": 336,
+            "reasoning_tokens": 256,
+            "visible_chars": 320,
+            "reasoning_chars": 1169,
+            "predicted_per_second": 268.2,
+            "draft_n": 394,
+            "draft_n_accepted": 229,
+            "cache_n": 1,
+            "grade": {
+              "file_ok": true,
+              "function_ok": true,
+              "fix_line_ok": true,
+              "parsed": {
+                "file": "src/scheduler/module_17.py",
+                "function": "reconcile_window",
+                "root_cause": "The stopping condition uses '< budget' instead of '<= budget', so when active_tokens() + incoming_tokens == budget it continues and evicts an unpinned entry.",
+                "fixed_line": "            if self.active_tokens() + incoming_tokens <= budget:"
+              },
+              "passed_all": true
+            }
+          }
+        ],
+        "6d2_multi_tool": [
+          {
+            "id": "6d2_inv_and_bench",
+            "seed": 402,
+            "ok": true,
+            "elapsed_s": 1.2,
+            "finish_reason": "tool_calls",
+            "prompt_tokens": 784,
+            "completion_tokens": 346,
+            "reasoning_tokens": 143,
+            "visible_chars": 38,
+            "reasoning_chars": 707,
+            "predicted_per_second": 325.04,
+            "draft_n": 356,
+            "draft_n_accepted": 256,
+            "cache_n": 1,
+            "grade": {
+              "names_ok": true,
+              "args_ok": true,
+              "got": {
+                "query_inventory": {
+                  "host": "dark-node-01",
+                  "include_retired": false,
+                  "tags": [
+                    "blackwell",
+                    "tp2"
+                  ]
+                },
+                "schedule_benchmark": {
+                  "host": "dark-node-01",
+                  "profile": "standard",
+                  "concurrency": [
+                    1,
+                    8,
+                    16
+                  ],
+                  "power_limit_watts": 325,
+                  "upload": false
+                }
+              },
+              "passed_all": true
+            }
+          },
+          {
+            "id": "6d2_metrics_and_receipt",
+            "seed": 403,
+            "ok": true,
+            "elapsed_s": 0.722,
+            "finish_reason": "tool_calls",
+            "prompt_tokens": 761,
+            "completion_tokens": 235,
+            "reasoning_tokens": 83,
+            "visible_chars": 33,
+            "reasoning_chars": 383,
+            "predicted_per_second": 398.81,
+            "draft_n": 260,
+            "draft_n_accepted": 192,
+            "cache_n": 1,
+            "grade": {
+              "names_ok": true,
+              "args_ok": true,
+              "got": {
+                "fetch_metrics": {
+                  "container": "eval-c1",
+                  "metric_names": [
+                    "kv_cache_usage",
+                    "tokens_per_second"
+                  ],
+                  "window_seconds": 300
+                },
+                "write_receipt": {
+                  "path": "/data/receipts/run1.json",
+                  "promoted": false
+                }
+              },
+              "passed_all": true
+            }
+          }
+        ]
+      }
+    },
+    "c3_lil_stock_pair8k": {
+      "schema": "anvil-serving.gate6-mini-suite/v1",
+      "base_url": "http://127.0.0.1:39375/v1",
+      "model": "DeepSeek-V4.1-Flash",
+      "sections": {
+        "6a_algo_python": [
+          {
+            "rep": 1,
+            "seed": 101,
+            "ok": true,
+            "elapsed_s": 41.8,
+            "finish_reason": "length",
+            "prompt_tokens": 366,
+            "completion_tokens": 8192,
+            "reasoning_tokens": 8192,
+            "visible_chars": 0,
+            "reasoning_chars": 37950,
+            "predicted_per_second": 197.15,
+            "draft_n": 10561,
+            "draft_n_accepted": 4771,
+            "cache_n": 1,
+            "grade": {
+              "tests_run": 12,
+              "failures": 0,
+              "errors": 12,
+              "passed": 0,
+              "passed_all": false
+            },
+            "content_len": 0
+          },
+          {
+            "rep": 2,
+            "seed": 102,
+            "ok": true,
+            "elapsed_s": 42.297,
+            "finish_reason": "length",
+            "prompt_tokens": 366,
+            "completion_tokens": 8192,
+            "reasoning_tokens": 8192,
+            "visible_chars": 0,
+            "reasoning_chars": 39321,
+            "predicted_per_second": 193.9,
+            "draft_n": 10523,
+            "draft_n_accepted": 4687,
+            "cache_n": 364,
+            "grade": {
+              "tests_run": 12,
+              "failures": 0,
+              "errors": 12,
+              "passed": 0,
+              "passed_all": false
+            },
+            "content_len": 0
+          },
+          {
+            "rep": 3,
+            "seed": 103,
+            "ok": true,
+            "elapsed_s": 41.739,
+            "finish_reason": "length",
+            "prompt_tokens": 366,
+            "completion_tokens": 8192,
+            "reasoning_tokens": 8192,
+            "visible_chars": 0,
+            "reasoning_chars": 38088,
+            "predicted_per_second": 196.5,
+            "draft_n": 9104,
+            "draft_n_accepted": 4469,
+            "cache_n": 364,
+            "grade": {
+              "tests_run": 12,
+              "failures": 0,
+              "errors": 12,
+              "passed": 0,
+              "passed_all": false
+            },
+            "content_len": 0
+          }
+        ],
+        "6b_html_tetris": [
+          {
+            "rep": 1,
+            "seed": 201,
+            "ok": true,
+            "elapsed_s": 55.522,
+            "finish_reason": "length",
+            "prompt_tokens": 129,
+            "completion_tokens": 16384,
+            "reasoning_tokens": 16384,
+            "visible_chars": 0,
+            "reasoning_chars": 53162,
+            "predicted_per_second": 296.23,
+            "draft_n": 17742,
+            "draft_n_accepted": 12310,
+            "cache_n": 1,
+            "grade": {
+              "finish_stop": false,
+              "doctype_and_close": false,
+              "has_canvas": false,
+              "has_script": false,
+              "has_keydown": false,
+              "has_collision_or_clear": false,
+              "js_syntax_ok": true,
+              "complete_html": false,
+              "passed_all": false
+            },
+            "content_len": 0
+          },
+          {
+            "rep": 2,
+            "seed": 202,
+            "ok": true,
+            "elapsed_s": 56.895,
+            "finish_reason": "length",
+            "prompt_tokens": 129,
+            "completion_tokens": 16384,
+            "reasoning_tokens": 16305,
+            "visible_chars": 342,
+            "reasoning_chars": 53261,
+            "predicted_per_second": 288.22,
+            "draft_n": 19000,
+            "draft_n_accepted": 12267,
+            "cache_n": 127,
+            "grade": {
+              "finish_stop": false,
+              "doctype_and_close": false,
+              "has_canvas": false,
+              "has_script": false,
+              "has_keydown": false,
+              "has_collision_or_clear": false,
+              "js_syntax_ok": true,
+              "complete_html": false,
+              "passed_all": false
+            },
+            "content_len": 342
+          },
+          {
+            "rep": 3,
+            "seed": 203,
+            "ok": true,
+            "elapsed_s": 34.614,
+            "finish_reason": "stop",
+            "prompt_tokens": 129,
+            "completion_tokens": 11334,
+            "reasoning_tokens": 5772,
+            "visible_chars": 18654,
+            "reasoning_chars": 18401,
+            "predicted_per_second": 328.0,
+            "draft_n": 11730,
+            "draft_n_accepted": 8867,
+            "cache_n": 127,
+            "grade": {
+              "finish_stop": true,
+              "doctype_and_close": true,
+              "has_canvas": true,
+              "has_script": true,
+              "has_keydown": true,
+              "has_collision_or_clear": true,
+              "js_syntax_ok": true,
+              "complete_html": true,
+              "passed_all": true
+            },
+            "content_len": 18654
+          }
+        ],
+        "6c_hard_reasoning": [
+          {
+            "id": "6c_crt",
+            "seed": 301,
+            "ok": true,
+            "elapsed_s": 2.799,
+            "finish_reason": "stop",
+            "prompt_tokens": 99,
+            "completion_tokens": 710,
+            "reasoning_tokens": 575,
+            "visible_chars": 378,
+            "reasoning_chars": 1308,
+            "predicted_per_second": 274.86,
+            "draft_n": 723,
+            "draft_n_accepted": 504,
+            "cache_n": 1,
+            "grade": {
+              "expected": "6275",
+              "got": "6275",
+              "passed_all": true
+            }
+          },
+          {
+            "id": "6c_bitstring_dp",
+            "seed": 301,
+            "ok": true,
+            "elapsed_s": 4.015,
+            "finish_reason": "stop",
+            "prompt_tokens": 77,
+            "completion_tokens": 1012,
+            "reasoning_tokens": 970,
+            "visible_chars": 147,
+            "reasoning_chars": 2306,
+            "predicted_per_second": 266.54,
+            "draft_n": 1091,
+            "draft_n_accepted": 718,
+            "cache_n": 1,
+            "grade": {
+              "expected": "265",
+              "got": "265",
+              "passed_all": true
+            }
+          },
+          {
+            "id": "6c_divisors_sum",
+            "seed": 301,
+            "ok": true,
+            "elapsed_s": 1.926,
+            "finish_reason": "stop",
+            "prompt_tokens": 99,
+            "completion_tokens": 441,
+            "reasoning_tokens": 296,
+            "visible_chars": 346,
+            "reasoning_chars": 793,
+            "predicted_per_second": 258.64,
+            "draft_n": 514,
+            "draft_n_accepted": 312,
+            "cache_n": 1,
+            "grade": {
+              "expected": "56160",
+              "got": "56160",
+              "passed_all": true
+            }
+          }
+        ],
+        "6d1_32k_code_bug": [
+          {
+            "id": "6d1_32k_bug",
+            "seed": 401,
+            "ok": true,
+            "elapsed_s": 5.778,
+            "finish_reason": "stop",
+            "prompt_tokens": 97244,
+            "completion_tokens": 367,
+            "reasoning_tokens": 286,
+            "visible_chars": 335,
+            "reasoning_chars": 1258,
+            "predicted_per_second": 249.79,
+            "draft_n": 442,
+            "draft_n_accepted": 256,
+            "cache_n": 1,
+            "grade": {
+              "file_ok": true,
+              "function_ok": true,
+              "fix_line_ok": true,
+              "parsed": {
+                "file": "src/scheduler/module_17.py",
+                "function": "reconcile_window",
+                "root_cause": "The eviction loop stops only when active_tokens() + incoming_tokens is strictly less than budget, so an exact fit equal to budget incorrectly evicts another unpinned entry.",
+                "fixed_line": "            if self.active_tokens() + incoming_tokens <= budget:"
+              },
+              "passed_all": true
+            }
+          }
+        ],
+        "6d2_multi_tool": [
+          {
+            "id": "6d2_inv_and_bench",
+            "seed": 402,
+            "ok": true,
+            "elapsed_s": 1.831,
+            "finish_reason": "tool_calls",
+            "prompt_tokens": 784,
+            "completion_tokens": 418,
+            "reasoning_tokens": 223,
+            "visible_chars": 0,
+            "reasoning_chars": 1079,
+            "predicted_per_second": 265.5,
+            "draft_n": 470,
+            "draft_n_accepted": 299,
+            "cache_n": 1,
+            "grade": {
+              "names_ok": true,
+              "args_ok": true,
+              "got": {
+                "query_inventory": {
+                  "host": "dark-node-01",
+                  "include_retired": false,
+                  "tags": [
+                    "blackwell",
+                    "tp2"
+                  ]
+                },
+                "schedule_benchmark": {
+                  "host": "dark-node-01",
+                  "profile": "standard",
+                  "concurrency": [
+                    1,
+                    8,
+                    16
+                  ],
+                  "power_limit_watts": 325,
+                  "upload": false
+                }
+              },
+              "passed_all": true
+            }
+          },
+          {
+            "id": "6d2_metrics_and_receipt",
+            "seed": 403,
+            "ok": true,
+            "elapsed_s": 1.33,
+            "finish_reason": "tool_calls",
+            "prompt_tokens": 761,
+            "completion_tokens": 291,
+            "reasoning_tokens": 146,
+            "visible_chars": 0,
+            "reasoning_chars": 698,
+            "predicted_per_second": 270.04,
+            "draft_n": 308,
+            "draft_n_accepted": 207,
+            "cache_n": 1,
+            "grade": {
+              "names_ok": true,
+              "args_ok": true,
+              "got": {
+                "fetch_metrics": {
+                  "container": "eval-c1",
+                  "metric_names": [
+                    "kv_cache_usage",
+                    "tokens_per_second"
+                  ],
+                  "window_seconds": 300
+                },
+                "write_receipt": {
+                  "path": "/data/receipts/run1.json",
+                  "promoted": false
+                }
+              },
+              "passed_all": true
+            }
+          }
+        ]
+      }
+    },
+    "c5_warmind_nemochonk_95b": {
+      "schema": "anvil-serving.gate6-mini-suite/v1",
+      "base_url": "http://127.0.0.1:39375/v1",
+      "model": "NemoChonk-Nano-95B-A7B-Preview",
+      "sections": {
+        "6a_algo_python": [
+          {
+            "rep": 1,
+            "seed": 101,
+            "ok": true,
+            "elapsed_s": 25.01,
+            "finish_reason": "length",
+            "prompt_tokens": 347,
+            "completion_tokens": 8192,
+            "reasoning_tokens": 8192,
+            "visible_chars": 0,
+            "reasoning_chars": 37456,
+            "predicted_per_second": 328.06,
+            "draft_n": 6319,
+            "draft_n_accepted": 3380,
+            "cache_n": 13,
+            "grade": {
+              "tests_run": 12,
+              "failures": 0,
+              "errors": 12,
+              "passed": 0,
+              "passed_all": false
+            },
+            "content_len": 0
+          },
+          {
+            "rep": 2,
+            "seed": 102,
+            "ok": true,
+            "elapsed_s": 24.905,
+            "finish_reason": "length",
+            "prompt_tokens": 347,
+            "completion_tokens": 8192,
+            "reasoning_tokens": 8192,
+            "visible_chars": 0,
+            "reasoning_chars": 36719,
+            "predicted_per_second": 328.94,
+            "draft_n": 6011,
+            "draft_n_accepted": 3342,
+            "cache_n": 347,
+            "grade": {
+              "tests_run": 12,
+              "failures": 0,
+              "errors": 12,
+              "passed": 0,
+              "passed_all": false
+            },
+            "content_len": 0
+          },
+          {
+            "rep": 3,
+            "seed": 103,
+            "ok": true,
+            "elapsed_s": 24.912,
+            "finish_reason": "length",
+            "prompt_tokens": 347,
+            "completion_tokens": 8192,
+            "reasoning_tokens": 8192,
+            "visible_chars": 0,
+            "reasoning_chars": 37948,
+            "predicted_per_second": 328.85,
+            "draft_n": 7067,
+            "draft_n_accepted": 3521,
+            "cache_n": 347,
+            "grade": {
+              "tests_run": 12,
+              "failures": 0,
+              "errors": 12,
+              "passed": 0,
+              "passed_all": false
+            },
+            "content_len": 0
+          }
+        ],
+        "6b_html_tetris": [
+          {
+            "rep": 1,
+            "seed": 201,
+            "ok": true,
+            "elapsed_s": 44.056,
+            "finish_reason": "length",
+            "prompt_tokens": 114,
+            "completion_tokens": 16384,
+            "reasoning_tokens": 11910,
+            "visible_chars": 16281,
+            "reasoning_chars": 45299,
+            "predicted_per_second": 372.08,
+            "draft_n": 13628,
+            "draft_n_accepted": 8345,
+            "cache_n": 13,
+            "grade": {
+              "finish_stop": false,
+              "doctype_and_close": false,
+              "has_canvas": true,
+              "has_script": false,
+              "has_keydown": false,
+              "has_collision_or_clear": true,
+              "js_syntax_ok": true,
+              "complete_html": false,
+              "passed_all": false
+            },
+            "content_len": 16281
+          },
+          {
+            "rep": 2,
+            "seed": 202,
+            "ok": true,
+            "elapsed_s": 44.707,
+            "finish_reason": "length",
+            "prompt_tokens": 114,
+            "completion_tokens": 16384,
+            "reasoning_tokens": 13861,
+            "visible_chars": 8284,
+            "reasoning_chars": 51378,
+            "predicted_per_second": 366.49,
+            "draft_n": 14765,
+            "draft_n_accepted": 8393,
+            "cache_n": 114,
+            "grade": {
+              "finish_stop": false,
+              "doctype_and_close": false,
+              "has_canvas": true,
+              "has_script": false,
+              "has_keydown": true,
+              "has_collision_or_clear": false,
+              "js_syntax_ok": true,
+              "complete_html": false,
+              "passed_all": false
+            },
+            "content_len": 8284
+          },
+          {
+            "rep": 3,
+            "seed": 203,
+            "ok": true,
+            "elapsed_s": 40.824,
+            "finish_reason": "stop",
+            "prompt_tokens": 114,
+            "completion_tokens": 15744,
+            "reasoning_tokens": 10435,
+            "visible_chars": 18789,
+            "reasoning_chars": 39473,
+            "predicted_per_second": 385.72,
+            "draft_n": 13058,
+            "draft_n_accepted": 8359,
+            "cache_n": 114,
+            "grade": {
+              "finish_stop": true,
+              "doctype_and_close": true,
+              "has_canvas": true,
+              "has_script": true,
+              "has_keydown": true,
+              "has_collision_or_clear": true,
+              "js_syntax_ok": true,
+              "complete_html": true,
+              "passed_all": true
+            },
+            "content_len": 18789
+          }
+        ],
+        "6c_hard_reasoning": [
+          {
+            "id": "6c_crt",
+            "seed": 301,
+            "ok": true,
+            "elapsed_s": 2.178,
+            "finish_reason": "stop",
+            "prompt_tokens": 85,
+            "completion_tokens": 938,
+            "reasoning_tokens": 783,
+            "visible_chars": 413,
+            "reasoning_chars": 1921,
+            "predicted_per_second": 436.98,
+            "draft_n": 1050,
+            "draft_n_accepted": 587,
+            "cache_n": 13,
+            "grade": {
+              "expected": "6275",
+              "got": "6275",
+              "passed_all": true
+            }
+          },
+          {
+            "id": "6c_bitstring_dp",
+            "seed": 301,
+            "ok": true,
+            "elapsed_s": 14.426,
+            "finish_reason": "stop",
+            "prompt_tokens": 63,
+            "completion_tokens": 5640,
+            "reasoning_tokens": 5504,
+            "visible_chars": 324,
+            "reasoning_chars": 14215,
+            "predicted_per_second": 391.64,
+            "draft_n": 5728,
+            "draft_n_accepted": 3198,
+            "cache_n": 13,
+            "grade": {
+              "expected": "265",
+              "got": "265",
+              "passed_all": true
+            }
+          },
+          {
+            "id": "6c_divisors_sum",
+            "seed": 301,
+            "ok": true,
+            "elapsed_s": 1.453,
+            "finish_reason": "stop",
+            "prompt_tokens": 85,
+            "completion_tokens": 657,
+            "reasoning_tokens": 517,
+            "visible_chars": 288,
+            "reasoning_chars": 1371,
+            "predicted_per_second": 460.45,
+            "draft_n": 699,
+            "draft_n_accepted": 424,
+            "cache_n": 13,
+            "grade": {
+              "expected": "56160",
+              "got": "56160",
+              "passed_all": true
+            }
+          }
+        ],
+        "6d1_32k_code_bug": [
+          {
+            "id": "6d1_32k_bug",
+            "seed": 401,
+            "ok": true,
+            "elapsed_s": 5.354,
+            "finish_reason": "stop",
+            "prompt_tokens": 98414,
+            "completion_tokens": 421,
+            "reasoning_tokens": 350,
+            "visible_chars": 298,
+            "reasoning_chars": 1671,
+            "predicted_per_second": 342.47,
+            "draft_n": 310,
+            "draft_n_accepted": 192,
+            "cache_n": 13,
+            "grade": {
+              "file_ok": true,
+              "function_ok": true,
+              "fix_line_ok": true,
+              "parsed": {
+                "file": "src/scheduler/module_17.py",
+                "function": "reconcile_window",
+                "root_cause": "The stopping condition uses < instead of <=, so an exact-fit window (active + incoming == budget) incorrectly evicts an unpinned entry.",
+                "fixed_line": "            if self.active_tokens() + incoming_tokens <= budget:"
+              },
+              "passed_all": true
+            }
+          }
+        ],
+        "6d2_multi_tool": [
+          {
+            "id": "6d2_inv_and_bench",
+            "seed": 402,
+            "ok": true,
+            "elapsed_s": 0.386,
+            "finish_reason": "tool_calls",
+            "prompt_tokens": 587,
+            "completion_tokens": 162,
+            "reasoning_tokens": 81,
+            "visible_chars": 0,
+            "reasoning_chars": 355,
+            "predicted_per_second": 489.57,
+            "draft_n": 159,
+            "draft_n_accepted": 108,
+            "cache_n": 0,
+            "grade": {
+              "names_ok": true,
+              "args_ok": true,
+              "got": {
+                "query_inventory": {
+                  "host": "dark-node-01",
+                  "include_retired": false,
+                  "tags": [
+                    "blackwell",
+                    "tp2"
+                  ]
+                },
+                "schedule_benchmark": {
+                  "host": "dark-node-01",
+                  "profile": "standard",
+                  "concurrency": [
+                    1,
+                    8,
+                    16
+                  ],
+                  "power_limit_watts": 325,
+                  "upload": false
+                }
+              },
+              "passed_all": true
+            }
+          },
+          {
+            "id": "6d2_metrics_and_receipt",
+            "seed": 403,
+            "ok": true,
+            "elapsed_s": 0.365,
+            "finish_reason": "tool_calls",
+            "prompt_tokens": 563,
+            "completion_tokens": 144,
+            "reasoning_tokens": 88,
+            "visible_chars": 0,
+            "reasoning_chars": 422,
+            "predicted_per_second": 462.7,
+            "draft_n": 150,
+            "draft_n_accepted": 94,
+            "cache_n": 0,
+            "grade": {
+              "names_ok": true,
+              "args_ok": true,
+              "got": {
+                "fetch_metrics": {
+                  "container": "eval-c1",
+                  "metric_names": [
+                    "kv_cache_usage",
+                    "tokens_per_second"
+                  ],
+                  "window_seconds": 300
+                },
+                "write_receipt": {
+                  "path": "/data/receipts/run1.json",
+                  "promoted": false
+                }
+              },
+              "passed_all": true
+            }
+          }
+        ]
+      }
+    }
+  }
+}

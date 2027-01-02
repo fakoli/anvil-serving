@@ -1,0 +1,115 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set-source/v1",
+  "output": "artifact-manifest.json",
+  "closed_inventory": true,
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 1 MiB",
+  "campaign": {
+    "id": "2026-12-26-deepseek-v41-flash-1214-top5-flare-v0710",
+    "date": "2026-12-26",
+    "evidence_labels": [
+      "functional",
+      "capacity",
+      "quality"
+    ],
+    "decision_labels": [
+      "no-promotion",
+      "challenger"
+    ],
+    "promotion_authorized": false
+  },
+  "native_evidence_schemas": [
+    "lil-bench-result/1",
+    "anvil-serving.gate6-coding-reasoning-summary/v1",
+    "anvil-serving.cutover-receipt/v1",
+    "anvil-serving.benchmark-decision-summary/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        "README.md"
+      ],
+      "reason": "Human index for the sanitized bundle."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        "source-registry.json"
+      ],
+      "reason": "Pinned model revisions and runtime image."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        "workloads.json"
+      ],
+      "reason": "Declared campaign workloads."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        "run-plan.json",
+        "coverage-and-gaps.md"
+      ],
+      "reason": "Campaign plan, coverage, and gaps."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        "configuration.json"
+      ],
+      "reason": "Matched 325 W lock and cache/cgroup settings."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        "raw/incumbent-eidonix-bvt3-325w-standard.json",
+        "raw/c1-trellismx-v2-standard.json",
+        "raw/c2-warmind-v40-pair8k-standard.json",
+        "raw/c3-lil-stock-pair8k-standard.json",
+        "raw/c5-warmind-nemochonk-95b-standard.json",
+        "raw/gate6-coding-reasoning.json",
+        "raw/nemochonk-tp1-cutover-summary.json"
+      ],
+      "reason": "All 5 lil-bench runs, Gate 6 summary, and TP1 cutover note."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        "friction-log.md"
+      ],
+      "reason": "C4 blocker, C1 adaptive warning, and redactions."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        "restoration.json"
+      ],
+      "reason": "Mandatory incumbent restoration receipt."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        "summary.json",
+        "measurements.json"
+      ],
+      "reason": "Decision summary and comparative metrics."
+    },
+    {
+      "role": "publication-summary",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No separate compact copy requested."
+    }
+  ]
+}

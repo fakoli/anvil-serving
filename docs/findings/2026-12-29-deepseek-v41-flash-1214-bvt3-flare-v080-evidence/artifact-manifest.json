@@ -1,0 +1,167 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set/v1",
+  "campaign": {
+    "id": "2026-12-29-deepseek-v41-flash-1214-bvt3-flare-v080",
+    "date": "2026-12-29",
+    "evidence_labels": [
+      "functional",
+      "capacity",
+      "quality"
+    ],
+    "decision_labels": [
+      "rollback",
+      "promoted"
+    ],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "lil-bench-result/1",
+    "anvil-serving.c32-decode-probe/v1",
+    "anvil-serving.prefix0-hardening/v1",
+    "anvil-serving.benchmark-decision-summary/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "9aaf43f6e9836438a63307f6ab35a7080611a9af046cf298e2588dd0feca8c08",
+          "bytes": 920
+        }
+      ],
+      "reason": "Human index for the sanitized bundle."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        {
+          "path": "source-registry.json",
+          "sha256": "a30eba90bfa95062da2a427e94b651527c290f9a0742683b48a221109c8af267",
+          "bytes": 553
+        }
+      ],
+      "reason": "Pinned model, runtime, and upstream refs."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        {
+          "path": "workloads.json",
+          "sha256": "73873c836e4e4a778b4275c8c2b0b4402dc7e464a2ba8974a502bfe096122bd6",
+          "bytes": 994
+        }
+      ],
+      "reason": "Declared benchmark and probe workloads."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        {
+          "path": "run-plan.json",
+          "sha256": "d4a0d77013e0639547270b1759d2f35d198e96e7beca09400bb6044b79c5ecd2",
+          "bytes": 365
+        },
+        {
+          "path": "coverage-and-gaps.md",
+          "sha256": "1182a4554ca50c01578280e5a2da63f195dd457d7bc76612fed387613dcc2dbb",
+          "bytes": 497
+        }
+      ],
+      "reason": "Plan, coverage, and gaps."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        {
+          "path": "configuration.json",
+          "sha256": "1f8c439a7ced64ff7dfae16a765c0f78f56d1a844552c32f93150dfe1815aff6",
+          "bytes": 738
+        }
+      ],
+      "reason": "Exact pins, memory caps, and prefix0 switch."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        {
+          "path": "raw/lil-v080-bvt3-standard.json",
+          "sha256": "6add6ec4e1af6f38dc1e5f8a1531a164c61103cedb2fa42410e0fee4f7d2f6b8",
+          "bytes": 826802
+        },
+        {
+          "path": "raw/v080-c32-probe.json",
+          "sha256": "9fc65f3998c9ec827c360287d77b68e23f7306aa17ab884f3c66c17e32f9460d",
+          "bytes": 1892
+        },
+        {
+          "path": "raw/v080-feature-probes.json",
+          "sha256": "7af59e5e104b04d43bd938ec12d480f2ed99efe3a5c32ff4d36aac2991496461",
+          "bytes": 2501
+        },
+        {
+          "path": "raw/prefix0-hardening.json",
+          "sha256": "cbb0765edcaef5e43dc2e91d5421b682822d482e18da34254b8153a54b218710",
+          "bytes": 1168
+        }
+      ],
+      "reason": "Sanitized native benchmark and feature probe extracts."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        {
+          "path": "friction-log.md",
+          "sha256": "224743bb69004729151cb2c83f75f93c4a748f7e962100ff432672cf3cb25265",
+          "bytes": 482
+        }
+      ],
+      "reason": "Patch retirement, #1594 mitigation, and redactions."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        {
+          "path": "restoration.json",
+          "sha256": "2320badadeb407ce4d601fbfdbf880d1df9a0df11d70bee14454b68f29b4d26e",
+          "bytes": 445
+        }
+      ],
+      "reason": "Post-promotion live state and acceptance."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        {
+          "path": "summary.json",
+          "sha256": "e86823a6596b11596b235a1c1689f26cbec48e06c687b22aca8a2966dad4c966",
+          "bytes": 623
+        },
+        {
+          "path": "measurements.json",
+          "sha256": "d479d353889c072570b73193b64ee5c7f2a285bd64ae9d47cb66aa59410e668b",
+          "bytes": 1143
+        }
+      ],
+      "reason": "Decision summary and headline deltas."
+    },
+    {
+      "role": "publication-summary",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No separate compact copy requested."
+    }
+  ],
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 1 MiB",
+  "generated_from": "artifact-manifest-source.json"
+}

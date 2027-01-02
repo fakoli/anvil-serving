@@ -1,0 +1,7 @@
+{
+  "schema": "anvil-serving.benchmark-run-plan/v1",
+  "campaign_id": "2027-01-02-deepseek-v41-flash-1214-lil-bvt41-hyb-e4m3-254bpw-7101e159-flare-v081",
+  "hardware": "2x NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (325 W enforced each, 256 GB DDR5)",
+  "comparison_baseline": "local-inference-lab/DeepSeek-V4.1-Flash-1214-BVT4.1-HYB-E4M3-2.54bpw-QAD-FLARE@6b8ee21736",
+  "promotion_gate": "all direct gates pass, zero >5% throughput regression on standard/1 or C=32, zero OOM/swap/PCIe replays, routed acceptance pass"
+}

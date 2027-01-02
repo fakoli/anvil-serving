@@ -1,0 +1,9 @@
+{
+  "schema": "anvil-serving.benchmark-restoration/v1",
+  "state": "restored",
+  "restored_model": "eidonix/DeepSeek-V4.1-Flash-1214-BVT3-2.42bpw-TP2-FLARE",
+  "restored_revision": "0964e5b4d8fcbe3d648a5b34a80aaf27cc3e2fdb",
+  "routed_llm_primary": "pass (smoke 1.3s, json ok, 20/20 tools 5.2s)",
+  "routed_vision_general": "pass (image 5.0s, ocr 1.5s)",
+  "unknown_alias_http": 404
+}

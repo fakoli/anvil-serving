@@ -1,0 +1,150 @@
+{
+  "stock": [
+    {
+      "function": "ctx_cap",
+      "effort": "high",
+      "answer": "residual = int(max_model_len) - int(max_tokens) - int(margin)",
+      "passed": true
+    },
+    {
+      "function": "clamp_ctx",
+      "effort": "high",
+      "answer": "return ctx if cap is None else min(ctx, cap)",
+      "passed": true
+    },
+    {
+      "function": "make_shared_prefix",
+      "effort": "high",
+      "answer": "char_budget = int(target_tokens * chars_per_token)",
+      "passed": true
+    },
+    {
+      "function": "output_contract_observation",
+      "effort": "high",
+      "answer": "or content[len(expected_marker)].isspace()",
+      "passed": true
+    },
+    {
+      "function": "validate_function_tool_call",
+      "effort": "high",
+      "answer": "if expected_value is not None and value.strip() != expected_value:",
+      "passed": true
+    },
+    {
+      "function": "resolve_sampling_settings",
+      "effort": "high",
+      "answer": "\"sent\": requested_top_p is not None,",
+      "passed": true
+    },
+    {
+      "function": "ctx_cap",
+      "effort": "xhigh",
+      "answer": "residual = int(max_model_len) - int(max_tokens) - int(margin)",
+      "passed": true
+    },
+    {
+      "function": "clamp_ctx",
+      "effort": "xhigh",
+      "answer": "return ctx if cap is None else min(ctx, cap)",
+      "passed": true
+    },
+    {
+      "function": "make_shared_prefix",
+      "effort": "xhigh",
+      "answer": "char_budget = int(target_tokens * chars_per_token)",
+      "passed": true
+    },
+    {
+      "function": "output_contract_observation",
+      "effort": "xhigh",
+      "answer": "or content[len(expected_marker)].isspace()",
+      "passed": true
+    },
+    {
+      "function": "validate_function_tool_call",
+      "effort": "xhigh",
+      "answer": "if expected_value is not None and value.strip() != expected_value:",
+      "passed": true
+    },
+    {
+      "function": "resolve_sampling_settings",
+      "effort": "xhigh",
+      "answer": "\"sent\": requested_top_p is not None,",
+      "passed": true
+    }
+  ],
+  "swift": [
+    {
+      "function": "ctx_cap",
+      "effort": "high",
+      "answer": "residual = int(max_model_len) - int(max_tokens) - int(margin)",
+      "passed": true
+    },
+    {
+      "function": "clamp_ctx",
+      "effort": "high",
+      "answer": "return ctx if cap is None else min(ctx, cap)",
+      "passed": true
+    },
+    {
+      "function": "make_shared_prefix",
+      "effort": "high",
+      "answer": "char_budget = int(target_tokens * chars_per_token)",
+      "passed": true
+    },
+    {
+      "function": "output_contract_observation",
+      "effort": "high",
+      "answer": "or content[len(expected_marker)].isspace()",
+      "passed": true
+    },
+    {
+      "function": "validate_function_tool_call",
+      "effort": "high",
+      "answer": "if expected_value is not None and value.strip() != expected_value.strip():",
+      "passed": false
+    },
+    {
+      "function": "resolve_sampling_settings",
+      "effort": "high",
+      "answer": "\"sent\": requested_top_p is not None,",
+      "passed": true
+    },
+    {
+      "function": "ctx_cap",
+      "effort": "xhigh",
+      "answer": "residual = int(max_model_len) - int(max_tokens) - int(margin)",
+      "passed": true
+    },
+    {
+      "function": "clamp_ctx",
+      "effort": "xhigh",
+      "answer": "return ctx if cap is None else min(ctx, cap)",
+      "passed": true
+    },
+    {
+      "function": "make_shared_prefix",
+      "effort": "xhigh",
+      "answer": "char_budget = int(target_tokens * chars_per_token)",
+      "passed": true
+    },
+    {
+      "function": "output_contract_observation",
+      "effort": "xhigh",
+      "answer": "or content[len(expected_marker)].isspace()",
+      "passed": true
+    },
+    {
+      "function": "validate_function_tool_call",
+      "effort": "xhigh",
+      "answer": "if expected_value is not None and value.strip() != expected_value:",
+      "passed": true
+    },
+    {
+      "function": "resolve_sampling_settings",
+      "effort": "xhigh",
+      "answer": "\"sent\": requested_top_p is not None,",
+      "passed": true
+    }
+  ]
+}

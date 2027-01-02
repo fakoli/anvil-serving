@@ -1,0 +1,166 @@
+{
+  "schema": "anvil-serving.benchmark-artifact-set/v1",
+  "campaign": {
+    "id": "2027-01-02-deepseek-v41-flash-1214-lil-bvt41-hyb-e4m3-254bpw-7101e159-flare-v081",
+    "date": "2027-01-02",
+    "evidence_labels": [
+      "functional",
+      "capacity"
+    ],
+    "decision_labels": [
+      "current",
+      "promoted"
+    ],
+    "promotion_authorized": true
+  },
+  "native_evidence_schemas": [
+    "lil-bench-result/1",
+    "anvil-serving.c32-decode-probe/v1",
+    "anvil-serving.prefix-cache-capacity-extract/v1",
+    "anvil-serving.benchmark-decision-summary/v1"
+  ],
+  "artifact_roles": [
+    {
+      "role": "evidence-index",
+      "status": "retained",
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "1b20bcfb276266a168b8033a6fefdf71eee40d31ff36842dfdb1b023deab59d4",
+          "bytes": 981
+        }
+      ],
+      "reason": "Human index for the sanitized bundle."
+    },
+    {
+      "role": "source-registry",
+      "status": "retained",
+      "files": [
+        {
+          "path": "source-registry.json",
+          "sha256": "78e7f05e8e712075c843990570970309eb07fd51bc0e80efb44ee4fa07cc3d54",
+          "bytes": 713
+        }
+      ],
+      "reason": "Pinned model, runtime, and upstream PR references."
+    },
+    {
+      "role": "workload-manifest",
+      "status": "retained",
+      "files": [
+        {
+          "path": "workloads.json",
+          "sha256": "694e61f54f788cdb4fd1c4a35102347e80a876a75a2215da3264d12912c120e9",
+          "bytes": 1167
+        }
+      ],
+      "reason": "Declared benchmark and gate workloads."
+    },
+    {
+      "role": "run-plan",
+      "status": "retained",
+      "files": [
+        {
+          "path": "run-plan.json",
+          "sha256": "dcf82e338a0b82e51bee125cd327164da9a551fa0a59aec5bd9fd686b2c454bd",
+          "bytes": 535
+        },
+        {
+          "path": "coverage-and-gaps.md",
+          "sha256": "d3c3ce93a22dbaa543a825373dde8710130b85fc069a89d75b62940b59f5e2ca",
+          "bytes": 789
+        }
+      ],
+      "reason": "Qualification gates, coverage, and gaps."
+    },
+    {
+      "role": "configuration-and-identity",
+      "status": "retained",
+      "files": [
+        {
+          "path": "configuration.json",
+          "sha256": "aab358574386dbde34750cb42b7c0ba49531c4c217e8d34ece3a55f1610ff7c1",
+          "bytes": 1295
+        }
+      ],
+      "reason": "Exact revision, build ID, flags, memory bounds, and rollbacks."
+    },
+    {
+      "role": "raw-run-evidence",
+      "status": "retained",
+      "files": [
+        {
+          "path": "raw/lil-bvt41-254bpw-7101e159-standard.json",
+          "sha256": "769cc7e3f97e892905e8623bf7dad18c9fcde586a0a57ac4730069f605ef9dfc",
+          "bytes": 834941
+        },
+        {
+          "path": "raw/lil-bvt41-254bpw-7101e159-c32-probe.json",
+          "sha256": "692713faca87589cf7e7c7d55ce2f24d3b8cd803cfc271cbf341b8730f865e91",
+          "bytes": 4232
+        },
+        {
+          "path": "raw/capacity-prefix-cache.json",
+          "sha256": "1b86470f4039325a2841b0e10f04a38bcb6c8fe4e2fc9d8980d1eb42574bc5fb",
+          "bytes": 15831
+        },
+        {
+          "path": "raw/v081-feature-probes.json",
+          "sha256": "3010508e0d798f57a499aa4b1f6c502057b80315dfdd8946a12fa079f450e85f",
+          "bytes": 2154
+        }
+      ],
+      "reason": "Sanitized native extracts for benchmark and feature probes."
+    },
+    {
+      "role": "failures-and-friction",
+      "status": "retained",
+      "files": [
+        {
+          "path": "friction-log.md",
+          "sha256": "3f15117efcea2e0919b6e75e28450dd9c9ac161967a9895ce58ba0322e79b70b",
+          "bytes": 564
+        }
+      ],
+      "reason": "CLI invocation adjustments and redactions."
+    },
+    {
+      "role": "restoration",
+      "status": "retained",
+      "files": [
+        {
+          "path": "restoration.json",
+          "sha256": "d3580e53d3e32b023b747c983c20504f7985ed5a6d70fc9037cbb82a608a4d07",
+          "bytes": 639
+        }
+      ],
+      "reason": "Promoted live state and routed acceptance."
+    },
+    {
+      "role": "decision-summary",
+      "status": "retained",
+      "files": [
+        {
+          "path": "summary.json",
+          "sha256": "c8b4ff0ec95dba4d5ce2d4aa827bcd24654d1c33ff21d5fb8c364cccecb09bee",
+          "bytes": 661
+        },
+        {
+          "path": "measurements.json",
+          "sha256": "10097cd30f6c101d09df11981c7107247ca1f93a3d6d5f0b58e4a0157852f557",
+          "bytes": 1244
+        }
+      ],
+      "reason": "Structured decision summary and headline metrics."
+    },
+    {
+      "role": "publication-summary",
+      "status": "not-applicable",
+      "files": [],
+      "reason": "No separate compact copy requested."
+    }
+  ],
+  "bundle_size_policy_verified": true,
+  "size_policy": "each retained public artifact is under 1 MiB",
+  "generated_from": "artifact-manifest-source.json"
+}

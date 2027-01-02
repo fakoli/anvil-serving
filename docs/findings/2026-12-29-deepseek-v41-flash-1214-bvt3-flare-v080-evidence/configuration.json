@@ -1,0 +1,18 @@
+{
+  "schema": "anvil-serving.benchmark-configuration/v1",
+  "model": "eidonix/DeepSeek-V4.1-Flash-1214-BVT3-2.42bpw-TP2-FLARE",
+  "revision": "0964e5b4d8fcbe3d648a5b34a80aaf27cc3e2fdb",
+  "deployment": "gb202-tp2",
+  "dcp": 2,
+  "max_concurrency": 32,
+  "image": "anvil-flare@sha256:c76729b2108211fc3786da81e237e75a699d1fc04159cc78eb1a5553e98d98d5",
+  "engram_storage": "disk",
+  "engram_cache_size": "64G",
+  "prefix_cache_during_bench": "16G",
+  "prefix_cache_after_hardening": "0",
+  "kv_cache_tokens_16g": 19048960,
+  "kv_cache_tokens_prefix0": 19107328,
+  "cgroup_memory_limit_gib": 112,
+  "host_memory_reserve_gib": 24,
+  "rollback_image": "anvil-flare-lab@sha256:449388c69037f4673e18af0ba6d7b8fed07d02aa9fe35acc01c221cd88d579e1"
+}

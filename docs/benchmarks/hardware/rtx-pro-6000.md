@@ -9,6 +9,10 @@ GPUs are unchanged. Every entry below dated before 2026-12-13 was measured with
 margins, including the 2026-12-05 `keep 128 GB` result, describe that earlier
 configuration and are not current limits. The following campaign used the larger memory.
 
+## 2027-01-02 — Flash 1214 LIL BVT4.1 HYB-E4M3 (2.54 bpw, `7101e1599a`) on stock Flare v0.8.1
+
+Measured on the same two 96 GB Max-Q GPUs at `325 W` enforced each with `256 GB` DDR5. The [Flare v0.8.1 `7101e1599a` refresh finding](../../findings/2027-01-02-deepseek-v41-flash-1214-lil-bvt41-hyb-e4m3-254bpw-7101e159-flare-v081.md) promoted `gb202-tp1+tp2-202701020447` (`0` weight shard changes vs `6b8ee21736`, `8,475,904` pure-VRAM KV tokens, `14.0 GiB` / `55,606` host prefix slots, `112G` hybrid Engram `83.8%` hit / `0` evictions). Prefill `24,318 / 24,465`, `C1` `232.1 / 238.9 / 229.3`, `C8` `790.4 / 792.1 / 776.8`, `C16` `1,099.7 / 1,096.7 / 1,072.4`, `C32` `1,541.0 / 1,547.7 / 1,543.4` tok/s, `shared 32K C12` warm `2,452` tok/s (`0.03 s` p50). `126.4 / 156.0 GiB` cgroup (`0` swap), `75.2 GiB` `MemAvailable`. [Model dossier](../models/deepseek-v41-flash.md).
+
 ## 2027-01-01 — Flash 1214 LIL BVT4.1 HYB-E4M3 (2.54 bpw) on stock Flare v0.8.1
 
 Measured on the same two 96 GB Max-Q GPUs at `325 W` enforced each with `256 GB` DDR5 (`246.6 GiB` usable). The [Flare v0.8.1 LIL 2.54 bpw finding](../../findings/2027-01-01-deepseek-v41-flash-1214-lil-bvt41-hyb-e4m3-254bpw-flare-v081.md) promoted `local-inference-lab/DeepSeek-V4.1-Flash-1214-BVT4.1-HYB-E4M3-2.54bpw-QAD-FLARE@6b8ee21736` (`gb202-tp2`, `Bvt33DecodeLayerKernel` megakernel, `C=32`, `8,432,128` pure-VRAM KV) with `112G` hybrid Engram (`82.9%` hit rate, `0` evictions) and `16G` host prefix cache (`14.0 GiB` / `55,606` slots; `2,942` agg tok/s warm `32K C12`, `0.03 s` TTFT p50). Removing `CUDA_DEVICE_MAX_CONNECTIONS=32` and `--mtp-adaptive-verification` cleared initial `0/20` warm shared-prefix corruption (`140/140` clean). Prefill `24,342 / 24,474`, `C1` `229.8–236.8` (`+9.7%..+14.8%` vs `2.52 bpw`), `C8` `782.5–791.2`, `C16` `1,092.9–1,109.2`, `C32` `1,534.6–1,552.7` tok/s. Cgroup steady `126.3 / 156.0 GiB` (`0` swap), `51 GiB` `MemAvailable`. [Model dossier](../models/deepseek-v41-flash.md).
@@ -16,6 +20,14 @@ Measured on the same two 96 GB Max-Q GPUs at `325 W` enforced each with `256 GB`
 ## 2026-12-30 — Flash 1214 LIL BVT-HYB-INT8 (2.52 bpw) on stock Flare v0.8.1
 
 Measured on the same two 96 GB Max-Q GPUs at `325 W` enforced each with `256 GB` host RAM (`246.6 GiB` usable). The [Flare v0.8.1 LIL 2.52 bpw finding](../../findings/2026-12-30-deepseek-v41-flash-1214-lil-hyb-int8-252bpw-flare-v081.md) promoted `local-inference-lab/DeepSeek-V4.1-Flash-1214-BVT-HYB-INT8-PoC-2.52bpw-FLARE@9d915a3a` (`DCP=2`, `C=32`, `9,291,520` pure-VRAM KV) with `112G` hybrid Engram (`2/4` shards / Table 0 `97.3 GiB` in RAM + `20,936 MiB` row cache, **`~80%` NVMe read cut**, `91.86%` Table 1 hit rate, `0` evictions) and `24G` host prefix cache (`21.0 GiB` / `83,409` slots; `100.0%` warm `32K C12` hit, `0.05 s` TTFT p50, `1,816` agg tok/s). Prefill `24,314 / 25,136` (`+3.3% / +5.9%`), `C8 @ 128K` `979.4` (`+21.9%`), `C1` `205.5–209.4`, `C16` `1,053.6–1,066.9`, `C32` `1,527.5–1,562.9` tok/s. Cgroup steady `147.7 GiB` (`168.0 GiB` cap, `0` swap), `63.9 GiB` `MemAvailable`. [Model dossier](../models/deepseek-v41-flash.md).
+
+## 2026-12-29 — Flash 1214 BVT v3.1 (2.42 bpw) on stock Flare v0.8.0
+
+Measured on the same two 96 GB Max-Q GPUs at `325 W` enforced each with `256 GB` host RAM. The [Flare v0.8.0 finding](../../findings/2026-12-29-deepseek-v41-flash-1214-bvt3-flare-v080.md) promoted stock HyperFlare `v0.8.0` on unchanged `eidonix` BVT3 (`0964e5b4`): `C8` `829.1 / 814.9 / 803.6`, `C16` `1,160.0 / 1,157.5 / 1,148.7`, `C32` `1,616.5 / 1,613.5 / 1,600.1` tok/s, `19,048,960` KV (`19,107,328` after `#1594` `--prefix-cache-memory 0` hardening). [Model dossier](../models/deepseek-v41-flash.md).
+
+## 2026-12-26 — Flash 1214 & NemoChonk-Nano-95B 6-way 325 W qualification
+
+Measured on the same two 96 GB Max-Q GPUs at `325 W` enforced each with `256 GB` host RAM under patched Flare `v0.7.10`. The [6-way qualification finding](../../findings/2026-12-26-deepseek-v41-flash-1214-top5-flare-v0710.md) compared `eidonix` BVT3 `2.42 bpw` (`19.05M` KV, `C32 1,534–1,622 tok/s`) against `TrellisMX v2`, `WARMIND v4.0` PAIR8K, `LIL Stock` PAIR8K, blocked `NemoChonk LocalSpark`, and `WARMIND NemoChonk-Nano-95B` (`25.20M` KV, `C16 2,313.6 tok/s`, `2.32 GiB` steady RAM). `no-promotion`; incumbent restored. [Model dossier](../models/deepseek-v41-flash.md).
 
 ## 2026-12-23 — Flash 1214 BVT v3.1 (2.42 bpw) on patched Flare v0.7.10
 
@@ -69,6 +81,10 @@ and RAM Engram. The slot ceiling and prefix cache also changed.
 [Model dossier](../models/deepseek-v41-flash.md) · [Local Inference Lab run](https://docker.local-inference-lab.ai/bench/runs/3cNUXRz8Lh_p#performance)
 
 <!-- benchmark-records:metrics:2026-12-15-deepseek-v41-flash-1214 -->
+
+## 2026-12-12 — Swift Qwen4 FP8 versus stock FP8
+
+One Blackwell Max-Q (97,887 MiB) ran both vLLM TP1 configurations with GPU embedding placement requested, NVFP4 KV and MTP-3. Both retrieved a marker at 1,048,448 input tokens and completed 26 capacity requests each across C1 and C4. Natural answer lengths limit timing comparisons. No promotion. [Finding](../../findings/2026-12-12-qwen4-swift-fp8.md) · [Capacity observations](../../findings/2026-12-12-qwen4-swift-fp8-evidence/raw/capacity.json).
 
 ## 2026-12-09 — Qwen4-35B-A3B-FP8 one-GPU limited benchmark
 

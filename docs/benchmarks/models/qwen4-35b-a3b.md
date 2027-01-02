@@ -4,6 +4,10 @@
 
 ## Current status and review date
 
+!!! info "Decision snapshot (2026-12-12 Swift FP8 comparison)"
+
+    **No promotion.** On one RTX PRO 6000 Blackwell Max-Q, Swift FP8 `c9ab7645` and stock FP8 `96ea0a85` used the same vLLM `f247de72b` TP1 settings, NVFP4 KV, MTP-3 and 1,048,576 context. Both passed 20 agent attempts. Swift saved 13% of reasoning tokens while missing one exact repair and three stock-correct choices. Timing was descriptive. Diffbot remains a separate publisher result. [Finding](../../findings/2026-12-12-qwen4-swift-fp8.md) · [Configuration and pins](../../findings/2026-12-12-qwen4-swift-fp8-evidence/configuration-reconstruction.json).
+
 !!! info "Decision snapshot (2026-12-09 FP8 single-GPU lane)"
 
     - **Product role:** incomplete `no-promotion` direct benchmark record; it carries no public promotion authorization and records no live route, client assignment, or replacement of the separately recorded DeepSeek primary.
@@ -73,6 +77,8 @@ After user authorization (`2026-12-04`), `local-inference-lab/Qwen4-35B-A3B-FLAR
 - **Engram `seccomp=unconfined` & `--lossless-kv-compression gpu`:** Disk+`io_uring` Engram requires allowlisted `security_opt` (`feat/recipe-security-opt`, pending merge/PyPI release). `--lossless-kv-compression gpu` is unsupported on this checkpoint because it lacks embedded GPU codec kernels; Prometheus metrics showed the default `4096 MiB` Engram row cache (`<1.5%` full, `~72 µs/gather` wait) needed neither `8G` inflation nor `ram` storage.
 
 ## Dated run history
+
+- **2026-12-12** · [Swift Qwen4 FP8 versus stock FP8](../../findings/2026-12-12-qwen4-swift-fp8.md) on one Max-Q, direct C1/C4, quality and restoration, `no-promotion`. [Evidence](../../findings/2026-12-12-qwen4-swift-fp8-evidence/README.md).
 
 - **2026-12-09:** [Qwen4-35B-A3B-FP8 single-GPU direct benchmark record](../../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu.md) (one RTX PRO 6000 Blackwell Max-Q; direct functional, context, vision, C4 warm shared-cache, and 128-item FP8/unattested-BF16 control; incomplete `no-promotion`, not a qualification; [artifact index](../../findings/2026-12-09-qwen4-35b-a3b-fp8-single-gpu-evidence/README.md)).
 - **2026-12-05:** [Anvil Forge End-to-End v2 Qwen4-35B-A3B LoRA and 3-Arm A/B Evaluation Campaign](../../findings/2026-12-05-anvil-forge-qwen4-lora-v2.md) (`Primary Node`, `2x RTX PRO 6000`, `max_seq_len=4096`, `r=16` BF16 LoRA, `challenger`, `no-promotion`; [artifact index](../../findings/2026-12-05-anvil-forge-qwen4-lora-v2-evidence/README.md)).

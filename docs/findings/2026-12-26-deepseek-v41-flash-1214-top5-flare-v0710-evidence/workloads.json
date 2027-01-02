@@ -1,0 +1,50 @@
+{
+  "schema": "anvil-serving.benchmark-workload-manifest/v1",
+  "workloads": [
+    {
+      "id": "gate1_core_preflight",
+      "checks": [
+        "smoke",
+        "json",
+        "needle@128k",
+        "tools@20"
+      ]
+    },
+    {
+      "id": "gate2_vision_ocr",
+      "checks": [
+        "image",
+        "ocr"
+      ]
+    },
+    {
+      "id": "gate3_quality_3x_32k",
+      "effort": "low",
+      "reps": 3
+    },
+    {
+      "id": "gate4_lil_standard_1",
+      "profile": "standard",
+      "upload": false
+    },
+    {
+      "id": "gate5_arm_specific",
+      "checks": [
+        "cache_salt",
+        "mtp_adaptive_ab",
+        "duo_steering",
+        "compat"
+      ]
+    },
+    {
+      "id": "gate6_coding_reasoning_mini_suite",
+      "tasks": [
+        "6a_algo_py",
+        "6b_tetris_html",
+        "6c_hard_reasoning",
+        "6d1_97k_bug_hunt",
+        "6d2_multi_tool_parallel"
+      ]
+    }
+  ]
+}

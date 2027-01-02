@@ -1,0 +1,6 @@
+{
+  "schema": "anvil-serving.benchmark-run-plan/v1",
+  "campaign_id": "2026-12-29-deepseek-v41-flash-1214-bvt3-flare-v080",
+  "hardware": "2x NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (325 W enforced each, 256 GB DDR5)",
+  "comparison_baseline": "Patched Flare v0.7.10 (anvil-flare-lab@sha256:449388c6...) at 325 W on unchanged checkpoint 0964e5b4"
+}

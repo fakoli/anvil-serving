@@ -1,0 +1,13 @@
+{
+  "schema": "anvil-serving.benchmark-configuration/v1",
+  "power_limit_watts_per_gpu": 325,
+  "engram_storage_1214_arms": "disk (64G cache, RAM scales, 4 workers)",
+  "engram_storage_nemochonk_arms": "none",
+  "prefix_cache_flag": "16G (14.0 GiB usable)",
+  "kv_cache_limit": "memory",
+  "kv_cache_extend": "off",
+  "scheduler_policy": "balanced",
+  "cgroup_cap_candidates_gib": 144,
+  "cgroup_cap_incumbent_gib": 112,
+  "host_memory_reserve_gib": 24
+}

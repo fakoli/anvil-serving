@@ -1,0 +1,13 @@
+{
+  "schema": "anvil-serving.benchmark-source-registry/v1",
+  "model": "eidonix/DeepSeek-V4.1-Flash-1214-BVT3-2.42bpw-TP2-FLARE",
+  "revision": "0964e5b4d8fcbe3d648a5b34a80aaf27cc3e2fdb",
+  "runtime": "NVIDIA/hyperflare-inference@v0.8.0",
+  "image": "anvil-flare@sha256:c76729b2108211fc3786da81e237e75a699d1fc04159cc78eb1a5553e98d98d5",
+  "prior_finding": "docs/findings/2026-12-23-deepseek-v41-flash-1214-bvt3-flare-v0710.md",
+  "upstream_refs": [
+    "hyperflare-inference#1518",
+    "hyperflare-inference#1164",
+    "hyperflare-inference#1594"
+  ]
+}

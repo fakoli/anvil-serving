@@ -1,0 +1,17 @@
+{
+  "schema": "anvil-serving.benchmark-restoration/v1",
+  "state": "promoted",
+  "active_model": "local-inference-lab/DeepSeek-V4.1-Flash-1214-BVT4.1-HYB-E4M3-2.54bpw-QAD-FLARE",
+  "active_revision": "7101e1599a3fcf79fecd4937279029969d0b24b8",
+  "restart_policy": "unless-stopped",
+  "monitor_state": "active",
+  "router_restart_count": 0,
+  "routed_llm_primary": "pass (smoke 0.9s, json ok, 20/20 clean tools)",
+  "routed_vision_general": "pass (image 2.4s, ocr 0.4s)",
+  "unknown_alias_http": 404,
+  "superseded_6b8ee21736_cleaned": true,
+  "retained_rollbacks": [
+    "LIL 2.52 bpw@9d915a3a",
+    "eidonix BVT3 2.42 bpw@0964e5b4"
+  ]
+}

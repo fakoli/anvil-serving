@@ -1,0 +1,164 @@
+{
+  "stock": {
+    "smoke": [
+      "smoke",
+      "json"
+    ],
+    "preflight": [
+      "smoke",
+      "json",
+      "tools",
+      "streaming-tools",
+      "tool-result",
+      "needle",
+      "image"
+    ],
+    "responses": [
+      "responses"
+    ],
+    "long-tools": [
+      "long-tools"
+    ],
+    "long_tool_actual_prompt_tokens": 110771,
+    "tool_batch_passes": 20,
+    "structured": [
+      {
+        "effort": "low",
+        "format": "json_object",
+        "passed": true
+      },
+      {
+        "effort": "low",
+        "format": "json_schema",
+        "passed": true
+      },
+      {
+        "effort": "high",
+        "format": "json_object",
+        "passed": true
+      },
+      {
+        "effort": "high",
+        "format": "json_schema",
+        "passed": true
+      },
+      {
+        "effort": "xhigh",
+        "format": "json_object",
+        "passed": true
+      },
+      {
+        "effort": "xhigh",
+        "format": "json_schema",
+        "passed": true
+      }
+    ],
+    "vision": [
+      {
+        "case_id": "eight-images-ordered",
+        "repetition": 1,
+        "passed": true,
+        "finish_reason": "stop"
+      },
+      {
+        "case_id": "eight-images-ordered",
+        "repetition": 2,
+        "passed": true,
+        "finish_reason": "stop"
+      },
+      {
+        "case_id": "eight-images-reversed",
+        "repetition": 1,
+        "passed": true,
+        "finish_reason": "stop"
+      },
+      {
+        "case_id": "eight-images-reversed",
+        "repetition": 2,
+        "passed": true,
+        "finish_reason": "stop"
+      }
+    ]
+  },
+  "swift": {
+    "smoke": [
+      "smoke",
+      "json"
+    ],
+    "preflight": [
+      "smoke",
+      "json",
+      "tools",
+      "streaming-tools",
+      "tool-result",
+      "needle",
+      "image"
+    ],
+    "responses": [
+      "responses"
+    ],
+    "long-tools": [
+      "long-tools"
+    ],
+    "long_tool_actual_prompt_tokens": 110771,
+    "tool_batch_passes": 20,
+    "structured": [
+      {
+        "effort": "low",
+        "format": "json_object",
+        "passed": true
+      },
+      {
+        "effort": "low",
+        "format": "json_schema",
+        "passed": true
+      },
+      {
+        "effort": "high",
+        "format": "json_object",
+        "passed": true
+      },
+      {
+        "effort": "high",
+        "format": "json_schema",
+        "passed": true
+      },
+      {
+        "effort": "xhigh",
+        "format": "json_object",
+        "passed": true
+      },
+      {
+        "effort": "xhigh",
+        "format": "json_schema",
+        "passed": true
+      }
+    ],
+    "vision": [
+      {
+        "case_id": "eight-images-ordered",
+        "repetition": 1,
+        "passed": true,
+        "finish_reason": "stop"
+      },
+      {
+        "case_id": "eight-images-ordered",
+        "repetition": 2,
+        "passed": true,
+        "finish_reason": "stop"
+      },
+      {
+        "case_id": "eight-images-reversed",
+        "repetition": 1,
+        "passed": true,
+        "finish_reason": "stop"
+      },
+      {
+        "case_id": "eight-images-reversed",
+        "repetition": 2,
+        "passed": true,
+        "finish_reason": "stop"
+      }
+    ]
+  }
+}

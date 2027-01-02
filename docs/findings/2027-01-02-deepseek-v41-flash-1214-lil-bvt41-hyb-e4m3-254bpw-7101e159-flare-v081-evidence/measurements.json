@@ -1,0 +1,60 @@
+{
+  "schema": "anvil-serving.benchmark-measurements/v1",
+  "power_limit_watts_per_gpu": 325,
+  "baseline_6b8ee21736": {
+    "kv_cache_tokens": 8432128,
+    "prefill_32k_tps": 24342,
+    "prefill_128k_tps": 24474,
+    "c1_tps": {
+      "0": 229.8,
+      "64k": 236.0,
+      "128k": 236.8
+    },
+    "c8_tps": {
+      "0": 784.0,
+      "64k": 782.5,
+      "128k": 791.2
+    },
+    "c16_tps": {
+      "0": 1097.4,
+      "64k": 1109.2,
+      "128k": 1092.9
+    },
+    "c32_tps": {
+      "0": 1535.2,
+      "64k": 1552.7,
+      "128k": 1534.6
+    }
+  },
+  "promoted_7101e1599a": {
+    "kv_cache_tokens": 8475904,
+    "prefill_32k_tps": 24318,
+    "prefill_128k_tps": 24465,
+    "c1_tps": {
+      "0": 232.1,
+      "64k": 238.9,
+      "128k": 229.3
+    },
+    "c8_tps": {
+      "0": 790.4,
+      "64k": 792.1,
+      "128k": 776.8
+    },
+    "c16_tps": {
+      "0": 1099.7,
+      "64k": 1096.7,
+      "128k": 1072.4
+    },
+    "c32_tps": {
+      "0": 1541.0,
+      "64k": 1547.7,
+      "128k": 1543.4
+    },
+    "shared_32k_c12_cold_ttft_p50_s": 11.01,
+    "shared_32k_c12_warm_ttft_p50_s": 0.03,
+    "shared_32k_c12_warm_agg_tps": 2452,
+    "engram_row_cache_hit_pct": 83.8,
+    "engram_row_cache_evictions": 0,
+    "engram_prefetch_errors": 0
+  }
+}

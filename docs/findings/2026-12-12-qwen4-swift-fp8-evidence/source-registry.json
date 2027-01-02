@@ -1,0 +1,57 @@
+{
+  "schema": "anvil-serving.benchmark-source-registry/v1",
+  "campaign_id": "2026-12-12-qwen4-swift-fp8",
+  "observed_at": "2026-12-12T10:28:33Z",
+  "sources": [
+    {
+      "id": "stock",
+      "url": "https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/blob/96ea0a8503cae69ab63ba4710bce595e50d2998e/README.md",
+      "published_or_observed": "2026-12-12",
+      "observed_at": "2026-12-12T10:38:15Z",
+      "age_class": "current",
+      "evidence_type": "official",
+      "hardware_runtime_relevance": "Exact control checkpoint",
+      "decision_impact": "Pinned control for the direct tests"
+    },
+    {
+      "id": "swift-fp8",
+      "url": "https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-FP8/blob/c9ab7645f3b6189146df38466aa398f662292976/README.md",
+      "published_or_observed": "2026-12-11",
+      "observed_at": "2026-12-12T10:28:06Z",
+      "age_class": "current",
+      "evidence_type": "official",
+      "hardware_runtime_relevance": "Exact candidate checkpoint",
+      "decision_impact": "Tested with identical runtime settings"
+    },
+    {
+      "id": "swift-bf16",
+      "url": "https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B/blob/b4be5d497ee6c2ac6312aa32f88fdfead364422e/README.md",
+      "published_or_observed": "2026-12-11",
+      "observed_at": "2026-12-12T10:27:44Z",
+      "age_class": "current",
+      "evidence_type": "official",
+      "hardware_runtime_relevance": "Different precision and context budgets",
+      "decision_impact": "Select for efficiency hypothesis only"
+    },
+    {
+      "id": "diffbot",
+      "url": "https://huggingface.co/diffbot/Qwen4-35B-A3B/blob/1879ce99db9cab5871f8b2d4d20c96d53813ce07/README.md",
+      "published_or_observed": "2026-12-11",
+      "observed_at": "2026-12-12T10:27:44Z",
+      "age_class": "current",
+      "evidence_type": "official",
+      "hardware_runtime_relevance": "Same Max-Q class, different checkpoint revision and implementation",
+      "decision_impact": "Publisher context only. Excluded from live testing."
+    },
+    {
+      "id": "diffbot-launcher",
+      "url": "https://huggingface.co/diffbot/Qwen4-35B-A3B/blob/1879ce99db9cab5871f8b2d4d20c96d53813ce07/recipe/rtx-pro-6000/stack/serve/serve.sh",
+      "published_or_observed": "2026-12-11",
+      "observed_at": "2026-12-12T10:28:33Z",
+      "age_class": "current",
+      "evidence_type": "official",
+      "hardware_runtime_relevance": "Same Max-Q class, different checkpoint revision and implementation",
+      "decision_impact": "Publisher context only. Excluded from live testing."
+    }
+  ]
+}

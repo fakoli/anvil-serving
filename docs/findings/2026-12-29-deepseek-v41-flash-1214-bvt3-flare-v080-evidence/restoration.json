@@ -1,0 +1,8 @@
+{
+  "schema": "anvil-serving.benchmark-restoration/v1",
+  "state": "promoted_then_superseded",
+  "note": "Promoted on 2026-12-29 with --prefix-cache-memory 0 (19.11M KV, +14.88 GiB host RAM freed), later superseded by HyperFlare v0.8.1 on 2026-12-30; retained as rollback reference.",
+  "routed_llm_primary": "pass (smoke 1.2s, json ok, 20/20 tools 3.2s)",
+  "routed_vision_general": "pass (image 2.3s, ocr 0.9s)",
+  "unknown_alias_http": 404
+}

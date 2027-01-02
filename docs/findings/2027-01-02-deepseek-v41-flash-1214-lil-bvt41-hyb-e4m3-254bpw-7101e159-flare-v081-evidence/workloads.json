@@ -1,0 +1,62 @@
+{
+  "schema": "anvil-serving.benchmark-workload-manifest/v1",
+  "workloads": [
+    {
+      "id": "gate1_core_preflight_x2",
+      "checks": [
+        "smoke",
+        "json",
+        "needle@128k",
+        "tools@20"
+      ]
+    },
+    {
+      "id": "gate2_long_tools_120k",
+      "checks": [
+        "needle@128k",
+        "long-tools@120k",
+        "streaming-tools",
+        "tool-result",
+        "responses"
+      ]
+    },
+    {
+      "id": "gate3_vision_ocr",
+      "checks": [
+        "image",
+        "ocr"
+      ]
+    },
+    {
+      "id": "gate4_v081_feature_probes",
+      "checks": [
+        "cache_salt",
+        "remote_compaction_v2",
+        "dsml_tool_choice",
+        "thinking_token_budget"
+      ]
+    },
+    {
+      "id": "gate5_capacity_shared_32k_c12",
+      "requests": 24,
+      "concurrency": 12,
+      "ctx_tokens": 32768,
+      "cache_mode": "shared"
+    },
+    {
+      "id": "gate6a_lil_standard_1",
+      "profile": "standard",
+      "upload": false
+    },
+    {
+      "id": "gate6b_c32_sustained_decode",
+      "concurrency": 32,
+      "contexts": [
+        "0",
+        "64k",
+        "128k"
+      ],
+      "duration_s": 30
+    }
+  ]
+}
