@@ -21,6 +21,8 @@ from .contracts import ObservatoryError, identifier, strict_json
 
 
 _CONNECT_HEADER = "X-Anvil-Connect-Identity"
+_CONNECT_CLOCK_SKEW_SECONDS = 5
+_CONNECT_MAX_REPLAYS = 16384
 _CONNECT_B64 = re.compile(r"[A-Za-z0-9_-]+\Z")
 _CONNECT_ASSERTION = re.compile(r"acai1\.([A-Za-z0-9_-]{1,4096})\.([A-Za-z0-9_-]{43})\Z")
 _CONNECT_HEX32 = re.compile(r"[a-f0-9]{32}\Z")
@@ -77,9 +79,11 @@ class ConnectAssertion:
 class ConnectVerifier:
     """Verify compact, manager-injected Anvil Connect identity assertions."""
 
-    def __init__(self, config: object, *, origin: str, environment, clock=time.time):
+    def __init__(self, config: object, *, origin: str, environment, clock=time.time, max_replays: int = _CONNECT_MAX_REPLAYS):
         if type(config) is not dict or set(config) - {"resource", "keys", "principals", "roles"} or not {"resource", "keys", "principals"} <= set(config):
             raise ValueError("invalid Connect authentication configuration")
+        if type(max_replays) is not int or max_replays < 1:
+            raise ValueError("invalid Connect replay cache limit")
         if type(config["resource"]) is not str or not _CONNECT_ID.fullmatch(config["resource"]):
             raise ValueError("invalid Connect resource")
         self.resource = config["resource"]
@@ -108,6 +112,7 @@ class ConnectVerifier:
             raise ValueError("invalid Connect role mapping")
         self.roles = dict(config.get("roles", {}))
         self.role_mode = "roles" in config
+        self.max_replays = max_replays
         self._replays: dict[str, int] = {}
         self._lock = threading.Lock()
 
@@ -152,9 +157,11 @@ class ConnectVerifier:
             if not hmac.compare_digest(payload["target_sha256"], target_hash):
                 raise ValueError("wrong target")
             now = int(self.clock())
-            if (payload["exp"] < payload["iat"] or payload["exp"] > payload["iat"] + 30
-                    or payload["exp"] > payload["session_exp"] or payload["session_exp"] < now - 5
-                    or payload["iat"] > now + 5 or payload["exp"] < now - 5):
+            if (payload["exp"] <= payload["iat"] or payload["exp"] > payload["iat"] + 30
+                    or payload["exp"] > payload["session_exp"]
+                    or payload["session_exp"] < now - _CONNECT_CLOCK_SKEW_SECONDS
+                    or payload["iat"] > now + _CONNECT_CLOCK_SKEW_SECONDS
+                    or payload["exp"] < now - _CONNECT_CLOCK_SKEW_SECONDS):
                 raise ValueError("expired assertion")
         except (KeyError, TypeError, UnicodeEncodeError, ValueError, ObservatoryError):
             _connect_denied()
@@ -165,10 +172,10 @@ class ConnectVerifier:
         )
         if consume_replay:
             with self._lock:
-                self._replays = {key: expiry for key, expiry in self._replays.items() if expiry >= now - 5}
+                self._replays = {key: expiry for key, expiry in self._replays.items() if expiry >= now - _CONNECT_CLOCK_SKEW_SECONDS}
                 if payload["jti"] in self._replays:
                     _connect_denied()
-                if len(self._replays) >= 4096:
+                if len(self._replays) >= self.max_replays:
                     raise ObservatoryError("connect_replay_full", "Anvil Connect identity verification is temporarily unavailable.", 503)
                 self._replays[payload["jti"]] = payload["exp"]
         return assertion

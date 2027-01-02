@@ -231,5 +231,75 @@ def test_connect_verifier_rejects_duplicate_headers_signature_schema_and_skew():
         verifier.verify(message, method="GET", target=target)
 
 
+def test_connect_verifier_skew_and_replay_capacity_policy():
+    now_holder = [1_800_000_000]
+    verifier = ConnectVerifier(
+        {"resource": "observatory", "keys": [{"id": "current", "secret_env": "CONNECT_ASSERTION_CURRENT"}], "principals": {}},
+        origin=ORIGIN,
+        environment={"CONNECT_ASSERTION_CURRENT": SECRET_TEXT},
+        clock=lambda: now_holder[0],
+        max_replays=2,
+    )
+    target = BASE + "api/observatory/v1/session"
+
+    def make_msg(**overrides):
+        msg = Message()
+        msg[_header_name()] = assertion("GET", target, **overrides)
+        return msg
+
+    # Default capacity matches unified 16384 limit.
+    default_verifier = ConnectVerifier(
+        {"resource": "observatory", "keys": [{"id": "current", "secret_env": "CONNECT_ASSERTION_CURRENT"}], "principals": {}},
+        origin=ORIGIN,
+        environment={"CONNECT_ASSERTION_CURRENT": SECRET_TEXT},
+    )
+    assert default_verifier.max_replays == 16384
+
+    # ±5s symmetric skew accepted; ±6s and exp == iat rejected.
+    now = now_holder[0]
+    verifier.verify(make_msg(iat=now + 5, exp=now + 10, session_exp=now + 60), method="GET", target=target)
+    verifier.verify(make_msg(iat=now - 10, exp=now - 5, session_exp=now + 60), method="GET", target=target)
+    for bad in (
+        {"iat": now + 6, "exp": now + 10, "session_exp": now + 60},
+        {"iat": now - 10, "exp": now - 6, "session_exp": now + 60},
+        {"iat": now - 10, "exp": now - 5, "session_exp": now - 6},
+        {"iat": now, "exp": now, "session_exp": now + 60},
+    ):
+        with pytest.raises(ObservatoryError) as err:
+            verifier.verify(make_msg(**bad), method="GET", target=target)
+        assert err.value.status == 401
+
+    # Replay cache fails closed (503) at capacity, checks duplicates first (401),
+    # retains entries through exp + 5, and prunes at exp + 6.
+    tok1 = assertion("GET", target, iat=now, exp=now + 10, session_exp=now + 60, jti="1" * 32)
+    tok2 = assertion("GET", target, iat=now, exp=now + 10, session_exp=now + 60, jti="2" * 32)
+    tok3 = assertion("GET", target, iat=now, exp=now + 10, session_exp=now + 60, jti="3" * 32)
+    m1, m2, m3 = Message(), Message(), Message()
+    m1[_header_name()] = tok1
+    m2[_header_name()] = tok2
+    m3[_header_name()] = tok3
+    verifier.verify(m1, method="GET", target=target, consume_replay=True)
+    verifier.verify(m2, method="GET", target=target, consume_replay=True)
+    with pytest.raises(ObservatoryError) as err_dup:
+        verifier.verify(m1, method="GET", target=target, consume_replay=True)
+    assert err_dup.value.status == 401
+    with pytest.raises(ObservatoryError) as err_full:
+        verifier.verify(m3, method="GET", target=target, consume_replay=True)
+    assert err_full.value.status == 503
+
+    # Still full at exp + 5 (skew window retention).
+    now_holder[0] = now + 15
+    with pytest.raises(ObservatoryError) as err_still_full:
+        verifier.verify(m3, method="GET", target=target, consume_replay=True)
+    assert err_still_full.value.status == 503
+
+    # Freed at exp + 6.
+    now_holder[0] = now + 16
+    tok4 = assertion("GET", target, iat=now_holder[0], exp=now_holder[0] + 10, session_exp=now_holder[0] + 60, jti="4" * 32)
+    m4 = Message()
+    m4[_header_name()] = tok4
+    verifier.verify(m4, method="GET", target=target, consume_replay=True)
+
+
 def _header_name():
     return "X-Anvil-Connect-Identity"
